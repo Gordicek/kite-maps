@@ -27,9 +27,26 @@ object ElevationProfile {
     private val client = Http.client(8)
 
     data class Result(val heights: List<Double>) {
-        private val changes = heights.zipWithNext { a, b -> b - a }.filter { abs(it) > 2.0 }
-        val ascent: Double get() = changes.filter { it > 0 }.sum()
-        val descent: Double get() = -changes.filter { it < 0 }.sum()
+        private val slopes = heights.zipWithNext { a, b -> b - a }
+        val ascent: Double = slopes.filter { it > 0 }.sum()
+        val descent: Double = -slopes.filter { it < 0 }.sum()
+        val min: Double = heights.min()
+        val max: Double = heights.max()
+
+        fun height(fraction: Float): Double {
+            val position = fraction.coerceIn(0f, 1f) * heights.lastIndex
+            val index = position.toInt()
+            val next = (index + 1).coerceAtMost(heights.lastIndex)
+            return heights[index] + (heights[next] - heights[index]) * (position - index)
+        }
+
+        fun grade(fraction: Float, distance: Double): Int {
+            if (distance <= 0.0 || heights.size < 2) return 0
+            val radius = max(1.0 / heights.lastIndex, 12.0 / distance).toFloat()
+            val start = (fraction - radius).coerceAtLeast(0f)
+            val end = (fraction + radius).coerceAtMost(1f)
+            return (100.0 * (height(end) - height(start)) / ((end - start) * distance)).roundToInt()
+        }
     }
 
     suspend fun sample(route: Route): Result? = withContext(Dispatchers.Default) {
@@ -38,7 +55,7 @@ object ElevationProfile {
         val length = cum.last()
         if (length <= 0) return@withContext null
         val zoom = if (length > 35_000) 10 else 12
-        val count = (length / 35).roundToInt().coerceIn(24, 64)
+        val count = (length / 35).roundToInt().coerceIn(48, 180)
         val pixels = (0..count).map { pixel(Geo.point(route.polyline, length * it / count, cum), zoom) }
         val groups = pixels.indices.groupBy { pixels[it].tile }
         val heights = arrayOfNulls<Double>(pixels.size)
@@ -81,6 +98,7 @@ class RouteProfiles(private val scope: CoroutineScope) {
         var elevation by mutableStateOf<ElevationProfile.Result?>(null)
         var elevationDone by mutableStateOf(false)
         var surfaces by mutableStateOf<List<Valhalla.PathSection>?>(null)
+        var pathTypes by mutableStateOf(emptyList<Valhalla.PathSection>())
         var fullSurface by mutableStateOf(false)
         var loadingSurface by mutableStateOf(false)
     }
@@ -109,7 +127,9 @@ class RouteProfiles(private val scope: CoroutineScope) {
         scope.launch {
             val max = if (entireSurface) Double.POSITIVE_INFINITY else PREFETCH_SURFACE_METERS
             try {
-                entry.surfaces = Valhalla.pathSections(route, max).fold(mutableListOf<Valhalla.PathSection>()) { merged, raw ->
+                val sections = Valhalla.pathSections(route, max)
+                entry.pathTypes = sections.filter { it.type != null || it.roadClass != null }
+                entry.surfaces = sections.fold(mutableListOf<Valhalla.PathSection>()) { merged, raw ->
                     val category = when (raw.surface) {
                         "paved_smooth" -> "Smooth pavement"
                         "paved" -> "Pavement"
@@ -122,7 +142,7 @@ class RouteProfiles(private val scope: CoroutineScope) {
                     if (category != null && previous?.surface == category && raw.from - previous.to < 2.0) {
                         merged[merged.lastIndex] = previous.copy(to = raw.to)
                     } else if (category != null) {
-                        merged += raw.copy(surface = category, type = null)
+                        merged += raw.copy(surface = category, type = null, roadClass = null)
                     }
                     merged
                 }

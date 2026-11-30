@@ -1,5 +1,6 @@
 package app.kite
 
+import app.kite.core.Geo
 import app.kite.core.Lane
 import app.kite.core.LaneApproach
 import app.kite.core.LatLng
@@ -24,6 +25,22 @@ class NavigationDrawingTests {
         assertEquals(710.0, NavigationDrawing.arrowStart(ramp, lanes, 25.0))
         assertEquals(680.0, NavigationDrawing.arrowStart(ramp, emptyList(), 32.0))
         assertEquals(950.0, NavigationDrawing.arrowStart(ramp.copy(type = ManeuverType.TURN_RIGHT), lanes, 32.0))
+    }
+
+    @Test fun roundingARampKeepsTheRouteDistanceAndDoesNotCutAcrossLanes() {
+        val approach = Geo.destination(point, 180.0, 150.0)
+        val exit = Geo.destination(point, 37.0, 110.0)
+        val line = listOf(approach, point, exit)
+        val distances = Geo.cumulative(line)
+        val step = ramp.copy(alongMeters = distances[1])
+        val rounded = NavigationDrawing.exitShape(line, distances, listOf(step))
+        assertTrue(rounded.points.size > line.size)
+        assertEquals(approach, rounded.points.first())
+        assertEquals(exit, rounded.points.last())
+        assertEquals(distances.last(), rounded.distances.last())
+        assertTrue(rounded.points.maxOf { Geo.project(it, line, distances).offset } < 1.3)
+        assertTrue(rounded.distances.toList().zipWithNext().all { (a, b) -> a < b })
+        assertEquals(line, NavigationDrawing.exitShape(line, distances, listOf(step.copy(type = ManeuverType.TURN_RIGHT))).points)
     }
 
     @Test fun operatorColorsStayBrightEnoughAgainstTheNightMap() {

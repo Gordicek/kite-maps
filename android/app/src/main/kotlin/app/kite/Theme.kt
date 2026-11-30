@@ -68,10 +68,10 @@ object Vela {
     fun accent(dark: Boolean) = if (dark) Color(0xFF3FA9F5) else Color(0xFF14B8A6)
     fun onAccent(@Suppress("UNUSED_PARAMETER") dark: Boolean) = Color(0xFF04241F)
     fun accentText(dark: Boolean) = if (dark) Color(0xFF3FA9F5) else teal
-    fun sheet(dark: Boolean) = if (dark) Color(0xFF151517) else Color.White
-    fun surface(dark: Boolean) = if (dark) Color(0xFF232326) else Color.White
-    fun ground(dark: Boolean) = if (dark) Color(0xFF08090B) else Color(0xFFF2F5F9)
-    fun chip(dark: Boolean) = if (dark) Color(0xFF303034) else Color(0xFFEDF1F6)
+    fun sheet(dark: Boolean) = if (dark) Color(0xFF14161B) else Color.White
+    fun surface(dark: Boolean) = if (dark) Color(0xFF1D2027) else Color.White
+    fun ground(dark: Boolean) = if (dark) Color(0xFF0C0E12) else Color(0xFFF3F6FA)
+    fun chip(dark: Boolean) = if (dark) Color(0xFF282C35) else Color(0xFFEAEEF5)
     /** A soft amber for "worth knowing" chips, like a longer route or a road charge. */
     fun warnFill(dark: Boolean) = if (dark) Color(0xFF3A2A10) else Color(0xFFFDEFD9)
     fun warnText(dark: Boolean) = if (dark) Color(0xFFFBBF24) else Color(0xFF9A4A08)
@@ -105,21 +105,37 @@ private fun Color.withContrast(background: Color, fallback: Color): Color {
     return fallback
 }
 
+internal data class PanelTones(val sheet: Color, val ground: Color, val surface: Color, val chip: Color)
+
+internal fun panelTones(base: Color, dark: Boolean, amoled: Boolean = false): PanelTones {
+    if (dark && amoled) return PanelTones(Color.Black, Color.Black, Color.Black, Color(0xFF222222))
+    if (dark && base == Color.Black) return PanelTones(Color.Black, Color.Black, Color(0xFF171717), Color(0xFF262626))
+    // Preserve the selected main surface, then lift nested items in refined Material 3 tonal steps.
+    val ink = if (dark) Color(0xFFE6ECF5) else Color.Black
+    fun tone(amount: Float) = Color(base.red + (ink.red - base.red) * amount,
+        base.green + (ink.green - base.green) * amount, base.blue + (ink.blue - base.blue) * amount)
+    return if (dark) PanelTones(base, tone(0.055f), tone(0.095f), tone(0.15f))
+    else PanelTones(base, tone(0.045f), tone(0.075f), tone(0.115f))
+}
+
+private val LocalPanelTones = androidx.compose.runtime.compositionLocalOf<PanelTones?> { null }
+internal val LocalBaseDark = staticCompositionLocalOf { true }
+internal val LocalMapBadgeColors = staticCompositionLocalOf { MapIcons.BadgeColors.FALLBACK }
+
 val LocalMapChrome = staticCompositionLocalOf<MapChrome?> { null }
 private val LocalInterfaceScheme = staticCompositionLocalOf<ColorScheme?> { null }
+internal val LocalSettingsPalette = staticCompositionLocalOf<ColorScheme?> { null }
 
 val mapControlTint: Color @Composable get() {
     val chrome = LocalMapChrome.current
     return if (chrome?.accent != null) interfaceAccentText else primaryText
 }
 val interfaceSurface: Color @Composable get() =
-    LocalMapChrome.current?.takeIf { it.panel != null }?.panel(LocalDark.current)
-        ?: LocalInterfaceScheme.current?.surfaceContainerHigh ?: Vela.surface(LocalDark.current)
+    LocalPanelTones.current?.surface ?: LocalInterfaceScheme.current?.surfaceContainerHigh ?: Vela.surface(LocalDark.current)
 val interfaceSheet: Color @Composable get() =
-    LocalMapChrome.current?.takeIf { it.panel != null }?.panel(LocalDark.current)
-        ?: LocalInterfaceScheme.current?.surfaceContainerLow ?: Vela.sheet(LocalDark.current)
+    LocalPanelTones.current?.sheet ?: LocalInterfaceScheme.current?.surfaceContainerLow ?: Vela.sheet(LocalDark.current)
 val interfaceChip: Color @Composable get() =
-    LocalInterfaceScheme.current?.surfaceContainerHighest ?: Vela.chip(LocalDark.current)
+    LocalPanelTones.current?.chip ?: LocalInterfaceScheme.current?.surfaceContainerHighest ?: Vela.chip(LocalDark.current)
 
 val interfaceTonal: Color @Composable get() =
     LocalInterfaceScheme.current?.secondaryContainer ?: Vela.tonal(LocalDark.current)
@@ -131,11 +147,8 @@ val interfaceHighlight: Color @Composable get() =
 val interfaceOnHighlight: Color @Composable get() =
     LocalInterfaceScheme.current?.onPrimaryContainer ?: primaryText
 
-val interfaceGround: Color @Composable get() {
-    val dark = LocalDark.current
-    val fallback = LocalInterfaceScheme.current?.background ?: Vela.ground(dark)
-    return LocalMapChrome.current?.takeIf { it.panel != null }?.let { lerp(fallback, it.panel(dark), 0.66f) } ?: fallback
-}
+val interfaceGround: Color @Composable get() =
+    LocalPanelTones.current?.ground ?: LocalInterfaceScheme.current?.background ?: Vela.ground(LocalDark.current)
 val interfaceAccent: Color @Composable get() =
     MaterialTheme.colorScheme.primary
 val interfaceAccentText: Color @Composable get() {
@@ -143,7 +156,7 @@ val interfaceAccentText: Color @Composable get() {
     val scheme = LocalInterfaceScheme.current
     val dark = LocalDark.current
     return when {
-        chrome?.accent != null -> chrome.primary(dark)
+        chrome?.accent != null -> chrome.primary(dark).withContrast(interfaceSurface, primaryText)
         scheme != null -> scheme.primary.withContrast(interfaceSurface, primaryText)
         chrome != null -> chrome.primary(dark)
         else -> Vela.accentText(dark)
@@ -189,18 +202,30 @@ internal fun mapPalette(dark: Boolean): MapPalette =
 
 internal fun ColorScheme.mapArtwork(dark: Boolean): MapPalette {
     fun hex(color: Color) = String.format(java.util.Locale.ROOT, "#%06X", color.toArgb() and 0xFFFFFF)
-    val ground = lerp(surfaceContainerLow, primaryContainer, if (dark) 0.19f else 0.22f)
-    val water = lerp(Color(if (dark) 0xFF1F3E51 else 0xFFB4D7E6), surfaceVariant, 0.23f)
-    val parks = lerp(Color(if (dark) 0xFF31493D else 0xFFCADDC0), primaryContainer, 0.14f)
-    val buildings = lerp(surfaceContainerHighest, primary, if (dark) 0.23f else 0.12f)
-    val streets = if (dark) lerp(surfaceContainerHigh, primary, 0.23f) else surfaceBright
-    val highways = lerp(primaryContainer, primary, if (dark) 0.51f else 0.34f)
-    return MapPalette(listOf(ground, water, parks, buildings, streets, highways, primary).map(::hex))
+    val accent = hex(primary)
+    if (!dark) {
+        val classic = MapPalette.default(false)
+        fun tint(field: MapColor, amount: Double) = mixMapColor(classic[field], accent, amount)
+        val road = tint(MapColor.STREETS, 0.055)
+        val highway = tint(MapColor.HIGHWAYS, 0.36)
+        return MapPalette(listOf(tint(MapColor.LAND, 0.07), tint(MapColor.WATER, 0.06),
+            tint(MapColor.PARKS, 0.10), tint(MapColor.BUILDINGS, 0.12), road, highway, accent))
+    }
+    // Material 3 Expressive night map derived directly from Classic (horizonNight + Horizon LUT)
+    // so fields, parks, 3D buildings and shadows keep Classic's crisp look with the wallpaper accent.
+    val base = MapPalette.horizonNight
+    val land = mixMapColor(base[MapColor.LAND], accent, 0.08)
+    val water = mixMapColor(base[MapColor.WATER], accent, 0.11)
+    val parks = mixMapColor(base[MapColor.PARKS], hex(tertiary), 0.10)
+    val buildings = mixMapColor(base[MapColor.BUILDINGS], accent, 0.07)
+    val road = mixMapColor(base[MapColor.STREETS], accent, 0.14)
+    val highway = mixMapColor(base[MapColor.HIGHWAYS], accent, 0.24)
+    return MapPalette(listOf(land, water, parks, buildings, road, highway, accent), horizon = true)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun KiteTheme(position: () -> LatLng?, content: @Composable () -> Unit) {
+fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel: Boolean = false, content: @Composable () -> Unit) {
     var clock by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
     androidx.compose.runtime.LaunchedEffect(AppSettings.theme) {
         while (AppSettings.theme == ThemeMode.SUN) {
@@ -208,14 +233,22 @@ fun KiteTheme(position: () -> LatLng?, content: @Composable () -> Unit) {
             kotlinx.coroutines.delay(60_000)
         }
     }
-    val dark = when (AppSettings.theme) {
+    val sunBucket by androidx.compose.runtime.remember {
+        androidx.compose.runtime.derivedStateOf {
+            position()?.let { LatLng(kotlin.math.round(it.lat * 20.0) / 20.0, kotlin.math.round(it.lng * 20.0) / 20.0) }
+        }
+    }
+    val baseDark = when (AppSettings.theme) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
-        ThemeMode.SUN -> position()?.let { Daylight.isDark(it, clock) } ?: isSystemInDarkTheme()
+        ThemeMode.SUN -> sunBucket?.let { Daylight.isDark(it, clock) } ?: isSystemInDarkTheme()
     }
+    val dark = forceDark || baseDark
     fun parse(value: String?) = value?.let { Color(android.graphics.Color.parseColor(it)) }
-    val chrome = MapChrome(parse(AppSettings.mapUiAccent), parse(if (dark) AppSettings.mapUiNightPanel else AppSettings.mapUiDayPanel))
+    val amoled = dark && AppSettings.amoledDark
+    val panelOverride = if (amoled) Color.Black else parse(if (dark) AppSettings.mapUiNightPanel else AppSettings.mapUiDayPanel)
+    val chrome = MapChrome(parse(AppSettings.mapUiAccent), panelOverride)
     val context = LocalContext.current
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val systemSchemes = remember(context, configuration) {
@@ -226,17 +259,14 @@ fun KiteTheme(position: () -> LatLng?, content: @Composable () -> Unit) {
     val selected = if (AppSettings.interfacePalette == InterfacePalette.EXPRESSIVE)
         systemSchemes?.let { if (dark) it.second else it.first } else null
     val panel = chrome.panel(dark)
-    val baseGround = selected?.background ?: Vela.ground(dark)
-    val ground = if (chrome.panel != null) lerp(baseGround, panel, 0.66f) else baseGround
+    val tones = remember(panel, chrome.panel, dark, amoled) { chrome.panel?.let { panelTones(panel, dark, amoled) } }
+    val ground = tones?.ground ?: selected?.background ?: Vela.ground(dark)
     val accent = if (chrome.accent != null) chrome.primary(dark) else selected?.primary ?: Vela.accentText(dark)
     val onAccent = if (chrome.accent == null && selected != null) selected.onPrimary
         else if (accent.luminance() > 0.179f) Color(0xFF071525) else Color.White
-    val scheme = selected?.copy(
+    val baseScheme = selected?.copy(primary = accent, onPrimary = onAccent, background = ground) ?: if (dark) darkColorScheme(
         primary = accent, onPrimary = onAccent, background = ground,
-        surface = if (chrome.panel != null) panel else selected.surface,
-    ) ?: if (dark) darkColorScheme(
-        primary = accent, onPrimary = onAccent, background = ground,
-        surface = if (chrome.panel != null) panel else Vela.sheet(true), onSurface = Vela.primary(true), onBackground = Vela.primary(true),
+        surface = Vela.sheet(true), onSurface = Vela.primary(true), onBackground = Vela.primary(true),
         surfaceVariant = Vela.chip(true), onSurfaceVariant = Vela.muted(true),
         secondaryContainer = Vela.tonal(true), onSecondaryContainer = Vela.onTonal(true),
     ) else lightColorScheme(
@@ -245,6 +275,45 @@ fun KiteTheme(position: () -> LatLng?, content: @Composable () -> Unit) {
         surfaceVariant = Vela.chip(false), onSurfaceVariant = Vela.muted(false),
         secondaryContainer = Vela.tonal(false), onSecondaryContainer = Vela.onTonal(false),
     )
+    val scheme = if (tones == null) baseScheme else baseScheme.copy(
+        surface = tones.sheet, surfaceDim = tones.sheet, surfaceBright = tones.surface,
+        surfaceContainerLowest = tones.sheet, surfaceContainerLow = tones.ground,
+        surfaceContainer = tones.ground, surfaceContainerHigh = tones.surface,
+        surfaceContainerHighest = tones.chip, surfaceVariant = tones.chip,
+        onSurface = baseScheme.onSurface.withContrast(tones.surface, Vela.primary(dark)),
+        onBackground = baseScheme.onBackground.withContrast(tones.ground, Vela.primary(dark)),
+        onSurfaceVariant = baseScheme.onSurfaceVariant.withContrast(tones.chip, Vela.primary(dark)),
+        outlineVariant = lerp(tones.chip, Vela.primary(dark), 0.23f),
+        surfaceTint = Color.Transparent,
+        secondaryContainer = if (amoled) tones.chip else baseScheme.secondaryContainer,
+        onSecondaryContainer = if (amoled) Color(0xFFF3F3F3) else baseScheme.onSecondaryContainer,
+        primaryContainer = if (amoled) tones.chip else baseScheme.primaryContainer,
+        onPrimaryContainer = if (amoled) Color(0xFFF3F3F3) else baseScheme.onPrimaryContainer,
+    )
+    val defaultTones = tones ?: PanelTones(
+        selected?.surfaceContainerLow ?: Vela.sheet(dark), ground,
+        selected?.surfaceContainerHigh ?: Vela.surface(dark), selected?.surfaceContainerHighest ?: Vela.chip(dark),
+    )
+    val animatedTones = if (animateTunnel && !baseDark && !AppSettings.reducedMotion) {
+        val motion = androidx.compose.animation.core.tween<Color>(170)
+        PanelTones(
+            androidx.compose.animation.animateColorAsState(defaultTones.sheet, motion, label = "Tunnel sheet").value,
+            androidx.compose.animation.animateColorAsState(defaultTones.ground, motion, label = "Tunnel ground").value,
+            androidx.compose.animation.animateColorAsState(defaultTones.surface, motion, label = "Tunnel surface").value,
+            androidx.compose.animation.animateColorAsState(defaultTones.chip, motion, label = "Tunnel chip").value,
+        )
+    } else tones
+    val displayScheme = if (animatedTones != null && animatedTones != tones) scheme.copy(
+        background = animatedTones.ground,
+        surface = animatedTones.sheet,
+        surfaceVariant = animatedTones.chip,
+        surfaceContainerLow = animatedTones.sheet,
+        surfaceContainerHigh = animatedTones.surface,
+        surfaceContainerHighest = animatedTones.chip,
+        onSurface = scheme.onSurface.withContrast(animatedTones.sheet, Vela.primary(!dark)),
+        onSurfaceVariant = scheme.onSurfaceVariant.withContrast(animatedTones.surface, Vela.primary(!dark)),
+    ) else scheme
+    val mapBadges = MapIcons.BadgeColors(defaultTones.sheet.toArgb(), scheme.onSurface.toArgb(), accent.toArgb(), onAccent.toArgb())
     val type = remember {
         val base = Typography()
         Typography(
@@ -262,11 +331,13 @@ fun KiteTheme(position: () -> LatLng?, content: @Composable () -> Unit) {
             labelSmall = base.labelSmall.copy(fontFamily = Rounded),
         )
     }
-    CompositionLocalProvider(LocalDark provides dark, LocalMapChrome provides chrome, LocalInterfaceScheme provides selected,
-        LocalWallpaperPalettes provides wallpaper) {
-        MaterialExpressiveTheme(colorScheme = scheme, typography = type, motionScheme = MotionScheme.expressive()) {
+    CompositionLocalProvider(LocalDark provides dark, LocalBaseDark provides baseDark, LocalMapBadgeColors provides mapBadges,
+        LocalMapChrome provides chrome, LocalInterfaceScheme provides displayScheme.takeIf { selected != null || animatedTones != null },
+        LocalPanelTones provides animatedTones,
+        LocalWallpaperPalettes provides wallpaper, LocalSettingsPalette provides selected) {
+        MaterialExpressiveTheme(colorScheme = displayScheme, typography = type, motionScheme = MotionScheme.expressive()) {
             CompositionLocalProvider(
-                LocalContentColor provides scheme.onSurface,
+                LocalContentColor provides displayScheme.onSurface,
                 LocalTextStyle provides TextStyle(fontFamily = Rounded, fontSize = KType.body),
             ) {
                 content()
@@ -461,7 +532,7 @@ fun Modifier.glass(shape: Shape, solid: Boolean = false): Modifier {
     val surface = interfaceSurface
     return this
         .clip(shape)
-        .background(surface.copy(alpha = if (solid) 1f else if (dark) 0.96f else 0.91f))
+        .background(surface.copy(alpha = if (solid || surface == Color.Black) 1f else if (dark) 0.96f else 0.91f))
         .border(0.75.dp, Color.White.copy(alpha = if (dark) 0.20f else 0.6f), shape)
 }
 

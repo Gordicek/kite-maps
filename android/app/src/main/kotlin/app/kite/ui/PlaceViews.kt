@@ -29,6 +29,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
@@ -51,9 +52,18 @@ import app.kite.core.*
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
+
+@Composable
+private fun PlaceCardTitle(name: String, lines: Int) {
+    Text(name, fontSize = 25.sp, lineHeight = 29.sp, fontWeight = FontWeight.ExtraBold,
+        color = primaryText, maxLines = lines, overflow = TextOverflow.Ellipsis)
+}
 
 @Composable
 internal fun PlacePeek(model: AppModel, place: Place) {
@@ -61,8 +71,7 @@ internal fun PlacePeek(model: AppModel, place: Place) {
         horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { model.detent = SheetDetent.HALF }
             .padding(vertical = 7.dp)) {
-            Text(place.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            PlaceCardTitle(place.name, lines = 1)
             PlaceMetaLine(place, showStars = false, here = model.userLatLng)
         }
         CircleIconButton(Icons.Filled.Directions, description = localizeLabel("Directions")) { model.openDirections(place) }
@@ -83,8 +92,7 @@ fun PlaceHeader(model: AppModel, place: Place) {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f)) {
                 Copyable(place.name) {
-                    Text(place.name, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = primaryText, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis, lineHeight = 30.sp)
+                    PlaceCardTitle(place.name, lines = 2)
                 }
             }
             CircleIconButton(Icons.Filled.Close, description = localizeLabel("Close place")) { model.closePlace() }
@@ -203,7 +211,7 @@ private fun SavePlaceDialog(place: Place, close: () -> Unit, shortcut: () -> Uni
 
 @Composable
 fun PlaceBody(model: AppModel, place: Place) {
-    if (place.id.startsWith("transit:")) {
+    if (place.source == "transitous" && TransitMapStop.isStop(place)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 72.dp)) {
             DepartureBoard(place) { model.previewDeparture(it, returnTo = place) }
             IndoorPlaceActions(model, place, station = true)
@@ -216,7 +224,7 @@ fun PlaceBody(model: AppModel, place: Place) {
     LaunchedEffect(place.id, allowsGoogle) {
         if (!allowsGoogle || place.featureId != null || place.source != "osm" ||
             place.name.equals(OpenMapStyle.title(null, place.category, null), ignoreCase = true)) return@LaunchedEffect
-        delay(400)
+        delay(maxOf(400, model.placeFocusDelay()))
         val matches = try {
             GoogleClient.shared.search(place.name, place.location, 2_000.0, pages = 1)
         } catch (e: CancellationException) {
@@ -231,12 +239,19 @@ fun PlaceBody(model: AppModel, place: Place) {
     val mediaPlace = related ?: place
     val mediaId = mediaPlace.featureId.takeIf { allowsGoogle }
     val canReview = mediaId != null && (mediaPlace.reviewCount ?: 1) > 0
+    val context = LocalContext.current
     var reviews by remember(mediaId) { mutableStateOf<List<PlaceReview>?>(null) }
     var reviewsFailed by remember(mediaId) { mutableStateOf(false) }
     var nextReviewPage by remember(mediaId) { mutableStateOf<String?>(null) }
     var fetchingMore by remember(mediaId) { mutableStateOf(false) }
+    var moreFailed by remember(mediaId) { mutableStateOf(false) }
+    var webReviewsLoaded by remember(mediaId) { mutableStateOf(false) }
     var histogram by remember(mediaId) { mutableStateOf(emptyList<Int>()) }
+    var moreJob by remember(mediaId) { mutableStateOf<Job?>(null) }
     var extraPopularTimes by remember(mediaId) { mutableStateOf(emptyList<BusyDay>()) }
+    var loadingPopularTimes by remember(mediaId) { mutableStateOf(false) }
+    var checkedPopularTimes by remember(mediaId) { mutableStateOf(false) }
+    val waitForPopularTimes = AppSettings.waitForPopularTimes
     val reviewScope = rememberCoroutineScope()
     var attempt by remember(mediaId) { mutableIntStateOf(0) }
     var gallery by remember(mediaId) { mutableStateOf<List<String>?>(null) }
@@ -252,7 +267,7 @@ fun PlaceBody(model: AppModel, place: Place) {
     LaunchedEffect(mediaId, canReview, attempt) {
         if (mediaId == null || !canReview) return@LaunchedEffect
         reviewsFailed = false
-        delay(220)
+        delay(maxOf(220, model.placeFocusDelay()))
         try {
             val page = GoogleClient.shared.reviewsPage(mediaId)
             mergeReviews(page.reviews)
@@ -263,21 +278,25 @@ fun PlaceBody(model: AppModel, place: Place) {
             reviewsFailed = true
         }
     }
-    LaunchedEffect(mediaId, mediaPlace.address) {
-        val address = mediaPlace.address?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        if (mediaId == null || mediaPlace.popularTimes.isNotEmpty()) return@LaunchedEffect
-        delay(700)
+    val planningOrGuiding = model.directions != null || model.isGuiding
+    LaunchedEffect(mediaId, mediaPlace.address, waitForPopularTimes, planningOrGuiding) {
+        if (mediaId == null || mediaPlace.popularTimes.isNotEmpty() || planningOrGuiding) return@LaunchedEffect
+        // Let the place sheet open smoothly before starting any background popular-times fetch.
+        delay(maxOf(650L, model.placeFocusDelay()))
+        loadingPopularTimes = true
+        checkedPopularTimes = false
         try {
-            extraPopularTimes = GoogleClient.shared.search("${mediaPlace.name} $address", mediaPlace.location, 1600.0, pages = 1)
-                .firstOrNull { it.featureId == mediaId }?.popularTimes.orEmpty()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Some places do not publish a visitation chart.
+            val listing = GooglePlaceMedia.cid(mediaId)?.let { "https://www.google.com/maps?cid=$it" }.orEmpty()
+            extraPopularTimes = GoogleClient.shared.popularTimes(mediaPlace, waitForPopularTimes) { url ->
+                PlacePopularTimes.fetch(context, listing, url)
+            }
+            checkedPopularTimes = true
+        } finally {
+            loadingPopularTimes = false
         }
     }
     LaunchedEffect(mediaId) {
-        if (mediaId != null) delay(220)
+        if (mediaId != null) delay(maxOf(220, model.placeFocusDelay()))
         gallery = if (mediaId == null) emptyList() else try {
             GoogleClient.shared.photos(mediaId)
         } catch (e: CancellationException) {
@@ -286,9 +305,15 @@ fun PlaceBody(model: AppModel, place: Place) {
             emptyList()
         }
     }
-    val previews = if (AppSettings.noGoogle) place.photoUrls.filterNot(::isGooglePhoto) else (place.photoUrls + mediaPlace.photoUrls)
+    val basePhotos = when {
+        AppSettings.noGoogle -> place.photoUrls.filterNot(::isGooglePhoto)
+        !gallery.isNullOrEmpty() -> place.photoUrls.filterNot(::isGooglePhoto) + gallery.orEmpty()
+        else -> place.photoUrls + mediaPlace.photoUrls
+    }
     val reviewPhotos = reviews.orEmpty().flatMap { it.photos }
-    val photos = (previews + gallery.orEmpty() + reviewPhotos).distinctBy { it.substringBeforeLast("=w") }
+    val photos = (basePhotos + reviewPhotos).distinctBy {
+        it.substringBefore('?').replace(Regex("^https://lh\\d+\\."), "https://lh3.").substringBefore('=')
+    }
     LaunchedEffect(place.id) {
         val from = model.userLatLng ?: return@LaunchedEffect
         val d = from.distanceTo(place.location)
@@ -301,7 +326,10 @@ fun PlaceBody(model: AppModel, place: Place) {
         driveSeconds = r?.minOfOrNull { it.durationSeconds }
     }
     val scroll = rememberScrollState()
-    LaunchedEffect(tab) { scroll.scrollTo(0) }
+    LaunchedEffect(tab) {
+        scroll.scrollTo(0)
+        if (tab != "Reviews") moreJob?.cancel()
+    }
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 80.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         PlaceActions(model, place, driveSeconds)
@@ -311,22 +339,15 @@ fun PlaceBody(model: AppModel, place: Place) {
             if (mediaId != null || photos.isNotEmpty()) add("Photos")
             if (place.about.isNotEmpty()) add("About")
         }
-        LaunchedEffect(model.showReviews, place.id) {
-            if (model.showReviews == place.id && "Reviews" in mediaTabs) {
+        LaunchedEffect(model.showReviews, place.id, canReview) {
+            if (model.showReviews == place.id && canReview) {
                 tab = "Reviews"
                 model.showReviews = null
             }
         }
         val selectedTab = tab.takeIf { it in mediaTabs } ?: "Overview"
         if (selectedTab == "Overview") {
-            if (photos.isEmpty() && mediaId != null && gallery == null) {
-                Box(Modifier.fillMaxWidth().height(156.dp).clip(RoundedCornerShape(18.dp))
-                    .background(interfaceSurface), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                }
-            } else {
-                PhotoStrip(photos.take(6), 156.dp, opensViewer = true, streetView = place, model = model)
-            }
+            PlacePhotoGallery(photos.take(10), place, model)
         }
         if (mediaTabs.size > 1) {
             Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp)) {
@@ -353,40 +374,80 @@ fun PlaceBody(model: AppModel, place: Place) {
             }
         }
         when (selectedTab) {
-            "Reviews" -> PlaceReviews(mediaPlace, reviews, histogram, reviewsFailed, fetchingMore,
-                retry = { attempt++ }, more = nextReviewPage?.let { token ->
-                    {
-                        if (mediaId != null && !fetchingMore) reviewScope.launch {
-                            fetchingMore = true
-                            try {
-                                val page = GoogleClient.shared.reviewsPage(mediaId, token)
-                                mergeReviews(page.reviews)
-                                nextReviewPage = page.nextToken?.takeIf { it != token }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                nextReviewPage = null
-                            } finally {
-                                fetchingMore = false
+            "Reviews" -> {
+                val count = reviews.orEmpty().size
+                val canUseWeb = !webReviewsLoaded && count < 45 && count < (mediaPlace.reviewCount ?: Int.MAX_VALUE)
+                val canLoadMore = mediaId != null && reviews != null && (nextReviewPage != null || canUseWeb)
+                PlaceReviews(mediaPlace, reviews, histogram, reviewsFailed, fetchingMore,
+                    retry = { attempt++ }, moreFailed = moreFailed, more = if (canLoadMore) {
+                        {
+                            if (mediaId != null && !fetchingMore) moreJob = reviewScope.launch {
+                                fetchingMore = true
+                                moreFailed = false
+                                try {
+                                    val before = reviews.orEmpty().size
+                                    val token = nextReviewPage
+                                    if (token != null) {
+                                        val page = try {
+                                            GoogleClient.shared.reviewsPage(mediaId, token)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            null
+                                        }
+                                        if (page != null) {
+                                            mergeReviews(page.reviews)
+                                            nextReviewPage = page.nextToken?.takeIf { it != token && reviews.orEmpty().size > before }
+                                        }
+                                    }
+                                    if (reviews.orEmpty().size == before && canUseWeb) {
+                                        fetchPublicReviews(context, mediaId) { page ->
+                                            mergeReviews(page.reviews)
+                                            if (page.histogram.isNotEmpty()) histogram = page.histogram
+                                        }
+                                        webReviewsLoaded = reviews.orEmpty().size > before
+                                        if (webReviewsLoaded) nextReviewPage = null
+                                    }
+                                    moreFailed = reviews.orEmpty().size == before
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    moreFailed = true
+                                } finally {
+                                    fetchingMore = false
+                                }
                             }
                         }
-                    }
-                }, onReviews = { page ->
-                    mergeReviews(page.reviews)
-                    if (page.histogram.isNotEmpty()) histogram = page.histogram
-                    reviewsFailed = false
-                })
+                    } else null)
+            }
             "Photos" -> PlacePhotos(mediaPlace, photos, loading = mediaId != null && gallery == null)
             "About" -> PlaceAbout(place)
             else -> {
+                val showReviews = canReview || allowsGoogle && !mediaPlace.featuredReview.isNullOrBlank()
                 PlaceOverview(model, place)
-                if (allowsGoogle) PopularTimesCard(mediaPlace.popularTimes.ifEmpty { extraPopularTimes })
-                IndoorPlaceActions(model, place, station = isStop(place))
-                if (reviews.orEmpty().isNotEmpty() || canReview && !place.featuredReview.isNullOrBlank()) {
-                    Text(localizeLabel("Reviews"), fontWeight = FontWeight.Bold, color = primaryText, fontSize = KType.headline)
-                    if (reviews.orEmpty().isEmpty()) place.featuredReview?.let { Text(it, color = secondaryText) }
-                    reviews.orEmpty().take(3).forEach { ReviewRow(it) }
-                    TextButton({ tab = "Reviews" }) { Text(localizeLabel("See more reviews")) }
+                if (allowsGoogle) {
+                    PopularTimesCard(mediaPlace.popularTimes.ifEmpty { extraPopularTimes })
+                    if (waitForPopularTimes && loadingPopularTimes && mediaPlace.popularTimes.isEmpty() && extraPopularTimes.isEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
+                            Text(kt("Looking for popular times", "Zjišťuji obvyklou návštěvnost"),
+                                color = secondaryText, fontSize = KType.caption)
+                        }
+                    } else if (waitForPopularTimes && checkedPopularTimes && !loadingPopularTimes &&
+                        mediaPlace.popularTimes.isEmpty() && extraPopularTimes.isEmpty()) {
+                        val publicListing = mediaId?.let(GooglePlaceMedia::cid)?.let { "https://www.google.com/maps?cid=$it" }
+                        if (publicListing != null) Column {
+                            Text(kt("Popular times unavailable", "Obvyklá návštěvnost není dostupná"),
+                                color = secondaryText, fontSize = KType.caption)
+                            TextButton({ context.open(publicListing) }) {
+                                Text(kt("Open in Google Maps", "Otevřít v Mapách Google"))
+                            }
+                        }
+                    }
+                }
+                IndoorPlaceActions(model, place, station = TransitMapStop.isStop(place))
+                if (showReviews && (reviews.orEmpty().isNotEmpty() || !mediaPlace.featuredReview.isNullOrBlank())) {
+                    ReviewOverview(mediaPlace, reviews, canReview) { tab = "Reviews" }
                 }
             }
         }
@@ -401,14 +462,21 @@ fun PlaceBody(model: AppModel, place: Place) {
 }
 
 @Composable
+private fun ReviewOverview(place: Place, reviews: List<PlaceReview>?, canReview: Boolean, open: () -> Unit) {
+    val samples = reviews.orEmpty().filter { !it.text.isNullOrBlank() }.take(3)
+    Text(localizeLabel("Reviews"), fontWeight = FontWeight.Bold, color = primaryText, fontSize = KType.headline)
+    if (samples.isEmpty()) place.featuredReview?.let { Text("“$it”", color = secondaryText) }
+    samples.forEach { ReviewRow(it) }
+    if (canReview) TextButton(open) { Text(localizeLabel("See more reviews")) }
+}
+
+@Composable
 private fun PlaceReviews(
     place: Place, reviews: List<PlaceReview>?, histogram: List<Int>, failed: Boolean, loadingMore: Boolean,
-    retry: () -> Unit, more: (() -> Unit)?, onReviews: (PublicPlaceReviews) -> Unit,
+    retry: () -> Unit, moreFailed: Boolean, more: (() -> Unit)?,
 ) {
     val ctx = LocalContext.current
-    var openWeb by remember(place.id) { mutableStateOf(false) }
     var sort by remember(place.id) { mutableIntStateOf(0) }
-    var sorting by remember { mutableStateOf(false) }
     val properties = reviews.orEmpty()
     val shown = when (sort) {
         1 -> properties.sortedByDescending { it.publishedMs ?: Long.MIN_VALUE }
@@ -428,32 +496,42 @@ private fun PlaceReviews(
     } else if (properties.isEmpty()) {
         Text(place.featuredReview ?: kt("No reviews returned for this place.", "Pro toto místo se recenze nenačetly."), color = secondaryText)
     }
-    if (properties.isNotEmpty()) Box {
-        FilledTonalButton({ sorting = true }) {
-            Icon(Icons.Filled.Sort, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(sortLabels[sort])
-        }
-        DropdownMenu(sorting, { sorting = false }) {
+    if (properties.isNotEmpty()) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             sortLabels.forEachIndexed { index, label ->
-                val available = when(index) {
+                val available = when (index) {
                     1 -> properties.any { it.publishedMs != null }
                     2 -> properties.any { it.likes != null }
                     else -> true
                 }
-                DropdownMenuItem(text = { Text(label) }, onClick = { sort = index; sorting = false }, enabled = available)
+                if (available) {
+                    FilterChip(
+                        selected = sort == index,
+                        onClick = { sort = index },
+                        label = { Text(label, maxLines = 1, fontSize = KType.caption, fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = if (sort == index) {
+                            { Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) }
+                        } else null,
+                        shape = CircleShape,
+                    )
+                }
             }
         }
     }
     shown.forEach { ReviewRow(it) }
+    if (moreFailed) Text(kt("Couldn't load more reviews. Try again.", "Další recenze se nepodařilo načíst. Zkus to znovu."),
+        color = secondaryText, fontSize = KType.caption)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button({ if (more != null) more() else openWeb = true }, enabled = !loadingMore) {
+        if (more != null) Button(more, enabled = !loadingMore) {
             if (loadingMore) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             else Text(kt("More reviews", "Další recenze"))
         }
         TextButton({ ctx.open(place.shareUrl) }) { Text(localizeLabel("Open Google Maps")) }
     }
-    if (openWeb && !AppSettings.noGoogle) GoogleReviewsPage(place, onReviews) { openWeb = false }
 }
 
 @Composable
@@ -621,36 +699,39 @@ private fun PlaceActions(model: AppModel, place: Place, driveSeconds: Double?) {
     }
 }
 
-/** A bus stop or a station, which gets a live departure board. */
-private fun isStop(p: Place): Boolean {
-    if (p.id.startsWith("transit:")) return true
-    val text = ((p.category ?: "") + " " + p.name).lowercase()
-    if (text.contains("gas station") || text.contains("charging station") || text.contains("petrol station")) return false
-    return listOf("station", "bus stop", "stop ", "transit", "subway", "metro", "tram", "light rail", "terminal", "depot").any { text.contains(it) }
-}
-
 @Composable
 private fun PlaceOverview(model: AppModel, place: Place) {
     val ctx = LocalContext.current
     var hoursOpen by remember(place.id) { mutableStateOf(false) }
+    val isFuelStation = remember(place.id, place.category, place.name) {
+        FuelPrices.isStation(place)
+    }
+    var liveFuel by remember(place.id) { mutableStateOf(model.searchFuelQuotes[place.id]) }
+    LaunchedEffect(place.id, isFuelStation) {
+        if (!isFuelStation || liveFuel != null || !place.fuelPrice.isNullOrBlank()) return@LaunchedEffect
+        val fetched = withContext(Dispatchers.IO) { runCatching { FuelPrices.quotes(listOf(place))[place.id] }.getOrNull() }
+        if (fetched != null) liveFuel = fetched
+    }
+    val fuelText = remember(place.fuelPrice, liveFuel, model.searchFuelQuotes[place.id]) {
+        val q = liveFuel ?: model.searchFuelQuotes[place.id]
+        when {
+            q != null && q.labels.isNotEmpty() -> q.labels.joinToString(" · ")
+            !place.fuelPrice.isNullOrBlank() -> place.fuelPrice
+            else -> null
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (isFuelStation && fuelText != null) {
+            PlaceInfoCard(Icons.Filled.LocalGasStation, kt("Fuel prices", "Ceny paliv"), fuelText)
+        }
         place.editorialSummary?.let { s -> Copyable(s) { Text(s, color = primaryText) } }
         place.address?.let { PlaceInfoCard(Icons.Outlined.Place, "Address", it) }
-        if (isStop(place)) DepartureBoard(place) { model.previewDeparture(it, returnTo = place) }
+        if (TransitMapStop.isStop(place)) DepartureBoard(place) { model.previewDeparture(it, returnTo = place) }
         if (place.hours.isNotEmpty()) OpeningHoursCard(place, hoursOpen) { hoursOpen = !hoursOpen }
         place.phone?.let { phone -> PlaceInfoCard(Icons.Outlined.Phone, "Phone", phone, telUrl(phone)?.let { url -> { ctx.open(url) } }) }
         place.website?.let { site ->
             PlaceInfoCard(Icons.Filled.Language, localizeLabel("Website"), site.removePrefix("https://").removePrefix("http://"),
                 webUrl(site)?.let { url -> { ctx.open(url) } })
-        }
-        place.featuredReview?.let { r ->
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(localizeLabel("Review"), fontSize = KType.headline, fontWeight = FontWeight.SemiBold, color = primaryText)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Filled.AccountCircle, null, tint = secondaryText, modifier = Modifier.size(28.dp))
-                    Text("“$r”", fontSize = KType.subheadline, color = primaryText)
-                }
-            }
         }
     }
 }
@@ -743,51 +824,38 @@ fun InfoRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String)
 
 /** Next departures at a stop from Transitous, refreshed every 30 seconds while it's open. */
 @Composable
-fun DepartureBoard(place: Place, onDeparture: ((Transitous.Departure) -> Unit)? = null) {
+fun DepartureBoard(place: Place, maxRows: Int = 8, heading: Boolean = true, expandable: Boolean = false,
+                   onDeparture: ((Transitous.Departure) -> Unit)? = null) {
     var board by remember(place.id) { mutableStateOf<Transitous.Board?>(null) }
     var loaded by remember(place.id) { mutableStateOf(false) }
+    var expanded by remember(place.id) { mutableStateOf(false) }
     LaunchedEffect(place.id) {
+        var resolvedId: String? = null
         while (true) {
-            val b = runCatching { Transitous.departures(place.location,
-                stopId = place.id.removePrefix("transit:").takeIf { place.id.startsWith("transit:") },
-                stopName = place.name) }.getOrNull()
-            if (b != null || !loaded) board = b
+            val b = optionalData("Transit") { Transitous.departuresAtStop(place, resolvedId) }
+            if (b != null) resolvedId = b.stopId
+            board = b
             loaded = true
             delay(30_000)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(localizeLabel("Departures"), fontSize = KType.headline, fontWeight = FontWeight.SemiBold, color = primaryText)
+        if (heading) Text(localizeLabel("Departures"), fontSize = KType.headline, fontWeight = FontWeight.SemiBold, color = primaryText)
         val b = board
         when {
-            b != null -> {
-                for (d in b.departures.take(8)) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .then(if (onDeparture != null && d.tripId != null) Modifier.tap { onDeparture(d) } else Modifier)
-                    .background(interfaceSurface).padding(horizontal = 10.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LineChip(TransitLeg(isWalk = false, mode = d.mode, line = d.line, color = d.color, textColor = d.textColor))
-                    Column(Modifier.weight(1f)) {
-                        Text(d.headsign, fontSize = KType.subheadline, color = primaryText, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                        d.platform?.takeIf(String::isNotBlank)?.let {
-                            Text(kt("Platform $it", "Nástupiště $it"), fontSize = KType.caption, color = secondaryText)
-                        }
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        if (onDeparture != null && d.tripId != null) {
-                            Icon(Icons.Filled.Map, "Show service on map", Modifier.size(16.dp), tint = interfaceAccentText)
-                        }
-                        Text(countdown(d.time), fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold,
-                            color = if (d.delayMinutes != null) Vela.open else primaryText)
-                        d.delayMinutes?.takeIf { it != 0 }?.let { late ->
-                            Text(if (late > 0) "$late min late" else "${-late} min early", fontSize = KType.caption2,
-                                color = if (late > 0) Vela.closed else Vela.open)
-                        }
+            b != null && b.departures.isNotEmpty() -> {
+                b.departures.take(if (expanded) 8 else maxRows).forEach { DepartureRow(it, onDeparture) }
+                if (expandable && b.departures.size > maxRows) {
+                    TextButton({ expanded = !expanded }, Modifier.align(Alignment.End)) {
+                        Text(if (expanded) kt("Fewer departures", "Méně odjezdů") else kt("More departures", "Více odjezdů"))
+                        Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null)
                     }
                 }
                 Text(localizeLabel("Live times in green · Transitous"), fontSize = KType.caption, color = secondaryText)
             }
-            loaded -> Text(localizeLabel("No departures found here."), fontSize = KType.subheadline, color = secondaryText)
+            loaded -> Text(if (b == null) kt("Departures for this stop are unavailable.", "Odjezdy pro tuto zastávku nejsou dostupné.")
+                else kt("No upcoming departures at this stop.", "Z této zastávky teď žádný spoj neodjíždí."),
+                fontSize = KType.subheadline, color = secondaryText)
             else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 Text(localizeLabel("Loading departures…"), color = secondaryText)
@@ -796,11 +864,168 @@ fun DepartureBoard(place: Place, onDeparture: ((Transitous.Departure) -> Unit)? 
     }
 }
 
+@Composable
+internal fun DepartureRow(d: Transitous.Departure, onDeparture: ((Transitous.Departure) -> Unit)?, showStop: Boolean = false) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        .then(if (onDeparture != null && d.tripId != null) Modifier.tap { onDeparture(d) } else Modifier)
+        .background(interfaceSurface).padding(horizontal = 10.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        LineChip(TransitLeg(isWalk = false, mode = d.mode, line = d.line, color = d.color, textColor = d.textColor))
+        Column(Modifier.weight(1f)) {
+            Text(d.headsign, fontSize = KType.subheadline, color = primaryText, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            if (showStop) d.stopName?.let { Text(it, fontSize = KType.caption, color = secondaryText) }
+            d.platform?.takeIf(String::isNotBlank)?.let {
+                Text(kt("Platform $it", "Nástupiště $it"), fontSize = KType.caption, color = secondaryText)
+            }
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            if (onDeparture != null && d.tripId != null) {
+                Icon(Icons.Filled.Map, "Show service on map", Modifier.size(16.dp), tint = interfaceAccentText)
+            }
+            Text(countdown(d.time), fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold,
+                color = if (d.delayMinutes != null) Vela.open else primaryText)
+            d.delayMinutes?.takeIf { it != 0 }?.let { late ->
+                Text(transitDelay(late), fontSize = KType.caption2,
+                    color = if (late > 0) Vela.closed else Vela.open)
+            }
+        }
+    }
+}
+
 private fun countdown(t: Long): String {
     val mins = Math.round((t - System.currentTimeMillis()) / 60_000.0).toInt()
-    if (mins <= 0) return "Now"
+    if (mins <= 0) return kt("Now", "Teď")
     if (mins < 60) return "$mins min"
     return Fmt.time(java.util.Date(t))
+}
+
+/** Swipeable top gallery with Street View as the first slide, followed by unique place photos. */
+@Composable
+fun PlacePhotoGallery(all: List<String>, place: Place, model: AppModel) {
+    val ctx = LocalContext.current
+    val urls = if (AppSettings.noGoogle) all.filterNot(::isGooglePhoto) else all
+    var viewing by remember { mutableStateOf<Int?>(null) }
+    var pano by remember(place.id, place.streetViewHint) {
+        mutableStateOf(place.streetViewHint?.let { StreetView.Panorama(it.id, place.location, heading = it.yaw ?: 0.0) })
+    }
+    var panoLoaded by remember(place.id, place.streetViewHint) { mutableStateOf(false) }
+    fun panoHeading(p: StreetView.Panorama): Double = place.streetViewHint?.takeIf { it.id == p.id }?.yaw
+        ?: if (p.location.distanceTo(place.location) > 2) Geo.bearing(p.location, place.location) else p.heading
+    if (!AppSettings.noGoogle) {
+        LaunchedEffect(place.id, place.location, place.streetViewHint) {
+            val hint = place.streetViewHint
+            val resolved = withContext(Dispatchers.IO) {
+                hint?.let { StreetView.byId(it.id) } ?: StreetView.find(place.location)
+                    ?: hint?.let { StreetView.Panorama(it.id, place.location, heading = it.yaw ?: 0.0) }
+            }
+            pano = resolved
+            panoLoaded = true
+            if (resolved != null && DemoScript.step == "streetview") {
+                model.openStreetView(StreetViewRequest(place.name, resolved, panoHeading(resolved)))
+            }
+        }
+    }
+    fun launchStreetView() {
+        val p = pano
+        if (p != null) {
+            model.openStreetView(StreetViewRequest(place.name, p, panoHeading(p)))
+        } else {
+            val at = "${place.location.lat.plain()},${place.location.lng.plain()}"
+            ctx.open("https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=$at")
+        }
+    }
+
+    val includeStreetView = !AppSettings.noGoogle && (!panoLoaded || pano != null || urls.isEmpty())
+    val totalSlides = (if (includeStreetView) 1 else 0) + urls.size
+    if (totalSlides == 0) return
+
+    val pager = rememberPagerState(pageCount = { totalSlides })
+    Box(Modifier.fillMaxWidth().height(198.dp).clip(RoundedCornerShape(22.dp)).background(interfaceSurface)) {
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+            if (includeStreetView && page == 0) {
+                val p = pano
+                Box(Modifier.fillMaxSize().background(interfaceTonal).clickable { launchStreetView() }, contentAlignment = Alignment.Center) {
+                    if (p != null) {
+                        val heading = panoHeading(p)
+                        val thumbnail = remember(ctx, p.id, heading) {
+                            ImageRequest.Builder(ctx).data(StreetView.thumbnailUrl(p, heading)).apply {
+                                StreetView.imageHeaders.forEach { (name, value) -> addHeader(name, value) }
+                            }.build()
+                        }
+                        AsyncImage(thumbnail, "Street View", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    } else if (!panoLoaded) {
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    }
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.60f))))
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.62f),
+                        shape = CircleShape,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Streetview, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Text(
+                                if (p != null || panoLoaded) "Street View" else kt("Loading Street View…", "Načítání Street View…"),
+                                color = Color.White,
+                                fontSize = KType.caption,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            } else {
+                val photoIndex = if (includeStreetView) page - 1 else page
+                val photoUrl = urls.getOrNull(photoIndex) ?: return@HorizontalPager
+                Box(Modifier.fillMaxSize()) {
+                    AsyncImage(
+                        model = photoUrl,
+                        contentDescription = "Photo ${photoIndex + 1}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clickable { viewing = photoIndex },
+                    )
+                    Box(
+                        Modifier.fillMaxWidth().height(56.dp).align(Alignment.BottomCenter)
+                            .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.45f)))
+                    )
+                }
+            }
+        }
+        if (totalSlides > 1) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.54f),
+                shape = CircleShape,
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+            ) {
+                Text(
+                    "${pager.currentPage + 1} / $totalSlides",
+                    color = Color.White,
+                    fontSize = KType.caption2,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                )
+            }
+            Row(
+                Modifier.align(Alignment.BottomEnd).padding(horizontal = 12.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val dots = totalSlides.coerceAtMost(8)
+                repeat(dots) { idx ->
+                    val active = pager.currentPage % dots == idx
+                    Box(
+                        Modifier.size(if (active) 7.dp else 5.dp).clip(CircleShape)
+                            .background(if (active) Color.White else Color.White.copy(alpha = 0.45f))
+                    )
+                }
+            }
+        }
+    }
+    viewing?.let { start -> PhotoViewer(urls, start) { viewing = null } }
 }
 
 @Composable
@@ -838,6 +1063,16 @@ fun PhotoViewer(urls: List<String>, start: Int, close: () -> Unit) {
             LaunchedEffect(pager.settledPage) {
                 zoom = 1f
                 translation = Offset.Zero
+            }
+            val backgroundPhoto = urls.getOrNull(pager.currentPage)
+            if (backgroundPhoto != null) {
+                val context = LocalContext.current
+                val backdrop = remember(context, backgroundPhoto) {
+                    ImageRequest.Builder(context).data(backgroundPhoto).size(192).crossfade(220).build()
+                }
+                AsyncImage(backdrop, null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.12f; scaleY = 1.12f }.blur(32.dp))
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.30f)))
             }
             HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = zoom <= 1f) { i ->
                 AsyncImage(largePhoto(urls[i]), null, contentScale = ContentScale.Fit,

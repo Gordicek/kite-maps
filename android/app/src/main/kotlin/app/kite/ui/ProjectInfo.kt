@@ -106,6 +106,8 @@ internal fun ProjectCredits(close: () -> Unit) {
         Triple("OpenHighways, TfL and Windy", kt("Road and scenic cameras", "Silniční kamery a webkamery"), "https://www.windy.com/webcams"),
         Triple("DeFlock", kt("Surveillance camera data and community", "Data o dohledových kamerách a komunita"), "https://deflock.me/"),
         Triple("adsb.lol and airplanes.live", kt("Optional aircraft alerts", "Volitelná letecká upozornění"), "https://adsb.lol/"),
+        Triple("OpenStreetMap Carto", kt("Map symbols · CC0", "Mapové symboly · CC0"),
+            "https://github.com/openstreetmap-carto/openstreetmap-carto/tree/master/symbols"),
         Triple("Lucide", kt("Open-source outline icons", "Otevřená sada obrysových ikon"), "https://lucide.dev/"),
         Triple("Google Material Icons", kt("Open-source rounded icons", "Otevřená sada zaoblených ikon"), "https://github.com/google/material-design-icons"),
         Triple("Android, Kotlin and Jetpack Compose", kt("App platform and Material 3", "Platforma aplikace a Material 3"), "https://developer.android.com/compose"),

@@ -70,4 +70,55 @@ object ArrivalHelp {
     suspend fun parking(near: LatLng): List<CarPark>? = Overpass.query(parkingQuery(near))?.let { parseParking(it, near) }
 
     suspend fun mainEntrance(near: LatLng): LatLng? = Overpass.query(entranceQuery(near))?.let { parseEntrance(it, near) }
+
+    suspend fun walkingEntrance(place: Place): LatLng? {
+        val at = place.location
+        val query = """
+            [out:json][timeout:5];
+            way["building"](around:120,${at.lat},${at.lng})->.buildings;
+            (.buildings;node(w.buildings)["entrance"];node(w.buildings)["routing:entrance"];);
+            out geom 240;
+        """.trimIndent()
+        return Overpass.queryLocal(query)?.let { parseWalkingEntrance(it, place) }
+    }
+
+    /** A public door belonging to the selected building, rather than a nearby door on a different property. */
+    fun parseWalkingEntrance(data: ByteArray, place: Place): LatLng? {
+        val elements = Json.obj(data)?.get("elements").asMaps() ?: return null
+        val at = place.location
+        val placeName = Place.fold(place.name).trim()
+        val buildings = elements.asSequence().filter { it["type"] == "way" && it["tags"].asMap()?.get("building") != null }
+            .mapNotNull { way ->
+                val ring = way["geometry"].asMaps().orEmpty().mapNotNull(::entranceCoordinate)
+                if (ring.size < 4 || ring.first() != ring.last()) return@mapNotNull null
+                val inside = IndoorMaps.contains(ring, at)
+                val mappedName = (way["tags"].asMap()?.get("name") as? String)?.let(Place::fold)?.trim()
+                val sameBuilding = placeName.isNotBlank() && mappedName == placeName
+                if (!inside && (!sameBuilding || Geo.project(at, ring, Geo.cumulative(ring)).offset > 28.0))
+                    return@mapNotNull null
+                Triple(way, sameBuilding, Geo.length(ring))
+            }.minWithOrNull(compareBy({ !it.second }, { it.third }))
+        val boundary = buildings?.first?.get("nodes").asList().orEmpty().mapNotNull { it.long() }.toSet()
+        if (boundary.isEmpty()) return null
+        return elements.asSequence().filter { it["type"] == "node" && it["id"].long() in boundary }
+            .mapNotNull { node ->
+                val tags = node["tags"].asMap().orEmpty()
+                val kind = tags["entrance"] as? String
+                val routing = tags["routing:entrance"] == "yes"
+                if ((!routing && kind !in setOf("main", "yes", "public")) ||
+                    kind in setOf("exit", "service", "emergency", "private", "no") ||
+                    tags["access"] in setOf("no", "private", "employees", "delivery") ||
+                    tags["foot"] in setOf("no", "private")) return@mapNotNull null
+                val door = entranceCoordinate(node) ?: return@mapNotNull null
+                val distance = door.distanceTo(at)
+                if (distance > 170) return@mapNotNull null
+                door to (distance - if (routing) 80 else if (kind == "main") 30 else 0)
+            }.minByOrNull { it.second }?.first
+    }
+
+    private fun entranceCoordinate(node: Map<String, Any?>): LatLng? {
+        val lat = node["lat"].num() ?: return null
+        val lon = node["lon"].num() ?: return null
+        return LatLng(lat, lon)
+    }
 }

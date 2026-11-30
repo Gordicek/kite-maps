@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import app.kite.AppSettings
@@ -29,6 +30,7 @@ import app.kite.MapColor
 import app.kite.MapIcons
 import app.kite.MapPalette
 import app.kite.mapPalette
+import app.kite.core.MapZoom
 
 private fun previewColor(hex: String) = Color(android.graphics.Color.parseColor(hex))
 
@@ -42,11 +44,9 @@ internal fun MapAppearanceScene(palette: MapPalette, modifier: Modifier = Modifi
                 else lineTo(x * size.width, y * size.height)
             }
         }
-        fun ink(field: MapColor) = previewColor(palette[field])
-        val land = if (palette.horizon && palette[MapColor.LAND] == MapPalette.horizonNight[MapColor.LAND])
-            Color(0xFF282D35) else ink(MapColor.LAND)
-        val building = if (palette.horizon && palette[MapColor.BUILDINGS] == MapPalette.horizonNight[MapColor.BUILDINGS])
-            Color(0xFF3D495A) else ink(MapColor.BUILDINGS)
+        fun ink(field: MapColor) = previewColor(palette.previewColor(field, dark = palette.horizon))
+        val land = ink(MapColor.LAND)
+        val building = ink(MapColor.BUILDINGS)
         val unit = minOf(size.width, size.height)
         fun road(road: Path, color: Color, width: Float) {
             drawPath(road, land.copy(alpha = 0.7f), style = Stroke(unit * (width + 0.018f),
@@ -101,8 +101,24 @@ internal fun RouteArrowPreview(modifier: Modifier = Modifier) {
     val palette = mapPalette(LocalDark.current)
     val style = AppSettings.routeArrowStyle
     val bitmap = remember(style) { MapIcons.turnHead(style).asImageBitmap() }
-    Box(modifier.height(92.dp), contentAlignment = Alignment.Center) {
+    Box(modifier.height(104.dp).clip(RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
         MapAppearanceScene(palette, Modifier.fillMaxSize())
-        Image(bitmap, null, Modifier.size(36.dp))
+        Image(bitmap, null, Modifier.size(44.dp))
+    }
+}
+
+
+@Composable
+internal fun DrivingZoomPreview(zoom: MapZoom, modifier: Modifier = Modifier) {
+    val dark = LocalDark.current
+    val marker = AppSettings.driveMarker
+    val bitmap = remember(dark, marker) { MapIcons.drivePuck(marker, dark, tilted = false).asImageBitmap() }
+    val scale = (MapZoom.WIDER.scale / zoom.scale).toFloat()
+    Box(modifier.clip(RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
+        MapAppearanceScene(mapPalette(dark), Modifier.fillMaxSize().graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        })
+        Image(bitmap, null, Modifier.align(Alignment.BottomCenter).size(29.dp))
     }
 }

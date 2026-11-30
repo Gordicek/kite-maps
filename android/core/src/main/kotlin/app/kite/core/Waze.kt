@@ -49,6 +49,9 @@ data class WazeAlert(
 ) {
     enum class Kind(val key: String) { POLICE("police"), ACCIDENT("accident"), HAZARD("hazard"), WEATHER("weather"), ROADWORKS("roadworks"), CLOSURE("closure"), JAM("jam") }
 
+    val isSpeedCamera: Boolean get() = subtype == "POLICE_WITH_MOBILE_CAMERA" ||
+        subtype == "POLICE_MOBILE_CAMERA" || subtype.contains("SPEED_CAMERA", ignoreCase = true)
+
     val title: String
         get() = when (subtype) {
             "POLICE_VISIBLE", "POLICE_STANDING" -> "Visible police"

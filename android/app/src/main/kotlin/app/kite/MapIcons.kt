@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
 import app.kite.core.Place
+import app.kite.core.TransitLeg.Vehicle
 import app.kite.core.WazeAlert
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.PropertyFactory
@@ -43,14 +44,14 @@ object MapIcons {
         Kind("cat-library", Icons.Filled.LocalLibrary, c(0x586F9D), listOf("library", "knihovna")),
         Kind("cat-post", Icons.Filled.LocalPostOffice, c(0xA1783B), listOf("post office", "posta")),
         Kind("cat-police", Icons.Filled.LocalPolice, c(0x566C9A), listOf("police", "policie")),
-        Kind("cat-coffee", Icons.Filled.LocalCafe, c(0xE8710A), listOf("coffee", "cafe", "café", "bakery", "tea", "donut")),
-        Kind("cat-food", Icons.Filled.Restaurant, c(0xE8453C), listOf("restaurant", "food", "pizza", "sushi", "burger", "grill", "bar", "pub", "diner", "taco", "bistro", "steak", "ramen", "noodle", "kitchen", "eatery", "sandwich", "chicken")),
-        Kind("cat-gas", Icons.Filled.LocalGasStation, c(0x1A73E8), listOf("gas", "fuel", "petrol", "charging")),
-        Kind("cat-shop", Icons.Filled.ShoppingCart, c(0x1A73E8), listOf("grocery", "supermarket", "store", "shop", "market", "mall", "pharmacy", "drugstore")),
+        Kind("cat-coffee", Icons.Filled.LocalCafe, c(0xE8710A), listOf("coffee", "cafe", "kavarna", "pekarna", "bakery", "tea", "donut")),
+        Kind("cat-food", Icons.Filled.Restaurant, c(0xE8453C), listOf("restaurant", "restaurace", "obcerstveni", "jidelna", "food", "pizza", "sushi", "burger", "grill", "bar", "pub", "diner", "taco", "bistro", "steak", "ramen", "noodle", "kitchen", "eatery", "sandwich", "chicken")),
+        Kind("cat-gas", Icons.Filled.LocalGasStation, c(0x1A73E8), listOf("gas", "fuel", "petrol", "charging", "cerpaci stanice", "dobijeci stanice")),
+        Kind("cat-shop", Icons.Filled.ShoppingCart, c(0x1A73E8), listOf("grocery", "supermarket", "store", "shop", "market", "mall", "pharmacy", "drugstore", "potraviny", "nakupni centrum", "lekarna", "obchod")),
         Kind("cat-hotel", Icons.Filled.Hotel, c(0xD01884), listOf("hotel", "motel", "inn", "lodging", "hostel", "resort")),
         Kind("cat-park", Icons.Filled.Park, c(0x188038), listOf("park", "garden", "trail", "playground", "beach")),
-        Kind("cat-health", Icons.Filled.MedicalServices, c(0xC5221F), listOf("hospital", "clinic", "doctor", "dentist", "medical", "urgent")),
-        Kind("cat-transit", Icons.Filled.Tram, c(0x12B5A5), listOf("station", "bus", "subway", "metro", "train", "airport")),
+        Kind("cat-health", Icons.Filled.MedicalServices, c(0xC5221F), listOf("hospital", "clinic", "doctor", "dentist", "medical", "urgent", "nemocnice", "ordinace", "klinika")),
+        Kind("cat-transit", Icons.Filled.Tram, c(0x12B5A5), listOf("station", "bus", "subway", "metro", "train", "airport", "zastavka", "nadrazi")),
         Kind("cat-money", Icons.Filled.Payments, c(0x5F6368), listOf("atm", "bank")),
     )
 
@@ -62,10 +63,10 @@ object MapIcons {
     }
 
     fun ambientName(place: Place): String {
-        val category = place.category.orEmpty().lowercase()
+        val category = Place.fold(place.category.orEmpty())
         return when {
-            listOf("school", "college", "university", "nursery").any(category::contains) -> "poi-edu"
-            listOf("museum", "theatre", "theater", "art gallery").any(category::contains) -> "poi-culture"
+            listOf("school", "college", "university", "nursery", "skola", "univerzita").any(category::contains) -> "poi-edu"
+            listOf("museum", "theatre", "theater", "art gallery", "muzeum", "divadlo", "galerie").any(category::contains) -> "poi-culture"
             listOf("stadium", "sports", "gym").any(category::contains) -> "poi-sport"
             "town hall" in category -> "poi-civic"
             else -> "poi-" + iconName(place).removePrefix("cat-")
@@ -104,6 +105,61 @@ object MapIcons {
         "more" to (Icons.Filled.Place to 0x476267),
     )
 
+    private data class VelaGlyph(val code: Int, val color: Long)
+    private val velaFont by lazy { Typeface.createFromAsset(KiteApp.app.assets, "map-icons/vela/MaterialIcons-Regular.ttf") }
+
+    // Vela's 13 POI groups, with the same public Material Icons font and glyphs.
+    private fun velaGlyph(icon: ImageVector): VelaGlyph = when (icon.name.substringAfterLast('.')) {
+        "Restaurant", "LocalCafe", "BakeryDining", "OutdoorGrill" -> VelaGlyph(0xe56c, 0xE8710A)
+        "ShoppingCart", "ShoppingBasket", "LocalGroceryStore", "Checkroom", "MenuBook", "Edit", "Handyman" -> VelaGlyph(0xe8cc, 0x4285F4)
+        "Hotel" -> VelaGlyph(0xe53a, 0xC2185B)
+        "LocalGasStation", "EvStation" -> VelaGlyph(0xe546, 0x1967D2)
+        "LocalParking", "PedalBike" -> VelaGlyph(0xe54f, 0x1A73E8)
+        "Park", "Landscape", "ChildCare", "Cabin" -> VelaGlyph(0xea63, 0x188038)
+        "MedicalServices", "LocalHospital", "LocalPharmacy" -> VelaGlyph(0xe548, 0xD93025)
+        "School", "LocalLibrary" -> VelaGlyph(0xe80c, 0x00897B)
+        "AccountBalance", "LocalPostOffice", "LocalPolice", "Payments" -> VelaGlyph(0xe84f, 0x5F6368)
+        "Museum", "Church" -> VelaGlyph(0xea36, 0x9334E6)
+        "SportsSoccer", "Pool" -> VelaGlyph(0xeb43, 0xE37400)
+        "Tram", "Train", "Subway", "DirectionsBus", "Flight" -> VelaGlyph(0xe530, 0x1A73E8)
+        else -> VelaGlyph(0xe55f, 0x5F6368)
+    }
+
+    /** Vela PoiIcons marker and result proportions, adapted under GPL-3.0. */
+    private fun velaPlace(icon: ImageVector, size: Float, search: Boolean, satellite: Boolean = false): Bitmap =
+        image(size, size * (if (search) 79f / 86f else 0.92f)) { canvas ->
+            val center = size / 2
+            val y = center * (if (search) 79f / 86f else 0.92f)
+            val tip = y * 2 - size * (if (search) 4f / 86f else 0.04f)
+            val body = size * 0.36f
+            val sine = (body / (tip - y)).coerceAtMost(0.985f)
+            val tangent = kotlin.math.sqrt(1f - sine * sine)
+            val backing = Path().apply {
+                addCircle(center, y, body, Path.Direction.CW)
+                op(Path().apply {
+                    moveTo(center - body * tangent, y + body * sine)
+                    lineTo(center, tip)
+                    lineTo(center + body * tangent, y + body * sine)
+                    close()
+                }, Path.Op.UNION)
+            }
+            canvas.save()
+            canvas.translate(0f, size * 0.02f)
+            canvas.drawPath(backing, paint(0x40000000).apply {
+                maskFilter = BlurMaskFilter(size * 0.05f, BlurMaskFilter.Blur.NORMAL)
+            })
+            canvas.restore()
+            canvas.drawPath(backing, paint(if (satellite) Color.WHITE else c(0x9AA0A6)))
+            val glyph = velaGlyph(icon)
+            canvas.drawCircle(center, y, size * 0.304f, paint(c(if (search) 0xDB4437 else glyph.color)))
+            val text = paint(Color.WHITE).apply {
+                typeface = velaFont
+                textSize = size * 0.42f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(String(Character.toChars(glyph.code)), center, y - (text.ascent() + text.descent()) / 2f, text)
+        }
+
     private val plates = mutableMapOf<MarkerTheme, Bitmap>()
     private fun drawThemePlate(canvas: Canvas, icon: ImageVector, tint: Int, size: Float): Boolean {
         val theme = AppSettings.markerTheme
@@ -130,34 +186,37 @@ object MapIcons {
         return true
     }
 
-    private fun placeBadge(icon: ImageVector, tint: Int, search: Boolean) = image(44f, 44f) { cv ->
-        if (drawThemePlate(cv, icon, tint, 44f)) return@image
-        if (search) {
-            val marker = Path().apply {
-                moveTo(22f, 42f)
-                cubicTo(19.2f, 38.1f, 17.5f, 35.5f, 13.9f, 34f)
-                arcTo(RectF(3.2f, 2f, 40.8f, 37f), 115f, 310f, false)
-                cubicTo(26.5f, 35.5f, 24.8f, 38.1f, 22f, 42f)
-                close()
+    private fun placeBadge(icon: ImageVector, tint: Int, search: Boolean): Bitmap {
+        if (AppSettings.markerTheme == MarkerTheme.VELA) return velaPlace(icon, if (search) 49f else 51f, search)
+        return image(44f, 44f) { cv ->
+            if (drawThemePlate(cv, icon, tint, 44f)) return@image
+            if (search) {
+                val marker = Path().apply {
+                    moveTo(22f, 42f)
+                    cubicTo(19.2f, 38.1f, 17.5f, 35.5f, 13.9f, 34f)
+                    arcTo(RectF(3.2f, 2f, 40.8f, 37f), 115f, 310f, false)
+                    cubicTo(26.5f, 35.5f, 24.8f, 38.1f, 22f, 42f)
+                    close()
+                }
+                cv.save()
+                cv.translate(0f, 1.1f)
+                cv.drawPath(marker, paint(c(0x101827, 0.62f), Paint.Style.STROKE, 2.7f))
+                cv.restore()
+                cv.drawPath(marker, paint(tint))
+                cv.drawPath(marker, paint(Color.WHITE, Paint.Style.STROKE, 2.0f))
+                drawIcon(cv, icon, RectF(12f, 9.5f, 32f, 29.5f), Color.WHITE)
+                return@image
             }
-            cv.save()
-            cv.translate(0f, 1.1f)
-            cv.drawPath(marker, paint(c(0x101827, 0.62f), Paint.Style.STROKE, 2.7f))
-            cv.restore()
-            cv.drawPath(marker, paint(tint))
-            cv.drawPath(marker, paint(Color.WHITE, Paint.Style.STROKE, 2.0f))
-            drawIcon(cv, icon, RectF(12f, 9.5f, 32f, 29.5f), Color.WHITE)
-            return@image
+            val shape = RectF(4f, 4f, 40f, 40f)
+            val corner = 10f
+            cv.drawRoundRect(RectF(shape.left, shape.top + 1.6f, shape.right, shape.bottom + 1.6f), corner, corner, paint(c(0x0B1828, 0.38f)))
+            val body = paint(tint).apply {
+                shader = LinearGradient(0f, 4f, 0f, 40f, intArrayOf(tint, c(0x111C34)), null, Shader.TileMode.CLAMP)
+            }
+            cv.drawRoundRect(shape, corner, corner, body)
+            cv.drawRoundRect(shape, corner, corner, paint(c(0xFFFFFF, 0.85f), Paint.Style.STROKE, 2f))
+            drawIcon(cv, icon, RectF(11f, 11f, 33f, 33f), Color.WHITE)
         }
-        val shape = RectF(4f, 4f, 40f, 40f)
-        val corner = 10f
-        cv.drawRoundRect(RectF(shape.left, shape.top + 1.6f, shape.right, shape.bottom + 1.6f), corner, corner, paint(c(0x0B1828, 0.38f)))
-        val body = paint(tint).apply {
-            shader = LinearGradient(0f, 4f, 0f, 40f, intArrayOf(tint, c(0x111C34)), null, Shader.TileMode.CLAMP)
-        }
-        cv.drawRoundRect(shape, corner, corner, body)
-        cv.drawRoundRect(shape, corner, corner, paint(c(0xFFFFFF, 0.85f), Paint.Style.STROKE, 2f))
-        drawIcon(cv, icon, RectF(11f, 11f, 33f, 33f), Color.WHITE)
     }
 
     private val density get() = KiteApp.app.resources.displayMetrics.density
@@ -199,6 +258,16 @@ object MapIcons {
 
     fun register(style: Style, dark: Boolean) = registerImages(dark) { id, bitmap -> style.addImage(id, bitmap) }
 
+    fun transitGlyph(vehicle: Vehicle): ImageVector = when (vehicle) {
+        Vehicle.WALK -> Icons.AutoMirrored.Filled.DirectionsWalk
+        Vehicle.BUS -> Icons.Filled.DirectionsBus
+        Vehicle.METRO -> Icons.Filled.Subway
+        Vehicle.TRAM -> Icons.Filled.Tram
+        Vehicle.TRAIN -> Icons.Filled.Train
+        Vehicle.FERRY -> Icons.Filled.DirectionsBoat
+        Vehicle.OTHER -> Icons.Filled.DirectionsTransit
+    }
+
     private var atlasTheme: MarkerTheme? = null
     private var atlas: Map<String, Bitmap> = emptyMap()
     private fun overlayImages(): Map<String, Bitmap> {
@@ -206,6 +275,11 @@ object MapIcons {
         if (theme == atlasTheme) return atlas
         val images = buildMap {
             fun add(id: String, bitmap: Bitmap) { put(id, bitmap) }
+            for (vehicle in Vehicle.entries) {
+                add("transit-vehicle-${vehicle.name}", image(19f, 19f) { cv ->
+                    drawIcon(cv, transitGlyph(vehicle), RectF(0f, 0f, 19f, 19f), Color.WHITE)
+                })
+            }
             for (k in kinds) {
                 add(k.name, dot(k.icon, k.color))
                 add("search-${k.name}", placeBadge(k.icon, k.color, search = true))
@@ -244,11 +318,16 @@ object MapIcons {
             add("mine-work", dot(Icons.Filled.Work, c(0x8D6E63)))
             add("mine-parking", dot(Icons.Filled.LocalParking, c(0x1967D2)))
             add("mine-saved", dot(Icons.Filled.Bookmark, c(0x0F9D58)))
+            for (hex in PlaceFolder.palette) {
+                add(folderSprite(hex), dot(Icons.Filled.Bookmark, android.graphics.Color.parseColor(hex)))
+            }
         }
         atlasTheme = theme
         atlas = images
         return images
     }
+
+    fun folderSprite(colorHex: String): String = PlaceFolder.spriteId(colorHex)
 
     fun registerImages(dark: Boolean, add: (String, Bitmap) -> Unit) {
         overlayImages().forEach { (id, asset) -> add(id, asset) }
@@ -328,7 +407,7 @@ object MapIcons {
         WazeAlert.Kind.CLOSURE -> 0xB71C1C
     }
 
-    fun waze(k: WazeAlert.Kind) = if (AppSettings.markerTheme == MarkerTheme.CLASSIC)
+    fun waze(k: WazeAlert.Kind) = if (AppSettings.markerTheme.let { it == MarkerTheme.CLASSIC || it == MarkerTheme.VELA })
         badge(c(wazeColor(k))) { cv, _ -> drawIcon(cv, wazeIcon(k), RectF(12f, 12f, 34f, 34f), Color.WHITE) }
         else image(34.5f, 34.5f) { drawThemePlate(it, wazeIcon(k), c(wazeColor(k)), 34.5f) }
 
@@ -352,40 +431,67 @@ object MapIcons {
     fun registerMapPlaces(style: Style, satellite: Boolean) =
         registerMapPlaces(satellite) { id, bitmap -> style.addImage(id, bitmap) }
 
+    private var placeAtlasKey: Pair<MarkerTheme, Boolean>? = null
+    private var placeAtlas = emptyMap<String, Bitmap>()
+
     fun registerMapPlaces(satellite: Boolean, register: (String, Bitmap) -> Unit) {
-        fun add(category: String, icon: ImageVector, categoryColor: Int) {
-            register("poi-$category", ambientBadge(icon, categoryColor, satellite))
-        }
-        for (k in kinds) {
-            val category = k.name.removePrefix("cat-")
-            val color = when (category) {
-                "food" -> c(0xE8710A)
-                "shop" -> c(0x4285F4)
-                "hotel" -> c(0xC2185B)
-                "health" -> c(0xD93025)
-                "transit" -> c(0x1A73E8)
-                else -> k.color
+        val key = AppSettings.markerTheme to satellite
+        if (placeAtlasKey != key) {
+            placeAtlas = buildMap {
+                for (kind in kinds) {
+                    val category = kind.name.removePrefix("cat-")
+                    val color = when (category) {
+                        "food" -> c(0xE8710A)
+                        "shop" -> c(0x4285F4)
+                        "hotel" -> c(0xC2185B)
+                        "gas" -> c(0x1967D2)
+                        "parking", "transit" -> c(0x1A73E8)
+                        "park" -> c(0x188038)
+                        "health" -> c(0xD93025)
+                        else -> kind.color
+                    }
+                    put("poi-$category", ambientBadge(kind.icon, color, satellite))
+                }
+                put("poi-edu", ambientBadge(Icons.Filled.School, c(0x00897B), satellite))
+                put("poi-civic", ambientBadge(Icons.Filled.AccountBalance, c(0x5F6368), satellite))
+                put("poi-culture", ambientBadge(Icons.Filled.Museum, c(0x9334E6), satellite))
+                put("poi-sport", ambientBadge(Icons.Filled.SportsSoccer, c(0xE37400), satellite))
+                put("poi-default", ambientBadge(Icons.Filled.Place, c(0x5F6368), satellite))
             }
-            add(category, k.icon, color)
+            placeAtlasKey = key
         }
-        add("edu", Icons.Filled.School, c(0x00897B))
-        add("civic", Icons.Filled.AccountBalance, c(0x5F6368))
-        add("culture", Icons.Filled.Museum, c(0x9334E6))
-        add("sport", Icons.Filled.SportsSoccer, c(0xE37400))
-        add("default", Icons.Filled.Place, c(0x5F6368))
+        placeAtlas.forEach { (id, asset) -> register(id, asset) }
     }
 
-    private fun ambientBadge(icon: ImageVector, categoryColor: Int, satellite: Boolean = false) = image(29f, 29f) { cv ->
-        val backing = if (satellite) Color.WHITE else c(0x9AA0A6)
-        if (drawThemePlate(cv, icon, categoryColor, 29f)) return@image
-        val body = paint(backing)
-        val tail = Path().apply {
-            moveTo(7f, 19f); lineTo(14.5f, 28f); lineTo(22f, 19f); close()
+    /** Marker silhouette and proportions adapted from Vela's PoiIcons (GPL-3.0). */
+    private fun ambientBadge(icon: ImageVector, categoryColor: Int, satellite: Boolean = false): Bitmap {
+        if (AppSettings.markerTheme == MarkerTheme.VELA) return velaPlace(icon, 43f, search = false, satellite = satellite)
+        return image(29f, 29f) { cv ->
+            if (drawThemePlate(cv, icon, categoryColor, 29f)) return@image
+            val center = 14.5f
+            val tip = 27.5f
+            val rim = 9.7f
+            val ratio = rim / (tip - center)
+            val tangent = rim * kotlin.math.sqrt(1 - ratio * ratio)
+            val pin = Path().apply {
+                addCircle(center, center, rim, Path.Direction.CW)
+                op(Path().apply {
+                    moveTo(center - tangent, center + rim * ratio)
+                    lineTo(center, tip)
+                    lineTo(center + tangent, center + rim * ratio)
+                    close()
+                }, Path.Op.UNION)
+            }
+            cv.save()
+            cv.translate(0f, 0.9f)
+            cv.drawPath(pin, paint(0x500E1A28).apply {
+                maskFilter = android.graphics.BlurMaskFilter(1.05f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+            })
+            cv.restore()
+            cv.drawPath(pin, paint(if (satellite) Color.WHITE else c(0x9AA0A6)))
+            cv.drawCircle(center, center, 8.15f, paint(categoryColor))
+            drawIcon(cv, icon, RectF(9f, 9f, 20f, 20f), Color.WHITE)
         }
-        cv.drawPath(tail, body)
-        cv.drawCircle(14.5f, 14.5f, 11f, body)
-        cv.drawCircle(14.5f, 14.5f, 9f, paint(categoryColor))
-        drawIcon(cv, icon, RectF(9f, 9f, 20f, 20f), Color.WHITE)
     }
 
     enum class Sample { GOOGLE, OSM, SEARCH, WAZE }
@@ -470,8 +576,16 @@ object MapIcons {
         val fg = if (selected) colors.onAccent else colors.text
         val bg = if (selected) colors.accent else colors.surface
         val text = badgeText(fg, numbered)
-        val w = if (numbered) 34f else text.measureText(label) + 24f
-        val h = if (numbered) 33f else 36f
+        if (numbered) return image(36f, 36f) { canvas ->
+            val center = 18f
+            canvas.drawCircle(center, center + 1.5f, 15f, paint(0x450D1822))
+            canvas.drawCircle(center, center, 14.8f, paint(bg))
+            val ring = if (selected) Color.WHITE else colors.accent
+            canvas.drawCircle(center, center, 14.8f, paint(ring, Paint.Style.STROKE, 1.65f))
+            canvas.drawText(label, center, center - (text.ascent() + text.descent()) / 2f, text)
+        }
+        val w = text.measureText(label) + 24f
+        val h = 36f
         return image(w, h) { cv ->
             val rect = RectF(2f, 1.5f, w - 2f, h - 4f)
             cv.drawRoundRect(RectF(2f, 3f, w - 2f, h - 1f), 12f, 12f, paint(0x350D1822))
@@ -479,6 +593,31 @@ object MapIcons {
             cv.drawRoundRect(rect, 12f, 12f, paint(if (selected) colors.onAccent else colors.accent,
                 Paint.Style.STROKE, if (selected) 1.2f else 1.55f))
             cv.drawText(label, w / 2f, rect.centerY() - (text.ascent() + text.descent()) / 2f, text)
+        }
+    }
+
+    fun streetCallout(name: String, fill: Int, ink: Int, border: Int): Bitmap {
+        val text = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ink
+            textSize = 13f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+        val label = android.text.TextUtils.ellipsize(name, text, 156f, android.text.TextUtils.TruncateAt.END).toString()
+        val width = text.measureText(label) + 22f
+        return image(width, 34f) { canvas ->
+            val middle = width / 2
+            val callout = Path().apply { addRoundRect(RectF(1.5f, 1f, width - 1.5f, 26f), 8f, 8f, Path.Direction.CW) }
+            val pointer = Path().apply {
+                moveTo(middle - 5f, 25f)
+                lineTo(middle + 5f, 25f)
+                lineTo(middle, 33.2f)
+                close()
+            }
+            callout.op(pointer, Path.Op.UNION)
+            canvas.drawPath(callout, paint(fill))
+            canvas.drawPath(callout, paint(border, Paint.Style.STROKE, 1.25f))
+            canvas.drawText(label, middle, 13.5f - (text.ascent() + text.descent()) / 2f, text)
         }
     }
 

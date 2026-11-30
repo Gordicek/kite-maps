@@ -18,6 +18,10 @@ object MapCam {
         return z.coerceIn(1.0, 21.5)
     }
 
+    internal fun placeDuration(distanceMeters: Double, zoomDelta: Double): Int =
+        (440 + 45 * ln(1 + distanceMeters.coerceAtLeast(0.0) / 350) + 32 * abs(zoomDelta))
+            .roundToInt().coerceIn(440, 690)
+
     private fun density() = KiteApp.app.resources.displayMetrics.density
 
     /** [padding] is left, top, right, bottom in dp. */

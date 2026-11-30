@@ -12,6 +12,8 @@ import kotlin.reflect.KProperty
 enum class MapStyleMode(val label: String) { SYSTEM("App"), LIGHT("Light"), DARK("Dark"), SUN("Sunrise & sunset") }
 enum class MarkerTheme(val label: String, val resource: Int? = null, val assetPack: String? = null) {
     CLASSIC("Kite Standard"),
+    VELA("Vela Maps"),
+    OSM_CARTO("OpenStreetMap Carto", assetPack = "osm-carto"),
     LUCIDE("Lucide", assetPack = "lucide"),
     MATERIAL("Material Rounded", assetPack = "material"),
     PORCELAIN("Porcelain", R.drawable.icon_porcelain),
@@ -19,7 +21,7 @@ enum class MarkerTheme(val label: String, val resource: Int? = null, val assetPa
     TRAIL("Trail", R.drawable.icon_trail);
 
     companion object {
-        val selectable = listOf(CLASSIC, LUCIDE, MATERIAL)
+        val selectable = listOf(CLASSIC, VELA, OSM_CARTO, LUCIDE, MATERIAL)
     }
 }
 
@@ -28,6 +30,10 @@ enum class MapColorMode(val label: String) {
 }
 
 enum class RoadStripStyle(val label: String) { CLASSIC("Classic"), MINIMAL("Bare line"), CONTRAST("Event cards") }
+
+enum class GuidanceCardStyle(val label: String) {
+    CLASSIC("Classic"), COMPACT("Compact"), BOLD("Bold")
+}
 
 enum class RoadStripPosition(val label: String) { BOTTOM("Bottom"), TOP("Top"), LEFT("Left"), RIGHT("Right") }
 
@@ -43,7 +49,18 @@ enum class DriveMarker(val label: String, val sprite: String, val top: Int? = nu
     VAN("Van", "puck-van", R.drawable.drive_van, R.drawable.drive_van_tilt),
 }
 
-enum class NavigationPlaceSource(val label: String) { OPENSTREETMAP("OpenStreetMap"), GOOGLE("Google Maps") }
+enum class NavigationPlaceSource(val label: String) {
+    BOTH("Both"), OPENSTREETMAP("OpenStreetMap"), GOOGLE("Google Maps")
+}
+
+enum class MapPlacesSource(val en: String, val cs: String) {
+    BOTH("Both", "Obojí"),
+    GOOGLE("Google Maps", "Google Maps"),
+    OPENSTREETMAP("OpenStreetMap", "OpenStreetMap"),
+    OFF("Off", "Vypnuto");
+
+    val label: String get() = kt(en, cs)
+}
 
 enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark"), SUN("Sunrise & sunset") }
 
@@ -58,8 +75,17 @@ enum class InterfacePalette(val label: Int) {
             if (value == "WALLPAPER" || value == EXPRESSIVE.name) EXPRESSIVE else KITE
     }
 }
+enum class SettingsIconColors(val label: String) {
+    AUTOMATIC("Follow appearance"), COLORFUL("Colorful"), ACCENT("Control accent"), MONOCHROME("Monochrome")
+}
 enum class UnitsMode(val label: String) {
     AUTO("Automatic"), METRIC("Kilometers"), IMPERIAL("Miles and feet"), YARDS("Miles and yards (UK)")
+}
+enum class MapFrameRate(val en: String, val cs: String) {
+    AUTO("Display refresh rate", "Obnovovací frekvence displeje"),
+    FPS_60("60 FPS (battery saver)", "60 FPS (úspora baterie)");
+
+    val label: String get() = kt(en, cs)
 }
 
 /** Everything in Settings, kept between launches. Each value is Compose state, so screens redraw when it changes. */
@@ -95,6 +121,10 @@ object AppSettings {
     var interfacePalette by Pref("interfacePalette",
         { p -> InterfacePalette.fromPreference(p.getString("interfacePalette", null)) },
         { e, v -> e.putString("interfacePalette", v.name) })
+    var settingsIconColors by Pref("settingsIconColors", { p ->
+        SettingsIconColors.entries.firstOrNull { it.name == p.getString("settingsIconColors", null) } ?: SettingsIconColors.AUTOMATIC
+    }, { e, value -> e.putString("settingsIconColors", value.name) })
+    var amoledDark by bool("amoledDark")
     var units: UnitsMode by Pref("units", { p -> UnitsMode.entries.firstOrNull { it.name == p.getString("units", null) } ?: UnitsMode.AUTO },
         { e, v -> e.putString("units", v.name) })
     var voice by bool("voice", true)
@@ -116,10 +146,17 @@ object AppSettings {
         MapLook.entries.firstOrNull { it.name == p.getString("browseMapLook", null) } ?: MapLook.NORTH
     }, { e, v -> e.putString("browseMapLook", v.name) })
     var solidMapSearch by bool("solidMapSearch", true)
+    var quickCommuteChips by bool("quickCommuteChips", true)
+    internal var lastMapPosition by Pref("lastMapPosition",
+        { p -> p.getString("lastMapPosition", null)?.let(::decodeMapPosition) },
+        { e, at -> e.putString("lastMapPosition", at?.let { "${it.lat},${it.lng}" }) })
     var osmOnlySearch by bool("osmOnlySearch")
     var markerTheme by Pref("markerTheme",
         { p -> MarkerTheme.entries.firstOrNull { it.name == p.getString("markerTheme", null) } ?: MarkerTheme.CLASSIC },
         { e, v -> e.putString("markerTheme", v.name) })
+    var guidanceCardStyle by Pref("guidanceCardStyle",
+        { p -> GuidanceCardStyle.entries.firstOrNull { it.name == p.getString("guidanceCardStyle", null) } ?: GuidanceCardStyle.CLASSIC },
+        { e, style -> e.putString("guidanceCardStyle", style.name) })
     var roadStripStyle by Pref("roadStripStyle",
         { p -> RoadStripStyle.entries.firstOrNull { it.name == p.getString("roadStripStyle", null) } ?: RoadStripStyle.CLASSIC },
         { e, v -> e.putString("roadStripStyle", v.name) })
@@ -140,20 +177,96 @@ object AppSettings {
         { e, value -> e.putString(key, value?.encode()) })
     private var dayPaletteOverride by palette("dayMapPalette")
     private var nightPaletteOverride by palette("nightMapPalette")
-    var mapColorMode by Pref("mapColorMode",
-        { p -> MapColorMode.entries.firstOrNull { it.name == p.getString("mapColorMode", null) } ?: MapColorMode.CUSTOM },
-        { e, v -> e.putString("mapColorMode", v.name) })
-    fun resolveMapPalette(dark: Boolean, wallpaper: MapPalette?): MapPalette = when (mapColorMode) {
+    private fun mapColorModePreference(key: String) = Pref(key,
+        { p ->
+            val name = p.getString(key, null) ?: p.getString("mapColorMode", null)
+            MapColorMode.entries.firstOrNull { it.name == name } ?: MapColorMode.CUSTOM
+        },
+        { e, v -> e.putString(key, v.name) })
+    private var dayMapColorMode by mapColorModePreference("dayMapColorMode")
+    private var nightMapColorMode by mapColorModePreference("nightMapColorMode")
+
+    fun mapColorMode(dark: Boolean) = if (dark) nightMapColorMode else dayMapColorMode
+
+    fun setMapColorMode(dark: Boolean, mode: MapColorMode) {
+        if (dark) nightMapColorMode = mode else dayMapColorMode = mode
+    }
+
+    fun resolveMapPalette(dark: Boolean, wallpaper: MapPalette?): MapPalette = when (mapColorMode(dark)) {
         MapColorMode.KITE -> MapPalette.default(dark)
         MapColorMode.EXPRESSIVE -> wallpaper ?: MapPalette.default(dark)
         MapColorMode.CUSTOM -> (if (dark) nightPaletteOverride else dayPaletteOverride)?.let {
-            if (it.wasFixedExpressive()) wallpaper ?: MapPalette.default(dark) else it
+            if (it.wasFixedExpressive()) wallpaper ?: MapPalette.default(dark) else it.updatedPreset()
         } ?: (if (interfacePalette == InterfacePalette.EXPRESSIVE) wallpaper else null) ?: MapPalette.default(dark)
     }
+
     fun setMapPalette(dark: Boolean, value: MapPalette?) {
         if (dark) nightPaletteOverride = value else dayPaletteOverride = value
-        mapColorMode = MapColorMode.CUSTOM
+        setMapColorMode(dark, if (value == null) MapColorMode.KITE else MapColorMode.CUSTOM)
     }
+    fun setOverallAppearance(value: InterfacePalette) {
+        if (interfacePalette != value) applyOverallAppearance(value)
+    }
+
+    private fun applyOverallAppearance(value: InterfacePalette) {
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            interfacePalette = value
+            mapUiAccent = null
+            mapUiDayPanel = null
+            mapUiNightPanel = null
+            dayPaletteOverride = null
+            nightPaletteOverride = null
+            val mode = if (value == InterfacePalette.EXPRESSIVE) MapColorMode.EXPRESSIVE else MapColorMode.KITE
+            setMapColorMode(dark = false, mode)
+            setMapColorMode(dark = true, mode)
+        }
+    }
+
+    fun resetAppearance() {
+        applyOverallAppearance(InterfacePalette.KITE)
+        theme = ThemeMode.DARK
+        amoledDark = false
+        settingsIconColors = SettingsIconColors.AUTOMATIC
+    }
+
+    var browseControlsLayout: MapControlsLayout by Pref("browseControlsLayout",
+        { p -> MapControlsLayout.decode(p.getString("browseControlsLayout", null), MapControlMode.BROWSE) ?: MapControlsLayout.defaultBrowse() },
+        { e, v -> e.putString("browseControlsLayout", v.encode()) })
+    var navControlsLayout: MapControlsLayout by Pref("navControlsLayout",
+        { p ->
+            MapControlsLayout.decode(p.getString("navControlsLayout", null), MapControlMode.NAVIGATION)
+                ?: MapControlsLayout.defaultNavigation(p.getBoolean("swapMapSides", false))
+        },
+        { e, v -> e.putString("navControlsLayout", v.encode()) })
+
+    fun controlsLayout(mode: MapControlMode): MapControlsLayout =
+        if (mode == MapControlMode.BROWSE) browseControlsLayout else navControlsLayout
+
+    fun setControlsLayout(mode: MapControlMode, layout: MapControlsLayout) {
+        if (mode == MapControlMode.BROWSE) browseControlsLayout = layout else navControlsLayout = layout
+    }
+
+    fun resetControlsLayout(mode: MapControlMode) {
+        if (mode == MapControlMode.BROWSE) browseControlsLayout = MapControlsLayout.defaultBrowse()
+        else navControlsLayout = MapControlsLayout.defaultNavigation(swapNavigationSides)
+    }
+
+    fun resetNavigationControls() {
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            voice = true
+            voiceAlertsOnly = false
+            swapNavigationSides = false
+            navControlsLayout = MapControlsLayout.defaultNavigation(false)
+            navigationPictureInPicture = true
+            portraitPip = false
+            navigationHoldAnywhere = false
+            navigationPlaces = false
+            guidanceCardStyle = GuidanceCardStyle.CLASSIC
+            routeArrowStyle = RouteArrowStyle.OUTLINED
+            driveMarker = DriveMarker.ARROW
+        }
+    }
+
     var walkingAhead by bool("walkingAhead", true)
     var walkingAheadRight by bool("walkingAheadRight")
     var walkingAheadRange by int("walkingAheadRange", 600)
@@ -171,12 +284,29 @@ object AppSettings {
         Overpass.ControlKind.CROSSING -> walkingCrossings
     }
 
-    var layersOnMapExpanded by bool("layersOnMapExpanded", true)
+    var layersAppearanceExpanded by bool("layersAppearanceExpanded")
+    var mapTraffic by bool("mapTraffic") { traffic }
+    var mapSpeedCameras by bool("mapSpeedCameras") { speedCameras }
+    var speedCamerasOnlyWhileNavigating by bool("speedCamerasOnlyWhileNavigating", true)
+    val showBrowsingSpeedCameras: Boolean get() = mapSpeedCameras && !speedCamerasOnlyWhileNavigating
+    var mapPlateCameras by bool("mapPlateCameras") { plateCameras }
+    var mapLiveCameras by bool("mapLiveCameras", true)
+    var customMapLayers by int("customMapLayers", -1)
+    var activeLayerPreset by int("activeLayerPreset", 0)
+    internal var savedLayerPresets by Pref("savedLayerPresets", { p ->
+        p.getString("savedLayerPresets", null).orEmpty().split(',').mapNotNull { entry ->
+            val name = entry.substringBefore('=')
+            val mask = entry.substringAfter('=', "").toIntOrNull()?.takeIf { it >= 0 }
+            if (name.isBlank() || mask == null) null else name to mask
+        }.toMap()
+    }, { e, entries -> e.putString("savedLayerPresets", entries.entries.joinToString(",") { "${it.key}=${it.value}" }) })
     var routeArrowStyle by Pref("routeArrowStyle",
         { p -> RouteArrowStyle.entries.firstOrNull { it.name == p.getString("routeArrowStyle", null) } ?: RouteArrowStyle.OUTLINED },
         { e, value -> e.putString("routeArrowStyle", value.name) })
 
     var roadAheadStrip by bool("roadAheadStrip", true)
+    var hideQuietRoadAhead by bool("hideQuietRoadAhead", false)
+    var tunnelNightMode by bool("tunnelNightMode", true)
     var terrain3D by bool("terrain3D")
     var mapTrees by bool("mapTrees", true)
     var mapBuildings by bool("mapBuildings", true)
@@ -190,8 +320,25 @@ object AppSettings {
     var launcherMapsName by bool("launcherMapsName")
     var buildingShadows by bool("buildingShadows", true)
     var streetLamps by bool("streetLamps", true)
-    var googleMapPlaces by bool("googleMapPlaces")
+    var googleMapPlaces by bool("googleMapPlaces", true)
     var openMapPlaces by bool("openMapPlaces", true)
+    var mapPlacesSource: MapPlacesSource
+        get() = when {
+            !noGoogle && googleMapPlaces && openMapPlaces -> MapPlacesSource.BOTH
+            !noGoogle && googleMapPlaces -> MapPlacesSource.GOOGLE
+            openMapPlaces -> MapPlacesSource.OPENSTREETMAP
+            else -> MapPlacesSource.OFF
+        }
+        set(value) {
+            androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                when (value) {
+                    MapPlacesSource.BOTH -> { googleMapPlaces = true; openMapPlaces = true }
+                    MapPlacesSource.GOOGLE -> { googleMapPlaces = true; openMapPlaces = false }
+                    MapPlacesSource.OPENSTREETMAP -> { googleMapPlaces = false; openMapPlaces = true }
+                    MapPlacesSource.OFF -> { googleMapPlaces = false; openMapPlaces = false }
+                }
+            }
+        }
     var openPlaceGroups: Set<OpenPlaceGroup> by Pref("openPlaceGroups",
         { p -> p.getStringSet("openPlaceGroups", null)?.let { saved -> OpenPlaceGroup.entries.filter { it.name in saved }.toSet() }
             ?: OpenPlaceGroup.entries.toSet() },
@@ -254,6 +401,18 @@ object AppSettings {
     val activeMapboxToken: String? get() = mapboxPublicToken.takeIf {
         mapboxEnabled && app.kite.core.MapboxDirections.isPublicToken(it)
     }
+    var rainRadar by bool("rainRadar")
+    var radarOpacity by Pref("radarOpacity", { it.getInt("radarOpacity", 68) },
+        { e, percent -> e.putInt("radarOpacity", percent) })
+    var lighterMap by bool("lighterMap")
+    var mapFrameRate by Pref("mapFrameRate",
+        { p -> MapFrameRate.entries.firstOrNull { it.name == p.getString("mapFrameRate", null) } ?: MapFrameRate.AUTO },
+        { e, value -> e.putString("mapFrameRate", value.name) })
+    var reducedMotion by bool("reducedMotion")
+    var mapSmoothnessMeter by bool("mapSmoothnessMeter")
+    var junctionCloseup by bool("junctionCloseup", true)
+    var offerTollFreeRoute by bool("offerTollFreeRoute", true)
+    var downloadMapOnDriveStart by bool("downloadMapOnDriveStart")
     var traffic by bool("traffic", true)
     var satellite by bool("satellite")
     /** Hill shading, and metro/rail lines in their colors. */
@@ -263,6 +422,7 @@ object AppSettings {
     var avoidHighways by bool("avoidHighways")
     /** "Use Kite without Google": search and routes from open data only. */
     var noGoogle by bool("noGoogle")
+    var waitForPopularTimes by bool("waitForPopularTimes", true)
     var speedCameras by bool("speedCameras", true)
     var surveillanceCameras by bool("surveillanceCameras")
     var plateCameras by bool("plateCameras", true)
@@ -346,6 +506,9 @@ object AppSettings {
     var saved: List<Place> by places("saved")
     var recents: List<String> by Pref("recents", { p -> p.getString("recents", null)?.let { (Json.parse(it) as? List<*>)?.filterIsInstance<String>() } ?: emptyList() },
         { e, v -> e.putString("recents", Json.write(v)) })
+    var recentStopSearches: List<String> by Pref("recentStopSearches", { p ->
+        p.getString("recentStopSearches", null)?.let { Json.parse(it).asList()?.filterIsInstance<String>() }.orEmpty()
+    }, { e, v -> e.putString("recentStopSearches", Json.write(v)) })
     /** Places you opened lately, newest first. */
     var recentPlaces: List<Place> by places("recentPlaces")
 
@@ -373,6 +536,10 @@ object AppSettings {
         a.kind in roadWazeKinds && a.kind in Waze.shares && recent(a)
 
     fun showsOnRoad(a: WazeAlert): Boolean = wazeOnMap && showsInStrip(a)
+
+    fun showsMapReport(a: WazeAlert, navigating: Boolean): Boolean =
+        (if (navigating) showsOnRoad(a) else wazeOnMap && shows(a)) &&
+            (!a.isSpeedCamera || if (navigating) speedCameras else showBrowsingSpeedCameras)
 
     fun savedEntry(p: Place) = saved.firstOrNull { it.matchesNearby(p) }
 
@@ -402,6 +569,13 @@ object AppSettings {
         if (listOf("pin:", "link:", "parking", "tap:", "demo").any { p.id.startsWith(it) }) return
         val slim = p.copy(distanceMeters = null, photoUrls = p.photoUrls.take(1), about = emptyList(), featuredReview = null)
         recentPlaces = (listOf(slim) + recentPlaces.filter { it.id != p.id && it.name != p.name }).take(15)
+    }
+
+    fun addRecentStopSearch(q: String) {
+        val query = q.trim()
+        if (query.isBlank()) return
+        recentStopSearches = (listOf(query) + recentStopSearches.filterNot { it.equals(query, ignoreCase = true) }).take(12)
+        addRecent(query)
     }
 
     fun addRecent(q: String) {
@@ -469,4 +643,11 @@ internal data class MapPinSizes(val google: Double, val osm: Double, val search:
             AppSettings.resultIconPercent.coerceIn(60, 160) / 100.0,
         )
     }
+}
+
+internal fun decodeMapPosition(encoded: String): app.kite.core.LatLng? {
+    val coords = encoded.split(',', limit = 2)
+    val lat = coords.firstOrNull()?.toDoubleOrNull() ?: return null
+    val lng = coords.getOrNull(1)?.toDoubleOrNull() ?: return null
+    return app.kite.core.LatLng(lat, lng).takeIf { it.isWebMercatorCoordinate() }
 }

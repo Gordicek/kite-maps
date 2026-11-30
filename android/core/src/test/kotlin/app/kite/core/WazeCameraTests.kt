@@ -6,6 +6,14 @@ import java.util.zip.Deflater
 import kotlin.test.*
 
 class WazeCameraTests {
+    @Test fun mobileSpeedCamerasAreDistinguishedFromOrdinaryPoliceAndFaultySignals() {
+        val police = WazeAlert("police", WazeAlert.Kind.POLICE, "POLICE_HIDING", LatLng(49.0, 17.0))
+        assertFalse(police.isSpeedCamera)
+        assertTrue(police.copy(subtype = "POLICE_WITH_MOBILE_CAMERA").isSpeedCamera)
+        assertTrue(police.copy(subtype = "POLICE_MOBILE_CAMERA").isSpeedCamera)
+        assertFalse(police.copy(kind = WazeAlert.Kind.HAZARD, subtype = "HAZARD_ON_ROAD_TRAFFIC_LIGHT_FAULT").isSpeedCamera)
+    }
+
     private fun bytes(hex: String) = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
     private fun u32(v: Int) = byteArrayOf(v.toByte(), (v shr 8).toByte(), (v shr 16).toByte(), (v shr 24).toByte())
 

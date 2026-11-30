@@ -1,5 +1,6 @@
 package app.kite.core
 
+import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
 class GooglePlaceMediaTests {
@@ -83,6 +84,53 @@ class GooglePlaceMediaTests {
     @Test fun popularTimesIgnoreInvalidHoursAndDeduplicateTheProviderRows() {
         val days = GooglePlaceMedia.popularTimes(Json.parse("""[[[7,[[15,92],[24,80],[16,57],[15,11]]],[0,[[9,20]]],[1,[[8,5],[9,125]]]]]"""))
         assertEquals(listOf(BusyDay(1, listOf(BusyHour(8, 5))), BusyDay(7, listOf(BusyHour(15, 92), BusyHour(16, 57)))), days)
+    }
+
+    @Test fun publicListingUsesTheSelectedPlaceEvenWhenItContainsOtherCharts() {
+        fun place(id: String, busy: Int) = MutableList<Any?>(85) { null }.apply {
+            this[10] = id
+            this[84] = listOf(listOf(listOf(2, listOf(listOf(15, busy)))))
+        }
+        val payload = ")]}'\n" + Json.write(listOf(place("0x1:0x1", 43), place("0x1:0x2", 78)))
+        val body = Json.write(listOf(null, payload))
+        assertEquals(listOf(BusyDay(2, listOf(BusyHour(15, 78)))), GooglePlaceMedia.listingPopularTimes(body, "0x1:0x2"))
+        assertTrue(GooglePlaceMedia.listingPopularTimes(body, "0x1:0x3").isEmpty())
+    }
+
+    @Test fun popularTimesRepeatTheSameLookupOnceAfterAnEmptyReply() = runBlocking {
+        val chart = listOf(BusyDay(2, listOf(BusyHour(15, 80))))
+        val calls = mutableListOf<String>()
+        val result = resolvePopularTimes(true, {
+            calls += if (it) "retry" else "lookup"
+            if (it) chart else emptyList()
+        }) { calls += "wait" }
+        assertEquals(chart, result)
+        assertEquals(listOf("lookup", "wait", "retry"), calls)
+    }
+
+    @Test fun focusedPopularTimesRequireTheSelectedPlacesId() {
+        val focused = MutableList<Any?>(85) { null }
+        focused[10] = "0x1:0x2"
+        focused[84] = listOf(listOf(listOf(2L, listOf(listOf(15L, 80L)))))
+        val result = MutableList<Any?>(15) { null }.apply { this[14] = focused }
+        val root = listOf(listOf(null, listOf(result)))
+        assertEquals(listOf(BusyDay(2, listOf(BusyHour(15, 80)))), SearchParser.popularTimesFor(root, "0x1:0x2"))
+        assertNull(SearchParser.popularTimesFor(root, "0x1:0x3"))
+    }
+
+    @Test fun legacyReviewPagingAdvancesByTheNumberOfProviderRows() {
+        val answer = Json.parse("""[null,null,[[[null,"Dana"],"yesterday",null,"Good coffee",5],[null]]]""")
+        val page = GooglePlaceMedia.legacyReviewPage(answer, 20)
+        assertEquals(listOf("Dana"), page.reviews.map { it.author })
+        assertEquals("legacy:22", page.nextToken)
+        assertNull(GooglePlaceMedia.legacyReviewPage(Json.parse("[null,null,[]]"), 22).nextToken)
+        assertContains(assertNotNull(GoogleReviews.url("0x1:0x2", offset = 22)), "!1i22!2i20")
+    }
+
+    @Test fun popularTimesSkipTheWaitWhenDisabledOrAlreadyFound() = runBlocking {
+        val chart = listOf(BusyDay(2, listOf(BusyHour(15, 80))))
+        assertEquals(chart, resolvePopularTimes(true, { chart }) { fail("Already found a chart") })
+        assertEquals(emptyList(), resolvePopularTimes(false, { emptyList() }) { fail("The retry is disabled") })
     }
 
 }

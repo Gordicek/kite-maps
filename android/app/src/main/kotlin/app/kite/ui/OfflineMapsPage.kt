@@ -71,6 +71,39 @@ internal fun OfflineMapsPage(model: AppModel) {
                 }
             }
         }
+        if (RouteOfflineStore.enabled || RouteOfflineStore.packs.isNotEmpty()) item("route-maps") {
+            Surface(color = interfaceSurface, shape = RoundedCornerShape(24.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(kt("Mapbox maps along routes", "Mapbox mapy podél tras"), fontWeight = FontWeight.Bold)
+                    if (RouteOfflineStore.enabled) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(kt("Download when a drive starts", "Stahovat při startu jízdy"),
+                                Modifier.weight(1f), color = primaryText)
+                            Switch(AppSettings.downloadMapOnDriveStart, { AppSettings.downloadMapOnDriveStart = it })
+                        }
+                        Text(kt("Automatic downloads use an unmetered connection.", "Automatické stahování používá neměřené připojení."),
+                            color = secondaryText, fontSize = KType.caption)
+                    }
+                    RouteOfflineStore.progress?.let { active ->
+                        Text(active.name, fontWeight = FontWeight.SemiBold)
+                        val fraction = active.fraction
+                        if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                        TextButton(RouteOfflineStore::cancel) { Text(kt("Cancel download", "Zrušit stahování")) }
+                    }
+                    for (pack in RouteOfflineStore.packs.values.sortedBy { it.name }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(pack.name + " · " + size(pack.bytes), Modifier.weight(1f), color = primaryText)
+                            TextButton({ RouteOfflineStore.remove(pack) }) { Text(kt("Remove", "Odebrat")) }
+                        }
+                    }
+                    if (RouteOfflineStore.notice != null) {
+                        Text(kt("The map download could not be completed.", "Stažení mapy se nepodařilo dokončit."),
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
         item("storage") {
             Text(kt("Downloaded maps", "Stažené mapy") + " · " + size(total),
                 fontSize = KType.headline, fontWeight = FontWeight.Bold)

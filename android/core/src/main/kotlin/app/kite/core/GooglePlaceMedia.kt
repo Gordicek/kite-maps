@@ -12,7 +12,8 @@ data class PublicPlaceReviews(val reviews: List<PlaceReview>, val histogram: Lis
 /** Place detail response shapes from Vela Maps' Google client (GPL-3.0). */
 object GooglePlaceMedia {
     private val featureIdPattern = Regex("^0x([0-9a-fA-F]{1,16}):0x([0-9a-fA-F]{1,16})$")
-    private val size = Regex("=(?:[swh]\\d[\\w-]*|k-no)$")
+    private val size = Regex("=[^/]+$")
+    private val shardHost = Regex("^https://lh\\d+\\.")
 
     fun cid(featureId: String): String? = featureIdPattern.matchEntire(featureId)
         ?.groupValues?.get(2)?.toULong(16)?.toString()
@@ -35,6 +36,12 @@ object GooglePlaceMedia {
         PlaceReview(author, gint(at(row, 4))?.takeIf { it in 1..5 }, gstr(at(row, 1)),
             gstr(at(row, 3))?.takeIf { it.isNotBlank() }, imageUrls(row, limit = 8),
             avatar = profilePhoto(gstr(at(row, 0, 2))))
+    }
+
+    internal fun legacyReviewPage(root: Any?, offset: Int): PlaceReviewPage {
+        val rows = arr(at(root, 2)).orEmpty()
+        val next = (offset + rows.size).takeIf { rows.isNotEmpty() && it < 200 }
+        return PlaceReviewPage(reviews(root), next?.let { "legacy:$it" })
     }
 
     fun reviewFeedRequest(featureId: String, token: String = ""): String? {
@@ -98,6 +105,48 @@ object GooglePlaceMedia {
         if (hours.isEmpty()) null else BusyDay(day, hours)
     }.distinctBy { it.dayOfWeek }.sortedBy { it.dayOfWeek }
 
+    /** Extract popular times directly from Google's fast `/maps/preview/place` single-place payload (`[6][84]`). */
+    fun previewPopularTimes(root: Any?, featureId: String): List<BusyDay> {
+        val direct = popularTimes(at(root, 6, 84))
+        if (direct.isNotEmpty()) return direct
+        var remaining = 8_000
+        fun scan(node: Any?, depth: Int): List<BusyDay> {
+            if (node == null || depth >= 10 || remaining-- <= 0) return emptyList()
+            if (node !is List<*>) return emptyList()
+            if ((node.getOrNull(10) as? String).equals(featureId, ignoreCase = true)) {
+                val found = popularTimes(node.getOrNull(84))
+                if (found.isNotEmpty()) return found
+            }
+            for (child in node) {
+                val found = scan(child, depth + 1)
+                if (found.isNotEmpty()) return found
+            }
+            return emptyList()
+        }
+        return scan(root, 0)
+    }
+
+    /** Initial data from the public listing may wrap the place payload in a JSON string. */
+    internal fun listingPopularTimes(body: String, featureId: String): List<BusyDay> {
+        var remaining = 20_000
+        fun visit(node: Any?, depth: Int): List<BusyDay> {
+            if (node == null || depth >= 18 || remaining-- <= 0) return emptyList()
+            return when (node) {
+                is List<*> -> {
+                    val direct = if ((node.getOrNull(10) as? String).equals(featureId, ignoreCase = true))
+                        popularTimes(node.getOrNull(84)) else emptyList()
+                    direct.ifEmpty {
+                        node.firstNotNullOfOrNull { visit(it, depth + 1).takeIf(List<BusyDay>::isNotEmpty) }.orEmpty()
+                    }
+                }
+                is String -> if (node.startsWith(")]}'") && node.contains(featureId, ignoreCase = true))
+                    visit(GoogleJSON.parse(node), depth + 1) else emptyList()
+                else -> emptyList()
+            }
+        }
+        return visit(GoogleJSON.parse(body), 0)
+    }
+
     private fun profilePhoto(value: String?): String? {
         val url = value?.let { if (it.startsWith("//")) "https:$it" else it } ?: return null
         val uri = runCatching { URI(url) }.getOrNull() ?: return null
@@ -119,7 +168,7 @@ object GooglePlaceMedia {
         if (!listOf("/p/", "/gps-cs", "/grass-cs/", "/geougc", "/places/").any(path::startsWith)) return@mapNotNull null
         val base = uri.substringBefore('?').replace(size, "")
         "$base=w800-h600"
-    }.distinct().take(limit).toList()
+    }.distinctBy { it.replace(shardHost, "https://lh3.").substringBefore('=') }.take(limit).toList()
 
     fun streetViewHint(root: Any?): StreetView.Hint? = strings(root).mapNotNull { value ->
         if (!value.contains("streetviewpixels-pa.googleapis.com/v1/thumbnail?")) return@mapNotNull null

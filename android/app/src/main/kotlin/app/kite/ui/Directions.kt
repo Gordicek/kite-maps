@@ -4,6 +4,15 @@ package app.kite.ui
 
 import androidx.compose.ui.res.stringResource
 import app.kite.R
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import kotlinx.coroutines.flow.drop
@@ -21,6 +30,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -40,6 +50,7 @@ import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,100 +97,193 @@ import kotlin.math.roundToInt
 fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
     val density = LocalDensity.current
     var cardHeight by remember { mutableStateOf(130.dp) }
+    var expandedEndpointsHeight by remember { mutableStateOf(130.dp) }
+    var routeChipsHeight by remember { mutableStateOf(0.dp) }
+    var endpointsCollapsed by rememberSaveable { mutableStateOf(false) }
+    var expandedOverFullSheet by rememberSaveable { mutableStateOf(false) }
     val statusTop = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+    val d = model.directions
+    val transit = d?.transit == true
+    var tripId by rememberSaveable { mutableStateOf<String?>(null) }
+    var section by rememberSaveable { mutableStateOf<Int?>(null) }
+    var resultDetent by remember { mutableStateOf(SheetDetent.HALF) }
+    val detail = d?.pickedTrip?.takeIf { transit && it.id == tripId }
+    val pages = rememberSaveableStateHolder()
+    fun back() {
+        if (section != null) {
+            section = null
+            model.showWholeTransitTrip()
+            model.detent = SheetDetent.FULL
+        } else {
+            tripId?.let { pages.removeState(it) }
+            tripId = null
+            model.detent = resultDetent
+        }
+    }
+    fun openSection(index: Int, leg: TransitLeg) {
+        section = index
+        model.previewTransitStep(leg, plannerLegIndex = index)
+    }
+    LaunchedEffect(detail?.id) {
+        if (detail == null) {
+            tripId = null
+            section = null
+        }
+    }
+    val fullRoadSheet = !transit && model.detent == SheetDetent.FULL
+    LaunchedEffect(fullRoadSheet) {
+        if (!fullRoadSheet) expandedOverFullSheet = false
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val d = model.directions
         val full = maxHeight
-        val transit = d?.transit == true
+        val collapsedByPan = model.routePreviewCompact
+        val compactEndpoints = endpointsCollapsed || collapsedByPan || (fullRoadSheet && !expandedOverFullSheet)
+        // During a map gesture only the endpoint card changes. The lower sheet uses the user's last choice.
+        val fullSheetHeader = if (expandedOverFullSheet) expandedEndpointsHeight else 48.dp
         val fullTransit = transit && model.detent == SheetDetent.FULL
+        val clearance = if (transit) statusTop + 6.dp else statusTop + 22.dp + fullSheetHeader + routeChipsHeight
+        val (roadPeek, roadHalf) = roadPlannerStops(full.value, model.routePreviewHeaderDp, clearance.value)
         Box(Modifier.align(Alignment.BottomCenter)) {
-            BottomSheet(model.detent, { model.detent = it }, full, tripPeek(d),
-                topClearance = if (transit) statusTop + 6.dp else statusTop + 6.dp + cardHeight + 16.dp,
+            BottomSheet(model.detent, { detent ->
+                if (detent != model.detent) expandedOverFullSheet = false
+                model.detent = detent
+            }, full, peekHeight = roadPeek.dp,
+                topClearance = clearance,
                 opaque = true, allowPeek = !transit,
-                header = { TripHeader(model) }, content = { TripBody(model) })
+                halfFraction = if (transit) 0.46f else roadHalf / full.value.coerceAtLeast(1f),
+                detentAnimationMillis = if (transit) null else MAP_CARD_MOTION_MS,
+                onHeaderHeight = if (transit) null else { measured -> model.routePreviewHeaderDp = measured.value },
+                header = {
+                    when {
+                        detail == null -> TripHeader(model)
+                        else -> TransitDetailHeader(model, model.latestTransit(detail) ?: detail, section, ::back)
+                    }
+                }, content = {
+                    if (detail == null) pages.SaveableStateProvider("results") {
+                        TripBody(model) { index, id ->
+                            resultDetent = model.detent
+                            model.selectTrip(index)
+                            tripId = id
+                            section = null
+                            model.detent = SheetDetent.FULL
+                        }
+                    } else pages.SaveableStateProvider(detail.id) {
+                        TransitPlannerDetail(model, detail, section, ::openSection)
+                    }
+                })
         }
         if (showMapbox && !fullTransit) {
             MapboxAttribution(Modifier.align(Alignment.TopStart).statusBarsPadding()
-                .padding(start = 16.dp, top = cardHeight + 9.dp))
+                .padding(start = 16.dp, top = if (detail == null) cardHeight + 9.dp else 8.dp))
         }
-        if (d != null && !fullTransit) {
+        if (d != null && !fullTransit && detail == null) {
             Box(Modifier.statusBarsPadding().padding(top = 6.dp).onSizeChanged { cardHeight = with(density) { it.height.toDp() } }) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    EndpointsCard(model, d)
-                    if (transit && model.transitStepPreview?.tripId == d.pickedTrip?.id && model.transitStepPreview != null) {
-                        AssistChip(model::frameRoute, label = { Text(kt("Whole trip", "Celá trasa")) },
-                            leadingIcon = { Icon(Icons.Filled.Route, null) },
-                            colors = AssistChipDefaults.assistChipColors(containerColor = interfaceSurface))
+                    EndpointsCard(model, d, compactEndpoints,
+                        onExpand = {
+                            endpointsCollapsed = false
+                            expandedOverFullSheet = fullRoadSheet
+                            model.restoreRoutePreviewPanels()
+                        },
+                        onCollapse = {
+                            if (fullRoadSheet) expandedOverFullSheet = false else endpointsCollapsed = true
+                        },
+                        onExpandedHeight = { expandedEndpointsHeight = with(density) { it.toDp() } })
+                    Column(Modifier.onSizeChanged { routeChipsHeight = with(density) { it.height.toDp() } },
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (transit && model.transitStepPreview?.tripId == d.pickedTrip?.id && model.transitStepPreview != null) {
+                            AssistChip(model::showWholeTransitTrip, label = { Text(kt("Whole trip", "Celá trasa")) },
+                                leadingIcon = { Icon(Icons.Filled.Route, null) },
+                                colors = AssistChipDefaults.assistChipColors(containerColor = interfaceSurface))
+                        }
+                        model.plannedStep?.let { step ->
+                            AssistChip(model::clearPlannedStep, label = {
+                                Text(Banner.headline(step), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }, leadingIcon = { Icon(maneuverIcon(step.type), null) },
+                                trailingIcon = { Icon(Icons.Filled.Close, kt("Show whole route", "Zobrazit celou trasu")) },
+                                colors = AssistChipDefaults.assistChipColors(containerColor = interfaceSurface))
+                        }
+                        model.pathSectionHighlight?.takeIf { it.first == d.route?.id }?.second?.let { section ->
+                            AssistChip(onClick = { model.pathSectionHighlight = null },
+                                label = { Text("${Fmt.distance(section.from)} – ${Fmt.distance(section.to)}") },
+                                leadingIcon = { Icon(Icons.Filled.Terrain, null, Modifier.size(17.dp), tint = Color(0xFFE56C16)) },
+                                trailingIcon = { Icon(Icons.Filled.Close, "Clear section", Modifier.size(16.dp)) },
+                                colors = AssistChipDefaults.assistChipColors(containerColor = interfaceSurface))
+                        }
                     }
-                    model.plannedStep?.let { step ->
-                        AssistChip(model::clearPlannedStep, label = {
-                            Text(Banner.headline(step), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }, leadingIcon = { Icon(maneuverIcon(step.type), null) },
-                            trailingIcon = { Icon(Icons.Filled.Close, kt("Show whole route", "Zobrazit celou trasu")) },
-                            colors = AssistChipDefaults.assistChipColors(containerColor = interfaceSurface))
-                    }
-                    model.pathSectionHighlight?.takeIf { it.first == d.route?.id }?.second?.let { section ->
-                    AssistChip(onClick = { model.pathSectionHighlight = null },
-                        label = { Text("${Fmt.distance(section.from)} – ${Fmt.distance(section.to)}") },
-                        leadingIcon = { Icon(Icons.Filled.Terrain, null, Modifier.size(17.dp), tint = Color(0xFFE56C16)) },
-                        trailingIcon = { Icon(Icons.Filled.Close, "Clear section", Modifier.size(16.dp)) },
-                        colors = AssistChipDefaults.assistChipColors(containerColor = interfaceSurface))
-                }
                 }
             }
             Box(Modifier.statusBarsPadding().padding(top = 6.dp + cardHeight + 14.dp).padding(horizontal = 16.dp).fillMaxWidth(),
                 contentAlignment = Alignment.TopCenter) {
-                AvoidRoadCard(model, d)
+                if (!compactEndpoints && !fullRoadSheet) AvoidRoadCard(model, d)
             }
         }
     }
     androidx.activity.compose.BackHandler {
-        if (model.directions?.transit == true && model.detent == SheetDetent.FULL) model.detent = SheetDetent.HALF
-        else model.closeDirections()
+        when {
+            detail != null -> back()
+            transit && model.detent == SheetDetent.FULL -> model.detent = SheetDetent.HALF
+            else -> model.closeDirections()
+        }
     }
 }
 
 @Composable
-fun EndpointsCard(model: AppModel, state: DirectionsState) {
-    val dark = LocalDark.current
+private fun EndpointsCard(
+    model: AppModel, state: DirectionsState, compact: Boolean,
+    onExpand: () -> Unit, onCollapse: () -> Unit, onExpandedHeight: (Int) -> Unit,
+) {
     val points = state.orderedPlaces()
     var edit by remember { mutableStateOf(false) }
-    var compact by rememberSaveable { mutableStateOf(false) }
-    if (compact) {
-        Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(CircleShape, solid = true).padding(end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(model::closeDirections) { Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back")) }
-            Text("${if (state.missingOrigin) "Choose start" else points.first().waypointName()} → ${points.last().waypointName()}", color = primaryText,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).tap { compact = false })
-            IconButton({ compact = false }) { Icon(Icons.Filled.ExpandMore, "Expand route places") }
-        }
-        return
-    }
-    Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(RoundedCornerShape(24.dp), solid = true).padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        IconButton(model::closeDirections) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"), tint = primaryText)
-        }
-        Column(Modifier.weight(1f)) {
-            if (state.reversed) Endpoint(Icons.Outlined.Circle, Vela.tealLight, points.first().waypointName())
-            else OriginRow(model, state)
-            if (points.size > 2) {
-                Text(points.drop(1).dropLast(1).joinToString(" → ") { it.waypointName() },
-                    color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().tap { edit = true }.padding(start = 30.dp, bottom = 5.dp))
+    AnimatedContent(compact, transitionSpec = {
+        (fadeIn(tween(MAP_CARD_HEADER_MOTION_MS)) togetherWith fadeOut(tween(MAP_CARD_HEADER_MOTION_MS)))
+            .using(SizeTransform(clip = true) { _, _ -> tween(MAP_CARD_MOTION_MS, easing = FastOutSlowInEasing) })
+    }, label = "Route endpoints") { collapsed ->
+        if (collapsed) {
+            Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(CircleShape, solid = true).padding(end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(model::closeDirections) { Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back")) }
+                Text("${if (state.missingOrigin) "Choose start" else points.first().waypointName()} → ${points.last().waypointName()}", color = primaryText,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).tap(onExpand))
+                IconButton(onExpand) { Icon(Icons.Filled.ExpandMore, kt("Expand route places", "Rozbalit start a cíl")) }
             }
-            HorizontalDivider(Modifier.padding(start = 30.dp))
-            Box(Modifier.fillMaxWidth().tap { model.pickingDestination = true }) {
-                Endpoint(Icons.Filled.Place, Vela.closed, points.last().waypointName())
+        } else {
+            Row(Modifier.onSizeChanged { onExpandedHeight(it.height) }.padding(horizontal = 16.dp).fillMaxWidth()
+                .glass(RoundedCornerShape(24.dp), solid = true).padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IconButton(model::closeDirections) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"), tint = primaryText)
+                }
+                Column(Modifier.weight(1f)) {
+                    if (state.reversed) Endpoint(Icons.Outlined.Circle, Vela.tealLight, points.first().waypointName())
+                    else OriginRow(model, state)
+                    if (points.size > 2) {
+                        Text(points.drop(1).dropLast(1).joinToString(" → ") { it.waypointName() },
+                            color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().tap { edit = true }.padding(start = 30.dp, bottom = 5.dp))
+                    }
+                    HorizontalDivider(Modifier.padding(start = 30.dp))
+                    Box(Modifier.fillMaxWidth().tap { model.pickingDestination = true }) {
+                        Endpoint(Icons.Filled.Place, Vela.closed, points.last().waypointName())
+                    }
+                    if (!state.transit) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (state.stops.size < 8) TextButton({ model.addingStop = true }) {
+                            Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.add_stop_title))
+                        }
+                        if (state.stops.size >= 2) TextButton({ model.optimizeStopOrder() }) {
+                            Icon(Icons.Filled.AutoFixHigh, null, Modifier.size(17.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(kt("Optimize order", "Optimalizovat pořadí"))
+                        }
+                    }
+                }
+                Column {
+                    IconButton({ edit = true }) { Icon(Icons.Filled.Reorder, "Edit route", tint = primaryText) }
+                    IconButton(onCollapse) { Icon(Icons.Filled.ExpandLess, "Collapse route places", tint = primaryText) }
+                }
             }
-            if (!state.transit && state.stops.size < 8) TextButton({ model.addingStop = true }) {
-                Icon(Icons.Filled.Add, null)
-                Text(stringResource(R.string.add_stop_title))
-            }
-        }
-        Column {
-            IconButton({ edit = true }) { Icon(Icons.Filled.Reorder, "Edit route", tint = primaryText) }
-            IconButton({ compact = true }) { Icon(Icons.Filled.ExpandLess, "Collapse route places", tint = primaryText) }
         }
     }
     if (edit) RouteEditor(model, state) { edit = false }
@@ -205,7 +309,7 @@ private fun RouteEditor(model: AppModel, state: DirectionsState, close: () -> Un
     val rowHeight = 68.dp
     val density = LocalDensity.current
     val stepPixels = with(density) { rowHeight.roundToPx().toFloat() }
-    val handleWidth = with(density) { 52.dp.toPx() }
+    val handleWidth = with(density) { 44.dp.toPx() }
     val edge = with(density) { 44.dp.toPx() }
     val displacement = fingerY - startY + scroll.value - startScroll
     val target = dragged?.let { (it + (displacement / stepPixels).roundToInt()).coerceIn(0, points.lastIndex) }
@@ -217,8 +321,8 @@ private fun RouteEditor(model: AppModel, state: DirectionsState, close: () -> Un
     }
     LaunchedEffect(scrollDirection) {
         if (scrollDirection != 0) while (true) {
-            scroll.scrollBy(scrollDirection * 12f)
-            delay(16)
+            withFrameNanos { }
+            scroll.scrollBy(scrollDirection * 9f)
         }
     }
 
@@ -266,45 +370,77 @@ private fun RouteEditor(model: AppModel, state: DirectionsState, close: () -> Un
                         else -> 0f
                     }
                     val moving = dragIndex == index
-                    Box(Modifier.fillMaxWidth().height(rowHeight).zIndex(if (moving) 1f else 0f)
-                        .graphicsLayer { translationY = shift }
-                        .padding(vertical = 3.dp).clip(RoundedCornerShape(15.dp))
-                        .background(if (moving) interfaceAccent.copy(alpha = 0.18f) else interfaceSurface)) {
-                        Row(Modifier.fillMaxSize().padding(end = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.width(52.dp).fillMaxHeight().semantics {
-                                contentDescription = "Drag ${place.waypointName()} to reorder"
-                            }, contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.DragHandle, null, tint = secondaryText, modifier = Modifier.size(24.dp))
+                    val offset by key(points) {
+                        animateFloatAsState(shift, if (moving) snap() else tween(145), label = "waypoint order")
+                    }
+                    var actions by remember(index, place?.id) { mutableStateOf(false) }
+                    val first = index == 0
+                    val last = index == points.lastIndex
+                    val editable = last || first && !state.reversed
+                    val title = when {
+                        first -> kt("Start", "Start")
+                        last -> kt("Destination", "Cíl")
+                        else -> kt("Stop $index", "Zastávka $index")
+                    }
+                    val editLabel = if (last) kt("Change destination", "Změnit cíl") else kt("Change start", "Změnit start")
+                    fun editPoint() {
+                        close()
+                        if (last) model.pickingDestination = true else model.pickingOrigin = true
+                    }
+                    val shape = RoundedCornerShape(17.dp)
+                    val accent = if (last) Vela.closed else interfaceAccentText
+                    Row(Modifier.fillMaxWidth().height(rowHeight).zIndex(if (moving) 1f else 0f)
+                        .graphicsLayer { translationY = if (moving) shift else offset }
+                        .padding(vertical = 3.dp).clip(shape)
+                        .background(if (moving) interfaceChip else interfaceSurface)
+                        .border(1.dp, (if (moving) interfaceAccent else secondaryText).copy(alpha = if (moving) 0.7f else 0.2f), shape)
+                        .padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(44.dp).fillMaxHeight().semantics {
+                            contentDescription = kt("Drag to reorder", "Přetažením změnit pořadí")
+                        }, contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.DragHandle, null, tint = secondaryText, modifier = Modifier.size(21.dp))
+                        }
+                        Box(Modifier.size(27.dp).background(interfaceGround, CircleShape), contentAlignment = Alignment.Center) {
+                            if (first || last) Icon(if (last) Icons.Filled.Place else Icons.Filled.TripOrigin,
+                                null, tint = accent, modifier = Modifier.size(18.dp))
+                            else Text("$index", color = accent, fontSize = KType.caption, fontWeight = FontWeight.Bold)
+                        }
+                        Column(Modifier.weight(1f).padding(start = 9.dp).then(if (editable) Modifier.tap(::editPoint) else Modifier)
+                            .padding(vertical = 4.dp)) {
+                            Text(title, color = secondaryText, fontSize = KType.caption)
+                            Text(when {
+                                first && state.missingOrigin -> kt("Choose starting point", "Vybrat počáteční bod")
+                                place == null -> kt("Your location", "Moje poloha")
+                                else -> place.name
+                            }, color = if (first && state.missingOrigin) interfaceAccentText else primaryText,
+                                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (editable) IconButton(::editPoint) { Icon(Icons.Filled.Edit, editLabel, tint = interfaceAccentText) }
+                        Box {
+                            IconButton({ actions = true }) {
+                                Icon(Icons.Filled.MoreVert, kt("Waypoint actions", "Možnosti bodu"), tint = secondaryText)
                             }
-                            val endpoint = index == points.lastIndex || index == 0 && !state.reversed
-                            Column(Modifier.weight(1f).then(if (endpoint) Modifier.tap {
-                                close()
-                                if (index == points.lastIndex) model.pickingDestination = true else model.pickingOrigin = true
-                            } else Modifier).padding(vertical = 6.dp)) {
-                                Text(when (index) {
-                                    0 -> "Start"
-                                    points.lastIndex -> "Destination"
-                                    else -> "Stop $index"
-                                }, color = secondaryText, fontSize = KType.caption)
-                                Text(if (index == 0 && state.missingOrigin) "Choose starting point" else place.waypointName(),
-                                    color = if (index == 0 && state.missingOrigin) interfaceAccentText else primaryText,
-                                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            DropdownMenu(actions, { actions = false }) {
+                                if (canMove && !first) DropdownMenuItem({ Text(kt("Move up", "Posunout nahoru")) }, {
+                                    actions = false; model.moveWaypoint(index, -1)
+                                }, leadingIcon = { Icon(Icons.Filled.KeyboardArrowUp, null) })
+                                if (canMove && !last) DropdownMenuItem({ Text(kt("Move down", "Posunout dolů")) }, {
+                                    actions = false; model.moveWaypoint(index, 1)
+                                }, leadingIcon = { Icon(Icons.Filled.KeyboardArrowDown, null) })
+                                if (!first && !last) DropdownMenuItem({ Text(kt("Remove stop", "Odebrat zastávku")) }, {
+                                    actions = false
+                                    model.removeStop(index - 1)
+                                }, leadingIcon = { Icon(Icons.Filled.Close, null) })
+                                if (editable && !canMove) DropdownMenuItem({ Text(editLabel) }, { actions = false; editPoint() })
                             }
-                            IconButton({ model.moveWaypoint(index, -1) }, enabled = canMove && index > 0) {
-                                Icon(Icons.Filled.KeyboardArrowUp, "Move up")
-                            }
-                            IconButton({ model.moveWaypoint(index, 1) }, enabled = canMove && index < points.lastIndex) {
-                                Icon(Icons.Filled.KeyboardArrowDown, "Move down")
-                            }
-                            if (index in 1 until points.lastIndex) IconButton({ model.removeStop(index - 1) }) {
-                                Icon(Icons.Filled.Close, "Remove stop")
-                            } else if (endpoint) IconButton({
-                                close()
-                                if (index == points.lastIndex) model.pickingDestination = true else model.pickingOrigin = true
-                            }) { Icon(Icons.Filled.Edit, if (index == points.lastIndex) "Change destination" else "Change start") }
-                            else Spacer(Modifier.width(48.dp))
                         }
                     }
+                }
+                if (!state.transit && state.stops.size >= 2) FilledTonalButton(
+                    { model.optimizeStopOrder() }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Icon(Icons.Filled.AutoFixHigh, null, Modifier.size(19.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(kt("Optimize stop order", "Optimalizovat pořadí zastávek"))
                 }
                 if (!state.transit && state.stops.size < 8) FilledTonalButton(
                     { close(); model.addingStop = true }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -316,6 +452,12 @@ private fun RouteEditor(model: AppModel, state: DirectionsState, close: () -> Un
                     TextButton({ if (state.missingOrigin) close(); model.reverseDirections() }) { Text(localizeLabel("Reverse")) }
                     TextButton({ name = draft?.name.orEmpty(); naming = true }, enabled = draft != null) { Text(localizeLabel("Save route")) }
                     TextButton({ draft?.let { ctx.share(it.shareText()) } }, enabled = draft != null) { Text(localizeLabel("Share route")) }
+                    TextButton({
+                        draft?.let { plan ->
+                            val gpx = GpxKml.exportGpx(plan.name, state.orderedPlaces().filterNotNull(), state.route)
+                            ctx.share(gpx)
+                        }
+                    }, enabled = draft != null) { Text(kt("Export GPX", "Exportovat GPX")) }
                 }
             }
         }
@@ -407,8 +549,13 @@ fun delayColor(r: Route, dark: Boolean): Color = when (r.delayLevel) {
     else -> interfaceAccentText
 }
 
-/** Route cards show when there's a choice to make: up to three, the picked one lit. */
-fun routeCards(d: DirectionsState): List<Route> = if (!d.transit && d.route != null && d.current.size > 1) d.current.take(3) else emptyList()
+/** Route cards show when there's a choice to make: up to four distinct routes, the picked one lit. */
+fun routeCards(d: DirectionsState): List<Route> {
+    if (d.transit || d.route == null || d.current.size < 2) return emptyList()
+    val shown = d.current.take(4)
+    val noTolls = d.current.firstOrNull { d.tollStatus[it.id] == false }
+    return if (noTolls != null && noTolls !in shown) shown.take(3) + noTolls else shown
+}
 
 /** The place shuts before, or just as, this trip gets there. */
 fun closingWarning(d: DirectionsState): ClosingCheck.Warning? {
@@ -418,27 +565,60 @@ fun closingWarning(d: DirectionsState): ClosingCheck.Warning? {
     return ClosingCheck.warning(d.destination.statusText, c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE), r.durationSeconds)
 }
 
-/** How tall the sheet sits at rest, so everything above the fold (cards, Go, modes) is in view. */
-fun tripPeek(d: DirectionsState?): androidx.compose.ui.unit.Dp {
-    if (d == null) return 300.dp
-    if (d.transit) return if (d.pickedTrip != null) 265.dp else 200.dp
-    return if (closingWarning(d) != null) 336.dp else 300.dp
+/** Keep the route list below the peek and leave a separate anchor for the route overview. */
+internal fun roadPlannerStops(height: Float, measuredHeader: Float, upperClearance: Float): Pair<Float, Float> {
+    val full = (height - upperClearance).coerceAtLeast(0f)
+    val room = minOf(54f, full * 0.18f, maxOf(12f, (full - measuredHeader) / 2))
+    val peek = minOf(measuredHeader, full - room * 2)
+    val half = minOf(full - room, maxOf(height * 0.46f, peek + room))
+    return peek to half
+}
+
+@Composable
+private fun PlannerMenu(icon: ImageVector, label: String, items: @Composable ColumnScope.(() -> Unit) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        Box(Modifier.size(48.dp).clip(CircleShape).background(interfaceChip).tap { menu = true }, contentAlignment = Alignment.Center) {
+            Icon(icon, label, tint = interfaceAccentText, modifier = Modifier.size(22.dp))
+        }
+        DropdownMenu(menu, { menu = false }, containerColor = interfaceSheet) { items { menu = false } }
+    }
 }
 
 @Composable
 private fun RouteOptionsButton(model: AppModel) {
-    val dark = LocalDark.current
     val s = AppSettings
-    var menu by remember { mutableStateOf(false) }
-    Box {
-        Box(Modifier.size(48.dp).clip(CircleShape).background(interfaceChip).tap { menu = true }, contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Tune, "Route options", tint = primaryText, modifier = Modifier.size(22.dp))
-        }
-        DropdownMenu(menu, { menu = false }) {
+    PlannerMenu(Icons.Filled.Tune, kt("Route options", "Možnosti trasy")) {
             DropdownMenuItem(text = { Text(localizeLabel("Avoid tolls")) }, trailingIcon = { Checkbox(s.avoidTolls, null) },
                 onClick = { s.avoidTolls = !s.avoidTolls; model.reloadRoutes() })
-            DropdownMenuItem(text = { Text(if (Fmt.yards) "Avoid motorways" else "Avoid highways") }, trailingIcon = { Checkbox(s.avoidHighways, null) },
+            DropdownMenuItem(text = { Text(kt(if (Fmt.yards) "Avoid motorways" else "Avoid highways", "Vyhnout se dálnicím")) },
+                trailingIcon = { Checkbox(s.avoidHighways, null) },
                 onClick = { s.avoidHighways = !s.avoidHighways; model.reloadRoutes() })
+    }
+}
+
+@Composable
+private fun PlannerEngineButton(model: AppModel, plan: DirectionsState) {
+    val chosen = plan.engineOverride ?: AppSettings.routeEngine(plan.mode)
+    PlannerMenu(Icons.Filled.Route, kt("Routing engine", "Routovací engine")) { close ->
+        for (engine in RouteEngine.entries) {
+            val reason = when {
+                engine == RouteEngine.GOOGLE && AppSettings.noGoogle -> kt("Google is disabled", "Google je vypnutý")
+                engine == RouteEngine.MAPBOX && AppSettings.activeMapboxToken == null ->
+                    kt("Mapbox token required", "Je potřeba token Mapboxu")
+                else -> null
+            }
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(if (engine == RouteEngine.AUTO) kt("Automatic", "Automaticky") else engine.label)
+                        if (reason != null) Text(reason, fontSize = KType.caption, color = secondaryText)
+                    }
+                },
+                trailingIcon = if (chosen == engine) ({ Icon(Icons.Filled.Check, null, tint = interfaceAccentText) }) else null,
+                enabled = reason == null,
+                onClick = { close(); model.selectPlannerEngine(engine) },
+            )
         }
     }
 }
@@ -468,24 +648,52 @@ private fun ClosingLine(d: DirectionsState) {
     }
 }
 
+private fun routeSourceLabel(source: String): String? = when (source.lowercase()) {
+    "mapbox" -> "Mapbox"
+    "google" -> "Google Maps"
+    "osm" -> "OSM"
+    else -> null
+}
+
 /** One route to choose: the road it uses, how its traffic is, and its time, big. */
 @Composable
-private fun RouteCard(r: Route, on: Boolean, pick: () -> Unit) {
+private fun RouteCard(r: Route, on: Boolean, toll: Boolean? = null, comparison: Double? = null, showSource: Boolean = false, pick: () -> Unit) {
     val dark = LocalDark.current
     val fg = if (on) interfaceOnAccent else primaryText
     val tone by androidx.compose.animation.animateColorAsState(
         if (on) interfaceAccent else interfaceChip, label = "route selection")
+    val provider = if (showSource) routeSourceLabel(r.source) else null
     Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).clip(RoundedCornerShape(20.dp)).background(tone)
-        .tap(pick).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        .tap(pick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(r.summary?.let { "via $it" } ?: Fmt.distance(r.distanceMeters), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = fg,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(r.summary?.let { "via $it" } ?: Fmt.distance(r.distanceMeters), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = fg,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (provider != null) {
+                    Text(
+                        provider,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (on) fg else interfaceAccentText,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (on) fg.copy(alpha = 0.16f) else interfaceSurface)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            }
             if (r.mode == TravelMode.DRIVE && r.trafficSeconds != null) {
                 Text(if (r.delayLevel == 0) "Traffic is light" else "${Fmt.duration(r.durationSeconds - r.typicalSeconds)} slower than usual",
                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (on) fg else delayColor(r, dark), maxLines = 1, overflow = TextOverflow.Ellipsis)
             } else {
                 Text(if (r.summary == null) "Arrive ${Fmt.arrival(r.durationSeconds)}" else Fmt.distance(r.distanceMeters), fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold, color = if (on) fg.copy(alpha = 0.85f) else secondaryText, maxLines = 1)
+            }
+            if (toll != null) {
+                val difference = comparison?.takeIf { it >= 30.0 }?.let { " · +${Fmt.duration(it)}" }.orEmpty()
+                Text((if (toll) kt("Tolls", "S mýtem") else kt("No tolls", "Bez mýta")) + difference,
+                    fontSize = KType.caption, fontWeight = FontWeight.SemiBold, color = fg)
             }
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -495,14 +703,13 @@ private fun RouteCard(r: Route, on: Boolean, pick: () -> Unit) {
     }
 }
 
-/** The part of the trip sheet always in view: how long, how you go, and a giant Go. */
 @Composable
 fun TripHeader(model: AppModel) {
     val d = model.directions ?: return
     val dark = LocalDark.current
     val ctx = LocalContext.current
     Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!d.transit && (d.route != null || d.startRequested && !d.waitingForLocation)) GoButton(model, d.startRequested)
+        if (!d.transit && !d.waitingForLocation && (d.route != null || d.startRequested)) GoButton(model, d.startRequested)
         if (d.transit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f)) {
@@ -511,10 +718,7 @@ fun TripHeader(model: AppModel) {
                     Text(if (trip == null) d.destination.name else listOfNotNull(Fmt.duration(trip.durationSeconds), trip.arrive?.let { Fmt.time(Date(it)) }).joinToString(" · "),
                         color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (d.pickedTrip != null) IconButton({
-                    model.detent = SheetDetent.HALF
-                    model.frameRoute()
-                }) { Icon(Icons.Filled.Map, "Show trip on map", tint = interfaceAccentText) }
+                if (d.pickedTrip != null) IconButton(model::showWholeTransitTrip) { Icon(Icons.Filled.Map, "Show trip on map", tint = interfaceAccentText) }
                 if (model.detent == SheetDetent.FULL) IconButton({ model.detent = SheetDetent.HALF }) {
                     Icon(Icons.Filled.ExpandMore, "Half height")
                 } else IconButton({ model.detent = SheetDetent.FULL }) {
@@ -536,10 +740,14 @@ fun TripHeader(model: AppModel) {
                         Text(when {
                             model.location.denied -> AppModel.LOCATION_OFF_TEXT
                             model.location.systemOff -> "Turn on Location to start from where you are."
-                            else -> "Waiting for your location…"
+                            model.location.reducedAccuracy -> kt("Allow precise location to start navigation.", "Pro navigaci povol přesnou polohu.")
+                            else -> kt("Waiting for your location…", "Čekám na aktuální polohu…")
                         }, fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = primaryText)
-                        if (model.location.denied || model.location.systemOff)
+                        if (model.location.denied || model.location.systemOff || model.location.reducedAccuracy)
                             TextButton({ LocationService.openSettings(ctx) }) { Text(localizeLabel("Location settings")) }
+                        else if (d.startRequested) TextButton(model::startNavigation) {
+                            Text(kt("Refresh position", "Zkusit načíst polohu znovu"))
+                        }
                     }
                     r != null -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(Fmt.duration(r.durationSeconds), fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, color = delayColor(r, dark),
@@ -559,10 +767,12 @@ fun TripHeader(model: AppModel) {
                 }
             }
             Spacer(Modifier.width(8.dp))
-            if (!d.transit) RouteOptionsButton(model)
+            if (!d.transit) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RouteOptionsButton(model)
+                PlannerEngineButton(model, d)
+            }
         }
         ModeTabs(model, d)
-        ClosingLine(d)
     }
 }
 
@@ -599,7 +809,7 @@ private fun RowScope.ModeTile(icon: ImageVector, on: Boolean, loading: Boolean, 
 }
 
 @Composable
-fun TripBody(model: AppModel) {
+private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
     val d = model.directions ?: return
     val dark = LocalDark.current
     val ctx = LocalContext.current
@@ -607,10 +817,21 @@ fun TripBody(model: AppModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val r = d.route
         when {
-            d.transit -> TransitBody(model, d)
+            d.transit -> TransitBody(model, d, openTransit)
             r != null -> {
-                routeCards(d).forEachIndexed { index, candidate ->
-                    RouteCard(candidate, candidate.id == r.id) { model.selectRoute(index) }
+                ClosingLine(d)
+                val cards = routeCards(d)
+                val mixedSources = d.current.map { it.source.lowercase() }.distinct().size > 1
+                cards.forEach { candidate ->
+                    RouteCard(
+                        candidate,
+                        candidate.id == r.id,
+                        d.tollStatus[candidate.id],
+                        candidate.durationSeconds - d.current.first().durationSeconds,
+                        showSource = mixedSources,
+                    ) {
+                        model.selectRoute(d.current.indexOf(candidate))
+                    }
                 }
                 if (r.mode == TravelMode.DRIVE) {
                     Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp)) {
@@ -642,9 +863,10 @@ fun TripBody(model: AppModel) {
                 }
                 // More than three routes is rare; the ones past the cards stay reachable here.
                 if (d.current.size > 3) {
+                    val displayed = routeCards(d)
                     Column {
                         d.current.forEachIndexed { i, alt ->
-                            if (i >= 3 && alt.id != r.id) {
+                            if (alt !in displayed && alt.id != r.id) {
                                 Row(Modifier.fillMaxWidth().tap { model.selectRoute(i) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.AutoMirrored.Filled.CallSplit, null, tint = secondaryText, modifier = Modifier.width(22.dp))
                                     Spacer(Modifier.width(8.dp))
@@ -672,11 +894,51 @@ fun TripBody(model: AppModel) {
                             trailing = kt("View", "Zobrazit")) { model.openProfile(r) }
                     }
                 }
+                if (r.mode == TravelMode.DRIVE) {
+                    OutlinedButton({ model.replayRoute(r) }, Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.PlayArrow, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(kt("Rehearse route", "Přehrát trasu nanečisto"))
+                    }
+                }
+                if (RouteOfflineStore.enabled) {
+                    val pack = RouteOfflineStore.packs[RouteOfflineStore.idFor(r)]
+                    OutlinedButton({ RouteOfflineStore.propose(r, d.destination.name) }, Modifier.fillMaxWidth(),
+                        enabled = Connectivity.online && RouteOfflineStore.progress == null && pack?.ready != true) {
+                        Icon(Icons.Filled.Download, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (pack?.ready == true) kt("Route map saved", "Mapa trasy stažena")
+                            else kt("Download map along route", "Stáhnout mapu podél trasy"))
+                    }
+                    val download = RouteOfflineStore.progress
+                    if (download?.id == RouteOfflineStore.idFor(r)) {
+                        val fraction = download.fraction
+                        if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
                 ExpandableSteps(r, onStep = model::previewPlannedStep)
-                Row(Modifier.height(52.dp).clip(CircleShape).background(interfaceTonal).tap { ctx.share(d.destination.shareUrl) }.padding(horizontal = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Share, null, tint = interfaceOnTonal, modifier = Modifier.size(20.dp))
-                    Text(localizeLabel("Share place"), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = interfaceOnTonal)
+                if (d.mode == TravelMode.WALK && d.walkingEntrance != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.DoorFront, null, tint = interfaceAccentText)
+                        Text(kt("Route ends at the mapped entrance", "Trasa vede ke vstupu do budovy"), color = secondaryText)
+                    }
+                }
+                val plan = model.routePlan("")
+                var saved by remember(r.id) { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton({ plan?.let { ctx.share(it.shareText()) } },
+                        Modifier.weight(1f), enabled = plan != null) {
+                        Icon(Icons.Filled.Share, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(localizeLabel("Share route"))
+                    }
+                    FilledTonalButton({ plan?.let(model::saveRoadPlan); saved = true },
+                        Modifier.weight(1f), enabled = plan != null && !saved) {
+                        Icon(if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (saved) kt("Saved", "Uloženo") else localizeLabel("Save route"))
+                    }
                 }
             }
             d.mode in d.loading -> Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -789,14 +1051,14 @@ private fun clock(t: Long) = Fmt.time(Date(t))
 
 /** The Transit tab: each trip as a row of line chips with its times, the picked one's legs below. */
 @Composable
-fun TransitBody(model: AppModel, state: DirectionsState) {
+private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int, String) -> Unit) {
     val ctx = LocalContext.current
-    var kind by remember { mutableIntStateOf(if (state.transitTime == null) 0 else if (state.arriveBy) 2 else 1) }
-    var whenAt by remember { mutableLongStateOf(state.transitTime ?: System.currentTimeMillis()) }
+    val kind = if (state.transitTime == null) 0 else if (state.arriveBy) 2 else 1
+    val whenAt = state.transitTime ?: System.currentTimeMillis()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            listOf("Leave now", "Depart at", "Arrive by").forEachIndexed { i, label ->
-                SegmentedButton(kind == i, { kind = i; model.setTransitTime(i, whenAt) }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(label, maxLines = 1) }
+            listOf(kt("Now", "Teď"), kt("Depart at", "Odjezd"), kt("Arrive by", "Příjezd")).forEachIndexed { i, label ->
+                SegmentedButton(kind == i, { if (kind != i) model.setTransitTime(i, whenAt) }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(label, maxLines = 1) }
             }
         }
         if (kind != 0) {
@@ -810,14 +1072,16 @@ fun TransitBody(model: AppModel, state: DirectionsState) {
                             c.set(y, mo, day)
                             TimePickerDialog(ctx, { _, h, min ->
                                 c.set(Calendar.HOUR_OF_DAY, h); c.set(Calendar.MINUTE, min)
-                                whenAt = max(c.timeInMillis, System.currentTimeMillis() - 3_600_000)
-                                model.setTransitTime(kind, whenAt)
+                                c.set(Calendar.SECOND, 0)
+                                c.set(Calendar.MILLISECOND, 0)
+                                model.setTransitTime(kind, c.timeInMillis)
                             }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(ctx)).show()
                         }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
                     }.padding(horizontal = 10.dp, vertical = 6.dp))
             }
         }
     }
+    TransitPlannerOptions(state.transitOptions, model::setTransitOptions)
     if (state.missingOrigin) return
     state.recommendedWalk?.let { walk ->
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(interfaceHighlight)
@@ -832,47 +1096,27 @@ fun TransitBody(model: AppModel, state: DirectionsState) {
         }
     }
     val trips = state.trips
-    var expandedTrip by rememberSaveable { mutableStateOf<String?>(null) }
-    var bookmarkedTrip by rememberSaveable { mutableStateOf<String?>(null) }
+    if (trips != null && (state.transitEarlier != null || state.transitLater != null)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton({ model.moveTransitPage(earlier = true) }, enabled = state.transitEarlier != null) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(kt("Earlier", "Dřívější spoje"))
+            }
+            TextButton({ model.moveTransitPage(earlier = false) }, enabled = state.transitLater != null) {
+                Text(kt("Later", "Pozdější spoje"))
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp))
+            }
+        }
+    }
     when {
-        trips != null && trips.isNotEmpty() -> {
+        !trips.isNullOrEmpty() -> {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                trips.forEachIndexed { i, t ->
-                    val picked = t.id == state.pickedTrip?.id
-                    val expanded = picked && expandedTrip == t.id
-                    Column {
-                        val shown = if (picked) model.latestTransit(t) ?: t else t
-                        val live = if (picked) model.transitLive else emptyMap()
-                        TripRow(shown, picked, expanded, live, select = {
-                            if (!picked) {
-                                expandedTrip = null
-                                model.selectTrip(i)
-                            }
-                        }, toggleDetails = {
-                            if (!picked) model.selectTrip(i)
-                            expandedTrip = if (expanded) null else t.id
-                        })
-                        if (picked) {
-                            val disrupted = shown.rides.any { it.cancelled || live[it.tripId]?.cancelled == true } ||
-                                shown.transferWarnings(live, AppSettings.learnedWalkingPace).any { it.kind == TransferTiming.Kind.MISSED }
-                            Button({ if (disrupted) model.loadTransit() else model.startTransitNavigation() },
-                                Modifier.fillMaxWidth().padding(top = 5.dp).heightIn(min = 45.dp)) {
-                                Icon(if (disrupted) Icons.Filled.Refresh else Icons.Filled.Navigation, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (disrupted) "Find another connection" else "Start transit navigation")
-                            }
-                            TextButton({
-                                model.saveTransitPlan(t)
-                                bookmarkedTrip = t.id
-                            }, enabled = t.id != bookmarkedTrip && t.depart != null && model.routePlan("", t) != null) {
-                                Icon(if (t.id == bookmarkedTrip) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                    null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (t.id == bookmarkedTrip) "Saved for later" else "Save for later")
-                            }
-                        }
-                        if (expanded) TransitSteps(shown, live = live, onStep = model::previewTransitStep)
-                    }
+                trips.forEachIndexed { index, trip ->
+                    val picked = trip.id == state.pickedTrip?.id
+                    TripRow(if (picked) model.latestTransit(trip) ?: trip else trip, picked,
+                        if (picked) model.transitLive else emptyMap()) { openTrip(index, trip.id) }
                 }
             }
             Text(localizeLabel("Timetables from Transitous"), fontSize = KType.caption, color = secondaryText, modifier = Modifier.padding(top = 4.dp))
@@ -895,24 +1139,32 @@ fun TransitBody(model: AppModel, state: DirectionsState) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TripRow(trip: TransitTrip, picked: Boolean, expanded: Boolean, liveUpdates: Map<String, TransitLive>, select: () -> Unit, toggleDetails: () -> Unit) {
+private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String, TransitLive>, open: () -> Unit) {
+    val departure = trip.depart
+    val date = departure?.let(::Date)
+    val today = java.time.LocalDate.now()
+    val departureDate = departure?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
     val live = liveUpdates[trip.rides.firstOrNull()?.tripId]
     val shape = RoundedCornerShape(18.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(interfaceGround)
         .border(1.dp, if (picked) interfaceAccent else secondaryText.copy(alpha = 0.25f), shape)
-        .tap(select).padding(start = 12.dp, end = 5.dp, top = 2.dp, bottom = 11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        .tap(open).padding(start = 12.dp, end = 5.dp, top = 2.dp, bottom = 11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val a = trip.depart; val b = trip.arrive
             if (a != null && b != null) Text("${clock(a)} – ${clock(b)}", fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = primaryText)
             Spacer(Modifier.weight(1f))
             Text(Fmt.duration(trip.durationSeconds), fontSize = KType.headline, fontWeight = FontWeight.Bold,
                 color = if (picked) interfaceAccentText else primaryText)
-            IconButton(toggleDetails) {
-                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    if (expanded) "Collapse trip details" else "Expand trip details", tint = primaryText)
+            IconButton(open) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, kt("Trip details", "Detail spojení"), tint = primaryText)
             }
         }
+        if (departureDate != null && departureDate != today && date != null) {
+            Text(java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(date),
+                fontSize = KType.caption, color = secondaryText)
+        }
         TransitTimeBar(trip, liveUpdates)
+        LeaveCountdownPill(trip, liveUpdates, compact = true)
         // The labels wrap independently of the timeline so even a short connecting leg keeps its name.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             trip.legs.forEachIndexed { i, leg ->
@@ -1038,7 +1290,15 @@ fun PickerSearchField(
     var voiceUnavailable by remember { mutableStateOf(false) }
     val dictate = rememberDictation({ voiceUnavailable = false; onQuery(it) }, { voiceUnavailable = true })
     val requester = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(autoFocus) { if (autoFocus) runCatching { requester.requestFocus() } }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) {
+            withFrameNanos { }
+            runCatching { requester.requestFocus() }
+            delay(100)
+            keyboard?.show()
+        }
+    }
     Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(48.dp).clip(RoundedCornerShape(14.dp))
         .background(interfaceSurface).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Filled.Search, null, tint = secondaryText, modifier = Modifier.size(22.dp))
@@ -1147,6 +1407,24 @@ fun EndpointPicker(model: AppModel, destination: Boolean = false) {
     val osm = AppSettings.noGoogle || withinOsm
     var suggestions by remember { mutableStateOf(SuggestParser.Result()) }
     var searching by remember { mutableStateOf(false) }
+    val list = rememberLazyListState()
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val s = AppSettings
+    val myPlaces = remember(s.home, s.work, s.placeShortcuts, s.parking, s.saved) {
+        (listOfNotNull(s.home, s.work) + s.placeShortcuts + listOfNotNull(s.parking) + s.saved).distinctBy { it.id }
+    }
+    val recent = remember(myPlaces, s.recentPlaces) {
+        val savedIds = myPlaces.mapTo(HashSet()) { it.id }
+        s.recentPlaces.filterNot { it.id in savedIds }.distinctBy { it.id }.take(6)
+    }
+    var jumpToMyPlaces by remember { mutableStateOf(false) }
+    LaunchedEffect(jumpToMyPlaces, query.isBlank()) {
+        if (jumpToMyPlaces && query.isBlank()) {
+            // First item is the picker actions, then the optional recent heading and rows.
+            list.scrollToItem(1 + if (recent.isEmpty()) 0 else 1 + recent.size)
+            jumpToMyPlaces = false
+        }
+    }
     val title = if (destination) "Change destination" else "Change start"
     val (center, span) = model.directions?.takeIf { it.missingOrigin }?.destination?.location?.let { it to 50_000.0 } ?: model.viewport
     fun close() {
@@ -1199,7 +1477,20 @@ fun EndpointPicker(model: AppModel, destination: Boolean = false) {
 
     PickerPage(title, ::close) {
         PickerSearchField(query, { query = it; submitted = null }, "Search places or addresses", autoFocus = false, onSearch = { search() })
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (myPlaces.isNotEmpty()) TextButton({
+            keyboard?.hide()
+            query = ""
+            submitted = null
+            jumpToMyPlaces = true
+        }, Modifier.padding(horizontal = 16.dp).align(Alignment.Start)) {
+            Icon(Icons.Filled.Bookmarks, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(kt("My places", "Moje místa"))
+        }
+        val places = if (query.isBlank()) recent + myPlaces else suggestions.places.distinctBy { it.id }.take(25)
+        val idleSearch = query.isBlank()
+        val recentCount = if (idleSearch) recent.size else 0
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             item {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (!AppSettings.noGoogle) FilterChipLabel(if (osm) "OpenStreetMap" else kt("All sources", "Všechny zdroje"), osm, menu = false) { withinOsm = !withinOsm }
@@ -1223,17 +1514,16 @@ fun EndpointPicker(model: AppModel, destination: Boolean = false) {
             if (query.isNotBlank() && submitted != query.trim()) item {
                 IconRow(Icons.Filled.Search, "Search for “${query.trim()}”") { search() }
             }
-            if (searching) item { Text(localizeLabel("Searching…"), Modifier.padding(16.dp), color = secondaryText) }
-            val places = if (query.isBlank()) {
-                val s = AppSettings
-                (listOfNotNull(s.home, s.work) + s.placeShortcuts + s.recentPlaces.take(6) + s.saved.take(8)).distinctBy { it.id }
-            } else suggestions.places.distinctBy { it.id }.take(25)
-            if (places.isNotEmpty() && query.isBlank()) item { SectionTitle("Saved and recent") }
-            items(places, key = { it.id }) { place ->
+            if (searching && !idleSearch) item { Text(localizeLabel("Searching…"), Modifier.padding(16.dp), color = secondaryText) }
+            if (recentCount != 0) item("recent-heading") { SectionTitle(kt("Recent places", "Nedávná místa")) }
+            itemsIndexed(places, key = { _, place -> "endpoint:${place.id}" }) { index, place ->
+                Column {
+                    if (idleSearch && index == recentCount) SectionTitle(kt("My places", "Moje místa"))
                 Box(Modifier.padding(horizontal = 16.dp).clip(RoundedCornerShape(18.dp)).background(interfaceSurface)) {
                     PlaceResultSummary(place, onOpen = { pick(place) }, here = model.userLatLng, openLabel = "Use this place") {
                         FilledTonalIconButton({ pick(place) }) { Icon(Icons.Filled.Check, "Use ${place.name}") }
                     }
+                }
                 }
             }
             if (query.isBlank()) {
@@ -1253,7 +1543,13 @@ fun EndpointPicker(model: AppModel, destination: Boolean = false) {
 @Composable
 fun StopPicker(model: AppModel) {
     var query by rememberSaveable { mutableStateOf(model.stopSearch?.query.orEmpty()) }
-    val close = { model.clearStopDraft(); model.addingStop = false }
+    val close = {
+        model.stopDraft?.takeIf { !it.loading && it.query == query.trim() }?.let {
+            AppSettings.addRecentStopSearch(it.query)
+        }
+        model.clearStopDraft()
+        model.addingStop = false
+    }
     DisposableEffect(Unit) { onDispose { model.clearStopDraft() } }
     LaunchedEffect(query) {
         model.clearStopDraft()
@@ -1263,13 +1559,19 @@ fun StopPicker(model: AppModel) {
         }
     }
     fun search() { model.searchStops(query, named = OutdoorData.kind(query) == null) }
-    var detent by rememberSaveable { mutableStateOf(SheetDetent.HALF) }
+    var detent by rememberSaveable { mutableStateOf(SheetDetent.FULL) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val imeOpen = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
     fun hideKeyboard() {
         keyboard?.hide()
         focus.clearFocus()
+    }
+    val list = rememberLazyListState()
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) hideKeyboard()
+        }
     }
     fun resize(value: SheetDetent) {
         if (value != SheetDetent.FULL) hideKeyboard()
@@ -1278,7 +1580,6 @@ fun StopPicker(model: AppModel) {
     androidx.activity.compose.BackHandler {
         when {
             imeOpen -> hideKeyboard()
-            detent == SheetDetent.FULL -> resize(SheetDetent.HALF)
             else -> close()
         }
     }
@@ -1290,15 +1591,18 @@ fun StopPicker(model: AppModel) {
                 halfFraction = 0.62f, fullFraction = 1f, edgeToEdge = true,
                 header = {
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton({ hideKeyboard(); close() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"))
+                        }
                         Text(stringResource(R.string.add_stop_title), Modifier.weight(1f), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
                         IconButton({ resize(if (detent == SheetDetent.FULL) SheetDetent.HALF else SheetDetent.FULL) }) {
                             Icon(if (detent == SheetDetent.FULL) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess, "Resize search panel")
                         }
-                        IconButton(close) { Icon(Icons.Filled.Close, "Close stop search") }
                     }
-                    PickerSearchField(query, { query = it }, "Search by name or address", autoFocus = false, onFocused = { resize(SheetDetent.FULL) }, onSearch = ::search)
+                    PickerSearchField(query, { query = it }, "Search by name or address", autoFocus = true, onFocused = { resize(SheetDetent.FULL) }, onSearch = ::search)
                 }, content = {
-                    LazyColumn(Modifier.fillMaxSize().imePadding().navigationBarsPadding(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                    LazyColumn(Modifier.fillMaxSize().imePadding().navigationBarsPadding(), state = list,
+                        contentPadding = PaddingValues(bottom = 16.dp)) {
                         if (query.trim().isNotEmpty()) {
                             val current = model.stopDraft?.takeIf { it.query == query.trim() }
                             if (current?.loading == true) item {
@@ -1329,6 +1633,15 @@ fun StopPicker(model: AppModel) {
                             return@LazyColumn
                         }
                         item { IconRow(Icons.Filled.AddLocationAlt, "Choose a point on the map") { model.beginStopPin() } }
+                        val stopQueries = AppSettings.recentStopSearches.take(5)
+                        val generalQueries = (AppSettings.recents + AppSettings.recentPlaces.map { it.name })
+                            .distinctBy { Place.fold(it) }.filterNot { query ->
+                            AppSettings.recentStopSearches.any { it.equals(query, ignoreCase = true) }
+                        }.take(5)
+                        if (stopQueries.isNotEmpty()) item { SectionTitle(kt("Recent stop searches", "Nedávná hledání zastávek")) }
+                        items(stopQueries) { recent -> IconRow(Icons.Filled.History, recent) { query = recent } }
+                        if (generalQueries.isNotEmpty()) item { SectionTitle(kt("Recent map searches", "Nedávná hledání na mapě")) }
+                        items(generalQueries) { recent -> IconRow(Icons.Filled.History, recent) { query = recent } }
                         item { SectionTitle("Along the route") }
                         val categories = Category.all.filter { it.icon in listOf(Icons.Filled.LocalGasStation,
                             Icons.Filled.LocalCafe, Icons.Filled.Restaurant, Icons.Filled.ShoppingCart,
@@ -1446,7 +1759,7 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
 
 @Composable
 fun StopPinOverlay(model: AppModel, showMapbox: Boolean, center: () -> LatLng?) {
-    MapPinOverlay("Add this stop", showMapbox, { model.finishStopPin() }) { center()?.let(model::finishStopPin) }
+    MapPinOverlay("Add this stop", showMapbox, { model.finishStopPin() }) { center()?.let { model.finishStopPin(it) } }
 }
 
 @Composable

@@ -52,12 +52,35 @@ data class SavedPlan(
 
 internal fun TransitTrip.savedLineKeys(): List<String> = rides.map { "${it.mode}:${it.line}" }
 
-data class PlaceFolder(val name: String, val members: Set<String> = emptySet(), val id: String = UUID.randomUUID().toString()) {
-    fun toMap() = mapOf("id" to id, "name" to name, "members" to members.toList())
+data class PlaceFolder(
+    val name: String,
+    val members: Set<String> = emptySet(),
+    val id: String = UUID.randomUUID().toString(),
+    val colorHex: String = "#0F9D58",
+    val showOnMap: Boolean = true,
+) {
+    fun toMap() = mapOf(
+        "id" to id,
+        "name" to name,
+        "members" to members.toList(),
+        "colorHex" to colorHex,
+        "showOnMap" to showOnMap,
+    )
     companion object {
+        val palette = listOf(
+            "#0F9D58", "#1A73E8", "#E37400", "#D93025",
+            "#7C3AED", "#0891B2", "#DB2777", "#475569",
+        )
+        fun spriteId(colorHex: String): String =
+            "mine-folder-${colorHex.removePrefix("#").lowercase(java.util.Locale.ROOT)}"
         fun fromMap(m: Map<String, Any?>): PlaceFolder? {
-            return PlaceFolder(m["name"] as? String ?: return null,
-                m["members"].asList().orEmpty().filterIsInstance<String>().toSet(), m["id"] as? String ?: return null)
+            return PlaceFolder(
+                name = m["name"] as? String ?: return null,
+                members = m["members"].asList().orEmpty().filterIsInstance<String>().toSet(),
+                id = m["id"] as? String ?: return null,
+                colorHex = (m["colorHex"] as? String)?.takeIf(MapPalette::isColor) ?: "#0F9D58",
+                showOnMap = (m["showOnMap"] as? Boolean) ?: true,
+            )
         }
     }
 }

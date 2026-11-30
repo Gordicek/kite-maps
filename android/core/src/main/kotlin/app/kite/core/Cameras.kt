@@ -82,7 +82,12 @@ object Overpass {
     data class RoadControl(val kind: ControlKind, val along: Double, val at: LatLng? = null)
     data class ControlWay(val line: List<LatLng>, val oneWay: Int)
     data class RoadsideNode(val kind: ControlKind, val at: LatLng, val direction: String? = null,
-                            val roads: List<ControlWay> = emptyList())
+                            val roads: List<ControlWay> = emptyList(), val signOnly: Boolean = false)
+
+    private const val STOP_SIGN_TAG = "(^|[;,]) *(CZ:P0?6|stop) *(\$|[;,])"
+    private val stopSignTag = Regex(STOP_SIGN_TAG, RegexOption.IGNORE_CASE)
+    private fun stopNodes(filter: String) =
+        """node["highway"="stop"]$filter;node["traffic_sign"~"$STOP_SIGN_TAG",i]$filter;"""
 
     suspend fun controlsInBox(box: Box): List<RoadsideNode>? {
         val filter = "(${box.s.plain()},${box.w.plain()},${box.n.plain()},${box.e.plain()})"
@@ -101,11 +106,11 @@ object Overpass {
 
     private suspend fun controlsQuery(signals: String, others: String, walking: Boolean = false, withWays: Boolean = false): ByteArray? {
         val tags = if (walking) """node["highway"="crossing"]$others;node["railway"="crossing"]$others;"""
-        else """node["highway"="traffic_signals"]$signals;node["highway"="stop"]$others;node["railway"="level_crossing"]$others;"""
+        else """node["highway"="traffic_signals"]$signals;${stopNodes(others)}node["railway"="level_crossing"]$others;"""
         val roads = if (withWays) """way(bn.controls)["highway"];out geom 180;""" else ""
-        return withTimeoutOrNull(12_000) {
+        return withTimeoutOrNull(if (withWays) 7_000 else 5_000) {
             firstAnswer("""[out:json][timeout:8];($tags)->.controls;.controls out body 900;$roads""",
-                stagger = 1.5, useLocalMirrors = true, get = !signals.startsWith("(around:")) { Json.obj(it)?.get("elements").asList() != null }
+                stagger = 1.5, useLocalMirrors = !signals.startsWith("(around:")) { Json.obj(it)?.get("elements").asList() != null }
         }
     }
 
@@ -140,6 +145,7 @@ object Overpass {
             if (directional && !fromRouter &&
                 ((node.roads.isNotEmpty() || relative != 0) && !verifiedWay || hit.offset > radius && !verifiedWay))
                 return@mapNotNull null
+            if (node.signOnly && !verifiedWay && hit.offset > 3) return@mapNotNull null
             if (!directional && hit.offset > radius && !fromRouter) return@mapNotNull null
             RoadControl(node.kind, hit.along, Geo.point(line, hit.along, cum))
         }
@@ -176,10 +182,15 @@ object Overpass {
     /** Merge independent observations of the same approach, preserving the provider's anchor. */
     fun mergeRoadControls(vararg sources: List<RoadControl>): List<RoadControl> {
         val merged = mutableListOf<RoadControl>()
+        val distances = ControlKind.entries.associateWith { java.util.TreeSet<Double>() }
         for (source in sources) {
             for (control in source) {
                 val separation = if (control.kind == ControlKind.SIGNAL) 40 else 30
-                if (merged.none { it.kind == control.kind && abs(it.along - control.along) < separation }) merged += control
+                val kind = distances.getValue(control.kind)
+                if (kind.floor(control.along)?.let { control.along - it < separation } == true ||
+                    kind.ceiling(control.along)?.let { it - control.along < separation } == true) continue
+                kind.add(control.along)
+                merged += control
             }
         }
         return merged.sortedBy { it.along }
@@ -269,7 +280,7 @@ object Overpass {
         if (plate) parts.add("node[\"surveillance:type\"=\"ALPR\"](around:150,$c);")
         if (limits) parts.add("way[\"highway\"][\"maxspeed\"](around:12,$c);")
         if (speed) parts.add("relation[\"enforcement\"=\"average_speed\"](around:200,$c);")
-        val controls = """(node["highway"="traffic_signals"](around:30,$c);node["highway"="stop"](around:22,$c);node["railway"="level_crossing"](around:22,$c);)->.controls;"""
+        val controls = """(node["highway"="traffic_signals"](around:30,$c);${stopNodes("(around:22,$c)")}node["railway"="level_crossing"](around:22,$c);)->.controls;"""
         val q = "[out:json][timeout:40];$controls(" + parts.joinToString("") +
             ".controls;way(bn.controls)[highway];);out body geom 8000;"
         return firstAnswer(q) { parse(it) != null }
@@ -359,9 +370,10 @@ object Overpass {
         }
         return elements.mapNotNull { e ->
             val tags = e.tags()
+            val isStop = tags["highway"] == "stop"
             val kind = when {
                 tags["highway"] == "traffic_signals" -> ControlKind.SIGNAL
-                tags["highway"] == "stop" -> ControlKind.STOP
+                isStop || stopSignTag.containsMatchIn(tags["traffic_sign"].orEmpty()) -> ControlKind.STOP
                 tags["railway"] == "level_crossing" -> ControlKind.RAIL
                 tags["highway"] == "crossing" || tags["railway"] == "crossing" -> ControlKind.CROSSING
                 else -> return@mapNotNull null
@@ -373,7 +385,8 @@ object Overpass {
                 ControlKind.STOP -> tags["stop:direction"]
                 else -> null
             } ?: tags["direction"]
-            RoadsideNode(kind, LatLng(lat, lng), direction, roads[e["id"].long()].orEmpty())
+            RoadsideNode(kind, LatLng(lat, lng), direction, roads[e["id"].long()].orEmpty(),
+                signOnly = kind == ControlKind.STOP && !isStop)
         }
     }
 
@@ -453,26 +466,36 @@ object Overpass {
     fun speedLimits(ways: List<LimitWay>, line: List<LatLng>): List<SpeedLimit> {
         if (line.size < 2) return emptyList()
         val cum = Geo.cumulative(line)
-        data class Span(val from: Double, val to: Double, val kmh: Double?)
+        data class Span(val from: Double, val to: Double, val kmh: Double)
         val spans = mutableListOf<Span>()
         for (w in ways) {
-            val hits = w.line.map { Geo.project(it, line, cum) }.filter { it.offset < 12 }.map { it.along }
-            val lo = hits.minOrNull() ?: continue
-            val hi = hits.maxOrNull() ?: continue
-            if (hi - lo <= 20) continue
-            spans.add(Span(lo, hi, britishLimit(w.kmh, w.line[0])))
+            val kmh = w.kmh ?: continue
+            if (w.line.size < 2) continue
+            var first = w.line.first()
+            var a = Geo.project(first, line, cum)
+            for (point in w.line.drop(1)) {
+                val b = Geo.project(point, line, cum)
+                val length = first.distanceTo(point)
+                val matched = abs(b.along - a.along)
+                if (maxOf(a.offset, b.offset) <= 16 && matched >= 1.0 && matched in (length * 0.62)..(length * 1.4)) {
+                    spans.add(Span(minOf(a.along, b.along), maxOf(a.along, b.along), kmh))
+                }
+                first = point
+                a = b
+            }
         }
         if (spans.isEmpty()) return emptyList()
-        val out = mutableListOf<SpeedLimit>()
-        val total = cum.last()
-        var m = 0.0
-        while (m <= total) {
-            val here = spans.filter { it.from - 15 <= m && m <= it.to + 15 }.minByOrNull { it.to - it.from }
-            val kmh = here?.kmh
-            if (out.lastOrNull()?.let { it.kmh != kmh } != false) out.add(SpeedLimit(m, kmh))
-            m += 25
+        val starts = spans.sortedBy { it.from }
+        val active = java.util.PriorityQueue(compareBy<Span> { it.to - it.from })
+        var index = 0
+        return buildList {
+            for (at in (listOf(0.0) + spans.flatMap { listOf(it.from, it.to) }).distinct().sorted()) {
+                while (index < starts.size && starts[index].from <= at) active.add(starts[index++])
+                while (active.peek()?.let { it.to <= at } == true) active.remove()
+                val kmh = active.peek()?.kmh
+                if (isEmpty() || last().kmh != kmh) add(SpeedLimit(at, kmh))
+            }
         }
-        return out
     }
 
     fun query(filter: String, speed: Boolean, plate: Boolean): String {

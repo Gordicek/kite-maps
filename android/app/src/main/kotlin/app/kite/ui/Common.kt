@@ -3,6 +3,7 @@
 package app.kite.ui
 
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
@@ -23,14 +24,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import kotlin.math.roundToInt
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -62,6 +66,9 @@ fun Modifier.tap(onClick: () -> Unit): Modifier = this.clickable(onClick = onCli
  * anywhere: below full height the whole sheet moves; at full height its list scrolls, and
  * pulling down from the top of the list brings the sheet down.
  */
+internal const val MAP_CARD_MOTION_MS = 220
+internal const val MAP_CARD_HEADER_MOTION_MS = 155
+
 @Composable
 fun BottomSheet(
     detent: SheetDetent,
@@ -78,6 +85,9 @@ fun BottomSheet(
     onDismiss: (() -> Unit)? = null,
     dismissOnDragFromExpanded: Boolean = true,
     detentAnimationMillis: Int? = null,
+    stablePeekContent: Boolean = false,
+    acceptsInput: Boolean = true,
+    onHeaderHeight: ((Dp) -> Unit)? = null,
     header: @Composable ColumnScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -163,28 +173,40 @@ fun BottomSheet(
     }
 
     val floating = !edgeToEdge && detent != SheetDetent.FULL
+    val reduced = AppSettings.reducedMotion
+    val edgePad by animateDpAsState(if (floating) 8.dp else 0.dp,
+        if (reduced) snap() else tween(MAP_CARD_MOTION_MS), label = "sheetPad")
+    val corner by animateDpAsState(if (floating) 34.dp else 28.dp,
+        if (reduced) snap() else tween(MAP_CARD_MOTION_MS), label = "sheetCorner")
+    val elevation by animateDpAsState(if (floating) 5.dp else 0.dp,
+        if (reduced) snap() else tween(MAP_CARD_MOTION_MS), label = "sheetElevation")
     val shape = if (edgeToEdge) RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        else RoundedCornerShape(if (floating) 34.dp else 28.dp)
+        else RoundedCornerShape(corner)
+    val chrome = Modifier.shadow(elevation, shape)
+        .clip(shape).background(interfaceSheet.copy(alpha = if (opaque) 1f else 0.97f))
+        .border(0.75.dp, Color.White.copy(alpha = if (dark) 0.12f else 0.5f), shape)
     Column(
         Modifier
-            .padding(horizontal = if (floating) 8.dp else 0.dp)
-            .padding(bottom = if (floating) 8.dp else 0.dp)
+            .padding(horizontal = edgePad)
+            .padding(bottom = edgePad)
             .fillMaxWidth()
+            .then(if (stablePeekContent) chrome else Modifier)
             .layout { child, constraints ->
-                val height = (if (dragging) target else animated.value).coerceIn(low, top)
+                val animatedHeight = (if (dragging) target.coerceIn(low, top) else animated.value.coerceIn(0f, containerHeight.toPx()))
                     .roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
-                val placeable = child.measure(constraints.copy(minHeight = height, maxHeight = height))
-                layout(placeable.width, height) { placeable.placeRelative(0, 0) }
+                val settlingToPeek = stablePeekContent && !dragging && effectiveDetent == SheetDetent.PEEK &&
+                    animatedHeight > lowestVisible.roundToInt()
+                val contentHeight = if (settlingToPeek) maxOf(animatedHeight, height(SheetDetent.HALF).roundToInt())
+                    .coerceAtMost(constraints.maxHeight) else animatedHeight
+                val placeable = child.measure(constraints.copy(minHeight = contentHeight, maxHeight = contentHeight))
+                layout(placeable.width, animatedHeight) { placeable.placeRelative(0, 0) }
             }
-            .shadow(if (floating) 5.dp else 0.dp, shape)
-            .clip(shape)
-            .background(interfaceSheet.copy(alpha = if (opaque) 1f else 0.97f))
-            .border(0.75.dp, Color.White.copy(alpha = if (dark) 0.12f else 0.5f), shape)
+            .then(if (stablePeekContent) Modifier else chrome)
             .nestedScroll(connection)
     ) {
         Column(
             Modifier.fillMaxWidth()
-                .draggable(rememberDraggableState { delta ->
+                .then(if (acceptsInput) Modifier.draggable(rememberDraggableState { delta ->
                     dragging = true
                     val anchor = height(effectiveDetent)
                     drag = (drag + delta).coerceIn(anchor - top, anchor - low)
@@ -192,11 +214,14 @@ fun BottomSheet(
                     onDragStarted = { dragging = true }, onDragStopped = { v -> settle(v) })
                 .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {
                     if (detent == SheetDetent.PEEK) onDetent(SheetDetent.HALF)
-                },
+                } else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.padding(top = 8.dp, bottom = 6.dp).size(36.dp, 4.dp).clip(CircleShape).background(secondaryText.copy(alpha = 0.45f)))
-            Column(Modifier.fillMaxWidth()) { header() }
+            val measureHeader = if (onHeaderHeight == null) Modifier else Modifier
+                .wrapContentHeight(Alignment.Top, unbounded = true)
+                .onSizeChanged { onHeaderHeight(with(density) { it.height.toDp() } + 18.dp) }
+            Column(Modifier.fillMaxWidth().then(measureHeader)) { header() }
         }
         Column(Modifier.fillMaxWidth().weight(1f)) { content() }
     }
@@ -206,13 +231,13 @@ internal fun shouldDismissSheet(projectedHeight: Float, lowestVisible: Float): B
     lowestVisible > 0f && projectedHeight < lowestVisible * 0.66f
 
 /**
- * The bar along the bottom: Map, Saved and Settings as three icons in one slim see-through pill,
+ * The bar along the bottom: Map, Saved and Settings as three icons in one slim pill,
  * with a dot under the page you're on. Each is still a big target (72 by 60).
  */
 @Composable
 fun KiteDock(model: AppModel, modifier: Modifier = Modifier) {
     Box(modifier.navigationBarsPadding().padding(bottom = 10.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Row(Modifier.height(60.dp).glass(CircleShape).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.height(60.dp).glass(CircleShape, solid = true).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             @Composable
             fun item(tab: AppTab, icon: ImageVector, title: String) {
                 val on = model.tab == tab
@@ -220,6 +245,7 @@ fun KiteDock(model: AppModel, modifier: Modifier = Modifier) {
                 Column(
                     Modifier.size(72.dp, 60.dp).clip(CircleShape).clickable {
                         if (tab != model.tab && model.tab == AppTab.SETTINGS) model.reloadRoutes()
+                        model.placesMenuExpanded = false
                         model.tab = tab
                     },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
@@ -401,7 +427,11 @@ fun MapLookButton(look: MapLook, size: Dp = 52.dp, onClick: () -> Unit) {
 }
 
 @Composable
-fun CompassButton(heading: Double, enabled: Boolean, size: Dp = 44.dp, onClick: () -> Unit) {
+fun CompassButton(heading: Double, enabled: Boolean, size: Dp = 44.dp, onClick: () -> Unit) =
+    CompassButton({ heading }, enabled, size, onClick)
+
+@Composable
+fun CompassButton(heading: () -> Double, enabled: Boolean, size: Dp = 44.dp, onClick: () -> Unit) {
     val gray = if (enabled) interfaceAccentText else secondaryText
     Box(Modifier.size(size).glass(CircleShape, solid = true)
         .then(if (enabled) Modifier.border(1.5.dp, interfaceAccent, CircleShape) else Modifier)
@@ -409,12 +439,20 @@ fun CompassButton(heading: Double, enabled: Boolean, size: Dp = 44.dp, onClick: 
         .semantics { contentDescription = if (enabled) kt("Disable phone compass", "Vypnout kompas telefonu")
             else kt("Rotate map with phone", "Otáčet mapu podle telefonu") },
         contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(9.dp, 23.dp).rotate(-heading.toFloat())) {
-            val w = this.size.width
-            val h = this.size.height
-            drawPath(Path().apply { moveTo(w / 2, 0f); lineTo(w, h / 2); lineTo(0f, h / 2); close() }, Color(0xFFEA4335))
-            drawPath(Path().apply { moveTo(0f, h / 2); lineTo(w, h / 2); lineTo(w / 2, h); close() }, gray)
-        }
+        Box(
+            Modifier.size(9.dp, 23.dp)
+                .graphicsLayer { rotationZ = -heading().toFloat() }
+                .drawWithCache {
+                    val w = this.size.width
+                    val h = this.size.height
+                    val north = Path().apply { moveTo(w / 2, 0f); lineTo(w, h / 2); lineTo(0f, h / 2); close() }
+                    val south = Path().apply { moveTo(0f, h / 2); lineTo(w, h / 2); lineTo(w / 2, h); close() }
+                    onDrawBehind {
+                        drawPath(north, Color(0xFFEA4335))
+                        drawPath(south, gray)
+                    }
+                }
+        )
     }
 }
 
@@ -546,6 +584,8 @@ fun FullScreenDialog(onDismiss: () -> Unit, dismissOnBack: Boolean = true, conte
         SideEffect {
             window?.let { w ->
                 w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                w.setBackgroundDrawableResource(android.R.color.transparent)
+                w.setDimAmount(0f)
                 if (android.os.Build.VERSION.SDK_INT >= 28) w.attributes = w.attributes.apply {
                     layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }

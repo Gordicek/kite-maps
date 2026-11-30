@@ -553,10 +553,82 @@ object Directions {
             return@withContext Result(routes.map { StepMerge.tidy(it.maneuvers); Roundabouts.settle(it) },
                 "OpenStreetMap did not find a route.".takeIf { routes.isEmpty() })
         }
+        suspend fun refineGoogle(raw: List<Route>, osrmTask: Deferred<kotlin.Result<List<Route>>>): List<Route> {
+            var g = raw.filter { reaches(it.polyline, a, b) }.toMutableList()
+            if (heading != null) {
+                var ahead = g.filter { !startsBehind(it.polyline, heading) }
+                if (ahead.isEmpty() && (avoidHighways || avoidTolls)) ahead = g
+                g = (if (alternatives) ahead else ahead.take(1)).toMutableList()
+            }
+            if (g.isEmpty()) return emptyList()
+            if (!alternatives && g.size > 1) g = g.take(1).toMutableList()
+            val viaTasks = g.map { route ->
+                async(Dispatchers.IO) { runCatching { OSRM.routeVia(route.polyline, mode, spacing = 550.0) }.getOrNull() }
+            }
+            val plain = deadline(4.0) { osrmTask.await().getOrNull() }.orEmpty()
+            val vias = deadline(2.0) { viaTasks.awaitAll() }.orEmpty()
+            viaTasks.forEach { it.cancel() }
+            for (i in g.indices) {
+                val candidates = listOfNotNull(vias.getOrNull(i)) + plain
+                if (mode == TravelMode.DRIVE) {
+                    val refined = candidates.firstNotNullOfOrNull { roadGeometry(g[i], it) }
+                    if (refined != null) {
+                        g[i] = refined
+                        continue
+                    }
+                }
+                // Google's step positions are only trustworthy when its steps cover the whole line.
+                val complete = g[i].stepsComplete
+                val steps = StepMerge.adopt(candidates, g[i].polyline)
+                    ?: if (complete) StepMerge.adoptPiecewise(candidates, g[i].maneuvers, g[i].polyline) else null
+                if (steps != null) {
+                    StepMerge.dropFalseUTurns(steps, g[i].polyline)
+                    if (complete) {
+                        StepMerge.addGoogleLaneHints(steps, g[i].maneuvers)
+                        StepMerge.addGoogleExits(steps, g[i].maneuvers)
+                        StepMerge.addGoogleKinds(steps, g[i].maneuvers, g[i].polyline)
+                        StepMerge.addGoogleMissing(steps, g[i].maneuvers, g[i].polyline)
+                        StepMerge.addGoogleSigns(steps, g[i].maneuvers)
+                    }
+                    g[i].maneuvers = steps
+                    g[i].stepsComplete = true
+                }
+                g[i] = addMatchingLanes(g[i], candidates)
+            }
+            for (i in g.indices) {
+                for (m in g[i].maneuvers) if (m.type == ManeuverType.ROUNDABOUT && m.exit == null) m.exit = DirectionsParser.exitNumber(m.instruction)
+                StepMerge.tidy(g[i].maneuvers)
+                g[i] = Roundabouts.settle(g[i])
+                // Britain and Ireland ("slip road" is British).
+                if (a.lat in 49.8..61.0 && a.lng in -11.0..2.0) for (m in g[i].maneuvers) m.instruction = British.words(m.instruction)
+            }
+            return g
+        }
         // Off the main thread: fitting the open router's steps onto a long route (a drive across the
         // country) is millions of sums, enough to freeze the screen for seconds.
-        // Ask both at once: Google's route knows traffic, OSRM's steps read better.
         val osrmTask = async(Dispatchers.IO) { runCatching { OSRM.route(a, b, mode, via, heading) } }
+        // In Automatic route preview mode with both Mapbox and Google available, fetch BOTH in parallel,
+        // deduplicate identical routes, and automatically rank the best route first.
+        if (engine == RouteEngine.AUTO && alternatives && useGoogle && mapboxToken != null) {
+            val mapboxTask = async(Dispatchers.IO) { runCatching { mapbox() }.getOrDefault(emptyList()) }
+            val googleTask = async(Dispatchers.IO) {
+                runCatching { GoogleClient.shared.directions(a, b, mode, avoidHighways, avoidTolls, via) }
+                    .getOrDefault(emptyList())
+            }
+            val mapboxRaw = deadline(6.0) { mapboxTask.await() }.orEmpty()
+            val googleRaw = deadline(6.0) { googleTask.await() }.orEmpty()
+            mapboxTask.cancel()
+            googleTask.cancel()
+            val open = if (mapboxRaw.isNotEmpty() || googleRaw.isNotEmpty())
+                deadline(1.5) { osrmTask.await().getOrNull() }.orEmpty() else emptyList()
+            val mapboxDone = if (mapboxRaw.isNotEmpty()) finish(mapboxRaw.map { addMatchingLanes(it, open) }) else emptyList()
+            val googleDone = if (googleRaw.isNotEmpty()) refineGoogle(googleRaw, osrmTask) else emptyList()
+            val combined = deduplicateAndRank(mapboxDone + googleDone)
+            if (combined.isNotEmpty()) {
+                osrmTask.cancel()
+                return@withContext Result(combined)
+            }
+        }
         if (engine == RouteEngine.AUTO && mapboxToken != null && mode == TravelMode.DRIVE) {
             val primary = mapbox()
             if (primary.isNotEmpty()) {
@@ -585,55 +657,9 @@ object Directions {
         var err: String? = null
         if (useGoogle) {
             try {
-                var g = GoogleClient.shared.directions(a, b, mode, avoidHighways, avoidTolls, via)
-                    .filter { reaches(it.polyline, a, b) }.toMutableList()
-                if (heading != null) {
-                    var ahead = g.filter { !startsBehind(it.polyline, heading) }
-                    if (ahead.isEmpty() && (avoidHighways || avoidTolls)) ahead = g
-                    g = (if (alternatives) ahead else ahead.take(1)).toMutableList()
-                }
+                val raw = GoogleClient.shared.directions(a, b, mode, avoidHighways, avoidTolls, via)
+                val g = refineGoogle(raw, osrmTask)
                 if (g.isNotEmpty()) {
-                    if (!alternatives && g.size > 1) g = g.take(1).toMutableList()
-                    val viaTasks = g.map { route ->
-                        async(Dispatchers.IO) { runCatching { OSRM.routeVia(route.polyline, mode, spacing = 550.0) }.getOrNull() }
-                    }
-                    val plain = deadline(4.0) { osrmTask.await().getOrNull() }.orEmpty()
-                    val vias = deadline(2.0) { viaTasks.awaitAll() }.orEmpty()
-                    viaTasks.forEach { it.cancel() }
-                    for (i in g.indices) {
-                        val candidates = listOfNotNull(vias.getOrNull(i)) + plain
-                        if (mode == TravelMode.DRIVE) {
-                            val refined = candidates.firstNotNullOfOrNull { roadGeometry(g[i], it) }
-                            if (refined != null) {
-                                g[i] = refined
-                                continue
-                            }
-                        }
-                        // Google's step positions are only trustworthy when its steps cover the whole line.
-                        val complete = g[i].stepsComplete
-                        val steps = StepMerge.adopt(candidates, g[i].polyline)
-                            ?: if (complete) StepMerge.adoptPiecewise(candidates, g[i].maneuvers, g[i].polyline) else null
-                        if (steps != null) {
-                            StepMerge.dropFalseUTurns(steps, g[i].polyline)
-                            if (complete) {
-                                StepMerge.addGoogleLaneHints(steps, g[i].maneuvers)
-                                StepMerge.addGoogleExits(steps, g[i].maneuvers)
-                                StepMerge.addGoogleKinds(steps, g[i].maneuvers, g[i].polyline)
-                                StepMerge.addGoogleMissing(steps, g[i].maneuvers, g[i].polyline)
-                                StepMerge.addGoogleSigns(steps, g[i].maneuvers)
-                            }
-                            g[i].maneuvers = steps
-                            g[i].stepsComplete = true
-                        }
-                        g[i] = addMatchingLanes(g[i], candidates)
-                    }
-                    for (i in g.indices) {
-                        for (m in g[i].maneuvers) if (m.type == ManeuverType.ROUNDABOUT && m.exit == null) m.exit = DirectionsParser.exitNumber(m.instruction)
-                        StepMerge.tidy(g[i].maneuvers)
-                        g[i] = Roundabouts.settle(g[i])
-                        // Britain and Ireland ("slip road" is British).
-                        if (a.lat in 49.8..61.0 && a.lng in -11.0..2.0) for (m in g[i].maneuvers) m.instruction = British.words(m.instruction)
-                    }
                     osrmTask.cancel()
                     return@withContext Result(g)
                 }
@@ -662,6 +688,67 @@ object Directions {
         open?.filter { reaches(it.polyline, a, b) }?.let { if (it.isNotEmpty()) return@withContext Result(it.map { r -> StepMerge.tidy(r.maneuvers); Roundabouts.settle(r) }) }
         o.exceptionOrNull()?.let { err = it.message }
         Result(emptyList(), noRouteReason(a, b, mode, open) ?: err ?: "No route found.")
+    }
+
+    /** Whether two routes follow essentially the same physical roads. */
+    fun samePhysicalRoute(a: Route, b: Route): Boolean {
+        if (a.polyline.size < 2 || b.polyline.size < 2) return false
+        val shorter = min(a.distanceMeters, b.distanceMeters)
+        val lengthDiff = abs(a.distanceMeters - b.distanceMeters)
+        if (lengthDiff > max(350.0, shorter * 0.12)) return false
+        val tolerance = (shorter * 0.018).coerceIn(75.0, 350.0)
+        fun mostlyClose(src: List<LatLng>, target: List<LatLng>): Boolean {
+            val cum = Geo.cumulative(src)
+            val total = cum.lastOrNull() ?: return false
+            if (total < 1.0) return true
+            val samples = 16
+            var close = 0
+            for (i in 1..samples) {
+                val frac = 0.08 + 0.84 * (i - 1) / (samples - 1).toDouble()
+                val pt = Geo.point(src, total * frac, cum)
+                if (Geo.project(pt, target).offset <= tolerance) close++
+            }
+            return close * 100 >= samples * 80
+        }
+        return mostlyClose(a.polyline, b.polyline) && mostlyClose(b.polyline, a.polyline)
+    }
+
+    private fun routeQuality(r: Route): Int {
+        var score = 0
+        if (r.trafficSeconds != null) score += 40
+        if (r.trafficSpans.isNotEmpty()) score += 20
+        if (r.speedLimits.isNotEmpty()) score += 15
+        if (r.stepsComplete) score += 15
+        if (r.laneApproaches.isNotEmpty()) score += 10
+        return score
+    }
+
+    /** Deduplicate identical routes across providers (keeping the richer one) and rank the best route first. */
+    fun deduplicateAndRank(candidates: List<Route>): List<Route> {
+        if (candidates.size <= 1) return candidates
+        val unique = ArrayList<Route>(candidates.size)
+        for (candidate in candidates) {
+            val matchIndex = unique.indexOfFirst { samePhysicalRoute(it, candidate) }
+            if (matchIndex < 0) {
+                unique += candidate
+            } else {
+                val existing = unique[matchIndex]
+                val candQuality = routeQuality(candidate)
+                val existQuality = routeQuality(existing)
+                val replace = when {
+                    candQuality > existQuality -> true
+                    candQuality == existQuality && candidate.durationSeconds < existing.durationSeconds -> true
+                    else -> false
+                }
+                if (replace) unique[matchIndex] = candidate
+            }
+        }
+        // Rank best route first: traffic-aware ETA primarily, slight preference for traffic-aware routes, then shorter distance.
+        return unique.sortedWith(
+            compareBy<Route> { r ->
+                r.durationSeconds - if (r.trafficSeconds != null) 15.0 else 0.0
+            }.thenBy { it.distanceMeters }
+        )
     }
 
     /** Use the detailed road shape only when both providers chose the same directed route. */

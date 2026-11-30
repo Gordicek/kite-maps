@@ -16,17 +16,21 @@ class HttpResp(val code: Int, val body: ByteArray, val headers: Headers) {
 
 /** The app's network: one OkHttp client per purpose, all coroutine-friendly. */
 object Http {
-    /** Plain client with no cookies, like an ephemeral URLSession. */
+    /** Plain client with no cookies, high per-host concurrency so POI fan-out & ETAs never queue behind a 5-slot cap. */
     val plain: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .dispatcher(okhttp3.Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 24
+        })
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
     fun client(timeoutSeconds: Long, cookies: CookieJar? = null, followRedirects: Boolean = true): OkHttpClient =
         plain.newBuilder()
-            .connectTimeout(minOf(timeoutSeconds, 15), TimeUnit.SECONDS)
+            .connectTimeout(minOf(timeoutSeconds, 12), TimeUnit.SECONDS)
             .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
-            .callTimeout(timeoutSeconds * 2, TimeUnit.SECONDS)
+            .callTimeout(if (timeoutSeconds <= 15) minOf(timeoutSeconds + 4, 16) else timeoutSeconds * 2, TimeUnit.SECONDS)
             .followRedirects(followRedirects)
             .followSslRedirects(followRedirects)
             .apply { if (cookies != null) cookieJar(cookies) }

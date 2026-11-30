@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -23,6 +24,7 @@ import app.kite.core.Place
 import app.kite.core.TransitCall
 import app.kite.core.TransitLeg
 import app.kite.core.TransitLive
+import app.kite.core.TransitMapStop
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 import java.util.Date
@@ -41,7 +43,7 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
     }
     val entrances = rememberStationEntrances(accessAt)
     var showTrip by remember { mutableStateOf(false) }
-    var tripDetent by remember { mutableStateOf(SheetDetent.HALF) }
+    var tripDetent by remember { mutableStateOf(SheetDetent.FULL) }
     var showDepartures by remember(journey.legIndex) { mutableStateOf(false) }
     var showAccess by remember(journey.legIndex, phase) { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
@@ -52,7 +54,7 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
     val walking = journey.walking
     if (walking != null && !showTrip) {
         NavigationOverlay(model, walking, showMapbox, transitWalk = journey,
-            onTransitTrip = { tripDetent = SheetDetent.HALF; showTrip = true })
+            onTransitTrip = { tripDetent = SheetDetent.FULL; showTrip = true })
         return
     }
     BackHandler {
@@ -85,6 +87,7 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
             }
             when (phase) {
                 TransitGuidance.Phase.WALK -> {
+                    if (journey.legIndex == 0) LeaveCountdownPill(refreshedTrip, model.transitLive, compact = true)
                     walking?.progress?.let {
                         Text("${Fmt.distance(it.remainingMeters)} · ${Fmt.duration(it.remainingSeconds)}", color = secondaryText)
                     }
@@ -109,6 +112,25 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
                     }
                     if (leg != null) TransitStatus(leg, status, departureDelay = live?.delayMinutes)
                     if (details.isNotEmpty()) Text(details.joinToString(" · "), color = secondaryText)
+                    if (time != null) {
+                        val deltaSec = (time - now) / 1000L
+                        if (deltaSec in 0..3600) {
+                            val mins = kotlin.math.ceil(deltaSec / 60.0).toInt()
+                            val bg = if (deltaSec <= 90) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
+                            val fg = if (deltaSec <= 90) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                            Surface(color = bg, shape = CircleShape) {
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Schedule, null, tint = fg, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        if (mins <= 1) kt("Departing now!", "Odjíždí teď!")
+                                        else kt("Departs in $mins min", "Odjíždí za $mins min"),
+                                        color = fg, fontSize = KType.caption, fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (time != null && now > time + 180_000) Text(localizeLabel("This departure may have passed."), color = Vela.closed)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton({ showDepartures = true }) { Text(localizeLabel("Departures")) }
@@ -146,7 +168,7 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
                 TransitTransferNotes(refreshedTrip, model.transitLive, fromLeg = journey.legIndex)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 if (phase != TransitGuidance.Phase.COMPLETE) {
-                    TextButton({ tripDetent = SheetDetent.HALF; showTrip = true }) { Text(localizeLabel("Trip")) }
+                    TextButton({ tripDetent = SheetDetent.FULL; showTrip = true }) { Text(localizeLabel("Trip")) }
                     if (entrances.isNotEmpty()) {
                         TextButton({ showAccess = true }) { Text(if (phase == TransitGuidance.Phase.RIDE) "Exits" else "Entrances") }
                     }
@@ -201,8 +223,8 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
         val call = leg?.calls?.firstOrNull()
         val at = call?.at ?: leg?.path?.firstOrNull()
         if (at != null) Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp)) {
-            val id = call?.stopId?.let { "transit:$it" } ?: "stop:${at.lat},${at.lng}"
-            DepartureBoard(Place(id, leg?.fromName.orEmpty(), at, "transitous", category = "Transit stop"))
+            val stop = TransitMapStop.forCall(call?.stopId, leg?.fromName, at, leg?.mode)
+            if (stop != null) DepartureBoard(stop)
         }
     }
     if (confirmEnd) AlertDialog(onDismissRequest = { confirmEnd = false },
@@ -212,9 +234,9 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
 }
 
 internal fun transitDelay(minutes: Int): String = when {
-    minutes > 0 -> "$minutes min late"
-    minutes < 0 -> "${-minutes} min early"
-    else -> "On time"
+    minutes > 0 -> kt("$minutes min late", "Zpoždění $minutes min")
+    minutes < 0 -> kt("${-minutes} min early", "Náskok ${-minutes} min")
+    else -> kt("On time", "Jede včas")
 }
 
 @Composable
@@ -232,8 +254,8 @@ internal fun TransitStatus(
     } else {
         val prefix = when {
             !arrival || nextDelay != null || delay == null -> ""
-            exitDelay != null -> "Exit stop · "
-            else -> "Boarding update · "
+            exitDelay != null -> kt("Exit stop · ", "Výstupní zastávka · ")
+            else -> kt("Boarding update · ", "Nástupní zastávka · ")
         }
         val ink = when {
             delay == null -> secondaryText
@@ -245,15 +267,16 @@ internal fun TransitStatus(
                 Text(prefix + transitDelay(delay), Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = ink)
             }
-        } else Text(delay?.let(::transitDelay) ?: "Live delay unavailable · timetable", fontSize = KType.caption, color = ink)
+        } else Text(delay?.let(::transitDelay) ?: kt("Scheduled time", "Podle jízdního řádu"), fontSize = KType.caption, color = ink)
         live?.position?.let {
-            Text(if (live.gps) "Live vehicle position on map" else "Estimated vehicle position on map",
+            Text(if (live.gps) kt("Live vehicle position on map", "Živá poloha vozu na mapě")
+                else kt("Estimated vehicle position on map", "Odhadovaná poloha vozu na mapě"),
                 fontSize = KType.caption, color = secondaryText)
         }
         live?.occupancy?.let { Text(kt("Occupancy · $it", "Obsazenost · ${localizeLabel(it)}"), fontSize = KType.caption, color = secondaryText) }
     }
     for (notice in live?.notices ?: leg.notices) {
-        val title = notice.title.ifBlank { "Service alert" }
+        val title = notice.title.ifBlank { kt("Service alert", "Omezení provozu") }
         var expanded by remember(notice) { mutableStateOf(false) }
         TextButton({ expanded = !expanded }, contentPadding = PaddingValues(horizontal = 4.dp)) {
             Text(title, modifier = Modifier.weight(1f, fill = false))
@@ -265,4 +288,154 @@ internal fun TransitStatus(
         }
     }
 
+}
+
+
+@Composable
+internal fun TransitVehicleCard(info: TransitVehicleInfo, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val kind = when (info.vehicle) {
+        TransitLeg.Vehicle.WALK, TransitLeg.Vehicle.OTHER -> kt("Transit vehicle", "Vozidlo veřejné dopravy")
+        TransitLeg.Vehicle.BUS -> kt("Bus", "Autobus")
+        TransitLeg.Vehicle.TRAM -> kt("Tram", "Tramvaj")
+        TransitLeg.Vehicle.TRAIN -> kt("Train", "Vlak")
+        TransitLeg.Vehicle.METRO -> kt("Metro", "Metro")
+        TransitLeg.Vehicle.FERRY -> kt("Ferry", "Trajekt")
+    }
+    val dark = LocalDark.current
+    val badgeBg = if (info.estimated) interfaceChip else (if (dark) Vela.openDark else Vela.open).copy(alpha = 0.16f)
+    val badgeInk = if (info.estimated) secondaryText else (if (dark) Vela.openDark else Vela.open)
+    TransitMapCard(
+        title = listOf(kind, info.line).filter { it.isNotBlank() }.joinToString(" "),
+        subtitle = if (info.estimated) kt("Timetable estimate", "Odhad dle jízdního řádu") else kt("Live GPS tracking", "Živá poloha GPS"),
+        vehicle = info.vehicle,
+        onClose = onClose,
+        modifier = modifier,
+    ) {
+        Row(
+            Modifier.padding(top = 6.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                Modifier.clip(CircleShape).background(badgeBg).padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(badgeInk))
+                Text(
+                    if (info.estimated) kt("Scheduled", "Podle řádu") else kt("Live", "Živě"),
+                    color = badgeInk,
+                    fontSize = KType.caption2,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            if (info.line.isNotBlank()) {
+                Text(
+                    kt("Line ${info.line}", "Linka ${info.line}"),
+                    color = primaryText,
+                    fontSize = KType.caption,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TransitStopCard(model: AppModel, place: Place, modifier: Modifier = Modifier) {
+    val vehicle = TransitMapStop.vehicle(place)
+    TransitMapCard(
+        title = place.name,
+        subtitle = kt("Public transport stop", "Zastávka veřejné dopravy"),
+        vehicle = vehicle,
+        onClose = model::closeTransitStop,
+        modifier = modifier,
+    ) {
+        Column(
+            Modifier
+                .padding(top = 6.dp)
+                .heightIn(max = 265.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            DepartureBoard(place, maxRows = 4, heading = false, expandable = true,
+                onDeparture = if (model.isGuiding) null else { departure -> model.previewDeparture(departure, returnTo = place) })
+        }
+        if (!model.isGuiding) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        model.closeTransitStop()
+                        model.openDirections(place)
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Icon(Icons.Filled.Directions, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(kt("Directions", "Trasa sem"), fontSize = KType.caption, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        model.closeTransitStop()
+                        model.select(place)
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Icon(Icons.Filled.Info, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(kt("Details", "Detail"), fontSize = KType.caption, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransitMapCard(
+    title: String,
+    subtitle: String,
+    vehicle: TransitLeg.Vehicle?,
+    onClose: () -> Unit,
+    modifier: Modifier,
+    content: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(26.dp)
+    val dark = LocalDark.current
+    Surface(
+        modifier = modifier.padding(14.dp).widthIn(max = 372.dp),
+        shape = shape,
+        color = interfaceSheet,
+        shadowElevation = 10.dp,
+        tonalElevation = 4.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = if (dark) 0.14f else 0.6f)),
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(interfaceHighlight),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        vehicle?.let(MapIcons::transitGlyph) ?: Icons.Filled.DirectionsTransit,
+                        null,
+                        tint = interfaceOnHighlight,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontSize = KType.headline, fontWeight = FontWeight.ExtraBold, color = primaryText, maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(subtitle, color = secondaryText, fontSize = KType.caption)
+                }
+                IconButton(onClose, Modifier.size(34.dp).clip(CircleShape).background(interfaceChip)) {
+                    Icon(Icons.Filled.Close, kt("Close", "Zavřít"), tint = primaryText, modifier = Modifier.size(18.dp))
+                }
+            }
+            if (content != null) content()
+        }
+    }
 }

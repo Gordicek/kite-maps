@@ -34,15 +34,13 @@ internal fun TransitTimeBar(trip: TransitTrip, live: Map<String, TransitLive>) {
         val arrival = status?.exit?.arrival ?: leg.arrive
         val duration = if (departure != null && arrival != null && arrival > departure)
             (arrival - departure) / 1000.0 else leg.durationSeconds
-        val previous = trip.legs.getOrNull(i - 1)
-        val before = previous?.let { live[it.tripId]?.exit?.arrival ?: it.arrive }
-        val wait = if (before != null && departure != null) ((departure - before) / 1000.0).coerceAtLeast(0.0) else 0.0
+        val wait = trip.boardingWait(i, live)?.seconds ?: 0.0
         wait to duration.coerceAtLeast(1.0)
     }
     val total = durations.sumOf { it.first + it.second }.coerceAtLeast(1.0)
     val description = trip.legs.zip(durations).joinToString(", ") { (leg, time) ->
-        val movement = if (leg.isWalk) "Walk" else leg.line.ifBlank { leg.vehicle.name.lowercase() }
-        val wait = if (time.first >= 60) "Wait ${Fmt.duration(time.first)}, " else ""
+        val movement = if (leg.isWalk) kt("Walk", "Pěšky") else leg.line.ifBlank { leg.vehicle.name.lowercase() }
+        val wait = if (time.first >= 60) kt("Wait ${Fmt.duration(time.first)}, ", "Čekání ${Fmt.duration(time.first)}, ") else ""
         "$wait$movement ${Fmt.duration(time.second)}"
     }
     Canvas(Modifier.fillMaxWidth().height(13.dp).clip(RoundedCornerShape(6.dp))
@@ -64,11 +62,14 @@ internal fun TransitTransferNotes(trip: TransitTrip, live: Map<String, TransitLi
     for (risk in trip.transferWarnings(live, AppSettings.learnedWalkingPace).filter { it.afterLeg >= fromLeg }.take(2)) {
         val color = if (risk.kind == TransferTiming.Kind.TIGHT) {
             if (LocalDark.current) Color(0xFFFFCE85) else Color(0xFF82500F)
-        } else Vela.closed
+        } else if (LocalDark.current) Vela.closedDark else Vela.closed
         val text = when (risk.kind) {
-            TransferTiming.Kind.CANCELLED -> "Service cancelled near ${risk.station}"
-            TransferTiming.Kind.MISSED -> "Connection at ${risk.station} no longer fits"
-            TransferTiming.Kind.TIGHT -> "Tight transfer at ${risk.station} · ${risk.bufferSeconds / 60} min spare"
+            TransferTiming.Kind.CANCELLED -> kt("Service cancelled near ${risk.station}", "Zrušený spoj · ${risk.station}")
+            TransferTiming.Kind.MISSED -> kt("Connection at ${risk.station} no longer fits", "Přestup se už nestihne · ${risk.station}")
+            TransferTiming.Kind.TIGHT -> {
+                val buffer = if (risk.bufferSeconds < 60) "< 1 min" else "${risk.bufferSeconds / 60} min"
+                kt("Tight transfer at ${risk.station} · $buffer spare", "Těsný přestup · ${risk.station} · rezerva $buffer")
+            }
         }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.13f))
             .padding(horizontal = 9.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,

@@ -5,7 +5,19 @@ import kotlin.math.roundToInt
 
 object RouteWeather {
     data class Sample(val distance: Double, val time: Long, val at: LatLng, val arrival: Boolean)
-    data class Forecast(val sample: Sample, val celsius: Int, val rainChance: Int?, val code: Int)
+    enum class RoadRisk { WET, ICE, SNOW }
+    data class Forecast(
+        val sample: Sample, val celsius: Int, val rainChance: Int?, val code: Int,
+        val roadRisk: RoadRisk? = null,
+    )
+
+    internal fun roadRisk(temperature: Double, code: Int, precipitation: Double?, snowfall: Double?): RoadRisk? = when {
+        code in setOf(56, 57, 66, 67) -> RoadRisk.ICE
+        code in 71..77 || code in 85..86 || (snowfall ?: 0.0) >= 0.1 -> RoadRisk.SNOW
+        (precipitation ?: 0.0) >= 0.2 && temperature <= 1.0 -> RoadRisk.ICE
+        (precipitation ?: 0.0) >= 0.2 -> RoadRisk.WET
+        else -> null
+    }
 
     private val client = Http.client(9)
 
@@ -31,7 +43,7 @@ object RouteWeather {
             schedule.joinToString(",") { String.format(java.util.Locale.ROOT, "%.4f", select(it.at)) }
         val url = "https://api.open-meteo.com/v1/forecast?latitude=${listCoordinate { it.lat }}" +
             "&longitude=${listCoordinate { it.lng }}&timeformat=unixtime&timezone=GMT" +
-            "&forecast_days=7&hourly=temperature_2m,precipitation_probability,weather_code"
+            "&forecast_days=7&hourly=temperature_2m,precipitation_probability,weather_code,precipitation,snowfall"
         val response = Http.getOrNull(url, client = client)?.takeIf { it.ok } ?: return null
         return read(response.body, schedule)
     }
@@ -47,9 +59,10 @@ object RouteWeather {
             val epoch = times[nearest].num()?.toLong() ?: return@mapNotNull null
             if (abs(epoch - seconds) > 3600) return@mapNotNull null
             fun number(key: String) = hourly[key].asList()?.getOrNull(nearest).num()
-            val degrees = number("temperature_2m")?.roundToInt() ?: return@mapNotNull null
+            val temperature = number("temperature_2m") ?: return@mapNotNull null
             val code = number("weather_code")?.toInt() ?: return@mapNotNull null
-            Forecast(sample, degrees, number("precipitation_probability")?.toInt(), code)
+            Forecast(sample, temperature.roundToInt(), number("precipitation_probability")?.toInt(), code,
+                roadRisk(temperature, code, number("precipitation"), number("snowfall")))
         }
     }
 }

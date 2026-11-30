@@ -9,7 +9,7 @@ import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.graphics.RectF
 
-/** The selected glyphs from Lucide and Material Icons Rounded, packed at build time as alpha masks. */
+/** Glyph masks from the bundled map icon packs. */
 internal object MapGlyphs {
     private const val CELL = 96
     private const val COLUMNS = 8
@@ -19,11 +19,17 @@ internal object MapGlyphs {
             lines.mapIndexed { index, name -> name to index }.toMap()
         }
     }
+    private val cartoIndices by lazy {
+        assets.open("map-icons/osm-carto/glyphs.txt").bufferedReader().useLines { lines ->
+            lines.mapIndexed { index, name -> name to index }.toMap()
+        }
+    }
     private val atlases = mutableMapOf<String, Bitmap>()
 
     fun draw(theme: MarkerTheme, canvas: Canvas, vectorName: String, bounds: RectF, tint: Int): Boolean {
         val pack = theme.assetPack ?: return false
-        val index = indices[vectorName.substringAfterLast('.')] ?: return false
+        val glyphs = if (theme == MarkerTheme.OSM_CARTO) cartoIndices else indices
+        val index = glyphs[vectorName.substringAfterLast('.')] ?: return false
         val atlas = atlases.getOrPut(pack) {
             assets.open("map-icons/$pack/atlas.png").use { requireNotNull(BitmapFactory.decodeStream(it)) }
         }

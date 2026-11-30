@@ -13,6 +13,11 @@ class KiteError(message: String) : IOException(message) {
     }
 }
 
+/** Locale for names, hours, and reviews. Routing instructions keep their own language handling. */
+object PlaceContentLanguage {
+    @Volatile var czech: Boolean = false
+}
+
 /**
  * Keyless Google Maps web search, the way Vela's Android extractor does it: warm a session once
  * (cookies), then call `/search?tbm=map` with Vela's `pb` and a desktop Chrome header set. No key
@@ -31,6 +36,14 @@ class GoogleClient {
         const val sessionWarmUrl = "https://www.google.com/maps?hl=en-GB&gl=gb"
         private const val acceptLanguage = "en-GB,en;q=0.9"
     }
+
+    private fun placeUrl(url: String): String = if (PlaceContentLanguage.czech)
+        url.replace(Regex("([?&])hl=[^&]+"), "$1hl=cs")
+            .replace(Regex("([?&])gl=[^&]+"), "$1gl=cz")
+        else url
+
+    private fun languageHeader(url: String): String =
+        if (url.contains("&hl=cs&")) "cs-CZ,cs;q=0.9,en;q=0.5" else acceptLanguage
 
     private val cookies = Http.MemoryCookies(listOf("SOCS" to "CAESHAgBEhIaAB", "CONSENT" to "YES+").map { (n, v) ->
         Cookie.Builder().domain("google.com").path("/").name(n).value(v).secure()
@@ -51,11 +64,88 @@ class GoogleClient {
         first + more.flatten().filter { seen.add(it.id) }
     }
 
-    private suspend fun page(query: String, center: LatLng, spanMeters: Double?, offset: Int): List<Place> {
-        val pb = SearchPb.build(query, center, spanMeters, offset)
-        val body = get(searchEndpoint + "&q=" + enc(query) + "&pb=" + enc(pb), "https://www.google.com/", true)
-        val root = GoogleJSON.parse(body) ?: throw KiteError.unexpected()
-        return SearchParser.parse(root, center)
+    /** Quietly warms the Google cookie session at startup so first POI/ETA calls don't wait. */
+    suspend fun prewarm() { warm() }
+
+    /** Deep single-page ambient map POI search (up to 60 results per category, zoom-tracked). */
+    suspend fun searchAmbient(query: String, center: LatLng, spanMeters: Double, pageSize: Int = 60): List<Place> {
+        warm()
+        return page(query, center, spanMeters, offset = 0, pageSize = pageSize, zoomTrack = true)
+    }
+
+    private data class BusySnapshot(val days: List<BusyDay>, val expiresAt: Long, val retried: Boolean)
+    private val busyCache = object : LinkedHashMap<String, BusySnapshot>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BusySnapshot>?) = size > 80
+    }
+
+    private fun previewPlaceUrl(featureId: String, at: LatLng): String {
+        val pb = "!1m17!1s${featureId.replace("!", "")}!3m12!1m3!1d1000!2d${at.lng.plain()}!3d${at.lat.plain()}!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!4m2!3d${at.lat.plain()}!4d${at.lng.plain()}!12m4!2m3!1i360!2i120!4i8!13m1!1e1!16m1!1b1"
+        return placeUrl("https://www.google.com/maps/preview/place?authuser=0&hl=en-GB&gl=gb") + "&pb=" + enc(pb)
+    }
+
+    /** Fast direct `/maps/preview/place` + focused search for popular times, with warmed desktop Chromium fallback. */
+    suspend fun popularTimes(
+        place: Place, waitForSecondReply: Boolean, browserLookup: (suspend (String) -> String?)? = null,
+    ): List<BusyDay> {
+        if (place.popularTimes.isNotEmpty()) return place.popularTimes
+        val id = place.featureId ?: return emptyList()
+        synchronized(busyCache) {
+            busyCache[id]?.takeIf {
+                it.expiresAt > System.currentTimeMillis() && (it.days.isNotEmpty() || it.retried || !waitForSecondReply)
+            }
+        }?.let { return it.days }
+        val address = place.address.orEmpty().replace(',', ' ').replace(Regex("\\s+"), " ").trim()
+        val query = listOf(place.name, address).filter { it.isNotBlank() }.joinToString(" ")
+        if (query.isBlank()) return emptyList()
+        var authoritativeReply = false
+        suspend fun lookup(retry: Boolean): List<BusyDay> = try {
+            warm()
+            if (!retry) {
+                val directBody = runCatching { get(previewPlaceUrl(id, place.location), "https://www.google.com/maps/", true) }.getOrNull()
+                val directChart = directBody?.let(GoogleJSON::parse)?.let { GooglePlaceMedia.previewPopularTimes(it, id) }
+                if (!directChart.isNullOrEmpty()) {
+                    authoritativeReply = true
+                    return directChart
+                }
+                val url = searchUrl(query, place.location, spanMeters = null, offset = 0)
+                val body = get(url, "https://www.google.com/maps/", true)
+                val chart = SearchParser.popularTimesFor(GoogleJSON.parse(body), id)
+                if (!chart.isNullOrEmpty()) authoritativeReply = true
+                chart.orEmpty()
+            } else {
+                val url = searchUrl(query, place.location, spanMeters = null, offset = 0)
+                val body = if (browserLookup != null) browserLookup(url) else get(url, "https://www.google.com/maps/", true)
+                val chart = if (body?.startsWith("maps-bootstrap:") == true) {
+                    GooglePlaceMedia.listingPopularTimes(body.removePrefix("maps-bootstrap:"), id).takeIf { it.isNotEmpty() }
+                } else SearchParser.popularTimesFor(body?.let(GoogleJSON::parse), id)
+                // Only mark authoritative if the browser fetch actually returned a parsed place payload.
+                if (body != null && chart != null) authoritativeReply = true
+                chart.orEmpty()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val result = resolvePopularTimes(waitForSecondReply, ::lookup) { kotlinx.coroutines.delay(900) }
+        if (authoritativeReply || result.isNotEmpty()) {
+            val ttl = if (result.isEmpty()) 3 * 60_000L else 15 * 60_000L
+            synchronized(busyCache) { busyCache[id] = BusySnapshot(result, System.currentTimeMillis() + ttl, waitForSecondReply) }
+        }
+        return result
+    }
+
+    private suspend fun page(
+        query: String, center: LatLng, spanMeters: Double?, offset: Int, pageSize: Int = 20, zoomTrack: Boolean = false,
+    ): List<Place> =
+        SearchParser.parse(GoogleJSON.parse(get(searchUrl(query, center, spanMeters, offset, pageSize, zoomTrack), "https://www.google.com/", true))
+            ?: throw KiteError.unexpected(), center)
+
+    private fun searchUrl(
+        query: String, center: LatLng, spanMeters: Double?, offset: Int, pageSize: Int = 20, zoomTrack: Boolean = false,
+    ): String {
+        val pb = SearchPb.build(query, center, spanMeters, offset, pageSize, zoomTrack)
+        return placeUrl(searchEndpoint) + "&q=" + enc(query) + "&pb=" + enc(pb)
     }
 
     /** Google's autocomplete while typing: places with a position, and suggested searches. */
@@ -64,7 +154,7 @@ class GoogleClient {
         ech += 1
         val span = spanMeters.coerceIn(2_000.0, 500_000.0)
         val pb = suggestPb.replace("{SPAN}", span.toString()).replace("{LNG}", near.lng.plain()).replace("{LAT}", near.lat.plain())
-        val body = get(suggestEndpoint + "&pb=" + enc(pb) + "&q=" + enc(query) + "&tch=1&ech=$ech", "https://www.google.com/", true)
+        val body = get(placeUrl(suggestEndpoint) + "&pb=" + enc(pb) + "&q=" + enc(query) + "&tch=1&ech=$ech", "https://www.google.com/", true)
         return SuggestParser.parse(body, near)
     }
 
@@ -92,8 +182,10 @@ class GoogleClient {
     suspend fun reviews(featureId: String): List<PlaceReview> = reviewsPage(featureId).reviews
 
     suspend fun reviewsPage(featureId: String, token: String? = null): PlaceReviewPage {
-        val pb = GooglePlaceMedia.reviewParameter(featureId) ?: return PlaceReviewPage(emptyList())
+        val legacyOffset = token?.takeIf { it.startsWith("legacy:") }?.substringAfter(':')?.toIntOrNull()
+        val url = GoogleReviews.url(featureId, offset = legacyOffset ?: 0)?.let(::placeUrl) ?: return PlaceReviewPage(emptyList())
         warm()
+        if (legacyOffset != null) return legacyReviews(url, legacyOffset)
         val request = GooglePlaceMedia.reviewFeedRequest(featureId, token.orEmpty())
         val page = try {
             if (request == null) PlaceReviewPage(emptyList()) else GooglePlaceMedia.reviewPage(placeBatch("qv9Egd", request))
@@ -104,23 +196,21 @@ class GoogleClient {
             PlaceReviewPage(emptyList())
         }
         val feed = page.reviews
-        if (token != null || page.nextToken != null || feed.any { it.photos.isNotEmpty() } || feed.size >= 8) return page
+        if (token != null || page.nextToken != null) return page
         val legacy = try {
-            val body = get("https://www.google.com/maps/preview/review/listentitiesreviews?authuser=0&hl=en&gl=us&pb=" +
-                urlEnc(pb), "https://www.google.com/maps/", true)
-            GooglePlaceMedia.reviews(GoogleJSON.parse(body))
+            legacyReviews(url, 0)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            emptyList()
+            PlaceReviewPage(emptyList())
         }
-        val both = (feed + legacy).distinctBy { Triple(it.author, it.stars, it.text) }
-        if (both.isNotEmpty()) return page.copy(reviews = both)
-        val releaseUrl = GoogleReviews.url(featureId) ?: return PlaceReviewPage(emptyList())
-        return PlaceReviewPage(GoogleReviews.parse(get(releaseUrl, "https://www.google.com/", true)).orEmpty().map {
-            PlaceReview(it.author, it.rating, it.whenText, it.text, emptyList())
-        })
+        val both = (feed + legacy.reviews).distinctBy { Triple(it.author, it.stars, it.text) }
+        if (both.isNotEmpty()) return PlaceReviewPage(both, legacy.nextToken)
+        return PlaceReviewPage(emptyList())
     }
+
+    private suspend fun legacyReviews(url: String, offset: Int): PlaceReviewPage =
+        GooglePlaceMedia.legacyReviewPage(GoogleJSON.parse(get(url, "https://www.google.com/", true)), offset)
 
     suspend fun photos(featureId: String): List<String> {
         val request = GooglePlaceMedia.photoRequest(featureId) ?: return emptyList()
@@ -129,9 +219,9 @@ class GoogleClient {
     }
 
     private suspend fun placeBatch(rpc: String, request: String): String {
-        val url = "https://www.google.com/maps/_/MapsWizUi/data/batchexecute?rpcids=$rpc&source-path=%2Fmaps&hl=en&gl=us&rt=c"
+        val url = placeUrl("https://www.google.com/maps/_/MapsWizUi/data/batchexecute?rpcids=$rpc&source-path=%2Fmaps&hl=en&gl=us&rt=c")
         val response = Http.post(url, ("f.req=" + urlEnc(request)).toByteArray(), "application/x-www-form-urlencoded",
-            mapOf("User-Agent" to userAgent, "Origin" to "https://www.google.com", "Referer" to "https://www.google.com/maps/",
+            mapOf("User-Agent" to userAgent, "Accept-Language" to languageHeader(url), "Origin" to "https://www.google.com", "Referer" to "https://www.google.com/maps/",
                 "X-Same-Domain" to "1", "x-maps-diversion-context-bin" to "CAE="), client)
         if (!response.ok) throw KiteError.http(response.code)
         return response.text
@@ -153,7 +243,7 @@ class GoogleClient {
         val h = mutableMapOf(
             "User-Agent" to userAgent,
             "Accept" to if (xhr) "*/*" else "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-            "Accept-Language" to acceptLanguage,
+            "Accept-Language" to languageHeader(url),
             "Sec-CH-UA" to secChUa,
             "Sec-CH-UA-Mobile" to "?0",
             "Sec-CH-UA-Platform" to "\"Windows\"",
@@ -203,18 +293,38 @@ object SearchPb {
         "b1!14b1!20b1!23b1!25b1!26b1!31b1!37m1!1e81!42b1!49m10!3b1!6m2!1b1!2b1!7m2!1e3!2b1!8b1!9b1!" +
         "10e2!50m3!2e2!3m1!3b1!61b1!67m5!7b1!10b1!14b1!15m1!1b0!69i782!77b1"
 
-    fun build(query: String, center: LatLng, spanMeters: Double? = null, offset: Int = 0): String {
+    fun build(
+        query: String, center: LatLng, spanMeters: Double? = null, offset: Int = 0, pageSize: Int = 20, zoomTrack: Boolean = false,
+    ): String {
         var pb = template.replace("{QUERY}", query.replace("!", " ").trim())
             .replace("{LNG}", center.lng.plain()).replace("{LAT}", center.lat.plain())
         if (spanMeters != null) {
-            Regex("!1d[0-9.]+").find(pb)?.let { pb = pb.replaceRange(it.range, "!1d${spanMeters.coerceIn(minSpanMeters, 500_000.0)}") }
+            val span = spanMeters.coerceIn(minSpanMeters, 500_000.0)
+            Regex("!1d[0-9.]+").find(pb)?.let { pb = pb.replaceRange(it.range, "!1d$span") }
+            if (zoomTrack) {
+                // Match Vela's zoom-tracked !4f so Google returns local street-level businesses at closer zooms.
+                val z = (14.5 - kotlin.math.ln(span / 4_500.0) / kotlin.math.ln(2.0)).coerceIn(10.5, 18.0)
+                val zStr = String.format(java.util.Locale.US, "%.1f", z)
+                Regex("!4f[0-9.]+").find(pb)?.let { pb = pb.replaceRange(it.range, "!4f$zStr") }
+            }
         }
-        if (offset > 0) {
-            val i = pb.indexOf("!7i20")
-            if (i >= 0) pb = pb.substring(0, i) + "!7i20!8i$offset" + pb.substring(i + 5)
+        val size = pageSize.coerceIn(10, 60)
+        val i = pb.indexOf("!7i20")
+        if (i >= 0) {
+            val replacement = if (offset > 0) "!7i$size!8i$offset" else "!7i$size"
+            pb = pb.substring(0, i) + replacement + pb.substring(i + 5)
         }
         return pb
     }
+}
+
+internal suspend fun resolvePopularTimes(
+    waitForSecondReply: Boolean, lookup: suspend (retry: Boolean) -> List<BusyDay>, wait: suspend () -> Unit,
+): List<BusyDay> {
+    val first = lookup(false)
+    if (first.isNotEmpty() || !waitForSecondReply) return first
+    wait()
+    return lookup(true)
 }
 
 /** Reads Google's `/search?tbm=map` answer (port of Vela's SearchParser). */
@@ -256,6 +366,19 @@ object SearchParser {
             ?: atThisPlaceEntries(root) ?: singleEntry(root) ?: emptyList()
         val seen = HashSet<String>()
         return entries.mapNotNull { toPlace(it, near) }.filter { seen.add(it.featureId ?: it.id) }
+    }
+
+    internal fun popularTimesFor(root: Any?, id: String): List<BusyDay>? {
+        val focusedNode = atPath(root, paths.getValue("single"))
+        val focused = listOf(null, focusedNode)
+        val focusedId = gstr(field(focused, "featureId"))
+        val focusedChart = if (focusedId == null || focusedId.equals(id, ignoreCase = true)) {
+            GooglePlaceMedia.popularTimes(field(focused, "popularTimes"))
+        } else null
+        if (!focusedChart.isNullOrEmpty()) return focusedChart
+        val match = parse(root, null).firstOrNull { it.featureId?.equals(id, ignoreCase = true) == true }
+        if (match != null) return match.popularTimes
+        return focusedChart
     }
 
     private fun singleEntry(root: Any?): List<Any?>? {
@@ -302,7 +425,7 @@ object SearchParser {
         val status = rich ?: s118 ?: open
         p.statusText = status
         p.openNow = openNow(status)
-        p.permanentlyClosed = gint(field(entry, "closedFlag")) == 1 || listOf(rich, s118, open).any { it?.contains("Permanently", ignoreCase = true) == true }
+        p.permanentlyClosed = gint(field(entry, "closedFlag")) == 1 || listOf(rich, s118, open).any { it?.let(Place::fold)?.let { text -> "permanently" in text || "trvale uzavreno" in text || "trvale zavreno" in text } == true }
         val h203 = readHours(field(entry, "hours203"))
         val h118 = readHours(field(entry, "hours118"))
         p.hours = if (rich == null && s118 != null) h118.ifEmpty { h203 } else h203.ifEmpty { h118 }
@@ -324,10 +447,10 @@ object SearchParser {
 
     /** Open or closed from the status text; closed words are tested first ("Opens 5 AM" means closed). */
     fun openNow(status: String?): Boolean? {
-        val s = status?.trim()
+        val s = status?.trim()?.let(Place::fold)
         if (s.isNullOrEmpty()) return null
-        if (listOf("Closed", "Opens", "Opening", "Temporarily", "Permanently").any { s.startsWith(it) }) return false
-        if (listOf("Open", "Closes", "Closing").any { s.startsWith(it) }) return true
+        if (listOf("closed", "opens", "opening", "temporarily", "permanently", "zavreno", "otevira", "docasne", "trvale").any { s.startsWith(it) }) return false
+        if (listOf("open", "closes", "closing", "otevreno", "zavira").any { s.startsWith(it) }) return true
         return null
     }
 

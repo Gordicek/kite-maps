@@ -9,6 +9,7 @@ import java.util.Locale
 object Photon {
     const val base = "https://photon.komoot.io/api/"
     private val langs = setOf("en", "de", "fr", "it")
+    private val client = Http.client(10)
     private const val UA = "KiteMaps-Android/0.7 (+https://github.com/matteofx1/kite-maps)"
 
     suspend fun search(query: String, near: LatLng?, limit: Int = 20, bounds: Box? = null): List<Place> {
@@ -16,13 +17,14 @@ object Photon {
         if (near != null) url += "&lat=${near.lat.plain()}&lon=${near.lng.plain()}"
         if (bounds != null) url += "&bbox=${bounds.w.plain()},${bounds.s.plain()},${bounds.e.plain()},${bounds.n.plain()}"
         val lang = Locale.getDefault().language
-        url += "&lang=" + if (lang in langs) lang else "en"
-        return parse(Http.get(url, mapOf("User-Agent" to UA), Http.client(15)).body, near)
+        if (!PlaceContentLanguage.czech) url += "&lang=" + if (lang in langs) lang else "en"
+        val result = Http.get(url, mapOf("User-Agent" to UA), client)
+        return if (result.ok) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { parse(result.body, near) } else emptyList()
     }
 
     /** The address at a point, for a dropped pin. */
     suspend fun reverse(p: LatLng): Place? {
-        val r = Http.getOrNull("https://photon.komoot.io/reverse?lat=${p.lat.plain()}&lon=${p.lng.plain()}&limit=1", mapOf("User-Agent" to UA), Http.client(10)) ?: return null
+        val r = Http.getOrNull("https://photon.komoot.io/reverse?lat=${p.lat.plain()}&lon=${p.lng.plain()}&limit=1", mapOf("User-Agent" to UA), client) ?: return null
         val place = parse(r.body, null).firstOrNull() ?: return null
         place.location = p
         place.id = "pin:${p.lat},${p.lng}"

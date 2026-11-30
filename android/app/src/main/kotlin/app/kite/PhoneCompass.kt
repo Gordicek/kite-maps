@@ -24,18 +24,22 @@ internal class PhoneCompass(private val activity: Activity, private val changed:
     private var hasMagnetic = false
     private var lastAt = 0L
     private var last = Double.NaN
+    private var lastEmitted = Double.NaN
+    private var cachedRotation = Surface.ROTATION_0
+    private var rotationAt = 0L
     private var declination = 0f
     private var declinationAt = 0L
 
     fun start() {
         val sensors = manager ?: return
-        if (sensor != null && sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)) return
-        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
-        sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        if (sensor != null && sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)) return
+        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
     }
     fun stop() {
         manager?.unregisterListener(this)
         last = Double.NaN
+        lastEmitted = Double.NaN
         hasGravity = false
         hasMagnetic = false
     }
@@ -53,8 +57,8 @@ internal class PhoneCompass(private val activity: Activity, private val changed:
             }
         }
         val now = SystemClock.elapsedRealtime()
-        if (now - lastAt < 62) return
-        val dt = (now - lastAt).coerceIn(62L, 400L)
+        if (now - lastAt < 16) return
+        val dt = (now - lastAt).coerceIn(16L, 250L)
         lastAt = now
         if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR || event.sensor.type == Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR) {
             SensorManager.getRotationMatrixFromVector(matrix, event.values)
@@ -65,7 +69,11 @@ internal class PhoneCompass(private val activity: Activity, private val changed:
                 declinationAt = now
             }
         }
-        val (x, y) = when (activity.windowManager.defaultDisplay.rotation) {
+        if (rotationAt == 0L || now - rotationAt > 1_000L) {
+            cachedRotation = activity.windowManager.defaultDisplay.rotation
+            rotationAt = now
+        }
+        val (x, y) = when (cachedRotation) {
             Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
             Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
             Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
@@ -74,10 +82,12 @@ internal class PhoneCompass(private val activity: Activity, private val changed:
         if (!SensorManager.remapCoordinateSystem(matrix, x, y, adjusted)) return
         val azimuth = displayAzimuth(adjusted[1], adjusted[4], -adjusted[2], -adjusted[5]) ?: return
         val heading = (azimuth + declination + 360) % 360
+        // Smooth continuously on every sensor frame (no stair-step deadband freeze).
         val eased = if (last.isNaN()) heading else
-            (last + NavGlide.shortestTurn(last, heading) * (1 - kotlin.math.exp(-dt / 90.0)) + 360) % 360
-        if (last.isNaN() || Geo.diff(last, eased) >= 0.8) {
-            last = eased
+            (last + NavGlide.shortestTurn(last, heading) * (1 - kotlin.math.exp(-dt / 65.0)) + 360) % 360
+        last = eased
+        if (lastEmitted.isNaN() || Geo.diff(lastEmitted, eased) >= 0.15) {
+            lastEmitted = eased
             changed(eased)
         }
     }

@@ -128,7 +128,30 @@ class TransitGuidance(val trip: TransitTrip, val destination: Place) {
         val text = if (scheduled) kt("Scheduled exit coming up at $stop.", "Blíží se plánovaný výstup na zastávce $stop.")
             else kt("Get off at the next stop, $stop.", "Na příští zastávce vystupte. $stop.")
         announce(text)
-        if (AppSettings.transitExitAlerts) TransitReminders.exit(text)
+        if (AppSettings.transitExitAlerts) {
+            TransitReminders.exit(text)
+            vibrateExitAlert()
+        }
+    }
+
+    private fun vibrateExitAlert() {
+        runCatching {
+            val ctx = KiteApp.app
+            val vibrator = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                ctx.getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.getSystemService(android.os.Vibrator::class.java)
+            } ?: return
+            if (!vibrator.hasVibrator()) return
+            val pattern = longArrayOf(0L, 260L, 140L, 320L)
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                vibrator.vibrate(android.os.VibrationEffect.createWaveform(pattern, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(pattern, -1)
+            }
+        }
     }
 
     private fun sayNext(call: TransitCall?, scheduled: Boolean) {

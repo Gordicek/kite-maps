@@ -99,10 +99,69 @@ object DemoScript {
         return list
     }
 
+    private suspend fun stampGuidanceStart(model: AppModel, at: LatLng, phase: String, pending: Boolean = false) {
+        val deadline = android.os.SystemClock.elapsedRealtime() + 4_500
+        var distance: Double
+        var zoom: Double
+        var guidance: Boolean
+        var success: Boolean
+        do {
+            delay(180)
+            val camera = model.visibleCamera?.invoke()
+            distance = camera?.target?.kite()?.distanceTo(at) ?: Double.POSITIVE_INFINITY
+            zoom = camera?.zoom ?: 0.0
+            guidance = model.nav?.following == true && model.nav?.progress != null
+            val ready = if (pending) model.directions?.waitingForLocation == true && model.nav == null else guidance
+            success = ready && distance < 45 && zoom >= 15.0
+        } while (!success && android.os.SystemClock.elapsedRealtime() < deadline)
+        android.util.Log.i("KiteGuidanceTest", "$phase ${if (success) "PASS" else "FAIL"} distance=$distance zoom=$zoom guidance=$guidance")
+    }
+
     private suspend fun run(model: AppModel, step: String) {
         val st = AppSettings
         delay(6000)
         when (step) {
+            "guidance-start", "guidance-start-classic" -> {
+                // Exercise the same Go flow with a route and viewport that require no provider response.
+                val origin = LatLng(49.5967, 17.2553)
+                val junction = LatLng(49.5968, 17.2618)
+                val end = LatLng(49.6011, 17.2618)
+                val destination = Place("demo-guidance", "Olomouc", end, "demo")
+                val line = listOf(origin, junction, end)
+                val first = origin.distanceTo(junction)
+                val distance = Geo.length(line)
+                val route = Route(TravelMode.DRIVE, line, distance, 120.0, null, "Komenského", mutableListOf(
+                    Maneuver(ManeuverType.DEPART, "Continue", origin, 0.0, first),
+                    Maneuver(ManeuverType.TURN_LEFT, "Turn left", junction, first, distance - first, "Komenského"),
+                    Maneuver(ManeuverType.ARRIVE, "Arrive", end, distance, 0.0),
+                ), source = "osm")
+                LocationService.simulating = true
+                st.noGoogle = true
+                if (step == "guidance-start-classic") st.standardMap = false
+                repeat(70) {
+                    if (model.visibleCamera == null) delay(150)
+                }
+                center(model, 48.99, 16.72, 9.0)
+                fun cachedFix(accuracy: Double) =
+                    Fix(origin.lat, origin.lng, accuracy, 0.0, -1.0, 0.0,
+                        System.currentTimeMillis() - 35_000, android.os.SystemClock.elapsedRealtime() - 35_000)
+                LocationService.inject(cachedFix(85.0))
+                model.directions = DirectionsState(destination, mode = route.mode, routes = mapOf(route.mode to listOf(route)))
+                model.startNavigation()
+                stampGuidanceStart(model, origin, "pending", pending = true)
+                LocationService.inject(cachedFix(6.0))
+                stampGuidanceStart(model, origin, "cached")
+                val next = Geo.point(line, first / 4)
+                LocationService.inject(Fix(next.lat, next.lng, 5.0, 9.0, Geo.bearing(origin, junction), 0.0, System.currentTimeMillis()))
+                stampGuidanceStart(model, next, "moving")
+                center(model, 48.99, 16.72, 9.0)
+                stampGuidanceStart(model, next, "late-overview")
+                model.overviewNav()
+                delay(550)
+                model.recenterNav()
+                stampGuidanceStart(model, next, "recenter")
+                return
+            }
             "browse", "icons" -> return
             "browse3d", "browse2d" -> {
                 // Off a route: the map button follows you in 3D (one tap) or 2D (two taps).

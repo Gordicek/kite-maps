@@ -16,4 +16,12 @@ class RouteWeatherTests {
         assertTrue(results.last().sample.arrival)
         assertTrue(RouteWeather.read(fixture, listOf(a)).isEmpty())
     }
+
+    @Test fun roadRiskNeedsForecastMoistureOrARelevantWeatherCode() {
+        assertNull(RouteWeather.roadRisk(-3.0, 0, 0.0, null))
+        assertEquals(RouteWeather.RoadRisk.ICE, RouteWeather.roadRisk(0.5, 61, 0.4, null))
+        assertEquals(RouteWeather.RoadRisk.ICE, RouteWeather.roadRisk(2.0, 66, null, null))
+        assertEquals(RouteWeather.RoadRisk.WET, RouteWeather.roadRisk(8.0, 61, 0.4, null))
+        assertEquals(RouteWeather.RoadRisk.SNOW, RouteWeather.roadRisk(-1.0, 71, null, 0.2))
+    }
 }

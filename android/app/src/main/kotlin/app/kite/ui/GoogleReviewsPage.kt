@@ -1,114 +1,109 @@
 package app.kite.ui
 
 import android.annotation.SuppressLint
-import android.webkit.WebResourceError
+import android.content.Context
+import android.view.View.MeasureSpec
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import app.kite.rejectOptionalGoogleCookies
+import app.kite.czechUi
 import app.kite.core.GooglePlaceMedia
-import app.kite.core.Place
+import app.kite.core.PlaceReview
 import app.kite.core.PublicPlaceReviews
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import app.kite.primaryText
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
-/** Google Maps' public reviews tab as an in-app fallback when the native feed is empty. */
+/** Collects the public review list on request and keeps the reader in the native place card. */
 @SuppressLint("SetJavaScriptEnabled")
-@Composable
-internal fun GoogleReviewsPage(place: Place, onReviews: (PublicPlaceReviews) -> Unit, close: () -> Unit) {
-    val ctx = LocalContext.current
-    val cid = place.featureId?.let(GooglePlaceMedia::cid)
-    val url = cid?.let { "https://www.google.com/maps?cid=$it&hl=en" } ?: place.shareUrl
-    var loading by remember(url) { mutableStateOf(true) }
-    var error by remember(url) { mutableStateOf(false) }
-    var browser by remember(url) { mutableStateOf<WebView?>(null) }
-    val publish by rememberUpdatedState(onReviews)
-    LaunchedEffect(browser, loading, error) {
-        val view = browser ?: return@LaunchedEffect
-        if (loading || error) return@LaunchedEffect
-        while (true) {
-            delay(1000)
-            if (view.url?.startsWith("https://www.google.com/maps") != true) continue
-            view.evaluateJavascript(COLLECT_REVIEWS) { reply ->
-                if (browser !== view || view.url?.startsWith("https://www.google.com/maps") != true) return@evaluateJavascript
-                val page = GooglePlaceMedia.publicReviewDetails(reply.orEmpty())
-                if (page.reviews.isNotEmpty() || page.histogram.isNotEmpty()) publish(page)
+internal suspend fun fetchPublicReviews(
+    context: Context, featureId: String, onReviews: (PublicPlaceReviews) -> Unit,
+): Boolean = withContext(Dispatchers.Main.immediate) {
+    val cid = GooglePlaceMedia.cid(featureId) ?: return@withContext false
+    val collected = LinkedHashMap<String, PlaceReview>()
+    var histogram = emptyList<Int>()
+    var failed = false
+    val web = WebView(context)
+    try {
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            loadsImagesAutomatically = false
+            allowFileAccess = false
+            allowContentAccess = false
+        }
+        val density = web.resources.displayMetrics.density
+        val width = (1050 * density).toInt()
+        val height = (760 * density).toInt()
+        web.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+        web.layout(0, 0, width, height)
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                request.isForMainFrame && (request.url.scheme != "https" ||
+                    request.url.host !in setOf("www.google.com", "consent.google.com"))
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                failed = true
+                return true
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                view.rejectOptionalGoogleCookies(url)
             }
         }
-    }
-    TripSheet("Google Maps reviews", "Done", close) {
-        Box(Modifier.fillMaxSize()) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { context ->
-                    WebView(context).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = false
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                if (!request.isForMainFrame) return false
-                                val target = request.url
-                                if (target.scheme == "https" && target.host in setOf("www.google.com", "consent.google.com")) return false
-                                if (target.scheme == "https" || target.scheme == "http") ctx.open(target.toString())
-                                return true
-                            }
-
-                            override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
-                                if (request.isForMainFrame) { error = true; loading = false }
-                            }
-
-                            override fun onPageFinished(view: WebView, URL: String) {
-                                loading = false
-                                if (view.url?.startsWith("https://www.google.com/maps") == true) {
-                                    view.evaluateJavascript(SELECT_REVIEWS, null)
-                                }
-                            }
-                        }
-                        browser = this
-                        loadUrl(url)
+        val language = if (czechUi) "hl=cs&gl=cz" else "hl=en&gl=us"
+        web.loadUrl("https://www.google.com/maps?cid=$cid&$language")
+        var idleTicks = 0
+        repeat(30) {
+            delay(850)
+            if (failed) return@withContext collected.isNotEmpty()
+            if (web.url?.startsWith(MAPS_URL) != true) return@repeat
+            val reply = withTimeoutOrNull(1_500L) {
+                suspendCancellableCoroutine<String?> { continuation ->
+                    web.evaluateJavascript(COLLECT_REVIEWS) { data ->
+                        if (continuation.isActive) continuation.resume(data)
                     }
-                },
-                onReset = null,
-                onRelease = { view ->
-                    if (browser === view) browser = null
-                    view.stopLoading()
-                    view.destroy()
-                },
-            )
-            if (loading) CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp))
-            if (error) Column(Modifier.align(Alignment.Center).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Google Maps could not load the reviews.", color = primaryText)
-                TextButton({ ctx.open(place.shareUrl) }) { Text("Open in Google Maps") }
+                }
+            } ?: return@repeat
+            val batch = withContext(Dispatchers.Default) { GooglePlaceMedia.publicReviewDetails(reply) }
+            val previousCount = collected.size
+            val previousHistogram = histogram
+            batch.reviews.forEach { review ->
+                val key = review.id ?: "${review.author}|${review.stars}|${review.relativeTime}"
+                val previous = collected[key]
+                if (previous == null || review.text.orEmpty().length > previous.text.orEmpty().length) collected[key] = review
             }
+            if (batch.histogram.isNotEmpty()) histogram = batch.histogram
+            if (batch.reviews.isNotEmpty() || previousHistogram != histogram) {
+                if (previousCount != collected.size || previousHistogram != histogram) onReviews(PublicPlaceReviews(collected.values.toList(), histogram))
+                idleTicks = if (previousCount == collected.size) idleTicks + 1 else 0
+            }
+            if (collected.size >= 45 || collected.size > 5 && idleTicks >= 8) return@withContext true
         }
+        collected.isNotEmpty()
+    } finally {
+        web.destroy()
     }
 }
 
-private const val SELECT_REVIEWS = """(() => {
-    if (window.kiteReviewTab) return;
-    window.kiteReviewTab = true;
-    let attempts = 0;
-    const timer = setInterval(() => {
-        const button = [...document.querySelectorAll('[role="tab"],button')].find(el =>
-            /^reviews(?: for .+)?$/i.test((el.getAttribute('aria-label') || el.textContent || '').trim()));
-        if (button) button.click();
-        if (button || ++attempts === 20) clearInterval(timer);
-    }, 400);
-})();"""
-
+private const val MAPS_URL = "https://www.google.com/maps"
 
 private const val COLLECT_REVIEWS = """(() => {
+    const label = element => (element.getAttribute('aria-label') || element.textContent || '').trim();
+    const tab = [...document.querySelectorAll('[role="tab"]')].find(element => /^(?:reviews(?: for .+)?|recenze(?: pro .+)?)$/i.test(label(element)));
+    if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click();
+    window.kiteReviewTicks = (window.kiteReviewTicks || 0) + 1;
+    if (window.kiteReviewTicks >= 4 && !window.kiteReviewExpanded) {
+        const all = [...document.querySelectorAll('button')].find(element => /^(?:(?:see |show |read )?(?:more|all) (?:[\d,]+ )?reviews\b|(?:zobrazit |přečíst )?(?:další|všechny) recenze)/i.test(label(element)));
+        if (all) { all.click(); window.kiteReviewExpanded = true; }
+    }
     const text = (card, selector) => card.querySelector(selector)?.textContent?.trim() || null;
     const reviews = Array.from(document.querySelectorAll('.jJc9Ad')).slice(0, 100).flatMap(card => {
         if (!card.matches('[data-review-id]') && !card.querySelector('[data-review-id]')) return [];
@@ -137,5 +132,11 @@ private const val COLLECT_REVIEWS = """(() => {
         if (match) stars.set(Number(match[1]), Number(match[2].replace(/[^\d]/g, '')));
     }
     const histogram = [1,2,3,4,5].map(score => stars.get(score) ?? null);
+    const lastCard = [...document.querySelectorAll('.jJc9Ad')].pop();
+    for (let pane = lastCard?.parentElement; pane; pane = pane.parentElement) {
+        if (pane.scrollHeight <= pane.clientHeight + 12 || !/auto|scroll/.test(getComputedStyle(pane).overflowY)) continue;
+        pane.scrollTop += Math.max(220, pane.clientHeight * 0.75);
+        break;
+    }
     return {reviews, histogram: histogram.every(count => count !== null) ? histogram : []};
 })();"""

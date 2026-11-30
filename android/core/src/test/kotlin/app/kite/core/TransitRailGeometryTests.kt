@@ -6,6 +6,15 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class TransitRailGeometryTests {
+    @Test fun tripPreviewOmitsCoordinatesThatWouldBreakTheMapCamera() {
+        val start = LatLng(49.5903, 17.2597)
+        val finish = LatLng(49.5931, 17.2741)
+        val leg = TransitLeg(false, "TRAM", path = listOf(start, LatLng(Double.NaN, 0.0),
+            LatLng(420.0, 17.27), LatLng(49.5905, 550.0), finish))
+        val trip = TransitTrip(null, null, 300.0, 0, listOf(leg))
+        assertEquals(listOf(start, finish), trip.path)
+    }
+
     @Test fun olomoucTramDoesNotDetourThroughAnUnservedVertex() {
         val start = LatLng(49.592316, 17.277658)
         val stop = LatLng(49.59436, 17.27148)

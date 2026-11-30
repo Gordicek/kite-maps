@@ -62,7 +62,10 @@ object OpenMapStyle {
     val icon = """["match",$category,${detailIcons.entries.joinToString(",") { (tag, id) ->
         quote(tag) + "," + quote("open-$id")
     }},$groupIcon]"""
-    fun filter(groups: Set<OpenPlaceGroup>): String {
+    private fun escapeJson(value: String): String =
+        value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ")
+
+    fun filter(groups: Set<OpenPlaceGroup>, hiddenNames: Set<String> = emptySet()): String {
         fun matches(values: Set<OpenPlaceGroup>): String {
             val names = values.joinToString(",") { '"' + it.name + '"' }
             return """["in",$group,["literal",[$names]]]"""
@@ -73,20 +76,30 @@ object OpenMapStyle {
             OpenPlaceGroup.PARKING, OpenPlaceGroup.BIKE, OpenPlaceGroup.TRANSIT))
         fun show(rank: Int, more: String = "false") =
             """["all",$enabled,["any",["<=",["number",["get","rank"],999],$rank],$more]]"""
-        return """["step",["zoom"],${show(4)},14,${show(8)},15,${show(18, facilities)},
+        val base = """["step",["zoom"],${show(4)},14,${show(8)},15,${show(18, facilities)},
             16,${show(32, closeFacilities)},17,${show(68, closeFacilities)}]"""
+        val suppress = hiddenNames.asSequence().filter { it.length >= 2 }.take(260).toList()
+        if (suppress.isEmpty()) return base
+        val lit = suppress.joinToString(",") { '"' + escapeJson(it) + '"' }
+        val notHidden = """["all",["!",["in",["downcase",["coalesce",["get","name"],""]],["literal",[$lit]]]],["!",["in",["downcase",["coalesce",["get","name:en"],""]],["literal",[$lit]]]]]"""
+        return """["all",$base,$notHidden]"""
     }
 
     fun visibleGroups(model: AppModel): Set<OpenPlaceGroup> = when {
         model.nav != null || model.cruise != null ->
-            if (AppSettings.navigationPlaces && !navigationUsesGoogle()) AppSettings.navigationPlaceGroups else emptySet()
+            if (AppSettings.navigationPlaces && navigationUsesOsm()) AppSettings.navigationPlaceGroups else emptySet()
         model.transitGuidance == null && AppSettings.openMapPlaces && !model.searching && model.results.isEmpty() ->
             AppSettings.openPlaceGroups
         else -> emptySet()
     }
 
     fun navigationUsesGoogle(): Boolean =
-        !AppSettings.noGoogle && AppSettings.navigationPlaceSource == NavigationPlaceSource.GOOGLE
+        !AppSettings.noGoogle && (AppSettings.navigationPlaceSource == NavigationPlaceSource.GOOGLE ||
+            AppSettings.navigationPlaceSource == NavigationPlaceSource.BOTH)
+
+    fun navigationUsesOsm(): Boolean =
+        AppSettings.noGoogle || AppSettings.navigationPlaceSource == NavigationPlaceSource.OPENSTREETMAP ||
+            AppSettings.navigationPlaceSource == NavigationPlaceSource.BOTH
 
     fun googleNavigationActive(model: AppModel): Boolean =
         (model.nav != null || model.cruise != null) && AppSettings.navigationPlaces &&
@@ -96,16 +109,16 @@ object OpenMapStyle {
         val category = Place.fold(place.category.orEmpty()).replace('_', ' ')
         fun has(vararg labels: String) = labels.any(category::contains)
         return when {
-            FuelPrices.isStation(place) || has("charging station", "fuel") -> OpenPlaceGroup.FUEL
-            has("parking", "car park") -> if (has("bicycle", "bike")) OpenPlaceGroup.BIKE else OpenPlaceGroup.PARKING
-            has("toilet", "restroom") -> OpenPlaceGroup.TOILETS
-            has("drinking water", "water fountain") -> OpenPlaceGroup.WATER
-            has("restaurant", "cafe", "coffee", "fast food", " pub") || category in setOf("bar", "pub") -> OpenPlaceGroup.FOOD
-            has("pharmacy", "hospital", "clinic", "doctor", "dentist", "medical") -> OpenPlaceGroup.MEDICAL
-            has("station", "transit stop", "bus stop") -> OpenPlaceGroup.TRANSIT
+            FuelPrices.isStation(place) || has("charging station", "fuel", "cerpaci stanice", "dobijeci stanice") -> OpenPlaceGroup.FUEL
+            has("parking", "car park", "parkoviste") -> if (has("bicycle", "bike", "kol")) OpenPlaceGroup.BIKE else OpenPlaceGroup.PARKING
+            has("toilet", "restroom", "toalety") -> OpenPlaceGroup.TOILETS
+            has("drinking water", "water fountain", "pitna voda", "pitko") -> OpenPlaceGroup.WATER
+            has("restaurant", "cafe", "coffee", "fast food", " pub", "restaurace", "kavarna", "obcerstveni") || category in setOf("bar", "pub") -> OpenPlaceGroup.FOOD
+            has("pharmacy", "hospital", "clinic", "doctor", "dentist", "medical", "lekarna", "nemocnice", "ordinace") -> OpenPlaceGroup.MEDICAL
+            has("station", "transit stop", "bus stop", "zastavka", "nadrazi") -> OpenPlaceGroup.TRANSIT
             has("bicycle", "bike") -> OpenPlaceGroup.BIKE
             has("park", "viewpoint", "camping", "scenic") -> OpenPlaceGroup.OUTDOORS
-            has("store", "shop", "supermarket", "bakery", "mall", "market") -> OpenPlaceGroup.SHOP
+            has("store", "shop", "supermarket", "bakery", "mall", "market", "potraviny", "obchod", "nakupni centrum", "pekarna") -> OpenPlaceGroup.SHOP
             else -> OpenPlaceGroup.MORE
         }
     }

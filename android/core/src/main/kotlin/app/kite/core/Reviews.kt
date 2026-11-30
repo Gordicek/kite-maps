@@ -20,9 +20,9 @@ object GoogleReviews {
         return a.toString() to b.toString()
     }
 
-    fun url(featureId: String, count: Int = 20): String? {
+    fun url(featureId: String, count: Int = 20, offset: Int = 0): String? {
         val (a, b) = ids(featureId) ?: return null
-        val pb = "!1m2!1y$a!2y$b!2m2!1i0!2i$count!3e1!4m5!3b1!4b1!5b1!6b1!7b1"
+        val pb = "!1m2!1y$a!2y$b!2m2!1i$offset!2i$count!3e1!4m5!3b1!4b1!5b1!6b1!7b1"
         return "https://www.google.com/maps/preview/review/listentitiesreviews?authuser=0&hl=en-GB&gl=gb&pb=$pb"
     }
 

@@ -2,16 +2,57 @@ package app.kite
 
 import app.kite.core.LatLng
 import app.kite.core.Place
+import kotlin.math.ln
+import kotlin.math.roundToInt
 
 internal object AmbientPlaces {
     fun reviewed(place: Place): Boolean = place.rating != null || (place.reviewCount ?: 0) > 0
 
-    /** Coarse ranks are independent of camera position and the order in which requests finish. */
+    private fun categoryPrior(place: Place): Double {
+        val cat = Place.fold(place.category.orEmpty())
+        return when {
+            listOf("hospital", "nemocnice", "airport", "letiste", "train", "nadrazi", "university", "univerzita",
+                "museum", "muzeum", "stadium", "park", "mall", "nakupni", "castle", "hrad", "zamek", "attraction").any(cat::contains) -> 4.4
+            listOf("hotel", "bank", "banka", "pharmacy", "lekarna", "supermarket", "grocery", "potraviny",
+                "gas", "fuel", "cerpaci", "school", "skola", "post", "posta", "library", "knihovna", "gym", "fitness").any(cat::contains) -> 3.2
+            listOf("restaurant", "restaurace", "cafe", "coffee", "kavarna", "bar", "pub", "bakery", "pekarna",
+                "fast food", "bistro", "shop", "store", "obchod").any(cat::contains) -> 2.3
+            else -> 1.3
+        }
+    }
+
+    /** Continuous Vela-style prominence score: higher means more important on the map. */
+    fun prominence(place: Place): Double {
+        val reviews = (place.reviewCount ?: 0).coerceAtLeast(0)
+        val rating = (place.rating ?: 3.8).coerceIn(1.0, 5.0)
+        return ln(reviews + 1.0) * (0.6 + rating / 10.0) + (categoryPrior(place) - 2.2) * 0.9
+    }
+
+    /** Coarse stable rank (0..3) independent of camera position. */
     fun rank(place: Place): Int = when {
         (place.reviewCount ?: 0) >= 150 -> 0
         (place.reviewCount ?: 0) >= 15 -> 1
         reviewed(place) -> 2
         else -> 3
+    }
+
+    /** Fine sort priority for Mapbox/MapLibre `symbolSortKey` (lower number = higher priority on screen). */
+    fun sortKey(place: Place): Int = (1000 - (prominence(place) * 80.0).roundToInt()).coerceIn(0, 1000)
+
+    /** Names (lowercase & folded) of active Google places used to suppress duplicate OSM pins in "Both" mode. */
+    fun osmSuppressionNames(places: List<Place>): Set<String> {
+        if (places.isEmpty()) return emptySet()
+        val names = LinkedHashSet<String>(places.size * 2)
+        for (place in places) {
+            val raw = place.name.trim().lowercase(java.util.Locale.ROOT)
+            if (raw.length >= 2) names += raw
+            val folded = Place.fold(place.name)
+            if (folded.length >= 2) names += folded
+            // Also include the short brand prefix before " - " or " | " (e.g. "Billa - Opava" -> "billa").
+            val short = raw.substringBefore(" - ").substringBefore(" – ").substringBefore(" | ").trim()
+            if (short.length >= 3) names += short
+        }
+        return names
     }
 
     /** Keep published pins within the buffered area, adding new ones and deduplicating repeated searches. */

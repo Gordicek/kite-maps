@@ -1,5 +1,8 @@
 package app.kite.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import app.kite.RoadStripStyle
@@ -46,6 +49,7 @@ import app.kite.glass
 import app.kite.interfaceSurface
 import app.kite.LocalDark
 import app.kite.LocalMapChrome
+import kotlinx.coroutines.delay
 import app.kite.primaryText
 import app.kite.secondaryText
 import app.kite.KType
@@ -89,8 +93,20 @@ fun RoadAheadStrip(nav: Navigator, modifier: Modifier = Modifier, showLabels: Bo
     val markers = (reports + controls + cameras).sortedBy { it.distance }.toList()
 
     if (walking && markers.isEmpty()) return
-    RoadAheadContent(markers, traffic, start, range, modifier, showLabels, verticalHeight,
-        AppSettings.wazeStripPercent.coerceIn(60, 160) / 100f, onAlert)
+    val hasEvents = markers.isNotEmpty() || traffic.any { it.level > 0 }
+    val autoHide = !walking && AppSettings.hideQuietRoadAhead
+    var idleTimedOut by remember(nav) { mutableStateOf(false) }
+    LaunchedEffect(autoHide, hasEvents) {
+        idleTimedOut = false
+        if (autoHide && !hasEvents) {
+            delay(32_000)
+            idleTimedOut = true
+        }
+    }
+    AnimatedVisibility(!autoHide || hasEvents || !idleTimedOut, modifier, enter = fadeIn(), exit = fadeOut()) {
+        RoadAheadContent(markers, traffic, start, range, Modifier, showLabels, verticalHeight,
+            AppSettings.wazeStripPercent.coerceIn(60, 160) / 100f, onAlert)
+    }
 }
 
 @Composable
@@ -128,6 +144,8 @@ private fun RoadAheadContent(
     val vertical = verticalHeight != null
     val dark = LocalDark.current
     val style = AppSettings.roadStripStyle
+    val railColor = interfaceAccent
+    val origin = LocalMapChrome.current?.accent ?: if (dark) Color(0xFF82E6D8) else Color(0xFF0B8074)
     var opened by remember { mutableStateOf<List<AheadMarker>?>(null) }
     fun action(group: List<AheadMarker>): Modifier = when {
         group.size > 1 -> Modifier.clickable { opened = group }
@@ -179,7 +197,7 @@ private fun RoadAheadContent(
             }
             if (traffic.isNotEmpty() && !vertical) {
                 Canvas(Modifier.fillMaxWidth().height(5.dp)) {
-                    drawLine(Color.Gray, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), size.height)
+                    drawLine(railColor, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), size.height)
                     for (span in traffic) {
                         val a = ((span.startMeters - start) / range).coerceIn(0.0, 1.0).toFloat() * size.width
                         val b = ((span.startMeters + span.lengthMeters - start) / range).coerceIn(0.0, 1.0).toFloat() * size.width
@@ -195,9 +213,7 @@ private fun RoadAheadContent(
         RoadStripStyle.CLASSIC -> 6.dp
         RoadStripStyle.CONTRAST -> 8.dp
     }
-    val railColor = if (dark) Color(0xFF667994) else Color(0xFF90A6BC)
     val railEdge = if (dark) Color(0xFF1E2B41) else Color(0xFFDCE6EF)
-    val origin = LocalMapChrome.current?.accent ?: if (dark) Color(0xFF82E6D8) else Color(0xFF0B8074)
     val shape = RoundedCornerShape(if (vertical) 27.dp else 19.dp)
     val stripSize = if (vertical) Modifier.width(maxOf(51.dp, 23.dp * iconScale + 20.dp)).height(requireNotNull(verticalHeight))
         else Modifier.fillMaxWidth()
@@ -230,8 +246,7 @@ private fun RoadAheadContent(
                 }
                 if (style != RoadStripStyle.MINIMAL)
                     drawLine(railEdge, point(0.0), point(range), strokeWidth = (railWidth + 6.dp).toPx(), cap = StrokeCap.Round)
-                val rail = if (style == RoadStripStyle.CONTRAST) origin.copy(alpha = 0.72f) else railColor
-                drawLine(rail, point(0.0), point(range), strokeWidth = railWidth.toPx(), cap = StrokeCap.Round)
+                drawLine(railColor, point(0.0), point(range), strokeWidth = railWidth.toPx(), cap = StrokeCap.Round)
                 for (span in traffic) {
                     val color = trafficInk(span.level)
                     drawLine(color, point(span.startMeters - start), point(span.startMeters + span.lengthMeters - start),

@@ -10,12 +10,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import app.kite.core.ManeuverType
+import java.util.UUID
 
 /**
  * Keeps Kite running with the screen off or another app on top while a drive is going, the way
@@ -25,6 +28,11 @@ class DriveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == END) {
+            if (running && intent.data?.lastPathSegment == sessionId) MainActivity.model.endNavigation()
+            else if (!running) stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, kt("Driving", "Navigace"), NotificationManager.IMPORTANCE_LOW).apply {
@@ -50,12 +58,14 @@ class DriveService : Service() {
     companion object {
         private const val CHANNEL = "drive"
         private const val STOP = "app.kite.STOP_DRIVE"
+        private const val END = "app.kite.END_GUIDANCE"
         private var running = false
+        private var sessionId = ""
         private var title = "Driving with Kite"
         private var text = "Tap to go back to the map"
         private var shownAt = 0L
         private var critical: String? = null
-        private var tripPercent = 0
+        private var trip: LiveTripProgress? = null
         private var nextTurn: ManeuverType? = null
         private var mapVisible = true
         private var pipVisible = false
@@ -86,11 +96,18 @@ class DriveService : Service() {
         private fun build(c: Context, title: String, text: String): Notification {
             val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val end = PendingIntent.getService(c, 0,
+                Intent(c, DriveService::class.java).setAction(END)
+                    .setData(Uri.Builder().scheme("kite-guidance").authority("session").appendPath(sessionId).build()),
+                PendingIntent.FLAG_IMMUTABLE)
+            val route = trip
             val standard = NotificationCompat.Builder(c, CHANNEL)
                 .setSmallIcon(if (critical != null && !mapVisible && !pipVisible) turnIcon(nextTurn) else R.drawable.ic_shortcut_car)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setContentIntent(open)
+                .setSubText(route?.destination)
+                .addAction(0, kt("End", "Ukončit"), end)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
@@ -98,11 +115,24 @@ class DriveService : Service() {
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .build()
             val summary = critical ?: return standard
-            if (Build.VERSION.SDK_INT < 36 || mapVisible || pipVisible) return standard
+            if (Build.VERSION.SDK_INT < 36 || mapVisible || pipVisible || route == null) return standard
+            val style = Notification.ProgressStyle()
+                .setStyledByProgress(false)
+                .setProgressSegments(route.segments.map { segment ->
+                    Notification.ProgressStyle.Segment(segment.length).setColor(when (segment.trafficLevel) {
+                        3 -> 0xFFD83946.toInt()
+                        2 -> 0xFFDF742F.toInt()
+                        1 -> 0xFFDCA53B.toInt()
+                        else -> 0xFF008C82.toInt()
+                    })
+                })
+                .setProgressPoints(route.stopsAhead.map { Notification.ProgressStyle.Point(it) })
+                .setProgressTrackerIcon(Icon.createWithResource(c, R.drawable.ic_nav_location))
+                .setProgress(route.position)
             return Notification.Builder.recoverBuilder(c, standard)
                 .setRequestPromotedOngoing(true)
                 .setShortCriticalText(summary)
-                .setStyle(Notification.ProgressStyle().setProgress(tripPercent))
+                .setStyle(style)
                 .build()
         }
 
@@ -110,14 +140,20 @@ class DriveService : Service() {
          * The next turn and the arrival time on the notification, so they're on the lock screen and
          * over another app. Quiet: it never sounds or buzzes, and changes at most every two seconds.
          */
-        fun show(c: Context, title: String, text: String, chip: String? = null, progress: Int = 0, maneuver: ManeuverType? = null) {
-            if (!running || (title == this.title && text == this.text && chip == critical && progress == tripPercent && nextTurn == maneuver)) return
+        internal fun show(c: Context, title: String, text: String, chip: String? = null, maneuver: ManeuverType? = null,
+                          routeProgress: (() -> LiveTripProgress?)? = null) {
+            if (!running) return
             val now = android.os.SystemClock.elapsedRealtime()
-            if (nextTurn == maneuver && title.substringAfter(" · ") == this.title.substringAfter(" · ") && now - shownAt < 2_000) return
-            this.title = title; this.text = text; shownAt = now
+            if (nextTurn == maneuver && (critical == null) == (chip == null) &&
+                title.substringAfter(" · ") == this.title.substringAfter(" · ") && now - shownAt < 2_000) return
+            val progress = routeProgress?.invoke()
+            if (title == this.title && text == this.text && chip == critical && progress == trip && nextTurn == maneuver) return
+            this.title = title
+            this.text = text
+            shownAt = now
             critical = chip
             nextTurn = maneuver
-            tripPercent = progress.coerceIn(0, 100)
+            trip = progress
             publish(c)
         }
 
@@ -125,10 +161,11 @@ class DriveService : Service() {
             // Without location access Android refuses a location service, and that refusal ends the app.
             if (ContextCompat.checkSelfPermission(c, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
                 ContextCompat.checkSelfPermission(c, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+            sessionId = UUID.randomUUID().toString()
             title = initialTitle; text = kt("Tap to go back to the map", "Klepnutím se vrátíte na mapu")
             critical = null
             nextTurn = null
-            tripPercent = 0
+            trip = null
             shownAt = 0L
             running = runCatching { c.startForegroundService(Intent(c, DriveService::class.java)) }.isSuccess
         }

@@ -1,0 +1,319 @@
+package app.kite
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.net.Uri
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
+import app.kite.core.GoogleClient
+import app.kite.core.GoogleTransitParser
+import app.kite.core.LatLng
+import app.kite.core.TransitTrip
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Dedicated hidden Chromium WebViews matching real desktop Chrome (UA + Client Hints + stripped
+ * X-Requested-With header) for:
+ * 1. [fetchPopularTimes] — stays parked on `google.com/maps` after a 2-step NID warmup so `[84]`
+ *    histograms are returned without TLS-fingerprint degradation.
+ * 2. [planTransit] — dedicated directions WebView loading Google Maps `!3e3` transit pages
+ *    worldwide (Malta, Istanbul, etc.) and extracting `window.APP_INITIALIZATION_STATE`.
+ *
+ * Both views stay paused (`onPause()`) whenever idle so they consume zero CPU/GPU behind the map.
+ */
+internal object GoogleWebSession {
+    private const val BRIDGE = "KiteGoogleBridge"
+    private const val WARM_HOME = "https://www.google.com/?hl=en&gl=us"
+    private const val WARM_MAPS = "https://www.google.com/maps?hl=en&gl=us"
+
+    private val popularMutex = Mutex()
+    private val transitMutex = Mutex()
+    private val pending = ConcurrentHashMap<String, CompletableDeferred<String>>()
+
+    private var popularView: WebView? = null
+    private var popularWarmed = false
+    private var popularOnPageFinished: ((WebView, String?) -> Unit)? = null
+
+    private var transitView: WebView? = null
+    private var transitOnPageFinished: ((WebView, String?) -> Unit)? = null
+    private var transitOnError: ((WebView) -> Unit)? = null
+
+    private class Bridge {
+        @JavascriptInterface
+        fun onResult(id: String?, payload: String?) {
+            if (id.isNullOrBlank()) return
+            pending.remove(id)?.complete(payload.orEmpty())
+        }
+    }
+
+    private fun seedConsentCookies(view: WebView) {
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(view, true)
+        for (domain in listOf("https://www.google.com", "https://google.com", "https://maps.google.com")) {
+            cm.setCookie(domain, "SOCS=CAESHAgBEhIaAB; Domain=.google.com; Path=/; Secure")
+            cm.setCookie(domain, "CONSENT=YES+; Domain=.google.com; Path=/; Secure")
+        }
+        runCatching { cm.flush() }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun applyDesktopIdentity(view: WebView) {
+        val s = view.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.allowFileAccess = false
+        s.allowContentAccess = false
+        s.setGeolocationEnabled(false)
+        s.userAgentString = GoogleClient.userAgent
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            runCatching { WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, emptySet()) }
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            runCatching {
+                val brands = listOf(
+                    UserAgentMetadata.BrandVersion.Builder().setBrand("Not:A-Brand").setMajorVersion("8").setFullVersion("8.0.0.0").build(),
+                    UserAgentMetadata.BrandVersion.Builder().setBrand("Chromium").setMajorVersion("156").setFullVersion("156.0.0.0").build(),
+                    UserAgentMetadata.BrandVersion.Builder().setBrand("Google Chrome").setMajorVersion("156").setFullVersion("156.0.0.0").build(),
+                )
+                val meta = UserAgentMetadata.Builder()
+                    .setBrandVersionList(brands)
+                    .setFullVersion("156.0.0.0")
+                    .setFormFactors(listOf("Desktop"))
+                    .setPlatform("Windows")
+                    .setPlatformVersion("15.0.0")
+                    .setArchitecture("x86")
+                    .setBitness(64)
+                    .setModel("")
+                    .setMobile(false)
+                    .setWow64(false)
+                    .build()
+                WebSettingsCompat.setUserAgentMetadata(s, meta)
+            }
+        }
+    }
+
+    private fun isAllowedGoogleUrl(uri: Uri?): Boolean {
+        val scheme = uri?.scheme?.lowercase() ?: return false
+        if (scheme != "https" && scheme != "http") return false
+        val host = uri.host?.lowercase() ?: return false
+        return host == "google.com" || host.endsWith(".google.com") ||
+            host.startsWith("www.google.") || host.startsWith("maps.google.") || host.startsWith("consent.google.")
+    }
+
+    private fun ensurePopularView(context: Context): WebView {
+        popularView?.let { return it }
+        val view = WebView(context.applicationContext)
+        applyDesktopIdentity(view)
+        seedConsentCookies(view)
+        view.addJavascriptInterface(Bridge(), BRIDGE)
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean =
+                !isAllowedGoogleUrl(request.url)
+
+            override fun onPageFinished(v: WebView, url: String?) {
+                popularOnPageFinished?.invoke(v, url)
+            }
+
+            override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (popularView === v) {
+                    popularView = null
+                    popularWarmed = false
+                    popularOnPageFinished = null
+                    runCatching { v.destroy() }
+                }
+                return true
+            }
+        }
+        popularView = view
+        return view
+    }
+
+    private fun ensureTransitView(context: Context): WebView {
+        transitView?.let { return it }
+        val view = WebView(context.applicationContext)
+        applyDesktopIdentity(view)
+        seedConsentCookies(view)
+        view.addJavascriptInterface(Bridge(), BRIDGE)
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean =
+                !isAllowedGoogleUrl(request.url)
+
+            override fun onPageFinished(v: WebView, url: String?) {
+                transitOnPageFinished?.invoke(v, url)
+            }
+
+            override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) transitOnError?.invoke(v)
+            }
+
+            override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (transitView === v) {
+                    transitView = null
+                    transitOnPageFinished = null
+                    transitOnError = null
+                    runCatching { v.destroy() }
+                }
+                return true
+            }
+        }
+        transitView = view
+        return view
+    }
+
+    private suspend fun ensurePopularWarmed(view: WebView): Boolean {
+        if (popularWarmed) return true
+        val done = CompletableDeferred<Boolean>()
+        var loadedMaps = false
+        withContext(Dispatchers.Main) {
+            popularOnPageFinished = { v, url ->
+                val u = url.orEmpty()
+                if (u.contains("consent.google.")) {
+                    v.evaluateJavascript(
+                        "(function(){var b=document.querySelector('form button[type=\"submit\"],button[aria-label*=\"Accept\"],button[aria-label*=\"Přijmout\"]');if(b)b.click();})();",
+                        null,
+                    )
+                } else if (!loadedMaps && u.startsWith("https://www.google.") && !u.contains("/maps")) {
+                    loadedMaps = true
+                    v.postDelayed({ v.loadUrl(WARM_MAPS) }, 350L)
+                } else if (u.contains("/maps")) {
+                    popularWarmed = true
+                    done.complete(true)
+                }
+            }
+            view.loadUrl(WARM_HOME)
+        }
+        val ok = withTimeoutOrNull(14_000L) { done.await() } == true
+        withContext(Dispatchers.Main) { popularOnPageFinished = null }
+        return ok
+    }
+
+    /**
+     * Fetches a Google `/search?tbm=map` URL inside our warmed desktop Chromium session so Google
+     * returns the full `[84]` Popular Times histogram.
+     */
+    suspend fun fetchPopularTimes(context: Context, lookupUrl: String): String? = popularMutex.withLock {
+        val view = withContext(Dispatchers.Main) {
+            ensurePopularView(context).also { it.onResume() }
+        }
+        val id = UUID.randomUUID().toString()
+        val deferred = CompletableDeferred<String>()
+        pending[id] = deferred
+        try {
+            if (!ensurePopularWarmed(view)) return@withLock null
+            val js = """
+                (function(){
+                  var id = ${JSONObject.quote(id)};
+                  var url = ${JSONObject.quote(lookupUrl)};
+                  fetch(url, {credentials:'include', headers:{'accept-language':'en-US,en;q=0.9'}})
+                    .then(function(r){ return r.text(); })
+                    .then(function(t){ $BRIDGE.onResult(id, t.slice(0, 2000000)); })
+                    .catch(function(){ $BRIDGE.onResult(id, ''); });
+                })();
+            """.trimIndent()
+            withContext(Dispatchers.Main) { view.evaluateJavascript(js, null) }
+            val text = withTimeoutOrNull(12_000L) { deferred.await() }
+            text?.takeIf { it.isNotBlank() }
+        } finally {
+            pending.remove(id)
+            withContext(Dispatchers.Main) { runCatching { view.onPause() } }
+        }
+    }
+
+    /**
+     * Loads a Google Maps transit directions URL (`!3e3`) in a dedicated desktop hidden WebView
+     * and parses `window.APP_INITIALIZATION_STATE` into Kite [TransitTrip]s (Malta, Istanbul, worldwide).
+     */
+    suspend fun planTransit(
+        context: Context,
+        origin: LatLng,
+        destination: LatLng,
+        timeMillis: Long?,
+        arriveBy: Boolean,
+        lang: String = "en",
+    ): List<TransitTrip> = transitMutex.withLock {
+        val targetUrl = GoogleTransitParser.buildTransitUrl(origin, destination, timeMillis, arriveBy, lang)
+        val view = withContext(Dispatchers.Main) {
+            ensureTransitView(context).also { it.onResume() }
+        }
+        val id = UUID.randomUUID().toString()
+        val deferred = CompletableDeferred<String>()
+        pending[id] = deferred
+        try {
+            val extractJs = """
+                (function(){
+                  var id = ${JSONObject.quote(id)};
+                  var tries = 0;
+                  function pick(){
+                    try {
+                      var s = window.APP_INITIALIZATION_STATE;
+                      if (s && s[3]) {
+                        var arr = s[3];
+                        for (var i = 0; i < arr.length; i++) {
+                          var v = arr[i];
+                          if (typeof v === 'string' && v.indexOf(")]}'") === 0 && v.length > 400) {
+                            $BRIDGE.onResult(id, v.slice(0, 6000000));
+                            return;
+                          }
+                        }
+                      }
+                    } catch (e) {}
+                    if (++tries < 40) { setTimeout(pick, 250); }
+                    else { $BRIDGE.onResult(id, ''); }
+                  }
+                  setTimeout(pick, 1800);
+                })();
+            """.trimIndent()
+            var injected = false
+            withContext(Dispatchers.Main) {
+                transitOnError = { deferred.complete("") }
+                transitOnPageFinished = { v, loadedUrl ->
+                    val u = loadedUrl.orEmpty()
+                    if (u.contains("consent.google.")) {
+                        v.evaluateJavascript(
+                            "(function(){var b=document.querySelector('form button[type=\"submit\"],button[aria-label*=\"Accept\"],button[aria-label*=\"Přijmout\"]');if(b)b.click();})();",
+                            null,
+                        )
+                    } else if (!injected && u.isNotBlank() && u != "about:blank") {
+                        injected = true
+                        v.evaluateJavascript(extractJs, null)
+                    }
+                }
+                view.loadUrl(targetUrl)
+            }
+            val payload = withTimeoutOrNull(20_000L) { deferred.await() }.orEmpty()
+            if (payload.isBlank()) emptyList()
+            else withContext(Dispatchers.Default) {
+                GoogleTransitParser.parse(payload, origin, destination)
+            }
+        } finally {
+            pending.remove(id)
+            withContext(Dispatchers.Main) {
+                transitOnPageFinished = null
+                transitOnError = null
+                runCatching {
+                    view.loadUrl("about:blank")
+                    view.onPause()
+                }
+            }
+        }
+    }
+}

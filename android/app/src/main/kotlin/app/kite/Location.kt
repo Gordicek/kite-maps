@@ -12,6 +12,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
+import android.os.CancellationSignal
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
@@ -20,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import app.kite.core.LatLng
+import app.kite.core.isWebMercatorCoordinate
 
 /** A GPS fix as the app uses it. */
 data class Fix(
@@ -63,7 +66,21 @@ object LocationService {
 
     fun inject(f: Fix) = publish(f)
 
+    private var savedPositionAt = 0L
+
+    internal fun mapStartPosition(): LatLng? =
+        if (authorized) last?.coord ?: AppSettings.lastMapPosition.takeUnless { reducedAccuracy } else null
+
     private fun publish(fix: Fix) {
+        if (!fix.coord.isWebMercatorCoordinate()) return
+        if (!simulating && authorized && !reducedAccuracy && fix.accuracy in 0.0..200.0) {
+            val saved = AppSettings.lastMapPosition
+            val now = SystemClock.elapsedRealtime()
+            if (saved == null || now - savedPositionAt >= 5_000 && saved.distanceTo(fix.coord) >= 15.0) {
+                AppSettings.lastMapPosition = fix.coord
+                savedPositionAt = now
+            }
+        }
         last = fix
         onUpdate?.invoke(fix)
     }
@@ -72,9 +89,10 @@ object LocationService {
         if (simulating) return
         if (!loc.hasAccuracy() && loc.provider != LocationManager.GPS_PROVIDER) return
         val taken = takenAt(loc)
-        if (SystemClock.elapsedRealtime() - taken > 120_000) return
+        if (SystemClock.elapsedRealtime() - taken !in 0..120_000L) return
         // A network fix is only taken while GPS hasn't given anything for a while.
         val prev = last
+        if (prev != null && taken < prev.elapsedMs) return
         if (loc.provider != LocationManager.GPS_PROVIDER && prev != null && prev.accuracy < loc.accuracy &&
             taken - prev.elapsedMs < 10_000) return
         val f = Fix(
@@ -133,9 +151,15 @@ object LocationService {
         if (started) return
         started = true
         request(if (navigating) 0 else 1000)
-        val best = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+        val known = (liveProviders() + LocationManager.PASSIVE_PROVIDER)
             .mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
-            .maxByOrNull { it.elapsedRealtimeNanos }
+        val best = known.maxByOrNull(::takenAt)
+        if (!simulating && !reducedAccuracy && AppSettings.lastMapPosition == null) {
+            // On upgrade, Android may already have a position from before the app stored its own.
+            known.filter { it.hasAccuracy() && it.accuracy in 0f..200f }
+                .maxByOrNull(::takenAt)?.let { LatLng(it.latitude, it.longitude) }
+                ?.takeIf { it.isWebMercatorCoordinate() }?.let { AppSettings.lastMapPosition = it }
+        }
         // At most 2 minutes old, like the iPhone: an older one is somewhere already left.
         val bestAt = best?.let { takenAt(it) }
         if (!simulating && best != null && bestAt != null && last == null &&
@@ -144,13 +168,48 @@ object LocationService {
         }
     }
 
+    private fun liveProviders() = buildList {
+        add(LocationManager.GPS_PROVIDER)
+        add(LocationManager.NETWORK_PROVIDER)
+        if (!navigating && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in lm.allProviders) {
+            add(LocationManager.FUSED_PROVIDER)
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun request(intervalMs: Long) {
         runCatching { lm.removeUpdates(listener) }
-        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+        for (p in liveProviders()) {
             if (runCatching { lm.isProviderEnabled(p) }.getOrDefault(false) || p == LocationManager.GPS_PROVIDER) {
                 runCatching { lm.requestLocationUpdates(p, intervalMs, 0f, listener, Looper.getMainLooper()) }
             }
+        }
+    }
+
+    private var lastGuidanceRequestAt = -10_000L
+    private var guidanceFixRequest: CancellationSignal? = null
+
+    /** Ask directly for GPS in addition to restoring the continuous listener. */
+    @SuppressLint("MissingPermission")
+    fun requestGuidanceFix() {
+        if (!authorized || systemOff || simulating) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastGuidanceRequestAt < 2_000L) return
+        lastGuidanceRequestAt = now
+        if (!started) start()
+        if (!navigating) request(0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            guidanceFixRequest?.cancel()
+            val signal = CancellationSignal()
+            guidanceFixRequest = signal
+            runCatching {
+                lm.getCurrentLocation(LocationManager.GPS_PROVIDER, signal, KiteApp.app.mainExecutor) { loc ->
+                    if (guidanceFixRequest === signal) {
+                        guidanceFixRequest = null
+                        loc?.let(::handle)
+                    }
+                }
+            }.onFailure { guidanceFixRequest = null }
         }
     }
 
@@ -162,6 +221,8 @@ object LocationService {
 
     fun stop() {
         if (navigating) return
+        guidanceFixRequest?.cancel()
+        guidanceFixRequest = null
         started = false
         runCatching { lm.removeUpdates(listener) }
         // Back later, perhaps somewhere else: the last fix isn't where the phone is any more.
@@ -178,8 +239,11 @@ object LocationService {
 /** Whether the phone has an internet connection, so a failed search or route can say why. */
 object Connectivity {
     var online by mutableStateOf(true); private set
+    private var started = false
 
     fun start(c: Context) {
+        if (started) return
+        started = true
         val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         online = cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {

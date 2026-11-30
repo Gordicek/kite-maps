@@ -18,9 +18,40 @@ object WazeHistory {
     var onChange: (() -> Unit)? = null
     private const val LIMIT = 6000
     private var loaded = false
+    private var loading = false
+
+    fun preloadAsync() {
+        if (loaded || loading) return
+        loading = true
+        CoroutineScope(writer).launch {
+            val cutoff = System.currentTimeMillis() - 90L * 86_400_000
+            val parsed = runCatching { Json.parse(file.readText()).asMaps() }.getOrNull()?.mapNotNull {
+                Sighting(it["id"].text() ?: return@mapNotNull null, it["lat"].num() ?: return@mapNotNull null,
+                    it["lng"].num() ?: return@mapNotNull null, it["t"].long() ?: return@mapNotNull null)
+            }?.filter { it.t > cutoff } ?: emptyList()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (sightings.isEmpty() && parsed.isNotEmpty()) {
+                    sightings = parsed
+                    ids.clear(); ids.addAll(parsed.map { it.id })
+                } else if (parsed.isNotEmpty()) {
+                    val merged = (parsed + sightings).distinctBy { it.id }.takeLast(LIMIT)
+                    sightings = merged
+                    ids.clear(); ids.addAll(merged.map { it.id })
+                }
+                loaded = true
+                loading = false
+                if (sightings.isNotEmpty()) onChange?.invoke()
+            }
+        }
+    }
 
     private fun load() {
         if (loaded) return
+        // Never block the Main thread with 6,000-entry JSON disk reads; trigger async preload instead.
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            preloadAsync()
+            return
+        }
         loaded = true
         val cutoff = System.currentTimeMillis() - 90L * 86_400_000
         sightings = runCatching { Json.parse(file.readText()).asMaps() }.getOrNull()?.mapNotNull {
@@ -90,9 +121,10 @@ object WazeHistory {
     private val writer = Dispatchers.IO.limitedParallelism(1)
 
     private fun save() {
-        val data = Json.write(sightings.map { mapOf("id" to it.id, "lat" to it.lat, "lng" to it.lng, "t" to it.t) })
+        val snapshot = sightings
         CoroutineScope(writer).launch {
             runCatching {
+                val data = Json.write(snapshot.map { mapOf("id" to it.id, "lat" to it.lat, "lng" to it.lng, "t" to it.t) })
                 val tmp = File(file.parentFile, "waze-police.tmp")
                 tmp.writeText(data)
                 tmp.renameTo(file)

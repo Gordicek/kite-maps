@@ -34,6 +34,32 @@ object MapboxDirections {
         return parse(response.body, mode)
     }
 
+    /** Ultra-lightweight ETA-only query (`overview=false&steps=false`, ~200 B response) for Home/Work chips. */
+    suspend fun etaSeconds(
+        from: LatLng,
+        to: LatLng,
+        avoidHighways: Boolean,
+        avoidTolls: Boolean,
+        token: String,
+        mode: TravelMode = TravelMode.DRIVE,
+    ): Double? {
+        if (!isPublicToken(token)) return null
+        val coordinates = "${from.lng.plain()},${from.lat.plain()};${to.lng.plain()},${to.lat.plain()}"
+        val profile = when (mode) {
+            TravelMode.DRIVE -> "driving-traffic"
+            TravelMode.WALK -> "walking"
+            TravelMode.BIKE -> "cycling"
+        }
+        val query = mutableListOf("access_token=$token", "overview=false", "steps=false", "alternatives=false")
+        val exclusions = listOfNotNull("motorway".takeIf { avoidHighways }, "toll".takeIf { avoidTolls })
+        if (mode == TravelMode.DRIVE && exclusions.isNotEmpty()) query += "exclude=${exclusions.joinToString(",")}"
+        val url = "https://api.mapbox.com/directions/v5/mapbox/$profile/$coordinates?${query.joinToString("&")}"
+        val response = Http.getOrNull(url, client = client)?.takeIf { it.ok } ?: return null
+        val root = Json.obj(response.body)?.takeIf { it["code"] == "Ok" } ?: return null
+        val first = root["routes"].asMaps()?.firstOrNull() ?: return null
+        return (first["duration"] as? Number)?.toDouble()?.takeIf { it > 0 }
+    }
+
     internal fun parse(body: ByteArray, mode: TravelMode = TravelMode.DRIVE): List<Route> {
         val root = Json.obj(body)?.takeIf { it["code"] == "Ok" } ?: return emptyList()
         return OSRM.parseRoot(root, mode, source = "mapbox")

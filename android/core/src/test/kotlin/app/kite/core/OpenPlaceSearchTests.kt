@@ -1,7 +1,11 @@
 package app.kite.core
 
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -28,5 +32,26 @@ class OpenPlaceSearchTests {
         assertEquals(listOf("osm:N1", "osm:N2", "osm:W3", "osm:N4", "osm:N5"), places.map { it.id })
         assertTrue(places.take(4).all { it.category == "Drinking water" && it.source == "osm" })
         assertEquals("Fountain", places.last().category)
+    }
+
+    @Test fun slowPrimaryDoesNotBlockUsableFallback() = runBlocking {
+        var cancelled = false
+        val places = withTimeout(1_000) {
+            firstOpenSearchResults(10, {
+                try { awaitCancellation() } finally { cancelled = true }
+            }, { listOf("Local result") })
+        }
+        assertEquals(listOf("Local result"), places)
+        assertTrue(cancelled)
+    }
+
+    @Test fun fastPrimaryDoesNotSendTheFallbackRequest() = runBlocking {
+        var queried = false
+        val places = firstOpenSearchResults(10_000, { listOf("Primary result") }, {
+            queried = true
+            emptyList()
+        })
+        assertEquals(listOf("Primary result"), places)
+        assertFalse(queried)
     }
 }

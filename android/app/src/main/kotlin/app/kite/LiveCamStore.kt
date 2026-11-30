@@ -59,21 +59,37 @@ object LiveCamStore {
 
     private fun bump() { version++; onChange?.invoke() }
 
-    /** Read the saved list, then ask for a new one if it's a day old (or missing). */
+    /** Read the saved list asynchronously off Main thread, then ask for a new one if it's a day old (or missing). */
+    private var diskLoaded = false
+
     fun ensureLoaded() {
         if (loading != null) return
         val now = System.currentTimeMillis()
-        if (road.isEmpty()) {
-            runCatching {
-                val saved = Json.obj(cacheFile.readBytes())
-                val cams = saved?.get("cams").asMaps()?.mapNotNull { LiveCam.fromMap(it) }
-                if (!cams.isNullOrEmpty()) { road = cams; listedAt = saved?.get("at").long(); bump() }
-            }
-        }
         val at = listedAt
-        if (at != null && now - at < 86_400_000L && road.isNotEmpty()) return
-        if (now < roadRetryAt) return
+        if (diskLoaded && at != null && now - at < 86_400_000L && road.isNotEmpty()) return
+        if (diskLoaded && now < roadRetryAt) return
         loading = scope.launch {
+            if (!diskLoaded && road.isEmpty()) {
+                diskLoaded = true
+                val cached = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val saved = Json.obj(cacheFile.readBytes())
+                        val cams = saved?.get("cams").asMaps()?.mapNotNull { LiveCam.fromMap(it) }
+                        if (!cams.isNullOrEmpty()) cams to saved?.get("at").long() else null
+                    }.getOrNull()
+                }
+                if (cached != null) {
+                    road = cached.first
+                    listedAt = cached.second
+                    bump()
+                }
+            }
+            val nowAfterDisk = System.currentTimeMillis()
+            val atAfterDisk = listedAt
+            if ((atAfterDisk != null && nowAfterDisk - atAfterDisk < 86_400_000L && road.isNotEmpty()) || nowAfterDisk < roadRetryAt) {
+                loading = null
+                return@launch
+            }
             val fresh = withContext(Dispatchers.IO) { fetchRoadList() }
             loading = null
             if (!fresh.isNullOrEmpty()) {

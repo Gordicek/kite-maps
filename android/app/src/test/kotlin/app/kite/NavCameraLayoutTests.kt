@@ -7,6 +7,32 @@ import kotlin.test.assertTrue
 import org.junit.Test
 
 class NavCameraLayoutTests {
+    @Test fun drivingCameraKeepsTheInitialAnchorWhileItTilts() {
+        val target = 52.0
+        assertEquals(0.0, NavGlide.easePitch(0.0, target, 0.0, takingOff = true))
+        val firstFrame = NavGlide.easePitch(0.0, target, 1.0 / 60, takingOff = true)
+        assertTrue(firstFrame in 1.0..3.0)
+        val tilted = (1..90).fold(0.0) { pitch, _ ->
+            NavGlide.easePitch(pitch, target, 1.0 / 60, takingOff = true)
+        }
+        assertTrue(tilted in 50.0..<target)
+        assertTrue(NavGlide.easePitch(tilted, 0.0, 1.0 / 60, takingOff = false) < tilted)
+    }
+
+    @Test fun routePlannerPeekFitsTheModeTabsAndLeavesASeparateHalfStop() {
+        for ((height, header) in listOf(800f to 235f, 540f to 245f, 360f to 240f)) {
+            val (peek, half) = app.kite.ui.roadPlannerStops(height, header, 85f)
+            assertEquals(header, peek)
+            assertTrue(peek < half && half < height - 85f)
+        }
+    }
+
+    @Test fun openingAPlaceHasABoundedTransition() {
+        assertEquals(440, MapCam.placeDuration(0.0, 0.0))
+        assertTrue(MapCam.placeDuration(1000.0, 1.0) > MapCam.placeDuration(100.0, 0.0))
+        assertEquals(690, MapCam.placeDuration(5_000_000.0, 11.0))
+    }
+
     @Test fun drivingCameraKeepsARenderableViewportOnShortScreens() {
         for (height in listOf(160f, 320f, 480f, 499f, 500f, 540f, 567f, 800f)) {
             val top = NavGlide.topInset(height)
@@ -26,23 +52,16 @@ class NavCameraLayoutTests {
     @Test fun startupRejectsAnOldPreviewCenterOrZoom() {
         val fix = LatLng(49.592, 17.252)
         val routeOverview = LatLng(49.604, 17.285)
-        assertTrue(NavGlide.needsCameraCorrection(routeOverview, fix, 17.0, 17.0))
-        assertTrue(NavGlide.needsCameraCorrection(fix, fix, 12.0, 17.0))
-        assertFalse(NavGlide.needsCameraCorrection(fix.copy(lat = 49.592003), fix, 17.02, 17.0))
+        assertFalse(NavGlide.isNearGuidanceCamera(routeOverview, fix, 17.0, 17.0))
+        assertFalse(NavGlide.isNearGuidanceCamera(fix, fix, 12.0, 17.0))
+        assertTrue(NavGlide.isNearGuidanceCamera(fix.copy(lat = 49.592003), fix, 17.02, 17.0))
     }
 
-    @Test fun screenPuckRequiresTheActualViewportToMatchGuidance() {
+    @Test fun rendererOneFrameBehindDoesNotTriggerASecondCameraTakeover() {
         val fix = LatLng(49.592, 17.252)
-        val insets = doubleArrayOf(0.0, 420.0, 0.0, 160.0)
-        fun matches(zoom: Double, pitch: Double, bearing: Double, actualInsets: DoubleArray?) =
-            NavGlide.matchesViewport(fix, fix, zoom, 17.0, pitch, 48.0, bearing, 0.0, actualInsets, insets)
-
-        assertTrue(matches(17.02, 48.1, 359.2, insets))
-        assertFalse(matches(12.0, 48.0, 0.0, insets))
-        assertFalse(matches(17.0, 0.0, 0.0, insets))
-        assertFalse(matches(17.0, 48.0, 45.0, insets))
-        assertFalse(matches(17.0, 48.0, 0.0, null))
-        assertFalse(matches(17.0, 48.0, 0.0, doubleArrayOf(0.0, 90.0, 0.0, 40.0)))
+        assertTrue(NavGlide.isNearGuidanceCamera(fix.copy(lat = 49.592075), fix, 16.86, 17.0))
+        assertFalse(NavGlide.isNearGuidanceCamera(fix.copy(lat = 49.593), fix, 16.86, 17.0))
+        assertFalse(NavGlide.isNearGuidanceCamera(fix, fix, 16.5, 17.0))
     }
 
     @Test fun nativeArrowMustProjectIntoThePaddedViewport() {
@@ -50,6 +69,14 @@ class NavCameraLayoutTests {
         assertTrue(NavGlide.matchesArrowPosition(200.0, 550.0, 400, 800, insets, 10.0))
         assertFalse(NavGlide.matchesArrowPosition(200.0, 400.0, 400, 800, insets, 10.0))
         assertFalse(NavGlide.matchesArrowPosition(-1.0, -1.0, 400, 800, insets, 10.0))
+    }
+
+    @Test fun guidanceStartsFromRecentAndUsableLocationOnly() {
+        assertTrue(NavGlide.canStartGuidance(ageMs = 400, accuracy = 28.0))
+        assertTrue(NavGlide.canStartGuidance(ageMs = 35_000, accuracy = 8.0))
+        assertFalse(NavGlide.canStartGuidance(ageMs = 35_000, accuracy = 85.0))
+        assertFalse(NavGlide.canStartGuidance(ageMs = 60_001, accuracy = 4.0))
+        assertFalse(NavGlide.canStartGuidance(ageMs = 400, accuracy = 1_200.0))
     }
 
     @Test fun freshGpsReanchorsTheArrowAfterStartingWithACachedLocation() {
@@ -66,6 +93,13 @@ class NavCameraLayoutTests {
         assertEquals(-28.0, NavGlide.shortestTurn(18.0, 350.0))
         assertEquals(0.0, NavGlide.shortestTurn(90.0, 90.0))
     }
+    @Test fun theFirstCameraAndArrowShareTheUnpaddedAnchor() {
+        assertEquals(400f, NavGlide.carY(800f, insetsBlend = 0f))
+        val halfway = NavGlide.carY(800f, insetsBlend = 0.5f)
+        assertTrue(halfway in 400f..NavGlide.carY(800f))
+        assertTrue(NavGlide.matchesArrowPosition(200.0, 400.0, 400, 800, DoubleArray(4), 1.0))
+    }
+
     @Test fun recoveryCentersTheOverlayAndNativeCameraAtTheSamePoint() {
         for (height in listOf(160f, 520f, 800f)) {
             val center = height / 2

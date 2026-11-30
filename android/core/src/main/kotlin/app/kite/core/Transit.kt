@@ -15,6 +15,7 @@ data class TransitCall(
     val stopId: String?, val name: String, val at: LatLng, val arrival: Long?, val departure: Long?,
     val platform: String? = null, val departureDelay: Int? = null, val arrivalDelay: Int? = null,
     val cancelled: Boolean = false,
+    val scheduledArrival: Long? = null, val scheduledDeparture: Long? = null,
 )
 
 data class TransitNotice(val title: String, val message: String, val url: String?)
@@ -40,6 +41,50 @@ private fun matchTransitCall(
     }
 }
 
+data class TransitOperator(
+    val name: String?,
+    val ticketUrl: String?,
+    val fareUrl: String?,
+    val website: String?,
+) {
+    val salesUrl: String? get() = ticketUrl ?: when {
+        name?.startsWith("České dráhy") == true -> "https://www.cd.cz/"
+        name?.startsWith("Leo Express", ignoreCase = true) == true -> "https://www.leoexpress.com/cs/rezervace-jizdenky-online"
+        name?.startsWith("RegioJet", ignoreCase = true) == true -> "https://regiojet.cz/"
+        else -> null
+    }
+    val fareInfoUrl: String? get() = fareUrl ?: when {
+        name?.startsWith("Dopravní podnik města Olomouce") == true ->
+            "https://www.dpmo.cz/informace-pro-cestujici/jizdne/"
+        else -> null
+    }
+}
+
+data class TransitFare(val name: String, val amount: Double, val currency: String, val riderCategory: String? = null)
+data class TransitFareGroup(val rideIndices: List<Int>, val ticketChoices: List<List<TransitFare>>)
+
+data class TransitPage(val trips: List<TransitTrip>, val earlier: String? = null, val later: String? = null)
+
+enum class TransitModeFilter(val apiModes: String) {
+    BUS("BUS,COACH,ODM,FLEX"),
+    TRAIN("HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,SUBURBAN"),
+    TRAM("TRAM"), METRO("SUBWAY"), FERRY("FERRY"), CABLE("FUNICULAR,AERIAL_LIFT"),
+}
+
+data class TransitOptions(
+    val modes: Set<TransitModeFilter> = TransitModeFilter.entries.toSet(),
+    val direct: Boolean = false,
+    val bicycle: Boolean = false,
+    val wheelchair: Boolean = false,
+) {
+    internal fun query(): String = buildString {
+        if (modes.size != TransitModeFilter.entries.size) append("&transitModes=" + modes.joinToString(",") { it.apiModes })
+        if (direct) append("&maxTransfers=0")
+        if (bicycle) append("&requireBikeTransport=true")
+        if (wheelchair) append("&pedestrianProfile=WHEELCHAIR&useRoutedTransfers=true")
+    }
+}
+
 /** One part of a transit trip: a walk, or a ride on one line between two stops. Times are epoch millis. */
 data class TransitLeg(
     val isWalk: Boolean,
@@ -62,6 +107,13 @@ data class TransitLeg(
     var walkSteps: List<Maneuver> = emptyList(),
     var notices: List<TransitNotice> = emptyList(),
     var cancelled: Boolean = false,
+    var operator: TransitOperator? = null,
+    var wheelchairAccessible: Boolean = false,
+    var bikesAllowed: Boolean = false,
+    var reservationRequired: Boolean = false,
+    var trainName: String? = null,
+    var scheduledDeparture: Long? = null,
+    var scheduledArrival: Long? = null,
 ) {
     val vehicle: Vehicle get() = Vehicle.of(mode)
     val mapColor: Long get() = color ?: when (vehicle) {
@@ -80,7 +132,7 @@ data class TransitLeg(
         companion object {
             fun of(mode: String): Vehicle = when (mode) {
                 "WALK", "BIKE", "CAR", "RENTAL" -> WALK
-                "BUS", "COACH", "ODM", "FLEX" -> BUS
+                "BUS", "COACH", "TROLLEYBUS", "ODM", "FLEX" -> BUS
                 "SUBWAY", "METRO" -> METRO
                 "TRAM", "CABLE_CAR", "FUNICULAR", "AERIAL_LIFT" -> TRAM
                 "FERRY" -> FERRY
@@ -99,10 +151,11 @@ data class TransitTrip(
     val legs: List<TransitLeg>,
     val id: String = UUID.randomUUID().toString(),
     val itineraryId: String? = null,
+    val fares: List<TransitFareGroup> = emptyList(),
 ) {
     val rides: List<TransitLeg> get() = legs.filter { !it.isWalk }
     val walkSeconds: Double get() = legs.filter { it.isWalk }.sumOf { it.durationSeconds }
-    val path: List<LatLng> get() = legs.flatMap { it.path }
+    val path: List<LatLng> get() = legs.flatMap { it.path }.filter(LatLng::isWebMercatorCoordinate)
 }
 
 /** Public transit directions from Transitous (transitous.org), keyless, with live delays where agencies send them. */
@@ -122,13 +175,25 @@ object Transitous {
     }
 
     /** Trips leaving now, or around [timeMillis]. Throws on a network error. */
-    suspend fun plan(from: LatLng, to: LatLng, timeMillis: Long? = null, arriveBy: Boolean = false): List<TransitTrip> {
-        val oldUrl = planURL(from, to, timeMillis = timeMillis, arriveBy = arriveBy)
-        val modern = Http.getOrNull(oldUrl.replace("/api/v1/", "/api/v6/") + "&withFares=false", headers, client)
-        if (modern?.ok == true) return withContext(Dispatchers.Default) { parse(modern.body) }
-        val r = Http.get(oldUrl, headers, client)
-        if (!r.ok) throw KiteError.http(r.code)
-        return withContext(Dispatchers.Default) { parse(r.body) }
+    suspend fun plan(
+        from: LatLng, to: LatLng, timeMillis: Long? = null, arriveBy: Boolean = false,
+        options: TransitOptions = TransitOptions(),
+        cursor: String? = null,
+    ): TransitPage {
+        if (options.modes.isEmpty()) return TransitPage(emptyList())
+        val legacyUrl = planURL(from, to, timeMillis = timeMillis, arriveBy = arriveBy)
+        val modernUrl = legacyUrl.replace("/api/v1/", "/api/v6/") + "&withFares=true" + options.query()
+        val request = if (cursor != null) "$modernUrl&pageCursor=${urlEnc(cursor)}" else modernUrl
+        val modern = Http.getOrNull(request, headers, client)
+        if (modern?.ok == true) return withContext(Dispatchers.Default) {
+            val page = parsePage(modern.body)
+            if (options.wheelchair) page.copy(trips = page.trips.filter { it.rides.all { ride -> ride.wheelchairAccessible } })
+            else page
+        }
+        if (cursor != null || options != TransitOptions()) throw KiteError.http(modern?.code ?: 503)
+        val legacy = Http.get(legacyUrl, headers, client)
+        if (!legacy.ok) throw KiteError.http(legacy.code)
+        return withContext(Dispatchers.Default) { TransitPage(parse(legacy.body)) }
     }
 
     suspend fun selectedDeparture(departure: Departure): TransitTrip? {
@@ -153,7 +218,14 @@ object Transitous {
             val was = trip.rides.map { it.tripId }
             val fresh = current.rides.map { it.tripId }
             if (was != fresh || was.any { it == null }) return@withContext null
-            current.copy(id = trip.id, itineraryId = current.itineraryId ?: id)
+            val fares = if (current.legs.size == trip.legs.size &&
+                current.legs.zip(trip.legs).all { (freshLeg, oldLeg) -> freshLeg.tripId == oldLeg.tripId && freshLeg.mode == oldLeg.mode })
+                trip.fares else emptyList()
+            var rideIndex = 0
+            val legs = current.legs.map { leg ->
+                if (leg.isWalk) leg else leg.copy(operator = trip.rides[rideIndex++].operator ?: leg.operator)
+            }
+            current.copy(id = trip.id, itineraryId = current.itineraryId ?: id, fares = fares, legs = legs)
         }
     }
 
@@ -227,7 +299,7 @@ object Transitous {
         val exit = matchTransitCall(current.calls, selected.calls.lastOrNull()?.stopId, selected.arrive, TransitCall::arrival)
         val cancelled = current.cancelled || board?.cancelled == true || exit?.cancelled == true
         val position = if (raw["realTime"] == true && !cancelled) estimateVehicle(current, now) else null
-        return TransitLive(board, exit, cancelled, current.notices, position, calls = current.calls)
+        return TransitLive(board, exit, cancelled, (selected.notices + current.notices).distinct(), position, calls = current.calls)
     }
 
     fun timetablePosition(leg: TransitLeg, now: Long): LatLng? =
@@ -285,34 +357,136 @@ object Transitous {
     data class Departure(
         val line: String, val mode: String, val color: Long?, val textColor: Long?, val headsign: String,
         val time: Long, val delayMinutes: Int?, val tripId: String? = null, val platform: String? = null,
+        val stopName: String? = null,
     ) {
         val vehicle get() = TransitLeg.Vehicle.of(mode)
     }
 
-    data class Board(val stop: String, val departures: List<Departure>)
+    data class Board(val stop: String, val departures: List<Departure>, val stopId: String? = null)
 
-    data class Stop(val id: String, val parentId: String?, val name: String, val at: LatLng)
+    data class Stop(
+        val id: String, val parentId: String?, val name: String, val at: LatLng,
+        val vehicles: Set<TransitLeg.Vehicle> = emptySet(), val importance: Double = 0.0,
+    ) {
+        val vehicle: TransitLeg.Vehicle? get() = vehicles.singleOrNull()
+        fun asPlace(grouped: Boolean = false) = Place(
+            if (grouped) TransitMapStop.STATION_PREFIX + (parentId ?: id) else TransitMapStop.PLATFORM_PREFIX + id,
+            name, at, "transitous",
+            category = vehicle?.let(TransitMapStop::category) ?: "Transit stop")
+    }
+
+    fun mapStopPlaces(stops: List<Stop>): List<Place> {
+        // Some rail feeds publish every track at the station's center. A single marker
+        // there represents the station. Stops with separate coordinates stay tappable.
+        return stops.groupBy { it.at }.values.flatMap { at ->
+            val sharedTracks = at.filter { it.vehicle == TransitLeg.Vehicle.TRAIN && it.parentId != null }
+                .groupBy { it.parentId }
+                .values.filter { it.size > 1 }
+            val sharedIds = sharedTracks.flatten().mapTo(HashSet()) { it.id }
+            at.filterNot { it.id in sharedIds }.map { it.asPlace() } +
+                sharedTracks.map { it.first().asPlace(grouped = true) }
+        }.distinctBy { it.id }
+    }
 
     suspend fun stops(box: Box, grouped: Boolean = false): List<Stop>? {
-        val r = Http.getOrNull("$base/api/v1/map/stops?min=${box.s.plain()},${box.w.plain()}&max=${box.n.plain()},${box.e.plain()}&grouped=$grouped",
-            headers, client)?.takeIf { it.ok } ?: return null
-        return Json.parse(r.body).asMaps()?.mapNotNull { s ->
-            val id = s["stopId"] as? String ?: return@mapNotNull null
-            val at = point(s) ?: return@mapNotNull null
-            Stop(id, (s["parentId"] as? String)?.takeIf(String::isNotBlank), (s["name"] as? String).orEmpty(), at)
+        val args = "min=${box.s.plain()},${box.w.plain()}&max=${box.n.plain()},${box.e.plain()}&grouped=$grouped"
+        val r = Http.getOrNull("$base/api/v6/map/stops?$args", headers, client)?.takeIf { it.ok }
+            ?: Http.getOrNull("$base/api/v1/map/stops?$args", headers, client)?.takeIf { it.ok } ?: return null
+        return withContext(Dispatchers.Default) {
+            Json.parse(r.body).asMaps()?.mapNotNull { s ->
+                val id = s["stopId"] as? String ?: return@mapNotNull null
+                val at = point(s) ?: return@mapNotNull null
+                val modes = s["modes"].asList().orEmpty().mapNotNull { (it as? String)?.let(TransitLeg.Vehicle::of) }.toSet()
+                Stop(id, (s["parentId"] as? String)?.takeIf(String::isNotBlank), (s["name"] as? String).orEmpty(), at,
+                    modes, s["importance"].num() ?: 0.0)
+            }
         }
+    }
+
+    suspend fun nearbyDepartures(point: LatLng, radiusMeters: Int): List<Departure>? {
+        val coords = "${point.lat.plain()},${point.lng.plain()}"
+        val response = Http.getOrNull("$base/api/v6/stoptimes?center=$coords&radius=$radiusMeters&exactRadius=true&n=40",
+            headers, client)?.takeIf { it.ok } ?: return null
+        return withContext(Dispatchers.Default) {
+            parseStopTimes(response.body)
+                .distinctBy { listOf(it.tripId ?: it.line, it.headsign, it.stopName, it.time) }
+                .sortedBy { it.time }
+        }
+    }
+
+    /** A map icon identifies one platform or a station and its own platforms. */
+    suspend fun departuresAtStop(place: Place, resolvedId: String? = null): Board? {
+        val vehicle = TransitMapStop.vehicle(place)
+        val station = TransitMapStop.isStation(place)
+        val stopId = when {
+            place.id.startsWith(TransitMapStop.PLATFORM_PREFIX) -> place.id.removePrefix(TransitMapStop.PLATFORM_PREFIX)
+            place.id.startsWith(TransitMapStop.STATION_PREFIX) -> place.id.removePrefix(TransitMapStop.STATION_PREFIX)
+            else -> resolvedId
+        }
+        val id = stopId ?: matchMapStop(place, stops(OutdoorData.bounds(place.location, 160.0)).orEmpty())
+            ?.let { if (station) it.parentId ?: it.id else it.id } ?: return null
+        val modes = when (vehicle) {
+            TransitLeg.Vehicle.TRAIN -> "HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,SUBURBAN"
+            TransitLeg.Vehicle.BUS -> "BUS,COACH,ODM,FLEX"
+            TransitLeg.Vehicle.METRO -> "SUBWAY"
+            TransitLeg.Vehicle.TRAM -> "TRAM"
+            TransitLeg.Vehicle.FERRY -> "FERRY"
+            else -> null
+        }
+        // Transitous can return zero rows with radius=0 for a valid platform with a parent.
+        // Fetch the stop's service area, then use the boarding ID to enforce the board's scope.
+        val args = "stopId=${urlEnc(id)}&n=60"
+        val mode = modes?.let { "&mode=$it" }.orEmpty()
+        val payload = Http.getOrNull("$base/api/v6/stoptimes?$args$mode", headers, client)?.takeIf { it.ok }
+            ?: Http.getOrNull("$base/api/v1/stoptimes?$args", headers, client)?.takeIf { it.ok }
+            ?: return null
+        return withContext(Dispatchers.Default) {
+            val rows = parseStopTimes(payload.body, place.name, exactStopId = id, vehicle = vehicle, includeChildStops = station)
+            Board(place.name, rows.distinctBy { Triple(it.line, it.headsign, it.time) }.sortedBy { it.time }, id)
+        }
+    }
+
+    internal fun matchMapStop(place: Place, candidates: List<Stop>): Stop? {
+        val vehicle = TransitMapStop.vehicle(place)
+        val station = TransitMapStop.isStation(place)
+        val name = TransitMapStop.nameKey(place.name)
+        val generic = name in setOf("", "transit stop", "zastavka", "bus stop", "tram stop", "railway station")
+        val platformCounts = if (station) candidates.groupingBy { it.parentId ?: it.id }.eachCount() else emptyMap()
+        return candidates.asSequence()
+            .filter { vehicle == null || it.vehicles.isEmpty() || vehicle in it.vehicles }
+            .map { stop ->
+                val candidateName = TransitMapStop.nameKey(stop.name)
+                val difference = when {
+                    !generic && name == candidateName -> 0
+                    !generic && minOf(name.length, candidateName.length) >= 6 &&
+                        (name.endsWith(" $candidateName") || candidateName.endsWith(" $name")) -> 1
+                    generic && stop.at.distanceTo(place.location) <= 32.0 -> 2
+                    else -> 3
+                }
+                (stop to difference)
+            }.filter { (stop, difference) -> difference < 3 && stop.at.distanceTo(place.location) <= 160.0 }
+            .minWithOrNull(compareBy<Pair<Stop, Int>> { it.second }
+                .thenBy { if (station) 0.0 else it.first.at.distanceTo(place.location) }
+                .thenBy { if (vehicle != null && vehicle in it.first.vehicles) 0 else 1 }
+                .thenBy { if (station) -it.first.importance else 0.0 }
+                .thenBy { -(platformCounts[it.first.parentId ?: it.first.id] ?: 0) }
+                .thenBy { it.first.at.distanceTo(place.location) })?.first
     }
 
     /** Query the selected station directly, or find the nearest one for a place from another map. */
     suspend fun departures(point: LatLng, radius: Double = 150.0, stopId: String? = null, stopName: String = ""): Board? {
         val nearest = if (stopId != null) emptyList() else stops(OutdoorData.bounds(point, radius)).orEmpty()
             .sortedBy { it.at.distanceTo(point) }
-        val first = nearest.firstOrNull()
+        val wanted = Place.fold(stopName.trim())
+        val first = nearest.firstOrNull { wanted.isNotEmpty() && Place.fold(it.name.trim()) == wanted }
+            ?: nearest.firstOrNull()
         val name = first?.name ?: stopName
         val ids = if (stopId != null) listOf(stopId) else {
             first ?: return null
             val distance = first.at.distanceTo(point)
-            nearest.filter { it.name == name || it.at.distanceTo(point) - distance < 25 }.map { it.parentId ?: it.id }.distinct().take(4)
+            (listOf(first) + nearest.filter {
+                it.name == name || wanted.isBlank() && it.at.distanceTo(point) - distance < 25
+            }).map { it.parentId ?: it.id }.distinct().take(4)
         }
         val all = mutableListOf<Departure>()
         for (id in ids) {
@@ -327,21 +501,27 @@ object Transitous {
         return Board(name, all.sortedBy { it.time }.filter { seen.add("${it.line}|${it.headsign}|${it.time}") })
     }
 
-    fun parseStopTimes(data: ByteArray, stopName: String = ""): List<Departure> {
+    fun parseStopTimes(data: ByteArray, stopName: String = "", exactStopId: String? = null,
+                       vehicle: TransitLeg.Vehicle? = null, includeChildStops: Boolean = true): List<Departure> {
         val list = Json.obj(data)?.get("stopTimes").asMaps() ?: return emptyList()
         return list.mapNotNull { st ->
             val place = st["place"].asMap() ?: emptyMap()
+            if (exactStopId != null && place["stopId"] != exactStopId && !(includeChildStops && place["parentId"] == exactStopId))
+                return@mapNotNull null
+            val mode = st["mode"] as? String ?: ""
+            if (vehicle != null && TransitLeg.Vehicle.of(mode) != vehicle) return@mapNotNull null
             if (st["tripCancelled"] == true || place["cancelled"] == true) return@mapNotNull null
             val time = date(place["departure"]) ?: return@mapNotNull null
             var delay: Int? = null
             if (st["realTime"] == true) date(place["scheduledDeparture"])?.let { delay = ((time - it) / 60_000.0).roundToInt() }
             val line = listOf(st["routeShortName"], st["displayName"], st["routeLongName"]).mapNotNull { (it as? String)?.trim() }.firstOrNull { it.isNotEmpty() } ?: ""
+            val name = (place["name"] as? String)?.takeIf(String::isNotBlank) ?: stopName
             val end = st["tripTo"].asMap()?.get("name") as? String
-            if (end != null && stopName.isNotEmpty() && end == stopName) return@mapNotNull null
+            if (end != null && (end == stopName || end == name)) return@mapNotNull null
             var headsign = st["headsign"] as? String ?: ""
             if (!end.isNullOrEmpty() && (headsign.isEmpty() || headsign == stopName)) headsign = end
-            Departure(line, st["mode"] as? String ?: "", hex(st["routeColor"]), hex(st["routeTextColor"]), headsign, time, delay,
-                st["tripId"] as? String, (place["track"] ?: place["scheduledTrack"]) as? String)
+            Departure(line, mode, hex(st["routeColor"]), hex(st["routeTextColor"]), headsign, time, delay,
+                st["tripId"] as? String, (place["track"] ?: place["scheduledTrack"]) as? String, name.takeIf(String::isNotBlank))
         }
     }
 
@@ -403,11 +583,15 @@ object Transitous {
         return out
     }
 
-    fun parse(data: ByteArray): List<TransitTrip> {
-        val its = Json.obj(data)?.get("itineraries").asMaps() ?: return emptyList()
-        val trips = its.mapNotNull { itinerary(it) }
+    fun parse(data: ByteArray): List<TransitTrip> = parsePage(data).trips
+
+    internal fun parsePage(data: ByteArray): TransitPage {
+        val root = Json.obj(data) ?: return TransitPage(emptyList())
         val seen = HashSet<String>()
-        return trips.filter { seen.add(it.rides.joinToString(",") { r -> r.line } + "${(it.depart ?: 0) / 1000}") }
+        val trips = root["itineraries"].asMaps().orEmpty().mapNotNull(::itinerary)
+            .filter { seen.add(it.rides.joinToString(",") { r -> r.line } + "|${(it.depart ?: 0) / 1000}") }
+        fun cursor(key: String) = (root[key] as? String)?.takeIf(String::isNotBlank)
+        return TransitPage(trips, cursor("previousPageCursor"), cursor("nextPageCursor"))
     }
 
     private fun itinerary(it: Map<String, Any?>): TransitTrip? {
@@ -418,7 +602,36 @@ object Transitous {
         val end = date(it["endTime"])
         val dur = it["duration"].num() ?: if (start != null && end != null) (end - start) / 1000.0 else 0.0
         val transfers = it["transfers"].int() ?: maxOf(0, legs.count { !it.isWalk } - 1)
-        return TransitTrip(start, end, dur, transfers, legs, itineraryId = ((it["id"] ?: it["itineraryId"]) as? String)?.takeIf(String::isNotBlank))
+        val fares = it["fareTransfers"].asList().orEmpty().mapIndexedNotNull { index, value ->
+            val group = value.asMap() ?: return@mapIndexedNotNull null
+            val rides = rawLegs.indices.filter { !legs[it].isWalk && rawLegs[it]["fareTransferIndex"].int() == index }
+            val byEffectiveLeg = group["effectiveFareLegProducts"].asList().orEmpty()
+            val choices = when (group["rule"]) {
+                "AB" -> emptyList()
+                "A_AB" -> byEffectiveLeg.take(1)
+                else -> byEffectiveLeg
+            }.map { fareChoices(it) } + listOf(fareChoices(group["transferProducts"]))
+            val available = choices.filter { it.isNotEmpty() }
+            if (rides.isEmpty() || available.isEmpty()) null else TransitFareGroup(rides, available)
+        }
+        return TransitTrip(start, end, dur, transfers, legs,
+            itineraryId = ((it["id"] ?: it["itineraryId"]) as? String)?.takeIf(String::isNotBlank), fares = fares)
+    }
+
+    private fun fareChoices(raw: Any?): List<TransitFare> = raw.asMaps().orEmpty().mapNotNull { product ->
+        val name = (product["name"] as? String)?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+        val amount = product["amount"].num()?.takeIf(Double::isFinite) ?: return@mapNotNull null
+        val currency = (product["currency"] as? String)?.takeIf {
+            runCatching { java.util.Currency.getInstance(it) }.isSuccess
+        } ?: return@mapNotNull null
+        val category = (product["riderCategory"].asMap()?.get("riderCategoryName") as? String)?.takeIf(String::isNotBlank)
+        TransitFare(name, amount, currency, category)
+    }.distinct()
+
+    private fun website(raw: Any?): String? {
+        val value = (raw as? String)?.trim()?.takeIf(String::isNotEmpty) ?: return null
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return null
+        return value.takeIf { uri.scheme?.lowercase() in setOf("https", "http") && uri.host != null && uri.userInfo == null }
     }
 
     private fun leg(l: Map<String, Any?>): TransitLeg {
@@ -430,7 +643,7 @@ object Transitous {
         val dur = l["duration"].num() ?: if (start != null && end != null) (end - start) / 1000.0 else 0.0
         val out = TransitLeg(TransitLeg.Vehicle.of(mode) == TransitLeg.Vehicle.WALK, mode, fromName = from["name"] as? String ?: "",
             toName = to["name"] as? String ?: "", depart = start, arrive = end, durationSeconds = dur,
-            distanceMeters = l["distance"].num() ?: 0.0, path = path(l))
+            distanceMeters = l["distance"].num() ?: 0.0, path = path(l).filter(LatLng::isWebMercatorCoordinate))
         if (out.path.size < 2) {
             val a = point(from)
             val b = point(to)
@@ -448,6 +661,15 @@ object Transitous {
         val intermediate = l["intermediateStops"].asMaps().orEmpty()
         out.stops = intermediate.size + 1
         out.tripId = l["tripId"] as? String
+        val operator = TransitOperator((l["agencyName"] as? String)?.takeIf(String::isNotBlank),
+            website(l["ticketUrls"].asMap()?.get("web")), website(l["agencyFareUrl"]), website(l["agencyUrl"]))
+        out.operator = operator.takeIf { it.name != null || it.ticketUrl != null || it.fareUrl != null || it.website != null }
+        out.wheelchairAccessible = l["wheelchairAccessible"] == "ACCESSIBLE"
+        out.bikesAllowed = l["bikesAllowed"] == true
+        out.reservationRequired = l["reservation"] == "COMPULSORY"
+        out.trainName = (l["tripShortName"] as? String)?.takeIf(String::isNotBlank)
+        out.scheduledDeparture = date(l["scheduledStartTime"])
+        out.scheduledArrival = date(l["scheduledEndTime"])
         out.cancelled = l["cancelled"] == true
         val stops = listOf(from) + intermediate + listOf(to)
         val realTime = l["realTime"] == true
@@ -459,7 +681,8 @@ object Transitous {
                 (stop["track"] ?: stop["scheduledTrack"]) as? String,
                 delayMinutes(departure, stop["scheduledDeparture"], realTime, stop["departureTimestampReason"]),
                 delayMinutes(arrival, stop["scheduledArrival"], realTime, stop["arrivalTimestampReason"]),
-                stop["cancelled"] == true)
+                stop["cancelled"] == true, scheduledArrival = date(stop["scheduledArrival"]),
+                scheduledDeparture = date(stop["scheduledDeparture"]))
         }
         if (out.vehicle in setOf(TransitLeg.Vehicle.TRAM, TransitLeg.Vehicle.METRO, TransitLeg.Vehicle.TRAIN)) {
             out.path = withoutRailSpikes(out.path, out.calls)
@@ -584,7 +807,7 @@ object Transitous {
     private fun point(o: Map<String, Any?>): LatLng? {
         val lat = o["lat"].num() ?: return null
         val lon = o["lon"].num() ?: return null
-        return LatLng(lat, lon)
+        return LatLng(lat, lon).takeIf(LatLng::isWebMercatorCoordinate)
     }
 
     fun hex(v: Any?): Long? {

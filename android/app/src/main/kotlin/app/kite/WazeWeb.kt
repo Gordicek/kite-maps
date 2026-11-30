@@ -213,6 +213,8 @@ object WazeWeb {
             web = w
             w.settings.javaScriptEnabled = true
             w.settings.domStorageEnabled = true
+            w.settings.blockNetworkImage = true
+            w.settings.loadsImagesAutomatically = false
             // The phone's own Chrome name, without the parts that say "app web view", so the page and
             // reCAPTCHA see a normal browser on this phone.
             w.settings.userAgentString = w.settings.userAgentString.replace("; wv)", ")").replace(Regex(" Version/[0-9.]+"), "")
@@ -222,6 +224,16 @@ object WazeWeb {
                 WebViewCompat.addDocumentStartJavaScript(w, watcher, setOf("https://www.waze.com"))
             }
             w.webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                    val u = request.url.toString().lowercase()
+                    if (u.contains("worldtiles") || u.contains("/tiles/") || u.endsWith(".png") || u.endsWith(".jpg") ||
+                        u.endsWith(".webp") || u.endsWith(".woff2") || u.endsWith(".mp4") || u.contains("analytics")
+                    ) {
+                        return android.webkit.WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
+
                 override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                     if (web === view) {
                         reset()
@@ -241,12 +253,13 @@ object WazeWeb {
                     if (view === web && request.isForMainFrame) finish(ok = false)
                 }
             }
-            // Behind everything, so the page runs like a real one (reCAPTCHA's check needs its scripts
-            // to keep running) without ever being seen or touched.
-            w.alpha = 0.01f
+            // Tiny 1x1 hidden WebView (never MATCH_PARENT!) so Chromium does not composite a full-screen
+            // WebGL surface behind Mapbox on every frame.
+            w.alpha = 0f
             w.isFocusable = false
-            w.setOnTouchListener { _, _ -> true }
-            (a.window.decorView as? ViewGroup)?.addView(w, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            w.isClickable = false
+            w.setOnTouchListener { _, _ -> false }
+            (a.window.decorView as? ViewGroup)?.addView(w, 0, ViewGroup.LayoutParams(1, 1))
             w.loadUrl(Waze.pageURL)
             // Give up waiting after 25 seconds, so a stuck page never holds the map back.
             main.launch { delay(25_000); if (!ready && web === w) finish(ok = false) }

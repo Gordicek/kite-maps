@@ -1,0 +1,8 @@
+Vela Maps, app/vela/ui/map/PoiIcons.kt (local upstream revision 375dd6e).
+Marker geometry, category grouping and colors adapted under GPL-3.0.
+https://github.com/PimpinPumpkin/Vela/blob/375dd6e/app/src/main/java/app/vela/ui/map/PoiIcons.kt
+
+MaterialIcons-Regular.ttf is identical to the font shipped by Vela and Google's public font.
+SHA-256 ef149f08bdd2ff09a4e2c8573476b7b0f3fbb15b623954ade59899e7175bedda
+https://github.com/google/material-design-icons/tree/master/font
+Apache 2.0. See ../material/LICENSE.txt.

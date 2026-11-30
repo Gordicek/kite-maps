@@ -41,7 +41,7 @@ fun CruiseOverlay(model: AppModel, cruise: Cruise, showMapbox: Boolean) {
             val cameraFirst = cam != null && (w == null || cam.meters <= w.meters ||
                 (cam.limitKmh ?: cruise.limitKmh)?.let { cruise.speedMps * 3.6 > it + 3 } == true)
             if (cam != null && cameraFirst) CameraCard(cam, cruise.speedMps * 3.6, cruise.limitKmh)
-            else if (w != null) Box(Modifier.tap { cruise.dismissWaze() }) { WazeCard(w) }
+            else if (w != null) WazeCard(w, cruise::dismissWaze)
         }
         Spacer(Modifier.weight(1f))
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.Bottom) {

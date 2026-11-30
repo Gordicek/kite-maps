@@ -2,6 +2,8 @@
 
 package app.kite.ui
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -91,6 +93,7 @@ private suspend fun runDiagnostics(ctx: Context, model: AppModel, includeMap: Bo
         "Speed cameras: ${s.speedCameras}, plate cameras: ${s.plateCameras}, surveillance: ${s.surveillanceCameras}",
         "Live cameras: ${s.liveCams} (road ${s.liveRoadCams}, webcams ${s.liveWebcams}, route ${s.liveCamsOnRoute}), list: ${LiveCamStore.status ?: "not loaded"}",
         "Navigating: ${model.nav != null}",
+        "Last Android crash: ${withContext(Dispatchers.IO) { lastAndroidCrash(ctx) } ?: "unavailable"}",
         "Map picture included: ${map != null} (it can show where you are).",
         "No GPS position, searches, saved places or accounts are in this file.",
         "",
@@ -117,6 +120,18 @@ private suspend fun runDiagnostics(ctx: Context, model: AppModel, includeMap: Bo
             file
         }.getOrNull()
     }
+}
+
+private fun lastAndroidCrash(context: Context): String? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+    return runCatching {
+        val manager = context.getSystemService(ActivityManager::class.java) ?: return@runCatching null
+        val exit = manager.getHistoricalProcessExitReasons(context.packageName, 0, 20).firstOrNull {
+            it.reason == ApplicationExitInfo.REASON_CRASH || it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE
+        } ?: return@runCatching null
+        val kind = if (exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) "native" else "managed"
+        "$kind, status ${exit.status}, ${Instant.ofEpochMilli(exit.timestamp)}"
+    }.getOrNull()
 }
 
 /** A PNG of the map as it is on screen, or null if it can't be had within a few seconds. */

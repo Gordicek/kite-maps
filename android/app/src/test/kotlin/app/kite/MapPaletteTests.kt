@@ -21,7 +21,7 @@ class MapPaletteTests {
         val light = lightColorScheme(primary = Color(0xFFAA4300), primaryContainer = Color(0xFFFFDBC8)).mapArtwork(false)
         val dark = darkColorScheme(primary = Color(0xFFFFB68C), primaryContainer = Color(0xFF74320C)).mapArtwork(true)
         assertFalse(light.horizon)
-        assertFalse(dark.horizon)
+        assertTrue(dark.horizon)
         assertEquals("#AA4300", light[MapColor.ROUTE])
         assertEquals("#FFB68C", dark[MapColor.ROUTE])
         assertNotEquals(light[MapColor.HIGHWAYS], dark[MapColor.HIGHWAYS])

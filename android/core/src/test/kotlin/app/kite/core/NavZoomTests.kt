@@ -7,53 +7,55 @@ class NavZoomTests {
     private val mph70 = 31.3
 
     @Test fun normalBetweenTurns() {
-        val v = NavZoom.view(mph30, 500.0, ManeuverType.TURN_LEFT, true)
-        assertEquals(702.0, v.across, 1.0)
-        assertEquals(50.0, v.pitch)
+        val v = NavZoom.view(mph30, 850.0, ManeuverType.TURN_LEFT, true)
+        assertTrue(v.across in 640.0..700.0)
+        assertEquals(50.0, v.pitch, 1.5)
     }
     @Test fun pullsBackOnLongStretch() {
         val v = NavZoom.view(mph70, 5000.0, ManeuverType.RAMP_LEFT, true)
-        assertEquals(1549.0, v.across, 1.0)
+        assertTrue(v.across in 1350.0..1460.0)
         assertEquals(55.0, v.pitch)
     }
-    @Test fun zoomsInBeforeTurn() {
-        val far = NavZoom.view(mph30, 300.0, ManeuverType.TURN_LEFT, true)
-        val mid = NavZoom.view(mph30, 180.0, ManeuverType.TURN_LEFT, true)
+    @Test fun zoomsInSmoothlyEarlierBeforeTurn() {
+        val early = NavZoom.view(mph30, 520.0, ManeuverType.TURN_LEFT, true)
+        val mid = NavZoom.view(mph30, 260.0, ManeuverType.TURN_LEFT, true)
         val close = NavZoom.view(mph30, 50.0, ManeuverType.TURN_LEFT, true)
-        assertTrue(far.across > mid.across && mid.across > close.across)
-        assertEquals(210.0, close.across, 0.1)
+        assertTrue(early.across > mid.across && mid.across > close.across)
+        assertEquals(190.0, close.across, 0.1)
         assertEquals(35.0, close.pitch)
     }
     @Test fun motorwayExitStaysFurtherOut() {
         val v = NavZoom.view(mph70, 50.0, ManeuverType.RAMP_LEFT, true)
-        assertEquals(mph70 * 10, v.across, 0.1)
+        assertEquals(mph70 * 9.2, v.across, 0.1)
     }
     @Test fun noCloseInForStraightOrArrive() {
         assertEquals(50.0, NavZoom.view(mph30, 100.0, ManeuverType.STRAIGHT, true).pitch)
         assertEquals(50.0, NavZoom.view(mph30, 100.0, ManeuverType.ARRIVE, true).pitch)
     }
     @Test fun roundaboutStaysClose() {
-        assertEquals(255.0, NavZoom.view(mph30, 50.0, ManeuverType.ROUNDABOUT, true).across, 0.1)
+        assertEquals(230.0, NavZoom.view(mph30, 50.0, ManeuverType.ROUNDABOUT, true).across, 0.1)
         val before = NavZoom.view(mph30, 350.1, ManeuverType.ROUNDABOUT, true).across
         val after = NavZoom.view(mph30, 349.9, ManeuverType.ROUNDABOUT, true).across
         assertTrue(before > after)
         assertEquals(before, after, 1.0)
     }
     @Test fun walking() {
-        assertEquals(NavZoom.View(300.0, 50.0), NavZoom.view(1.4, 50.0, ManeuverType.TURN_LEFT, false))
+        assertEquals(NavZoom.View(265.0, 50.0), NavZoom.view(1.4, 50.0, ManeuverType.TURN_LEFT, false))
     }
 
     @Test fun zoomSettingAndLook() {
         val v = NavZoom.View(700.0, 50.0)
-        assertEquals(490.0, v.applying(MapZoom.CLOSER, MapLook.TILTED).across, 0.1)
-        assertEquals(980.0, v.applying(MapZoom.WIDER, MapLook.TILTED).across, 0.1)
-        assertEquals(609.0, v.applying(MapZoom.NORMAL, MapLook.TILTED).across, 0.1)
+        assertEquals(350.0, v.applying(MapZoom.CLOSEST, MapLook.TILTED).across, 0.1)
+        assertEquals(434.0, v.applying(MapZoom.CLOSER, MapLook.TILTED).across, 0.1)
+        assertEquals(546.0, v.applying(MapZoom.NORMAL, MapLook.TILTED).across, 0.1)
+        assertEquals(875.0, v.applying(MapZoom.WIDER, MapLook.TILTED).across, 0.1)
         assertEquals(0.0, v.applying(MapZoom.NORMAL, MapLook.FLAT).pitch, 0.0)
         assertEquals(0.0, v.applying(MapZoom.NORMAL, MapLook.NORTH).pitch, 0.0)
         assertEquals(MapLook.FLAT, MapLook.TILTED.next)
         assertEquals(MapLook.NORTH, MapLook.FLAT.next)
         assertEquals(MapLook.TILTED, MapLook.NORTH.next)
         assertEquals(MapZoom.NORMAL, MapZoom.of(null))
+        assertEquals(MapZoom.CLOSEST, MapZoom.of("closest"))
         assertEquals(MapLook.NORTH, MapLook.of("north"))
     }
 

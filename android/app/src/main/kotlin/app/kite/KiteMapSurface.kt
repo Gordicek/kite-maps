@@ -6,6 +6,8 @@ import android.graphics.PointF
 import android.view.HapticFeedbackConstants
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
+import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -18,19 +20,52 @@ class KiteMapSurface(
     context: Context, private val lifecycle: Lifecycle, private val kite: KiteMap, private val scenery: MapboxScenery,
     private val model: AppModel,
 ) : FrameLayout(context) {
-    private val classic = MapView(context, MapLibreMapOptions.createFromAttributes(context).textureMode(true))
+    private val classic = MapView(context, MapLibreMapOptions.createFromAttributes(context).textureMode(true).camera(kite.startupCamera()))
     private var standard: StandardMapView? = null
     private var activeToken: String? = null
     private var useStandard = false
     private var destroyed = false
     private var requestedLook: MapboxScenery.Look? = null
+    private var targetFps = 60
+    private var lastFrameRate: MapFrameRate? = null
+    private var activityStarted = false
+    private var classicRunning = false
+    private var cruiseNeedsClassic = false
+
+    private fun updateClassicRendering() {
+        val running = activityStarted && (!useStandard || cruiseNeedsClassic)
+        if (classicRunning == running) return
+        classicRunning = running
+        if (running) classic.onStart() else classic.onStop()
+    }
+
+    private fun resolveTargetFps(mode: MapFrameRate): Int {
+        if (mode == MapFrameRate.FPS_60) return 60
+        val rate = display?.refreshRate ?: resources.displayMetrics.let { 60f }
+        return kotlin.math.round(rate).toInt().coerceIn(60, 120)
+    }
+
+    private fun applyFrameRate(mode: MapFrameRate) {
+        val next = resolveTargetFps(mode)
+        if (next == targetFps && lastFrameRate == mode) return
+        targetFps = next
+        lastFrameRate = mode
+        classic.setMaximumFps(if (useStandard) 1 else targetFps)
+        scenery.setMaximumFps(targetFps)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        applyFrameRate(AppSettings.mapFrameRate)
+    }
+
     private val startStandard = Runnable {
         val token = activeToken ?: return@Runnable
         val look = requestedLook ?: return@Runnable
         if (destroyed || standard != null) return@Runnable
         try {
             scenery.setLook(look)
-            standard = scenery.attach(context, token).also { map ->
+            standard = scenery.attach(context, token, targetFps).also { map ->
                 map.alpha = 0f
                 addView(map, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             }
@@ -42,15 +77,26 @@ class KiteMapSurface(
     }
     private val observer = LifecycleEventObserver { _, event ->
         when (event) {
-            Lifecycle.Event.ON_START -> classic.onStart()
+            Lifecycle.Event.ON_START -> {
+                activityStarted = true
+                updateClassicRendering()
+                model.glide.setSurfaceVisible(true)
+                applyRenderer()
+            }
             Lifecycle.Event.ON_RESUME -> {
-                classic.onResume()
+                if (classicRunning) classic.onResume()
+                model.glide.setSurfaceVisible(true)
                 postOnAnimation {
                     if (!destroyed && !model.glide.mapTouched) model.glide.restoreFollowingCamera()
                 }
             }
-            Lifecycle.Event.ON_PAUSE -> classic.onPause()
-            Lifecycle.Event.ON_STOP -> classic.onStop()
+            Lifecycle.Event.ON_PAUSE -> if (classicRunning) classic.onPause()
+            Lifecycle.Event.ON_STOP -> {
+                cancelMapTouch()
+                model.glide.setSurfaceVisible(false)
+                activityStarted = false
+                updateClassicRendering()
+            }
             Lifecycle.Event.ON_DESTROY -> dispose()
             else -> Unit
         }
@@ -64,26 +110,39 @@ class KiteMapSurface(
         lifecycle.addObserver(observer)
     }
 
-    fun show(token: String?, ready: Boolean, look: MapboxScenery.Look) {
+    fun show(token: String?, ready: Boolean, look: MapboxScenery.Look, frameRate: MapFrameRate, cruise: Boolean) {
         if (destroyed) return
         requestedLook = look
+        cruiseNeedsClassic = cruise
+        applyFrameRate(frameRate)
         if (token != activeToken) {
             removeCallbacks(startStandard)
             removeStandard()
             activeToken = token
-            // Let the fallback attach and produce its first frame before the second renderer starts.
-            if (token != null) postDelayed(startStandard, 240)
+            // Let the fallback attach and initialize model.map before the Standard renderer attaches.
+            if (token != null) postDelayed(startStandard, 120)
         }
-        val showStandard = ready && standard != null
-        val rendererChanged = useStandard != showStandard
-        if (rendererChanged) classic.setMaximumFps(if (showStandard) 4 else 60)
+        standardReady = ready
+        applyRenderer()
+        updateClassicRendering()
+    }
+
+    private var standardReady = false
+
+    private fun applyRenderer() {
+        // The AndroidView has already accepted this stream. Finish it on the same SDK.
+        if (destroyed || touchTarget != null) return
+        val showStandard = standardReady && standard != null
+        if (useStandard == showStandard) return
+        if (showStandard) model.map?.cameraPosition?.let(scenery::syncFromKite)
+        classic.setMaximumFps(if (showStandard) 1 else targetFps)
+        classic.visibility = if (showStandard) INVISIBLE else VISIBLE
         useStandard = showStandard
+        updateClassicRendering()
         standard?.alpha = if (showStandard) 1f else 0f
         classic.alpha = if (showStandard) 0f else 1f
-        if (rendererChanged) {
-            kite.refreshScenery()
-            model.glide.restoreFollowingCamera()
-        }
+        kite.rendererShown(showStandard)
+        kite.refreshScenery()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -99,7 +158,13 @@ class KiteMapSurface(
 
     private data class Hold(val id1: Int, val id2: Int, val p1: PointF, val p2: PointF, val downAt: Long)
     private var hold: Hold? = null
+    private var touchTarget: View? = null
+    private var touchStartedAt = 0L
+    private var singleFinger = false
     private var measured = false
+    private var downX = 0f
+    private var downY = 0f
+    private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
     private val finishHold = Runnable {
         val h = hold ?: return@Runnable
         hold = null
@@ -122,8 +187,20 @@ class KiteMapSurface(
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> measured = false
+            MotionEvent.ACTION_DOWN -> {
+                cancelMapTouch()
+                model.placesMenuExpanded = false
+                touchTarget = if (useStandard) standard ?: classic else classic
+                touchStartedAt = event.downTime
+                singleFinger = true
+                measured = false
+                downX = event.x
+                downY = event.y
+                model.glide.mapGestureMoved = false
+                model.glide.mapTouched = true
+            }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                singleFinger = false
                 cancelHold()
                 if (event.pointerCount == 2 && !measured && !model.placingStop && model.streetView == null) {
                     hold = Hold(event.getPointerId(0), event.getPointerId(1),
@@ -131,28 +208,77 @@ class KiteMapSurface(
                     postDelayed(finishHold, 550L)
                 }
             }
-            MotionEvent.ACTION_MOVE -> hold?.let { h ->
-                val slop = 9f * resources.displayMetrics.density
-                fun moved(id: Int, from: PointF): Boolean {
-                    val i = event.findPointerIndex(id)
-                    return i < 0 || kotlin.math.abs(event.getX(i) - from.x) > slop || kotlin.math.abs(event.getY(i) - from.y) > slop
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.x - downX
+                val dy = event.y - downY
+                if (model.glide.mapTouched && (event.pointerCount > 1 || dx * dx + dy * dy > touchSlop * touchSlop)) {
+                    model.glide.mapGestureMoved = true
                 }
-                if (moved(h.id1, h.p1) || moved(h.id2, h.p2)) cancelHold()
+                hold?.let { h ->
+                    fun moved(id: Int, from: PointF): Boolean {
+                        val i = event.findPointerIndex(id)
+                        val slop = 9f * resources.displayMetrics.density
+                        return i < 0 || kotlin.math.abs(event.getX(i) - from.x) > slop || kotlin.math.abs(event.getY(i) - from.y) > slop
+                    }
+                    if (moved(h.id1, h.p1) || moved(h.id2, h.p2)) cancelHold()
+                }
             }
-            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> cancelHold()
+            MotionEvent.ACTION_POINTER_UP -> cancelHold()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                cancelHold()
+                model.glide.mapTouched = false
+            }
         }
-        return measured || deliver(event)
+        return try {
+            if (touchTarget == null) false else {
+                if (!measured) {
+                    deliver(event)
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (event.actionMasked == MotionEvent.ACTION_UP && touchTarget === standard && singleFinger &&
+                        !model.glide.mapGestureMoved && event.eventTime - touchStartedAt < ViewConfiguration.getLongPressTimeout() &&
+                        dx * dx + dy * dy <= touchSlop * touchSlop) {
+                        scenery.tapUp(event.x, event.y)
+                    }
+                }
+                true
+            }
+        } finally {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                clearMapTouch()
+                if (useStandard != (standardReady && standard != null)) postOnAnimation(::applyRenderer)
+            }
+        }
     }
 
-    private fun deliver(event: MotionEvent): Boolean {
-        val target = if (useStandard) standard else null
-        if (target == null) return classic.dispatchTouchEvent(event)
-        scenery.touch(event)
-        return target.dispatchTouchEvent(event)
+    private fun deliver(event: MotionEvent) {
+        val target = touchTarget ?: return
+        if (target === standard) scenery.touch(event)
+        target.dispatchTouchEvent(event)
+    }
+
+    private fun clearMapTouch() {
+        touchTarget = null
+        model.glide.mapTouched = false
+        model.glide.mapGestureMoved = false
+    }
+
+    private fun cancelMapTouch() {
+        if (touchTarget == null) return
+        cancelHold()
+        val event = MotionEvent.obtain(touchStartedAt, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, downX, downY, 0)
+        try {
+            if (!measured) deliver(event)
+        } finally {
+            event.recycle()
+            clearMapTouch()
+        }
     }
 
     private fun removeStandard() {
         val map = standard ?: return
+        if (touchTarget === map) cancelMapTouch()
+        if (useStandard && !destroyed) scenery.cameraPosition()?.let { kite.syncFromScenery(it, force = true) }
         scenery.detach(map)
         removeView(map)
         map.onDestroy()
@@ -162,9 +288,11 @@ class KiteMapSurface(
     fun dispose() {
         if (destroyed) return
         destroyed = true
-        cancelHold()
+        cancelMapTouch()
         lifecycle.removeObserver(observer)
         removeCallbacks(startStandard)
+        activityStarted = false
+        updateClassicRendering()
         kite.detach(classic)
         removeStandard()
         classic.onDestroy()

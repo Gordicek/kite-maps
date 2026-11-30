@@ -1,6 +1,7 @@
 package app.kite
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -102,9 +103,16 @@ data class DirectionsState(
     val startRequested: Boolean = false,
     val waitingForLocation: Boolean = false,
     val preferredTransitLines: List<String> = emptyList(),
+    val walkingEntrance: LatLng? = null,
+    val tollStatus: Map<String, Boolean> = emptyMap(),
     val routeOrigins: Map<TravelMode, LatLng> = emptyMap(),
     // Set only by a successful navigation request from a live origin, never by a route preview.
     val readyToStartRouteId: String? = null,
+    val transitOptions: TransitOptions = TransitOptions(),
+    val transitEarlier: String? = null,
+    val transitLater: String? = null,
+    val transitQueryEndpoints: Pair<LatLng, LatLng>? = null,
+    val engineOverride: RouteEngine? = null,
 ) {
     fun orderedPlaces(): List<Place?> =
         if (reversed) listOf(destination) + stops.asReversed() + listOf(null)
@@ -113,7 +121,7 @@ data class DirectionsState(
     fun replacingDestination(place: Place): DirectionsState =
         copy(destination = place, start = if (reversed) destination else start,
             stops = if (reversed) stops.asReversed() else stops, reversed = false,
-            original = null, endNote = null, startRequested = false, readyToStartRouteId = null)
+            original = null, endNote = null, walkingEntrance = null, startRequested = false, readyToStartRouteId = null)
 
     val missingOrigin: Boolean get() = start == null && !useCurrentOrigin && !reversed
 
@@ -226,6 +234,7 @@ class AppModel {
     private var transitDeparturesJob: Job? = null
     private var transitCameraAt = 0L
     var showLayers by mutableStateOf(false)
+    var placesMenuExpanded by mutableStateOf(false)
     var offlineSelecting by mutableStateOf(false)
     var offlineSettingsRequested by mutableStateOf(false)
     var offlineMapShown by mutableStateOf(false)
@@ -274,12 +283,14 @@ class AppModel {
     }
 
     private var stopPinWasFollowing = false
-    fun finishStopPin(at: LatLng? = null) {
+    fun finishStopPin(at: LatLng? = null, restorePicker: Boolean = at == null) {
+        if (!placingStop) return
         placingStop = false
         if (at != null) acceptStop(StopCandidate(Place("pin:${at.lat},${at.lng}", "Dropped pin", at, "pin"), null, 0.0))
         if (stopPinWasFollowing && nav != null) recenterNav()
         else if (at == null && nav == null) frameRoute()
         stopPinWasFollowing = false
+        if (at == null && restorePicker && (directions != null || nav != null)) addingStop = true
     }
     var stopSearch by mutableStateOf<StopSearch?>(null)
         private set
@@ -367,15 +378,49 @@ class AppModel {
     fun latestTransit(trip: TransitTrip?): TransitTrip? = refreshedTransit?.takeIf { it.id == trip?.id } ?: trip
     var departurePreview by mutableStateOf<TransitTrip?>(null)
         private set
+    val mapTransitTrip: TransitTrip?
+        get() = transitGuidance?.trip ?: if (nav == null) directions?.pickedTrip ?: departurePreview else null
+    var transitVehicleInfo by mutableStateOf<TransitVehicleInfo?>(null)
+        private set
+    var transitStopInfo by mutableStateOf<Place?>(null)
+        private set
+
+    fun selectMapPlace(place: Place) {
+        if (TransitMapStop.isStop(place)) showTransitStop(place) else select(place)
+    }
+
+    fun showTransitStop(place: Place) {
+        if (transitStopInfo?.id == place.id) return
+        closeTransitVehicle()
+        if (selected != null) closePlace(restoreViewport = false)
+        transitStopInfo = place
+    }
+
+    fun closeTransitStop() { transitStopInfo = null }
+
+
+    fun showTransitVehicle(tripId: String, vehicle: String?, line: String?, estimated: Boolean): Boolean {
+        if (tripId != mapTransitTrip?.id) return false
+        val kind = TransitLeg.Vehicle.entries.firstOrNull { it.name == vehicle }
+        transitVehicleInfo = kind?.let {
+            closeTransitStop()
+            TransitVehicleInfo(tripId, it, line.orEmpty(), estimated)
+        }
+        return kind != null
+    }
+
+    fun closeTransitVehicle() { transitVehicleInfo = null }
     var departureEstimate by mutableStateOf<LatLng?>(null)
     private var departureRequest: Job? = null
     private var departurePlace: Place? = null
+    private var departureReturnsToMapStop = false
 
     fun previewDeparture(departure: Transitous.Departure, returnTo: Place? = null) {
         if (isGuiding) return
+        val returnToMapStop = returnTo != null && transitStopInfo?.id == returnTo.id
         closeDeparturePreview(restorePlace = false)
         departureRequest = scope.launch {
-            val trip = Transitous.selectedDeparture(departure)
+            val trip = optionalData("Transit") { Transitous.selectedDeparture(departure) }
             ensureActive()
             if (isGuiding) return@launch
             if (trip == null) {
@@ -385,9 +430,10 @@ class AppModel {
             clearSearch()
             closeDirections()
             departurePlace = returnTo
+            departureReturnsToMapStop = returnToMapStop
             departurePreview = trip
             tab = AppTab.MAP
-            frame(trip.path, bottomFraction = 0.30f, top = 140)
+            frameTransitPath(trip.path, bottomFraction = 0.33f, top = 100)
             mapTick++
         }
     }
@@ -398,8 +444,12 @@ class AppModel {
         departurePreview = null
         departureEstimate = null
         val place = departurePlace
+        val returnToMapStop = departureReturnsToMapStop
         departurePlace = null
-        if (restorePlace && place != null) select(place)
+        departureReturnsToMapStop = false
+        if (restorePlace && place != null) {
+            if (returnToMapStop) showTransitStop(place) else select(place)
+        }
         mapTick++
     }
 
@@ -420,7 +470,7 @@ class AppModel {
         if (route == null || route.mode == TravelMode.BIKE) return
         preparedRoadControls = route.id to scope.async(Dispatchers.Default) {
             val walking = route.mode == TravelMode.WALK
-            Overpass.controlsOnRoute(Geo.slice(route.polyline, 0.0, if (walking) 850.0 else 3_600.0), walking)
+            Overpass.controlsOnRoute(Geo.slice(route.polyline, 0.0, if (walking) 850.0 else 8_000.0), walking)
         }
     }
     private var transitPlanJob: Job? = null
@@ -486,20 +536,22 @@ class AppModel {
 
     val viewport: Pair<LatLng, Double?> get() = searchViewport()
     private fun searchViewport(fromMap: Boolean = false): Pair<LatLng, Double?> {
-        val m = map ?: return Pair(userLatLng ?: LatLng(51.5074, -0.1278), null)
-        val c = m.cameraPosition.target ?: return Pair(userLatLng ?: LatLng(51.5074, -0.1278), null)
+        val initial = LocationService.mapStartPosition() ?: settings.home?.location ?: LatLng(0.0, 0.0)
+        val m = map ?: return Pair(initial, null)
+        val c = m.cameraPosition.target ?: return Pair(initial, null)
         val b = m.projection.visibleRegion.latLngBounds
         val span = LatLng(b.latitudeSouth, b.longitudeWest).distanceTo(LatLng(b.latitudeNorth, b.longitudeEast)) / 1.4
         val center = c.kite()
         // A world view provides little local context for addresses or nearby businesses.
-        val here = userLatLng
-        if (!fromMap && here != null && (span > 120_000 || center == LatLng(51.5074, -0.1278))) return Pair(here, 20_000.0)
+        val here = LocationService.mapStartPosition()
+        if (!fromMap && here != null && span > 120_000) return Pair(here, 20_000.0)
         return Pair(center, span.takeIf { it.isFinite() && it > 0 }?.coerceIn(1_500.0, 120_000.0))
     }
 
     fun search(text: String? = null, title: String? = null, fromMap: Boolean = false) {
         val q = (text ?: query).trim()
         if (q.isEmpty()) return
+        closeTransitStop()
         if (title == null && MapLinks.looksLikeLink(q)) { openLink(q); return }
         query = title ?: q
         settings.addRecent(title ?: q)
@@ -524,8 +576,14 @@ class AppModel {
         val sameQuery = !fromMap && suggestedQuery == Place.fold(q)
         val pendingSuggestions = suggestTask.takeIf { sameQuery }
         val visibleSuggestions = suggestions.places.takeIf { sameQuery }.orEmpty()
+        val openPreview = if (osmOnly) PlaceSearch.forMap(q, vp.first, vp.second, emptyList(), visibleSuggestions) else emptyList()
+        if (openPreview.isNotEmpty()) {
+            resultsTitle = title ?: q
+            results = openPreview
+            detent = SheetDetent.HALF
+        }
         searchTask = scope.launch {
-            val answer = if (osmOnly) PlaceSearch.Result(OpenPlaceSearch.search(q, vp.first, vp.second)) else coroutineScope {
+            val answer = if (osmOnly) PlaceSearch.Result(OpenPlaceSearch.search(q, vp.first, vp.second).ifEmpty { openPreview }) else coroutineScope {
                 val full = async { PlaceSearch.search(q, vp.first, vp.second, useGoogle = true) }
                 val local = async {
                     if (OutdoorData.classicKind(q) != null) return@async emptyList()
@@ -549,19 +607,33 @@ class AppModel {
                 PlaceSearch.Result(places, r.googleError)
             }
             var places = answer.places
-            if (OutdoorData.kind(q) == "fuel") places = FuelPrices.rankedStations(places, user ?: vp.first)
+            val isFuel = OutdoorData.kind(q) == "fuel"
+            if (isFuel) places = FuelPrices.rankedStations(places, user ?: vp.first)
             ensureActive()
             if (user != null) places = places.map { it.copy(distanceMeters = user.distanceTo(it.location)) }
             searching = false
             resultsTitle = title ?: q
+            searchFuelQuotes = emptyMap()
             results = places
+            if (places.isNotEmpty() && (isFuel || places.any(FuelPrices::isStation))) {
+                val fuelResults = places
+                scope.launch(Dispatchers.IO) {
+                    val quotes = FuelPrices.quotes(fuelResults)
+                    if (quotes.isNotEmpty() && results === fuelResults) {
+                        withContext(Dispatchers.Main) {
+                            searchFuelQuotes = quotes
+                            mapTick++
+                        }
+                    }
+                }
+            }
             if (places.isEmpty()) {
                 notice = Connectivity.explain("No results for \"$q\" here. Try another word, or move the map.")
             } else if (answer.googleError != null) {
                 notice = "Google didn't answer, so these results are from OpenStreetMap."
             }
-            detent = SheetDetent.HALF
-            if (places.isNotEmpty() && !fromMap) {
+            if (selected == null) detent = SheetDetent.HALF
+            if (selected == null && places.isNotEmpty() && !fromMap) {
                 val nearest = places.first().location
                 frame(places.take(8).filter { nearest.distanceTo(it.location) <= 35_000 }.map { it.location })
             }
@@ -750,6 +822,7 @@ class AppModel {
     }
 
     fun clearSearch() {
+        closeTransitStop()
         submittedSearch = null
         searchCenter = null
         searchZoom = null
@@ -766,28 +839,123 @@ class AppModel {
         notice = null
     }
 
+    var routePreviewCompact by mutableStateOf(false)
+        private set
+    var routePreviewHeaderDp by mutableFloatStateOf(220f)
+
+    fun restoreRoutePreviewPanels() {
+        routePreviewCompact = false
+    }
+
     fun onUserMapGesture() {
+        closeTransitStop()
+        stopRouteReplay(restore = false)
+        if (tab == AppTab.MAP && !isGuiding && directions?.let { !it.transit && !it.startRequested && it.route != null } == true &&
+            profileRoute == null && stopSearch == null && !placingStop && placingEndpoint == null && !addingStop) {
+            routePreviewCompact = true
+        }
         if (tab == AppTab.MAP && selected != null && !isGuiding && directions == null &&
             indoorView == null && streetView == null && detent == SheetDetent.HALF) detent = SheetDetent.PEEK
     }
 
+    private var placeResolveJob: Job? = null
+    private var placeFocusUntil = 0L
+
+    internal fun placeFocusDelay(): Long =
+        (placeFocusUntil - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0)
+
+    var searchFuelQuotes by mutableStateOf<Map<String, FuelPrices.Quote>>(emptyMap())
+    var homeEtaSeconds by mutableStateOf<Double?>(null); private set
+    var workEtaSeconds by mutableStateOf<Double?>(null); private set
+    private var commuteEtaAt = 0L
+    private var commuteEtaFrom: LatLng? = null
+    private var commuteEtaKey: String? = null
+    private var commuteEtaJob: Job? = null
+
+    fun refreshCommuteEtas() {
+        val home = settings.home
+        val work = settings.work
+        if (!settings.quickCommuteChips || (home == null && work == null)) {
+            homeEtaSeconds = null
+            workEtaSeconds = null
+            return
+        }
+        // Start immediately using cached last map position at 0 ms, then refine once live GPS arrives.
+        val origin = userLatLng ?: LocationService.mapStartPosition() ?: return
+        val mode = settings.defaultMode
+        val hw = settings.avoidHighways
+        val tolls = settings.avoidTolls
+        val google = !settings.noGoogle
+        val token = settings.activeMapboxToken
+        val engine = settings.routeEngine(mode)
+        val key = "${home?.id}|${work?.id}|$mode|$engine|$hw|$tolls"
+        val now = android.os.SystemClock.elapsedRealtime()
+        val moved = commuteEtaFrom?.distanceTo(origin) ?: Double.MAX_VALUE
+        if (commuteEtaJob?.isActive == true && commuteEtaKey == key && moved < 500.0) return
+        if (commuteEtaKey == key && now - commuteEtaAt < 180_000L && moved < 500.0) return
+        commuteEtaJob?.cancel()
+        commuteEtaKey = key
+        commuteEtaFrom = origin
+        commuteEtaAt = now - 165_000L // short 15 s retry cooldown if network fails; stamped to full 180 s on success
+        commuteEtaJob = scope.launch(Dispatchers.IO) {
+            suspend fun fastEtaTo(target: Place?): Double? {
+                if (target == null) return null
+                if (origin.distanceTo(target.location) < 120.0) return null
+                if (engine != RouteEngine.GOOGLE && token != null && MapboxDirections.isPublicToken(token)) {
+                    runCatching { MapboxDirections.etaSeconds(origin, target.location, hw, tolls, token, mode) }
+                        .getOrNull()?.let { return it }
+                }
+                if (google) {
+                    runCatching {
+                        GoogleClient.shared.directions(origin, target.location, mode, hw, tolls).minOfOrNull { it.durationSeconds }
+                    }.getOrNull()?.let { return it }
+                }
+                return runCatching {
+                    OSRM.route(origin, target.location, mode).minOfOrNull { it.durationSeconds }
+                }.getOrNull()
+            }
+            if (home != null) launch {
+                val sec = fastEtaTo(home)
+                if (sec != null) commuteEtaAt = android.os.SystemClock.elapsedRealtime()
+                withContext(Dispatchers.Main) { if (commuteEtaKey == key) homeEtaSeconds = sec }
+            } else withContext(Dispatchers.Main) { homeEtaSeconds = null }
+            if (work != null) launch {
+                val sec = fastEtaTo(work)
+                if (sec != null) commuteEtaAt = android.os.SystemClock.elapsedRealtime()
+                withContext(Dispatchers.Main) { if (commuteEtaKey == key) workEtaSeconds = sec }
+            } else withContext(Dispatchers.Main) { workEtaSeconds = null }
+        }
+    }
+
     fun select(place: Place, focus: Boolean = true) {
-        var p = place
-        settings.addRecentPlace(place)
-        if (p.distanceMeters == null) userLatLng?.let { p = p.copy(distanceMeters = it.distanceTo(p.location)) }
+        closeTransitStop()
+        placeResolveJob?.cancel()
+        val p = if (place.distanceMeters != null) place else userLatLng?.let {
+            place.copy(distanceMeters = it.distanceTo(place.location))
+        } ?: place
+        val m = map?.takeIf { focus }
+        val camera = m?.let { visibleCamera?.invoke() ?: it.cameraPosition }
+        val zoom = if (camera == null) 0.0 else max(MapCam.zoomFor(520.0, p.location.lat, mapWidthDp), min(camera.zoom, 19.0))
+        val duration = if (camera == null) 0 else MapCam.placeDuration(
+            camera.target?.kite()?.distanceTo(p.location) ?: 0.0, zoom - camera.zoom)
+        placeFocusUntil = android.os.SystemClock.elapsedRealtime() + duration
         selected = p
         detent = SheetDetent.HALF
-        if (!focus) return
-        val m = map ?: return
-        browseFollowing = false
-        val camera = visibleCamera?.invoke() ?: m.cameraPosition
-        val zoom = max(MapCam.zoomFor(900.0, p.location.lat, mapWidthDp), min(camera.zoom, 18.0).takeIf { it > 16 } ?: 0.0)
-        MapCam.animate(m, CameraPosition.Builder().target(p.location.ml()).zoom(zoom)
-            .tilt(browsePitch).bearing(if (browseLook == MapLook.NORTH) 0.0 else camera.bearing).build(),
-            padding = intArrayOf(0, 120, 0, (mapHeightDp * 0.45f).toInt()), ms = 320, native = nativeCamera)
+        if (m != null && camera != null) {
+            browseFollowing = false
+            MapCam.animate(m, CameraPosition.Builder(camera).target(p.location.ml()).zoom(zoom)
+                .tilt(browsePitch).bearing(if (browseLook == MapLook.NORTH) 0.0 else camera.bearing).build(),
+                padding = intArrayOf(0, 120, 0, (mapHeightDp * 0.45f).toInt()),
+                ms = duration, native = nativeCamera)
+        }
+        scope.launch {
+            delay(100)
+            settings.addRecentPlace(place)
+        }
     }
 
     fun closePlace(restoreViewport: Boolean = true) {
+        placeResolveJob?.cancel()
         selected = null
         if (results.isNotEmpty()) {
             detent = SheetDetent.HALF
@@ -806,12 +974,15 @@ class AppModel {
     private fun resolve(placeholder0: Place) {
         val point = placeholder0.location
         val placeholder = placeholder0.copy(distanceMeters = userLatLng?.distanceTo(point))
-        select(placeholder, focus = !placeholder.id.startsWith("tap:"))
+        val zoom = visibleCamera?.invoke()?.zoom ?: map?.cameraPosition?.zoom
+        select(placeholder, focus = !placeholder.id.startsWith("tap:") || zoom?.let { it < 15.2 } == true)
         if (settings.noGoogle || settings.osmOnlySearch && placeholder.source == "osm") return
         val q = listOfNotNull(placeholder.name, placeholder.address).joinToString(" ")
         val pid = placeholder.id
-        scope.launch {
+        placeResolveJob = scope.launch {
+            delay(placeFocusDelay())
             val found = runCatching { GoogleClient.shared.search(q, point, 1_000.0, pages = 1) }.getOrDefault(emptyList())
+            ensureActive()
             if (selected?.id != pid) return@launch
             // The same place by name too, not just the nearest: a café next door mustn't take its place.
             val best = found.filter { it.location.distanceTo(point) < 150 && similarNames(it.name, placeholder.name) }
@@ -931,6 +1102,7 @@ class AppModel {
     // Directions
 
     fun openDirections(place: Place, mode: TravelMode = settings.defaultMode, startNow: Boolean = false) {
+        closeTransitStop()
         closeDeparturePreview(restorePlace = false)
         if (isGuiding) return
         endCruise()
@@ -942,12 +1114,23 @@ class AppModel {
         val useHere = startNow || userLatLng?.distanceTo(place.location)?.let { it < 350_000.0 } != false
         directions = DirectionsState(destination = place, mode = mode, startRequested = startNow, useCurrentOrigin = useHere)
         detent = SheetDetent.HALF
-        if (startNow) navigationFix?.let(::centerForNavigationStart)
         if (!useHere) frame(listOf(place.location))
+        else if (startNow) startFix?.let(::centerForNavigationStart)
+        else navigationFix?.coord?.let { here ->
+            // Use the endpoints as a quick opening overview while the route engine is responding.
+            if (here.distanceTo(place.location) >= 100)
+                frame(listOf(here, place.location), bottomFraction = 0.45f, top = 150,
+                    flat = true, marginZoom = 0.48, duration = 590)
+        }
         loadPlan()
     }
 
     fun closeDirections() {
+        stopRouteReplay(restore = false)
+        addingStop = false
+        placingStop = false
+        stopPinWasFollowing = false
+        clearStopDraft()
         closeStopSearch(restore = false)
         resetPlanRequests()
         directions = null
@@ -1008,6 +1191,12 @@ class AppModel {
         }) settings.savedPlans = listOf(plan) + settings.savedPlans
     }
 
+    fun saveRoadPlan(plan: SavedPlan) {
+        if (settings.savedPlans.none { !it.transit && it.points == plan.points && it.mode == plan.mode }) {
+            settings.savedPlans = listOf(plan) + settings.savedPlans
+        }
+    }
+
     fun openSavedPlan(plan: SavedPlan) {
         tab = AppTab.MAP
         clearSearch()
@@ -1048,6 +1237,7 @@ class AppModel {
         if (!draft) navigationPlace = null
         val q = query.trim()
         if (q.isEmpty()) return
+        if (!draft && !parking) settings.addRecentStopSearch(q)
         val driving = nav
         val d = directions
         val route = driving?.route ?: d?.route
@@ -1209,6 +1399,8 @@ class AppModel {
             driving.parkAt(candidate.place)
             return
         }
+        stopDraft?.query?.let(settings::addRecentStopSearch)
+        settings.addRecentPlace(candidate.place)
         val route = driving?.route ?: directions?.route
         val existing = driving?.stops ?: directions?.orderedPlaces()?.drop(1)?.dropLast(1)?.filterNotNull().orEmpty()
         val along = candidate.routeMeters
@@ -1238,17 +1430,40 @@ class AppModel {
         reloadRoutes()
     }
 
+    fun optimizeStopOrder(): Boolean {
+        val d = directions ?: return false
+        if (d.transit || d.stops.size < 2) return false
+        val (from, to) = d.endpoints(userLatLng)
+        val origin = from ?: return false
+        val dest = to ?: return false
+        val current = if (d.reversed) d.stops.reversed() else d.stops
+        val optimized = StopOptimizer.optimizeOrder(origin, current, dest)
+        val updated = if (d.reversed) optimized.reversed() else optimized
+        if (updated.map { it.id } == d.stops.map { it.id }) return false
+        edit { it.copy(stops = updated) }
+        reloadRoutes()
+        return true
+    }
+
     /** 0 leave now, 1 depart at, 2 arrive by. */
     fun setTransitTime(kind: Int, atMillis: Long) {
         edit { it.copy(transitTime = if (kind == 0) null else atMillis, arriveBy = kind == 2, preferredTransitLines = emptyList()) }
         loadTransit()
     }
 
+    fun setTransitOptions(options: TransitOptions) {
+        if (directions?.transitOptions == options) return
+        edit { it.copy(transitOptions = options, preferredTransitLines = emptyList()) }
+        loadTransit()
+    }
+
     fun showTransit() {
+        stopRouteReplay(restore = false)
         val d = directions ?: return
         if (d.transit) return
         edit { it.copy(transit = true, startRequested = false, readyToStartRouteId = null) }
-        if (d.trips == null || d.transitTime == null && System.currentTimeMillis() - transitLoadedAt > 120_000) {
+        val needsFallback = d.trips != null && d.trips.isEmpty() && !settings.noGoogle && d.transitEarlier == null && d.transitLater == null
+        if (d.trips == null || needsFallback || d.transitTime == null && System.currentTimeMillis() - transitLoadedAt > 120_000) {
             loadTransit()
         } else {
             recommendTransitWalk(d.trips)
@@ -1276,8 +1491,15 @@ class AppModel {
         if (directions == null) return
         resetPlanRequests()
         edit { it.copy(routes = emptyMap(), loading = emptySet(), errors = emptyMap(), selected = 0, readyToStartRouteId = null,
-            trips = null, tripsError = null, trip = 0, avoid = emptyList(), avoidNames = emptyList(), beforeAvoid = null) }
+            trips = null, tripsError = null, trip = 0, walkingEntrance = null, avoid = emptyList(), avoidNames = emptyList(), beforeAvoid = null) }
         loadPlan()
+    }
+
+    fun selectPlannerEngine(engine: RouteEngine) {
+        val current = directions ?: return
+        if (current.transit || current.engineOverride == engine) return
+        edit { it.copy(engineOverride = engine) }
+        reloadRoutes()
     }
 
     /**
@@ -1403,6 +1625,7 @@ class AppModel {
     }
 
     private fun resetPlanRequests() {
+        restoreRoutePreviewPanels()
         routePlanJob?.cancel()
         routePlanJob = null
         routeReports = emptyList()
@@ -1416,18 +1639,21 @@ class AppModel {
         plannedStep = null
     }
 
-    private val navigationFix: Fix? get() = location.last?.takeIf { it.ageMs in 0..120_000 }
+    private val navigationFix: Fix? get() = location.last?.takeIf { it.ageMs in 0..120_000 && it.coord.isWebMercatorCoordinate() }
+    private val startFix: Fix? get() = navigationFix?.takeIf { NavGlide.canStartGuidance(it.ageMs, it.accuracy) }
 
     private fun planEndpoints(): Pair<LatLng, LatLng>? {
         val d = directions?.takeUnless { it.missingOrigin } ?: return null
-        var here = navigationFix?.coord
+        fun fix() = if (d.startRequested) startFix else navigationFix
+        var here = fix()?.coord
         if (here == null) {
             location.start()
-            here = navigationFix?.coord
+            here = fix()?.coord
         }
         val (from, to) = d.endpoints(here)
         val waiting = from == null || to == null
         edit { it.copy(waitingForLocation = waiting) }
+        if (waiting && d.startRequested) location.requestGuidanceFix()
         return if (from != null && to != null) from to to else null
     }
 
@@ -1442,12 +1668,16 @@ class AppModel {
             transitPlanJob = scope.launch {
                 delay(700)
                 try {
-                    val trips = Transitous.plan(from, to, d.transitTime, d.arriveBy)
+                    val page = Transitous.plan(from, to, d.transitTime, d.arriveBy, d.transitOptions)
                     ensureActive()
+                    // When Transitous has no coverage (e.g. Malta, Istanbul), leave trips = null so
+                    // switching to the Transit tab runs loadTransit() with Google Transit fallback.
+                    if (page.trips.isEmpty() && !settings.noGoogle) return@launch
                     transitLoadedAt = System.currentTimeMillis()
                     edit { live ->
-                        if (live.trips != null) live else live.copy(trips = trips, tripsError =
-                            if (trips.isEmpty()) kt("No transit trips found here.", "Pro tuto trasu se nenašlo spojení.") else null)
+                        if (live.trips != null) live else live.copy(trips = page.trips,
+                            transitEarlier = page.earlier, transitLater = page.later, transitQueryEndpoints = from to to, tripsError =
+                            if (page.trips.isEmpty()) kt("No transit trips found here.", "Pro tuto trasu se nenašlo spojení.") else null)
                     }
                     if (directions?.transit == true) frameRoute()
                 } catch (e: CancellationException) {
@@ -1466,16 +1696,45 @@ class AppModel {
         val tolls = settings.avoidTolls
         val google = !settings.noGoogle
         val mapboxToken = settings.activeMapboxToken
+        if (!settings.noGoogle && settings.googleMapPlaces) {
+            scope.launch(Dispatchers.IO) { AmbientPlacesCache.prefetch(KiteApp.app, to) }
+        }
+        val engines = modes.associateWith { d.engineOverride ?: settings.routeEngine(it) }
         edit { it.copy(loading = modes.toSet(), errors = it.errors - modes.toSet(), waitingForLocation = false) }
         routePlanJob = scope.launch {
             for (mode in modes) launch {
+                val engine = engines.getValue(mode)
+                var door: LatLng? = null
                 val result = try {
-                    val preferred = Directions.routes(from, to, mode, hw, tolls, google, via, heading.takeIf { mode == TravelMode.DRIVE },
-                        alternatives = !d.startRequested, mapboxToken = mapboxToken, engine = settings.routeEngine(mode))
+                    suspend fun routeTo(target: LatLng) = Directions.routes(from, target, mode, hw, tolls, google, via,
+                        heading.takeIf { mode == TravelMode.DRIVE }, alternatives = !d.startRequested, mapboxToken = mapboxToken,
+                        engine = engine)
+                    if (mode == TravelMode.WALK && !d.reversed && d.destination.source in setOf("osm", "mapbox", "google") &&
+                        d.destination.category?.equals("Address", ignoreCase = true) != true) {
+                        door = withTimeoutOrNull(3_600) {
+                            withContext(Dispatchers.Default) { ArrivalHelp.walkingEntrance(d.destination) }
+                        }
+                    }
+                    val entranceRoute = door?.let { entrance ->
+                        try {
+                            val candidate = routeTo(entrance)
+                            candidate.copy(routes = candidate.routes.filter {
+                                it.polyline.lastOrNull()?.distanceTo(entrance)?.let { meters -> meters <= 35 } == true
+                            })
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    val preferred = if (entranceRoute != null && entranceRoute.routes.isNotEmpty()) entranceRoute else {
+                        door = null
+                        routeTo(to)
+                    }
                     if (mode == TravelMode.DRIVE && d.avoid.isNotEmpty()) {
                         val clear = preferred.routes.filterNot { Directions.touches(it.polyline, d.avoid) }
                         if (clear.isNotEmpty()) Directions.Result(clear)
-                        else if (settings.driveEngine == RouteEngine.AUTO) {
+                        else if (engine == RouteEngine.AUTO) {
                             Directions.avoiding(from, to, via, d.avoid)?.let { Directions.Result(listOf(it)) }
                                 ?: Directions.Result(emptyList(), "No route found.")
                         } else Directions.Result(emptyList(), "The selected engine did not find a route that skips those roads.")
@@ -1486,29 +1745,74 @@ class AppModel {
                     Directions.Result(emptyList(), e.message)
                 }
                 ensureActive()
-                val routes = result.routes.filter { it.polyline.size >= 2 }.sortedBy { it.durationSeconds }
+                val routes = result.routes.filter { it.polyline.size >= 2 }.let { valid ->
+                    if (engine == RouteEngine.AUTO) Directions.deduplicateAndRank(valid)
+                    else valid.sortedBy { it.durationSeconds }
+                }
                 val error = Connectivity.explain(result.error ?: "Couldn't get a route just now. Try again in a moment.")
                 val shouldStart = directions?.let { !it.transit && it.mode == mode && it.startRequested } == true
                 val isLiveStart = shouldStart && d.startRequested && d.start == null && !d.reversed && d.useCurrentOrigin
-                edit { it.withRoadResult(mode, routes, from, error, shouldStart, isLiveStart) }
+                edit {
+                    val updated = it.withRoadResult(mode, routes, from, error, shouldStart, isLiveStart)
+                    if (mode == TravelMode.WALK) updated.copy(walkingEntrance = door.takeIf { routes.isNotEmpty() }) else updated
+                }
                 if (mode == TravelMode.WALK) directions?.trips?.let(::recommendTransitWalk)
-                if (shouldStart && routes.isNotEmpty()) startNavigation()
+                if (shouldStart && routes.isNotEmpty()) {
+                    if (directions?.let { !it.transit && it.mode == mode && it.startRequested } == true) startNavigation()
+                }
                 else if (directions?.let { !it.transit && it.mode == mode } == true) frameRoute()
+                if (mode == TravelMode.DRIVE && !d.startRequested && !tolls && settings.offerTollFreeRoute &&
+                    routes.isNotEmpty() && d.avoid.isEmpty()) {
+                    addTollFreeAlternative(routes) {
+                        Directions.routes(from, to, mode, hw, avoidTolls = true, useGoogle = google,
+                            via = via, alternatives = false, mapboxToken = mapboxToken, engine = engine)
+                            .routes.firstOrNull()
+                    }
+                }
             }
         }
     }
 
+    private suspend fun addTollFreeAlternative(routes: List<Route>, fetch: suspend () -> Route?) {
+        val fastest = routes.first()
+        suspend fun hasToll(route: Route) = withContext(Dispatchers.Default) { Valhalla.tolls(route.polyline)?.isNotEmpty() }
+        val fastTolls = optionalData("Tolls") { withTimeoutOrNull(12_000) { hasToll(fastest) } } ?: return
+        if (directions?.routes?.get(TravelMode.DRIVE)?.firstOrNull()?.id != fastest.id) return
+        edit { it.copy(tollStatus = it.tollStatus + (fastest.id to fastTolls)) }
+        if (!fastTolls) return
+        val candidate = optionalData("Tolls") {
+            withTimeoutOrNull(18_000) {
+                val existing = routes.drop(1).take(2).firstOrNull { hasToll(it) == false }
+                existing ?: fetch()?.takeIf { it.polyline.size >= 2 && hasToll(it) == false }
+            }
+        } ?: return
+        val plan = directions ?: return
+        if (plan.startRequested || plan.routes[TravelMode.DRIVE]?.firstOrNull()?.id != fastest.id) return
+        val combined = if (routes.any { it.id == candidate.id }) routes else routes + candidate
+        edit { it.copy(routes = it.routes + (TravelMode.DRIVE to combined), tollStatus = it.tollStatus + (candidate.id to false)) }
+        if (!plan.transit && plan.mode == TravelMode.DRIVE && routeReplayJob == null && !glide.mapTouched) frameRoute()
+    }
+
     /** Refresh the timetables and compare the selected trip with walking. */
-    fun loadTransit() {
+    fun loadTransit() = requestTransitPage(null)
+
+    fun moveTransitPage(earlier: Boolean) {
+        val d = directions ?: return
+        val cursor = if (earlier) d.transitEarlier else d.transitLater
+        cursor?.let(::requestTransitPage)
+    }
+
+    private fun requestTransitPage(cursor: String?) {
         val d = directions?.takeIf { it.transit } ?: return
         transitPlanJob?.cancel()
-        val (from, to) = planEndpoints() ?: return
+        val (from, to) = (if (cursor != null) d.transitQueryEndpoints else planEndpoints()) ?: return
         if (d.stops.isNotEmpty()) {
-            edit { it.copy(trips = emptyList(), tripsError = "Public transport can't go via stops. Remove the stops to see trains and buses.") }
+            edit { it.copy(trips = emptyList(), transitEarlier = null, transitLater = null,
+                tripsError = "Public transport can't go via stops. Remove the stops to see trains and buses.") }
             return
         }
         transitLoadedAt = System.currentTimeMillis()
-        edit { it.copy(trips = null, tripsError = null, trip = 0, recommendedWalk = null) }
+        edit { it.copy(trips = null, tripsError = null, trip = 0, recommendedWalk = null, transitEarlier = null, transitLater = null) }
         transitPlanJob = scope.launch {
             try {
                 val compareAt = d.transitTime ?: System.currentTimeMillis()
@@ -1525,13 +1829,25 @@ class AppModel {
                                 null
                             }
                     }
-                    val trips = Transitous.plan(from, to, d.transitTime, d.arriveBy)
+                    val page = runCatching {
+                        Transitous.plan(from, to, d.transitTime, d.arriveBy, d.transitOptions, cursor)
+                    }.getOrNull()
                     ensureActive()
+                    var trips = page?.trips.orEmpty()
+                    // Global fallback (Malta, Istanbul, etc.): where Transitous has no coverage, query Google Maps transit.
+                    if (trips.isEmpty() && cursor == null && !settings.noGoogle) {
+                        trips = runCatching {
+                            GoogleWebSession.planTransit(KiteApp.app, from, to, d.transitTime, d.arriveBy)
+                        }.getOrDefault(emptyList())
+                        ensureActive()
+                    }
                     val preferred = trips.indexOfFirst { it.savedLineKeys() == d.preferredTransitLines }.coerceAtLeast(0)
-                    edit { it.copy(trips = trips, trip = preferred, tripsError = if (trips.isEmpty()) "No transit trips found here." else null) }
+                    edit { it.copy(trips = trips, trip = preferred,
+                        transitEarlier = page?.earlier, transitLater = page?.later, transitQueryEndpoints = from to to,
+                        tripsError = if (trips.isEmpty()) kt("No transit trips found here.", "Pro tuto trasu se nenašlo spojení.") else null) }
                     if (directions?.transit == true) frameRoute()
                     val walking = walk.await()?.takeIf {
-                        it.polyline.size >= 2 && Transitous.walkIsFaster(it.durationSeconds, trips, compareAt, d.arriveBy)
+                        cursor == null && !d.transitOptions.wheelchair && it.polyline.size >= 2 && Transitous.walkIsFaster(it.durationSeconds, trips, compareAt, d.arriveBy)
                     }
                     if (walking != null) edit { it.copy(recommendedWalk = walking) }
                 }
@@ -1557,13 +1873,13 @@ class AppModel {
         if (plan.startRequested) return
         transitStepPreview = null
         plan.pickedTrip?.let { trip ->
-            if (trip.path.size >= 2) frame(trip.path, bottomFraction = 0.42f)
+            frameTransitPath(trip.path, bottomFraction = 0.49f, top = 168)
             mapTick++
             return
         }
         val route = plan.route ?: run { mapTick++; return }
         frame(plan.current.ifEmpty { listOf(route) }.flatMap { it.polyline },
-            bottomFraction = 0.47f, top = 156, flat = true, marginZoom = 0.40)
+            bottomFraction = 0.47f, top = 156, flat = true, marginZoom = 0.40, duration = 610)
     }
 
     /** Police risk within about a kilometre of you, from remembered and live Waze police reports. */
@@ -1744,7 +2060,7 @@ class AppModel {
         journey.overviewing = true
         journey.following = false
         journey.walking?.following = false
-        frame(path, bottomFraction = 0.20f, top = 132, flat = true)
+        frameTransitPath(path, bottomFraction = 0.49f, top = 132)
     }
 
     fun followTransit() {
@@ -1779,30 +2095,37 @@ class AppModel {
     }
 
     fun startNavigation() {
+        stopRouteReplay(restore = false)
         val plan = directions ?: return
         if (plan.transit || isGuiding) return
         if (plan.missingOrigin) {
             pickingOrigin = true
             return
         }
-        edit { it.copy(startRequested = true) }
-        if (navigationFix == null) location.start()
+        if (!plan.startRequested) restoreRoutePreviewPanels()
+        val fix = startFix
+        if (fix == null) {
+            edit { it.copy(startRequested = true, waitingForLocation = true) }
+            if (!plan.startRequested) restorePendingStartCamera()
+            location.requestGuidanceFix()
+            return
+        }
+        edit { it.copy(startRequested = true, waitingForLocation = false) }
         val d = directions ?: return
-        val fix = navigationFix
-        when (val start = d.roadStart(fix?.coord)) {
+        when (val start = d.roadStart(fix.coord)) {
             RoadStart.WaitForLocation -> edit { it.copy(waitingForLocation = true) }
             RoadStart.FindRoute -> {
-                fix?.let(::centerForNavigationStart)
-                if (d.mode !in d.loading) loadPlan()
+                centerForNavigationStart(fix)
+                if (!plan.startRequested || d.mode !in d.loading) loadPlan()
             }
             is RoadStart.ConnectToPlan -> {
                 resetPlanRequests()
                 directions = DirectionsState(start.destination, mode = d.mode, stops = start.stops, startRequested = true,
                     avoid = d.avoid, avoidNames = d.avoidNames)
-                fix?.let(::centerForNavigationStart)
+                centerForNavigationStart(fix)
                 loadPlan()
             }
-            is RoadStart.Follow -> startGuidance(d, start.route, requireNotNull(fix))
+            is RoadStart.Follow -> startGuidance(d, start.route, fix)
             null -> Unit
         }
     }
@@ -1815,7 +2138,10 @@ class AppModel {
         resetPlanRequests()
         directions = null
         browseFollowing = false
-        val n = Navigator(route, d.destination, d.stops, scope, rejoinAtStart = recalculateWhenOffRoute)
+        val destination = d.walkingEntrance?.takeIf { route.mode == TravelMode.WALK && !d.reversed }
+            ?.let { d.destination.copy(location = it) } ?: d.destination
+        val n = Navigator(route, destination, d.stops, scope, rejoinAtStart = recalculateWhenOffRoute,
+            engineOverride = d.engineOverride)
         preparedRoadControls?.let { (id, controls) ->
             if (id == route.id) n.usePreparedControls(controls) else controls.cancel()
         }
@@ -1824,6 +2150,8 @@ class AppModel {
         navZoomSteps = 0
         navigationCameraUntil = android.os.SystemClock.elapsedRealtime() + 10_000L
         guidanceCompass = false
+        glide.recenter()
+        n.following = true
         nav = n
         n.onFinished = { if (nav === n) endNavigation() }
         n.onEstimate = { estimate ->
@@ -1843,24 +2171,34 @@ class AppModel {
         location.setNavigating(true)
         DriveService.start(KiteApp.app)
         driveNote(n)
+        if (route.mode == TravelMode.DRIVE && settings.downloadMapOnDriveStart) {
+            scope.launch {
+                delay(1_200)
+                if (nav === n) RouteOfflineStore.download(route, destination.name, automatic = true)
+            }
+        }
         mapTick++
+    }
+
+    internal fun restorePendingStartCamera() {
+        if (directions?.startRequested == true && !glide.mapTouched) {
+            navigationFix?.let(::centerForNavigationStart)
+        }
     }
 
     private fun centerForNavigationStart(fix: Fix) {
         if (mapNavigator?.following == true) return
         val m = map ?: return
         browseFollowing = false
-        val look = settings.driveLook
-        val current = visibleCamera?.invoke() ?: m.cameraPosition
         val mode = directions?.mode
+        m.cancelTransitions()
         MapCam.animate(m, CameraPosition.Builder().target(fix.coord.ml())
             .zoom(MapCam.zoomFor(if (mode == TravelMode.WALK) 155.0 else 320.0, fix.lat, mapWidthDp))
-            .tilt(if (look == MapLook.TILTED) 45.0 else 0.0)
-            .bearing(if (look == MapLook.NORTH) 0.0 else current.bearing).build(),
-            padding = intArrayOf(0, 95, 0, (mapHeightDp * 0.30).toInt()), ms = 0, native = nativeCamera)
+            .tilt(0.0).bearing(0.0).build(), ms = 0, native = nativeCamera)
     }
 
     fun endNavigation() {
+        liveRouteStops = null
         navigatingStep = null
         guidanceCompass = false
         resetPlanRequests()
@@ -1904,16 +2242,33 @@ class AppModel {
         (navigationFix ?: location.last)?.let { followCamera(n, it) }
     }
 
+    fun zoomBrowse(step: Int) {
+        val camera = visibleCamera?.invoke() ?: map?.cameraPosition ?: return
+        val next = CameraPosition.Builder(camera)
+            .zoom((camera.zoom + step * 1.0).coerceIn(2.0, 21.5)).build()
+        val native = nativeCamera
+        if (native != null) {
+            native(next, 220)
+        } else {
+            map?.let { MapCam.animate(it, next, ms = 220, native = null, keepPadding = true) }
+        }
+    }
+
     fun zoomNavigation(step: Int) {
         val n = mapNavigator ?: return
-        val m = map ?: return
         if (n.following) {
             navZoomSteps = (navZoomSteps + step).coerceIn(-4, 10)
-            location.last?.let { followCamera(n, it) }
+            (navigationFix ?: location.last)?.let { followCamera(n, it) }
         } else {
-            val camera = visibleCamera?.invoke() ?: m.cameraPosition
-            MapCam.animate(m, CameraPosition.Builder(camera)
-                .zoom((camera.zoom + step * 0.55).coerceIn(2.0, 21.5)).build(), ms = 220, native = nativeCamera, keepPadding = true)
+            val camera = visibleCamera?.invoke() ?: map?.cameraPosition ?: return
+            val next = CameraPosition.Builder(camera)
+                .zoom((camera.zoom + step * 0.55).coerceIn(2.0, 21.5)).build()
+            val native = nativeCamera
+            if (native != null) {
+                native(next, 220)
+            } else {
+                map?.let { MapCam.animate(it, next, ms = 220, native = null, keepPadding = true) }
+            }
         }
     }
 
@@ -1932,22 +2287,26 @@ class AppModel {
         frameRoute()
     }
 
-    fun previewTransitStep(leg: TransitLeg, at: LatLng? = null) {
+    fun previewTransitStep(
+        leg: TransitLeg, at: LatLng? = null, plannerLegIndex: Int? = null,
+    ) {
         val m = map ?: return
         val journey = transitGuidance
         val trip = journey?.trip ?: directions?.pickedTrip ?: departurePreview ?: return
         val path = leg.path.ifEmpty { leg.calls.map { it.at }.distinct() }
-        val center = at ?: path.firstOrNull() ?: return
+        val center = at ?: path.firstOrNull()
         journey?.let {
             it.following = false
             it.overviewing = true
             it.walking?.following = false
         }
-        transitStepPreview = TransitStepPreview(trip.id, leg, path, at)
+        transitStepPreview = TransitStepPreview(trip.id, leg, path, at, plannerLegIndex)
         detent = SheetDetent.HALF
+        if (center == null) return
         val lowerInset = if (journey == null) 0.52f else 0.23f
         if (at == null && path.size >= 2) {
-            frame(path, bottomFraction = lowerInset, top = if (journey == null) 168 else 138, flat = true, marginZoom = 0.18)
+            val top = if (plannerLegIndex != null) 54 else if (journey == null) 168 else 138
+            frameTransitPath(path, bottomFraction = lowerInset, top = top)
         } else {
             val camera = visibleCamera?.invoke() ?: m.cameraPosition
             MapCam.animate(m, CameraPosition.Builder(camera).target(center.ml()).zoom(16.6).tilt(0.0).bearing(0.0).build(),
@@ -1980,6 +2339,7 @@ class AppModel {
         if (location.reducedAccuracy || f.accuracy > 200) areaRisk = null
         val waiting = directions?.takeIf { it.waitingForLocation }
         if (waiting != null) {
+            if (waiting.startRequested && !NavGlide.canStartGuidance(f.ageMs, f.accuracy)) return
             edit { it.copy(waitingForLocation = false) }
             if (waiting.startRequested) startNavigation() else loadPlan()
             if (isGuiding) return
@@ -2080,8 +2440,36 @@ class AppModel {
         followBrowse(f, entering = true)
     }
 
-    /** The next turn and arrival time on the drive's notification (Android only: the iPhone has no such thing to fill). */
+    private data class LiveRouteStops(val polyline: List<LatLng>, val stops: List<Place>, val distances: List<Double>)
+    private var liveRouteStops: LiveRouteStops? = null
+
+    private fun distancesToLiveStops(n: Navigator): List<Double> {
+        val stops = n.stops
+        if (stops.isEmpty()) return emptyList()
+        val line = n.route.polyline
+        liveRouteStops?.takeIf { it.polyline === line && it.stops === stops }?.let { return it.distances }
+        val cumulative = Geo.cumulative(line)
+        val distances = stops.mapNotNull { stop ->
+            Geo.project(stop.location, line, cumulative).takeIf { it.offset <= 150 }?.along
+        }
+        liveRouteStops = LiveRouteStops(line, stops, distances)
+        return distances
+    }
+
+    fun toggleNavigationPause() {
+        val n = nav ?: return
+        if (!n.togglePaused()) return
+        navigationFix?.let { followCamera(n, it) }
+        driveNote(n)
+        mapTick++
+    }
+
+    /** The next turn, arrival time and full route progress in the drive notification. */
     private fun driveNote(n: Navigator) {
+        if (n.paused) {
+            DriveService.show(KiteApp.app, kt("Navigation paused", "Navigace pozastavena"), n.destination.name)
+            return
+        }
         val p = n.progress ?: return
         if (n.arrived) {
             DriveService.show(KiteApp.app, kt("You have arrived", "Dorazili jste do cíle"), n.destination.name)
@@ -2093,7 +2481,6 @@ class AppModel {
             else "${Fmt.distance(p.distanceToNext)} · ${kt(SpokenText.forScreen(m.instruction), m.czechInstruction())}"
         val distance = if (m == null || m.type == ManeuverType.ARRIVE) p.remainingMeters else p.distanceToNext
         val chip = Fmt.distance(distance)
-        val percent = (100 * p.alongMeters / (p.alongMeters + p.remainingMeters).coerceAtLeast(1.0)).toInt()
         val arrival = kt("Arrive ${Fmt.arrival(p.remainingSeconds)} · ${Fmt.distance(p.remainingMeters)} to go",
             "Příjezd v ${Fmt.arrival(p.remainingSeconds)} · zbývá ${Fmt.distance(p.remainingMeters)}")
         val estimate = if (n.speedMps >= 2.0 && distance > 30 && m != null && m.type != ManeuverType.ARRIVE) {
@@ -2101,7 +2488,9 @@ class AppModel {
             val time = if (seconds < 60) "${(seconds / 5 * 5).coerceAtLeast(5)} s" else Fmt.duration(seconds.toDouble())
             kt("About $time to turn", "K odbočení asi $time")
         } else null
-        DriveService.show(KiteApp.app, turn, listOfNotNull(estimate, arrival).joinToString(" · "), chip, percent, m?.type)
+        DriveService.show(KiteApp.app, turn, listOfNotNull(estimate, arrival).joinToString(" · "), chip, m?.type) {
+            LiveTripProgress.build(n.destination.name, p.alongMeters, p.remainingMeters, n.roadTraffic, distancesToLiveStops(n))
+        }
     }
 
     private fun tripCheck(n: Navigator) {
@@ -2119,7 +2508,13 @@ class AppModel {
         // Then the zoom setting (Closer, Normal, Wider) and the 3D, 2D or north-up button.
         val rawView = if (n.route.mode == TravelMode.WALK) NavZoom.View(135.0, 40.0)
             else NavZoom.view(f.speed, p?.distanceToNext, n.nextManeuver?.type, n.route.mode == TravelMode.DRIVE)
-        val view = rawView.applying(settings.mapZoom, settings.driveLook)
+        val exit = n.nextManeuver
+        val closeup = if (settings.junctionCloseup && n.route.mode == TravelMode.DRIVE &&
+            exit != null && NavigationDrawing.isExitApproach(exit)) {
+            NavigationDrawing.junctionFocus(p?.distanceToNext, f.speed)
+        } else 0.0
+        val view = NavZoom.View(rawView.across * (1.0 - 0.12 * closeup),
+            rawView.pitch * (1.0 - 0.55 * closeup)).applying(settings.mapZoom, settings.driveLook)
         glide.look = if (settings.driveNorthUp && !guidanceCompass) MapLook.NORTH else settings.driveLook
         glide.setPhoneHeading(phoneHeading.takeIf { guidanceCompass })
         val across = if (n.route.mode == TravelMode.DRIVE && android.os.SystemClock.elapsedRealtime() < navigationCameraUntil)
@@ -2173,6 +2568,8 @@ class AppModel {
         else resetCamera()
     }
 
+    private var headingOverlayAt = 0L
+
     fun headingChanged(heading: Double) {
         phoneHeading = heading
         if (!currentCompass) return
@@ -2181,17 +2578,50 @@ class AppModel {
         } else {
             rotateBrowsingMap(heading)
         }
-        refreshPosition?.invoke()
+        val at = android.os.SystemClock.elapsedRealtime()
+        if (at - headingOverlayAt >= 650L) {
+            headingOverlayAt = at
+            refreshPosition?.invoke()
+        }
     }
 
+    var rotateMapBearing: ((Double) -> Boolean)? = null
+    private var compassTarget = 0.0
+    private var compassMotion: Job? = null
+
     private fun rotateBrowsingMap(heading: Double) {
-        val m = map ?: return
-        if (glide.mapTouched) return
-        val current = visibleCamera?.invoke() ?: m.cameraPosition
-        if (Geo.diff(current.bearing, heading) < 1.0) return
-        // Sensor samples share one camera writer. Keep the centre, zoom and sheet padding in place.
-        MapCam.animate(m, CameraPosition.Builder(current).bearing(heading).build(),
-            ms = 0, native = nativeCamera, keepPadding = true)
+        compassTarget = heading
+        if (compassMotion?.isActive == true || glide.mapTouched) return
+        compassMotion = scope.launch {
+            var shown = visibleCamera?.invoke()?.bearing ?: map?.cameraPosition?.bearing ?: return@launch
+            var previous = 0L
+            while (currentCompass || compassTarget == 0.0) {
+                val now = kotlinx.coroutines.android.awaitFrame()
+                if (glide.mapTouched || mapNavigator != null && indoorView == null) break
+                val m = map ?: break
+                val turn = NavGlide.shortestTurn(shown, compassTarget)
+                val dt = if (previous == 0L) 1.0 / 60 else ((now - previous) / 1e9).coerceIn(0.0, 0.05)
+                previous = now
+                if (abs(turn) < 0.05) {
+                    if (!currentCompass) {
+                        if (shown != compassTarget) {
+                            shown = compassTarget
+                            if (rotateMapBearing?.invoke(shown) != true) {
+                                val current = m.cameraPosition
+                                m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(current).bearing(shown).build()))
+                            }
+                        }
+                        break
+                    }
+                    continue
+                }
+                shown = (shown + turn * (1 - exp(-dt / 0.065)) + 360) % 360
+                if (rotateMapBearing?.invoke(shown) != true) {
+                    val current = m.cameraPosition
+                    m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(current).bearing(shown).build()))
+                }
+            }
+        }
     }
 
     fun toggleBrowseCompass() {
@@ -2251,6 +2681,16 @@ class AppModel {
             .bearing(if (settings.browseNorthUp) 0.0 else phoneHeading ?: c.bearing).build(), ms = 290, native = nativeCamera)
     }
 
+    fun showRadarOverview() {
+        val map = map ?: return
+        if (isGuiding) return
+        val camera = visibleCamera?.invoke() ?: map.cameraPosition
+        val at = camera.target ?: return
+        browseFollowing = false
+        MapCam.animate(map, CameraPosition.Builder().target(at).zoom(7.5).tilt(0.0).bearing(0.0).build(),
+            ms = 440, native = nativeCamera)
+    }
+
     /** A spot on the map, close up (a report along the route). */
     fun showSpot(p: LatLng) {
         val m = map ?: return
@@ -2259,8 +2699,7 @@ class AppModel {
     }
 
     data class IndoorView(val place: Place, val plan: IndoorMaps.Plan, val floor: String,
-                          val feature: IndoorMaps.Feature? = null, val guide: List<LatLng> = emptyList(),
-                          val guideMessage: Int? = null)
+                          val feature: IndoorMaps.Feature? = null, val guideTarget: LatLng? = null)
     var indoorView by mutableStateOf<IndoorView?>(null)
         private set
     var placeIndoorPlan by mutableStateOf<Pair<String, IndoorMaps.Plan>?>(null)
@@ -2302,7 +2741,7 @@ class AppModel {
     }
 
     fun setIndoorFloor(floor: String) {
-        indoorView = indoorView?.copy(floor = floor, feature = null, guide = emptyList(), guideMessage = null)
+        indoorView = indoorView?.copy(floor = floor, feature = null, guideTarget = null)
     }
 
     fun selectIndoor(at: LatLng): Boolean {
@@ -2310,7 +2749,7 @@ class AppModel {
         val named = view.plan.features.asSequence().filter { view.floor in it.floors && it.name != null }
         val feature = named.filter { it.covers(at) || it.center.distanceTo(at) < 14 }
             .minByOrNull { it.center.distanceTo(at) }
-        if (feature != view.feature) indoorView = view.copy(feature = feature, guide = emptyList(), guideMessage = null)
+        if (feature != view.feature) indoorView = view.copy(feature = feature, guideTarget = null)
         return true
     }
 
@@ -2359,28 +2798,11 @@ class AppModel {
 
     fun guideIndoors(feature: IndoorMaps.Feature) {
         val view = indoorView ?: return
-        val fix = navigationFix
-        if (fix == null) {
-            location.start()
-            indoorView = view.copy(guideMessage = R.string.indoor_wait_for_location)
-            return
-        }
-        if (!view.plan.covers(fix.coord)) {
-            indoorView = null
-            openDirections(indoorPlace(feature), TravelMode.WALK)
-            return
-        }
-        scope.launch {
-            val path = withContext(Dispatchers.Default) {
-                if (fix.ageMs <= 30_000 && fix.accuracy <= 30)
-                    IndoorMaps.walkingGuide(view.plan, view.floor, fix.coord, feature) else null
-            }
-            if (indoorView !== view) return@launch
-            indoorView = view.copy(guide = path.orEmpty(),
-                guideMessage = if (path == null) R.string.indoor_guide_unavailable else R.string.indoor_guide_same_floor)
-            if (path != null) frame(path, bottomFraction = 0.24f, top = 108, flat = true)
-        }
+        indoorView = view.copy(guideTarget = feature.center)
+        if (navigationFix == null) location.start()
     }
+
+    fun stopIndoorGuide() { indoorView = indoorView?.copy(guideTarget = null) }
 
     fun showStationEntrance(at: LatLng) {
         mapNavigator?.following = false
@@ -2407,43 +2829,111 @@ class AppModel {
 
     fun openProfile(route: Route) {
         profileWasFollowing = mapNavigator?.following == true
+        mapNavigator?.following = false
         profileRoute = route
+        frame(route.polyline, bottomFraction = 0.57f, top = 56, flat = true, marginZoom = 0.23)
     }
 
     fun closeProfile() {
         val restore = profileWasFollowing
-        val probed = profileProbe != null || pathSectionHighlight?.first == profileRoute?.id
+        profileWasFollowing = false
         profileRoute = null
         profileProbe = null
         pathSectionHighlight = null
-        if (probed && restore) recenterNav()
-        else if (probed && mapNavigator == null) frameRoute()
+        if (restore) recenterNav()
     }
 
     fun scrubProfile(at: LatLng) {
-        val m = map ?: return
+        pathSectionHighlight = null
         profileProbe = at
-        mapNavigator?.following = false
-        browseFollowing = false
-        val c = m.cameraPosition
-        MapCam.animate(m, CameraPosition.Builder(c).target(at.ml()).zoom(c.zoom.coerceAtLeast(14.5)).build(),
-            padding = intArrayOf(0, 40, 0, (mapHeightDp * 0.53f).toInt()), ms = 0, native = nativeCamera)
     }
 
     var pathSectionHighlight by mutableStateOf<Pair<String, Valhalla.PathSection>?>(null)
 
     fun framePathSection(route: Route, section: Valhalla.PathSection) {
         if (directions?.route?.id != route.id && mapNavigator?.route?.id != route.id) return
-        val points = Geo.slice(route.polyline, section.from, section.to)
-        if (points.size < 2) return
         pathSectionHighlight = route.id to section
         profileProbe = null
+        if (profileRoute != null) return
+        val points = Geo.slice(route.polyline, section.from, section.to)
+        if (points.size < 2) return
         mapNavigator?.following = false
-        if (profileRoute == null) detent = SheetDetent.PEEK
-        frame(points, bottomFraction = if (profileRoute == null) 0.30f else 0.52f, top = 58)
+        detent = SheetDetent.PEEK
+        frame(points, bottomFraction = 0.30f, top = 58)
     }
 
-    fun frame(points: List<LatLng>, bottomFraction: Float = 0.45f, top: Int = 130, flat: Boolean = false, marginZoom: Double = 0.0) {
+    var routeReplay by mutableStateOf<RouteReplayFrame?>(null)
+        private set
+    private var routeReplayJob: Job? = null
+
+    fun replayRoute(route: Route) {
+        val d = directions ?: return
+        if (isGuiding || d.transit || d.route?.id != route.id || route.polyline.size < 2) return
+        stopRouteReplay(restore = false)
+        val line = route.polyline
+        val distances = Geo.cumulative(line)
+        val total = distances.last()
+        if (!total.isFinite() || total < 10) return
+        detent = SheetDetent.HALF
+        browseFollowing = false
+        val speed = if (route.mode == TravelMode.DRIVE) 20.0 else 6.0
+        val duration = routeReplayDuration(total, route.mode == TravelMode.DRIVE)
+        val contextWidth = (total * 400.0 / duration * 2.8).coerceIn(0.0, 7_000.0)
+        routeReplayJob = scope.launch {
+            val start = android.os.SystemClock.elapsedRealtime()
+            while (directions?.route?.id == route.id) {
+                val map = this@AppModel.map ?: break
+                val elapsed = android.os.SystemClock.elapsedRealtime() - start
+                val progress = (elapsed.toDouble() / duration).coerceIn(0.0, 1.0)
+                val along = total * progress
+                val point = Geo.point(line, along, distances)
+                val next = route.maneuvers.firstOrNull { it.alongMeters > along && it.type != ManeuverType.DEPART }
+                val remaining = next?.let { it.alongMeters - along }
+                val cameraView = NavZoom.view(speed, remaining, next?.type, route.mode == TravelMode.DRIVE)
+                val bearing = Geo.bearing(Geo.point(line, max(0.0, along - 8), distances),
+                    Geo.point(line, min(along + 22, total), distances))
+                val camera = CameraPosition.Builder().target(point.ml())
+                    .zoom(MapCam.zoomFor(max(cameraView.across, contextWidth), point.lat, mapWidthDp))
+                    .bearing(bearing).tilt(if (settings.driveLook == MapLook.TILTED && contextWidth < 1_200) cameraView.pitch else 0.0).build()
+                MapCam.animate(map, camera, intArrayOf(0, 95, 0, (mapHeightDp * 0.49f).toInt()), 380, nativeCamera)
+                routeReplay = RouteReplayFrame(if (next == null || remaining == null) d.destination.name
+                    else "${Fmt.distance(remaining)} · ${next.instruction}", progress.toFloat())
+                if (elapsed >= duration) {
+                    delay(380)
+                    break
+                }
+                delay(400)
+            }
+            routeReplay = null
+            routeReplayJob = null
+            frameRoute()
+        }
+    }
+
+    fun stopRouteReplay(restore: Boolean = true) {
+        val active = routeReplayJob ?: return
+        routeReplayJob = null
+        routeReplay = null
+        active.cancel()
+        if (restore) frameRoute()
+    }
+
+    fun showWholeTransitTrip() {
+        detent = SheetDetent.HALF
+        frameRoute()
+    }
+
+    private fun frameTransitPath(path: List<LatLng>, bottomFraction: Float, top: Int) {
+        val points = path.filter(LatLng::isWebMercatorCoordinate)
+        if (points.isEmpty() || glide.mapTouched) return
+        // Use the same camera handoff as regular route previews. Leave existing transitions to
+        // the active renderer, especially when MapLibre is suspended behind the Mapbox surface.
+        runCatching { frame(points, bottomFraction, top, flat = true, marginZoom = 0.30, duration = 440) }
+            .onFailure { android.util.Log.w("KiteTransit", "Could not fit transit route", it) }
+    }
+
+    fun frame(points: List<LatLng>, bottomFraction: Float = 0.45f, top: Int = 130, flat: Boolean = false,
+              marginZoom: Double = 0.0, duration: Int = 360) {
         if (mapNavigator?.following == true) return
         val m = map ?: return
         val first = points.firstOrNull() ?: return
@@ -2458,7 +2948,7 @@ class AppModel {
         val b = LatLngBounds.Builder().apply { points.forEach { include(it.ml()) } }.build()
         val topInset = top.coerceAtMost((mapHeightDp * 0.35f).toInt())
         val bottomInset = (mapHeightDp * bottomFraction + 20).toInt().coerceAtMost((mapHeightDp * 0.55f).toInt())
-        MapCam.fit(m, b, intArrayOf(40, topInset, 40, bottomInset), ms = 360, native = nativeCamera, pitch = pitch, marginZoom = marginZoom)
+        MapCam.fit(m, b, intArrayOf(40, topInset, 40, bottomInset), ms = duration, native = nativeCamera, pitch = pitch, marginZoom = marginZoom)
     }
 
     companion object {
@@ -2466,7 +2956,19 @@ class AppModel {
     }
 }
 
-data class TransitStepPreview(val tripId: String, val leg: TransitLeg, val path: List<LatLng>, val stop: LatLng?)
+data class RouteReplayFrame(val instruction: String, val progress: Float)
+
+internal fun routeReplayDuration(distance: Double, driving: Boolean): Long {
+    val scale = if (driving) 1_200.0 else 400.0
+    return (8_000 + 4_300 * kotlin.math.ln1p(distance / scale)).toLong().coerceIn(8_000L, 22_000L)
+}
+
+data class TransitVehicleInfo(val tripId: String, val vehicle: TransitLeg.Vehicle, val line: String, val estimated: Boolean)
+
+data class TransitStepPreview(
+    val tripId: String, val leg: TransitLeg, val path: List<LatLng>, val stop: LatLng?,
+    val plannerLegIndex: Int? = null,
+)
 
 data class StopCandidate(val place: Place, val ahead: Double?, val offset: Double, val routeMeters: Double? = null)
 data class StopSearch(

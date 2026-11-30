@@ -4,6 +4,8 @@ import kotlin.math.abs
 
 /** Street names anchored near a junction rather than to the middle of a basemap tile. */
 object NavigationStreetLabels {
+    const val MAX_LABELS = 12
+
     data class Label(val name: String, val at: LatLng, val meters: Double)
 
     fun find(line: List<LatLng>, meters: Double, ways: List<Pair<String, List<LatLng>>>): Pair<String?, List<Label>> {
@@ -45,6 +47,6 @@ object NavigationStreetLabels {
             }
         }
         return current to names.filter { it.name != current }.sortedBy { it.meters }
-            .distinctBy { it.name }.take(12)
+            .distinctBy { it.name }.take(MAX_LABELS)
     }
 }

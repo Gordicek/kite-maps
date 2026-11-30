@@ -1,0 +1,65 @@
+package app.kite.core
+
+import app.kite.core.TransitLeg.Vehicle
+
+object TransitMapStop {
+    internal const val PLATFORM_PREFIX = "transit:"
+    internal const val STATION_PREFIX = "transit-station:"
+    private val punctuation = Regex("[^\\p{L}\\p{N}]+")
+    private val mainStation = Regex("\\bhl (?:n|nadr)\\b")
+
+    fun nameKey(name: String): String = Place.fold(name).replace(punctuation, " ")
+        .trim().replace(mainStation, "hlavni nadrazi")
+
+    fun forCall(id: String?, name: String?, at: LatLng, mode: String?): Place? {
+        val label = name?.takeIf { it.isNotBlank() } ?: return null
+        val vehicle = mode?.let(Vehicle::of)
+        return Place(id?.let { "$PLATFORM_PREFIX$it" } ?: "map-stop:${at.lat},${at.lng}",
+            label, at, "transitous", category = vehicle?.let(::category) ?: "Transit stop")
+    }
+
+    fun category(vehicle: Vehicle): String = when (vehicle) {
+        Vehicle.BUS -> "bus stop"
+        Vehicle.TRAIN -> "railway station"
+        Vehicle.METRO -> "subway station"
+        Vehicle.TRAM -> "tram stop"
+        Vehicle.FERRY -> "ferry terminal"
+        else -> "Transit stop"
+    }
+
+    private val generic = setOf("station", "halt", "stop", "transit", "terminal", "public transport",
+        "transit stop", "transit station", "zastavka", "nadrazi")
+
+    fun vehicle(place: Place): Vehicle? {
+        val category = nameKey(place.category.orEmpty())
+        if ((place.id.startsWith(PLATFORM_PREFIX) || place.id.startsWith(STATION_PREFIX)) && category == "transit stop") return null
+        val words = category.split(' ').toSet()
+        val name = nameKey(place.name).takeIf { category in generic || place.id.startsWith("mapbox-stop:") }.orEmpty()
+        return when {
+            words.any { it in setOf("bus", "coach", "trolleybus", "autobus") } || "autobusove nadrazi" in name -> Vehicle.BUS
+            words.any { it in setOf("subway", "metro", "underground") } -> Vehicle.METRO
+            words.any { it in setOf("tram", "tramvaj", "streetcar") } || "light rail" in category || "rail light" in category -> Vehicle.TRAM
+            words.any { it in setOf("ferry", "trajekt") } -> Vehicle.FERRY
+            words.any { it in setOf("rail", "railway", "train", "vlak", "zeleznicni") } ||
+                "hlavni nadrazi" in name || "zeleznicni" in name -> Vehicle.TRAIN
+            else -> null
+        }
+    }
+
+    fun isStop(place: Place): Boolean {
+        if (place.id.startsWith(PLATFORM_PREFIX) || place.id.startsWith(STATION_PREFIX) || place.id.startsWith("mapbox-stop:")) return true
+        val category = nameKey(place.category.orEmpty())
+        if (category.contains("gas station") || category.contains("charging") ||
+            category.contains("petrol") || category.contains("police") || category.contains("airport")) return false
+        return vehicle(place) != null || category in generic
+    }
+
+    internal fun isStation(place: Place): Boolean {
+        if (place.id.startsWith(STATION_PREFIX)) return true
+        if (place.id.startsWith(PLATFORM_PREFIX)) return false
+        val kind = vehicle(place)
+        val category = nameKey(place.category.orEmpty())
+        return (kind == Vehicle.TRAIN || kind == Vehicle.METRO) &&
+            "platform" !in category && "entrance" !in category
+    }
+}

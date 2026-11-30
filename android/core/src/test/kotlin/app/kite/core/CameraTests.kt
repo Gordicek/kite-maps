@@ -80,6 +80,22 @@ class CameraTests {
         assertTrue(Overpass.projectControls(listOf(signal), north.reversed()).isEmpty())
     }
 
+    @Test fun czechStopSignsKeepTheirMappedApproach() {
+        val route = listOf(ll(0.0, 0.0), ll(0.01, 0.0))
+        val raw = """{"elements":[
+          {"type":"node","id":2,"lat":0.002,"lon":0,"tags":{"traffic_sign":"CZ:P6","direction":"forward"}},
+          {"type":"node","id":3,"lat":0.004,"lon":0.00005,"tags":{"traffic_sign":"CZ:P06"}},
+          {"type":"way","nodes":[1,2,4],"tags":{"highway":"residential"},
+            "geometry":[{"lat":0.001,"lon":0},{"lat":0.002,"lon":0},{"lat":0.003,"lon":0}]}
+        ]}"""
+        val nodes = Overpass.parseRoadControls(b(raw))
+        assertEquals(2, nodes.size)
+        val controls = Overpass.projectControls(nodes, route)
+        assertEquals(Overpass.ControlKind.STOP, controls.single().kind)
+        assertEquals(0.002, controls.single().at!!.lat, 0.00001)
+        assertTrue(Overpass.projectControls(nodes, route.reversed()).isEmpty())
+    }
+
     @Test fun missingSpeedAnnotationsDoNotExtendTheLastLimit() {
         val legs = listOf(mapOf("annotation" to mapOf("maxspeed" to listOf(mapOf("speed" to 70, "unit" to "km/h")))))
         val limits = OSRM.speedLimits(legs, doubleArrayOf(0.0, 100.0, 200.0))
@@ -129,6 +145,25 @@ class CameraTests {
             trafficSeconds = null, summary = null, maneuvers = mutableListOf(), source = "osm", speedLimits = limits)
         assertEquals(50.0, r.speedLimit(200.0))
         assertEquals(30.0, r.speedLimit(900.0))
+        val sign = Geo.length(route) / 2
+        assertEquals(sign, limits.single { it.kmh == 30.0 }.startMeters, 0.1)
+        assertEquals(50.0, r.speedLimit(sign - 1))
+        assertEquals(30.0, r.speedLimit(sign + 1))
+    }
+
+    @Test fun speedLimitsFillGapsWithoutReplacingProviderLimitsOrCarryingAcrossUnknowns() {
+        val provider = listOf(SpeedLimit(0.0, 50.0), SpeedLimit(100.0, null), SpeedLimit(320.0, 80.0))
+        val roadMatch = listOf(SpeedLimit(0.0, 60.0), SpeedLimit(160.0, null), SpeedLimit(260.0, 90.0))
+        val posted = listOf(SpeedLimit(0.0, null), SpeedLimit(140.0, 70.0), SpeedLimit(200.0, null))
+        assertEquals(listOf(SpeedLimit(0.0, 50.0), SpeedLimit(100.0, 60.0), SpeedLimit(160.0, 70.0),
+            SpeedLimit(200.0, null), SpeedLimit(260.0, 90.0), SpeedLimit(320.0, 80.0)),
+            RoadSpeedLimits.merge(provider, roadMatch, posted))
+    }
+
+    @Test fun speedSignDistanceInterpolatesBetweenFixesWithABoundedLookAhead() {
+        assertEquals(1025.0, RoadSpeedLimits.displayAlong(1_000.0, 25.0, 1_000L), 0.01)
+        assertEquals(1037.5, RoadSpeedLimits.displayAlong(1_000.0, 25.0, 8_000L), 0.01)
+        assertEquals(1000.0, RoadSpeedLimits.displayAlong(1_000.0, 25.0, -500L), 0.01)
     }
 
     @Test fun britishLimits() {

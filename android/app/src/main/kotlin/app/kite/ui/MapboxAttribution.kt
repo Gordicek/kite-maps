@@ -33,7 +33,7 @@ import app.kite.R
 internal val LocalMapboxAttribution = staticCompositionLocalOf<(() -> Boolean)?> { null }
 
 @Composable
-internal fun MapboxAttribution(modifier: Modifier = Modifier) {
+internal fun MapboxAttribution(modifier: Modifier = Modifier, compact: Boolean = false) {
     var open by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val mapbox = LocalMapboxAttribution.current
@@ -41,8 +41,8 @@ internal fun MapboxAttribution(modifier: Modifier = Modifier) {
     Row(modifier.clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = 0.92f))
         .clickable(onClickLabel = "Map attribution") { if (satellite || mapbox?.invoke() != true) open = true }
         .padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Image(painterResource(R.drawable.mapbox_attribution_black), "Mapbox", Modifier.height(20.dp))
-        if (satellite) Text("Imagery © Esri", Modifier.padding(start = 5.dp), color = Color(0xFF24303C), fontSize = 10.sp)
+        Image(painterResource(R.drawable.mapbox_attribution_black), "Mapbox", Modifier.height(if (compact) 15.dp else 20.dp))
+        if (satellite) Text("Imagery © Esri", Modifier.padding(start = 5.dp), color = Color(0xFF24303C), fontSize = if (compact) 8.sp else 10.sp, maxLines = 1)
     }
     if (open) AlertDialog(
         onDismissRequest = { open = false },

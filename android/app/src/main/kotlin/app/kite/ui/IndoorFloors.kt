@@ -20,11 +20,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.kite.*
 import app.kite.R
 import app.kite.core.IndoorMaps
+import app.kite.core.Geo
 import app.kite.core.LatLng
 import app.kite.core.Place
 
@@ -93,12 +95,25 @@ fun IndoorFloorOverlay(model: AppModel, view: AppModel.IndoorView) {
                             Text(stringResource(R.string.indoor_floor, view.floor), color = secondaryText, fontSize = KType.caption)
                         }
                     }
-                    view.guideMessage?.let { Text(stringResource(it), color = secondaryText, fontSize = KType.caption) }
+                    view.guideTarget?.let { target ->
+                        val here = model.userLatLng
+                        if (here == null) Text(stringResource(R.string.indoor_wait_for_location), color = secondaryText)
+                        else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Filled.Navigation, null, tint = interfaceAccentText, modifier = Modifier.size(38.dp)
+                                .graphicsLayer { rotationZ = (Geo.bearing(here, target) - model.mapHeading).toFloat() })
+                            Column {
+                                Text(Fmt.distance(here.distanceTo(target)), fontWeight = FontWeight.Bold, color = primaryText)
+                                Text(kt("Straight-line direction", "Směr vzdušnou čarou"), color = secondaryText, fontSize = KType.caption)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            IconButton(model::stopIndoorGuide) { Icon(Icons.Filled.Close, localizeLabel("Close")) }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button({ model.guideIndoors(feature) }, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Filled.Directions, null)
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.indoor_walk_here))
+                            Text(kt("Show direction", "Ukázat směr"))
                         }
                         FilledTonalButton({ model.openIndoorPlace(feature) }) { Text(stringResource(R.string.indoor_details)) }
                     }

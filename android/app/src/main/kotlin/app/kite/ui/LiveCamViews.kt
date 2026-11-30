@@ -166,11 +166,13 @@ fun LiveCamCard(model: AppModel, cam: LiveCam) {
                         Text(if (cam.source == LiveCam.Source.WINDY) "Timelapse" else "Video", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = primaryText)
                     }
                 }
-                val spin = rememberInfiniteTransition(label = "spin").animateFloat(0f, 360f,
-                    infiniteRepeatable(tween(800, easing = LinearEasing), RepeatMode.Restart), label = "spin")
+                val spinAngle = if (state.refreshing) {
+                    rememberInfiniteTransition(label = "spin").animateFloat(0f, 360f,
+                        infiniteRepeatable(tween(800, easing = LinearEasing), RepeatMode.Restart), label = "spin").value
+                } else 0f
                 Icon(Icons.Filled.Refresh, "Refresh photo", tint = primaryText,
                     modifier = Modifier.size(34.dp).clip(CircleShape).background(interfaceChip)
-                        .tap { scope.launch { state.load(cam, force = true) } }.padding(8.dp).rotate(if (state.refreshing) spin.value else 0f))
+                        .tap { scope.launch { state.load(cam, force = true) } }.padding(8.dp).rotate(spinAngle))
             }
             if (index != null && list.size > 1) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

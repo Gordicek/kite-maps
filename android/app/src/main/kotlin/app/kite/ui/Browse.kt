@@ -11,11 +11,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -39,7 +39,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -49,17 +52,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import app.kite.*
 import app.kite.core.*
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 private enum class BrowseSheetKind { MAP, RESULTS, PLACE }
 private data class BrowseSheetFrame(val kind: BrowseSheetKind, val place: Place?, val detent: SheetDetent)
@@ -76,6 +81,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     var previousQuery by rememberSaveable { mutableStateOf("") }
     fun openSearch() {
         if (searchOpen) return
+        model.placesMenuExpanded = false
         previousQuery = model.query
         model.typed(model.query)
         searchOpen = true
@@ -83,7 +89,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     LaunchedEffect(model.searchPrompt) {
         if (model.consumeSearchPrompt()) openSearch()
     }
-    var showCategories by rememberSaveable { mutableStateOf(false) }
+    val showCategories = model.placesMenuExpanded
     var nearbyDepartures by rememberSaveable { mutableStateOf(false) }
     val hasSheet = model.selected != null || model.results.isNotEmpty()
     val idle = !hasSheet
@@ -91,45 +97,76 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val full = maxHeight
         val placePeekHeight = minOf(118.dp, full * 0.32f)
-        val sheetH = if (!hasSheet) 0.dp else when (model.detent) {
-            SheetDetent.PEEK -> if (model.selected != null) placePeekHeight else 230.dp
-            SheetDetent.HALF -> full * 0.46f
-            SheetDetent.FULL -> full * 0.94f
-        }
-        val navBottom = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
+        var placeSheetPixels by remember { mutableIntStateOf(0) }
+        val followPeek = model.selected != null && model.detent == SheetDetent.PEEK
+        val locateAlpha = animateFloatAsState(if (idle || followPeek) 1f else 0f,
+            tween(165), label = "Map location control")
+        val density = LocalDensity.current
 
-        // Map buttons: layers, parking and the 3D/2D/north-up button on the right, under the top cards.
-        Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top = if (model.resumeOffer != null) 266.dp else 166.dp)) {
-                Spacer(Modifier.weight(1f))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    MapFab(Icons.Outlined.Layers) { model.showLayers = true }
-                    if (idle && AppSettings.nearbyDeparturesButton) MapFab(Icons.Filled.DirectionsTransit) { nearbyDepartures = true }
-                    if (s.parkingButton || s.parking != null) {
-                        MapFab(Icons.Filled.LocalParking, tint = if (s.parking != null) Vela.routeBlue else null) {
-                            val p = s.parking
-                            if (p != null) model.select(p) else model.saveParking()
-                        }
-                    }
-                    // 3D, 2D or north up, always there. On north up with the map turned by hand,
-                    // the needle shows which way north is and a tap faces north again.
-                    MapLookButton(model.browseLook, 48.dp) { model.cycleBrowseLook(ctx) }
-                    CompassButton(model.mapHeading, model.currentCompass, onClick = model::toggleBrowseCompass)
-                    val risk = model.areaRisk
-                    if (s.wazeOn && s.wazePolice && s.policeRisk && risk != null && PoliceRisk.level(risk) != PoliceRisk.Level.LOW)
-                        PoliceRiskButton(risk, opensLeft = true)
-                }
+        val reducedMotion = s.reducedMotion
+        val risk = model.areaRisk
+        val showRisk = s.wazeOn && s.wazePolice && s.policeRisk && risk != null && PoliceRisk.level(risk) != PoliceRisk.Level.LOW
+        val showControls = !hasSheet || model.detent != SheetDetent.FULL
+        val bottomClearance = if (followPeek) with(density) {
+            placeSheetPixels.coerceAtLeast(placePeekHeight.roundToPx()).toDp() + 12.dp
+        } else 86.dp
+        val topClearance = if (model.resumeOffer != null) 256.dp else 156.dp
+
+        if (showControls) {
+            val effectiveLayout = if (s.parking != null && MapControlId.PARKING !in s.browseControlsLayout) {
+                s.browseControlsLayout.withAdded(MapControlId.PARKING, MapControlMode.BROWSE)
+            } else s.browseControlsLayout
+            val visibleBrowseIds = buildSet {
+                add(MapControlId.LAYERS)
+                add(MapControlId.ZOOM_IN)
+                add(MapControlId.ZOOM_OUT)
+                add(MapControlId.MAP_LOOK)
+                add(MapControlId.COMPASS)
+                if (idle) add(MapControlId.DEPARTURES)
+                if (s.parkingButton || s.parking != null || MapControlId.PARKING in s.browseControlsLayout) add(MapControlId.PARKING)
+                if (showRisk) add(MapControlId.POLICE_RISK)
+                if (idle || followPeek) add(MapControlId.MY_LOCATION)
             }
-            Spacer(Modifier.weight(1f))
-            if (sheetH < full * 0.6f) {
-                Row(Modifier.fillMaxWidth().padding(bottom = if (hasSheet) (sheetH - navBottom).coerceAtLeast(0.dp) + 14.dp else 86.dp),
-                    verticalAlignment = Alignment.Bottom) {
-                    if (idle) Box(Modifier.offset(y = (-58).dp)) { WazeMapChips(model) }
-                    Spacer(Modifier.weight(1f))
-                    LocateButton(model)
+            FloatingMapControlsLayer(
+                layout = effectiveLayout,
+                visibleIds = visibleBrowseIds,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(top = topClearance, bottom = bottomClearance, start = 16.dp, end = 16.dp),
+                controlSize = 48.dp,
+            ) { placed ->
+                when (placed.id) {
+                    MapControlId.LAYERS -> MapFab(Icons.Outlined.Layers) {
+                        model.placesMenuExpanded = false
+                        model.showLayers = true
+                    }
+                    MapControlId.DEPARTURES -> MapFab(Icons.Filled.DirectionsTransit) { nearbyDepartures = true }
+                    MapControlId.PARKING -> MapFab(Icons.Filled.LocalParking, tint = if (s.parking != null) Vela.routeBlue else null) {
+                        val p = s.parking
+                        if (p != null) model.select(p) else model.saveParking()
+                    }
+                    MapControlId.MAP_LOOK -> MapLookButton(model.browseLook, 48.dp) { model.cycleBrowseLook(ctx) }
+                    MapControlId.COMPASS -> CompassButton({ model.mapHeading }, model.currentCompass, onClick = model::toggleBrowseCompass)
+                    MapControlId.POLICE_RISK -> if (risk != null) PoliceRiskButton(risk, opensLeft = !placed.isLeft)
+                    MapControlId.ZOOM_IN -> MapFab(Icons.Filled.Add, size = 48.dp,
+                        modifier = Modifier.semantics { contentDescription = localizeLabel("Zoom in") }) { model.zoomBrowse(1) }
+                    MapControlId.ZOOM_OUT -> MapFab(Icons.Filled.Remove, size = 48.dp,
+                        modifier = Modifier.semantics { contentDescription = localizeLabel("Zoom out") }) { model.zoomBrowse(-1) }
+                    MapControlId.MY_LOCATION -> Box(Modifier.graphicsLayer { alpha = locateAlpha.value }) {
+                        LocateButton(model, enabled = idle || followPeek)
+                    }
+                    else -> Unit
                 }
             }
         }
+        AnimatedVisibility(
+            visible = idle,
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 132.dp),
+            enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
+            exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + slideOutVertically(tween(120)) { it / 2 },
+        ) { WazeMapChips(model) }
 
         val place = model.selected
         val sheetKind = when {
@@ -143,31 +180,44 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
             modifier = Modifier.align(Alignment.BottomCenter),
             contentAlignment = Alignment.BottomCenter,
             transitionSpec = {
-                val changingSheets = initialState.kind != BrowseSheetKind.MAP && targetState.kind != BrowseSheetKind.MAP
-                val enter = slideInVertically(tween(185, easing = FastOutSlowInEasing)) { if (changingSheets) it / 10 else it * 2 / 3 }
-                val exit = slideOutVertically(tween(120, easing = FastOutSlowInEasing)) { if (changingSheets) it / 10 else it * 2 / 3 }
-                ((enter + fadeIn(tween(150))) togetherWith (exit + fadeOut(tween(100)))).using(sizeTransform = null)
+                if (reducedMotion) (EnterTransition.None togetherWith ExitTransition.None).using(sizeTransform = null)
+                else {
+                    val changingSheets = initialState.kind != BrowseSheetKind.MAP && targetState.kind != BrowseSheetKind.MAP
+                    val enter = slideInVertically(tween(185, easing = FastOutSlowInEasing)) { if (changingSheets) it / 10 else it * 2 / 3 }
+                    val exit = slideOutVertically(tween(120, easing = FastOutSlowInEasing)) { if (changingSheets) it / 10 else it * 2 / 3 }
+                    ((enter + fadeIn(tween(150))) togetherWith (exit + fadeOut(tween(100)))).using(sizeTransform = null)
+                }
             },
             label = "Map place sheet",
         ) { frame ->
             val active = frame.kind == sheetKind
-            val interaction = if (active) Modifier else Modifier.clearAndSetSemantics { }.pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-                }
-            }
+            val interaction = if (active) Modifier else Modifier.clearAndSetSemantics { }
             Box(interaction) {
                 val detent = if (active) model.detent else frame.detent
                 when (frame.kind) {
                     BrowseSheetKind.PLACE -> {
                         val shown = checkNotNull(frame.place)
                         key(shown.id) {
-                            BottomSheet(detent, { if (active) model.detent = it }, full, placePeekHeight, opaque = true,
-                                dismissOnDragFromExpanded = false, detentAnimationMillis = 165, onDismiss = { if (active) model.closePlace() }, header = {
-                                    if (detent == SheetDetent.PEEK) PlacePeek(model, shown) else PlaceHeader(model, shown)
-                                }, content = {
-                                    if (detent != SheetDetent.PEEK) PlaceBody(model, shown)
-                                })
+                            val peekContent = detent == SheetDetent.PEEK
+                            var showBody by remember { mutableStateOf(!peekContent) }
+                            LaunchedEffect(peekContent) {
+                                if (peekContent) delay(MAP_CARD_HEADER_MOTION_MS.toLong())
+                                showBody = !peekContent
+                            }
+                            Box(Modifier.onSizeChanged {
+                                if (active && detent == SheetDetent.PEEK && kotlin.math.abs(placeSheetPixels - it.height) > 8) {
+                                    placeSheetPixels = it.height
+                                }
+                            }) {
+                                BottomSheet(detent, { if (active) model.detent = it }, full, placePeekHeight, opaque = true,
+                                    dismissOnDragFromExpanded = false, detentAnimationMillis = MAP_CARD_MOTION_MS, stablePeekContent = true, acceptsInput = active, onDismiss = { if (active) model.closePlace() }, header = {
+                                        Crossfade(peekContent, animationSpec = tween(MAP_CARD_HEADER_MOTION_MS, easing = FastOutSlowInEasing), label = "Place heading") { minimized ->
+                                            if (minimized) PlacePeek(model, shown) else PlaceHeader(model, shown)
+                                        }
+                                    }, content = {
+                                        if (showBody) PlaceBody(model, shown)
+                                    })
+                            }
                         }
                     }
                     BrowseSheetKind.RESULTS -> BottomSheet(detent, { if (active) model.detent = it }, full, 230.dp,
@@ -181,26 +231,70 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
             KiteDock(model)
         }
 
-        if (idle && showCategories && s.categoryMenu) {
-            Box(Modifier.matchParentSize().clickable(interactionSource = null, indication = null,
-                onClickLabel = localizeLabel("Close place categories"), onClick = { showCategories = false }))
-        }
-
         if (!hasSheet || model.detent != SheetDetent.FULL) Column(
             Modifier.fillMaxWidth().statusBarsPadding().padding(top = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SearchBar(model, onOpen = ::openSearch)
+            val commuteBucket by remember {
+                derivedStateOf {
+                    (model.userLatLng ?: LocationService.mapStartPosition())?.let {
+                        (it.lat * 200).toInt() to (it.lng * 200).toInt()
+                    }
+                }
+            }
+            LaunchedEffect(idle, s.quickCommuteChips, s.home?.id, s.work?.id, s.defaultMode, commuteBucket) {
+                if (idle && s.quickCommuteChips) model.refreshCommuteEtas()
+            }
+            val placesColors = AssistChipDefaults.assistChipColors(
+                containerColor = lerp(interfaceSurface, interfaceAccent, 0.16f),
+                labelColor = interfaceAccentText,
+                leadingIconContentColor = interfaceAccentText,
+                trailingIconContentColor = interfaceAccentText,
+            )
+            val commuteColors = AssistChipDefaults.assistChipColors(
+                containerColor = interfaceSurface.copy(alpha = 0.96f),
+                labelColor = primaryText,
+                leadingIconContentColor = interfaceAccentText,
+            )
+            @Composable
+            fun CommuteChips() {
+                if (!s.quickCommuteChips) return
+                s.home?.let { home ->
+                    val eta = model.homeEtaSeconds?.let { " · ${Fmt.shortDuration(it)}" }.orEmpty()
+                    AssistChip(
+                        onClick = { model.openDirections(home) },
+                        label = { Text(kt("Home", "Domů") + eta, fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = { Icon(Icons.Filled.Home, null, Modifier.size(16.dp)) },
+                        colors = commuteColors,
+                    )
+                }
+                s.work?.let { work ->
+                    val eta = model.workEtaSeconds?.let { " · ${Fmt.shortDuration(it)}" }.orEmpty()
+                    AssistChip(
+                        onClick = { model.openDirections(work) },
+                        label = { Text(kt("Work", "Práce") + eta, fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = { Icon(Icons.Filled.Work, null, Modifier.size(16.dp)) },
+                        colors = commuteColors,
+                    )
+                }
+            }
             if (idle && s.categoryMenu) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        AssistChip({ showCategories = !showCategories }, { Text(localizeLabel("Places")) },
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        AssistChip({ model.placesMenuExpanded = !showCategories }, { Text(localizeLabel("Places")) },
                             leadingIcon = { Icon(Icons.Filled.Category, null, Modifier.size(18.dp)) },
                             trailingIcon = { Icon(if (showCategories) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null) },
-                            colors = AssistChipDefaults.assistChipColors(containerColor = interfaceSurface))
-                        Spacer(Modifier.weight(1f))
-                        if (showMapbox) MapboxAttribution()
+                            colors = if (showCategories) AssistChipDefaults.assistChipColors(containerColor = interfaceAccent,
+                                labelColor = interfaceOnAccent, leadingIconContentColor = interfaceOnAccent,
+                                trailingIconContentColor = interfaceOnAccent) else placesColors)
+                        CommuteChips()
                     }
+                    if (showMapbox) MapboxAttribution(Modifier.align(Alignment.End))
                     AnimatedVisibility(showCategories,
                         enter = androidx.compose.animation.expandVertically() + fadeIn(),
                         exit = androidx.compose.animation.shrinkVertically() + fadeOut()) {
@@ -208,7 +302,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                             .background(interfaceSheet).verticalScroll(rememberScrollState()).padding(vertical = 5.dp)) {
                             for (category in Category.all) {
                                 IconRow(category.icon, category.label) {
-                                    showCategories = false
+                                    model.placesMenuExpanded = false
                                     model.search(category.query, localizeLabel(category.label))
                                 }
                             }
@@ -218,34 +312,65 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
             } else if (idle) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    CommuteChips()
                     Category.all.forEach { category ->
                         AssistChip({ model.search(category.query, localizeLabel(category.label)) }, { Text(localizeLabel(category.label)) },
                             leadingIcon = { Icon(category.icon, null, Modifier.size(16.dp)) },
-                            colors = AssistChipDefaults.assistChipColors(containerColor = interfaceSurface))
+                            colors = placesColors)
                     }
                 }
             }
             if (showMapbox && (!idle || !s.categoryMenu))
                 MapboxAttribution(Modifier.align(Alignment.End).padding(end = 16.dp))
-            if (model.selected == null && model.canSearchHere && !model.searching) {
-                Button(onClick = model::searchHere, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            AnimatedVisibility(
+                visible = model.selected == null && model.canSearchHere && !model.searching,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+                enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(170)) + scaleIn(tween(180), initialScale = 0.92f),
+                exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + scaleOut(tween(130), targetScale = 0.92f),
+            ) {
+                Button(onClick = model::searchHere) {
                     Icon(Icons.Filled.Search, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.search_here))
                 }
             }
-            val n = model.notice
-            if (n != null) NoticeBanner(n) { model.notice = null }
+            AnimatedVisibility(
+                visible = idle && s.rainRadar && !showCategories && !searchOpen,
+                enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(170)) + expandVertically(tween(180)),
+                exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(tween(140)),
+            ) {
+                RadarCaption(Modifier.padding(start = 16.dp, end = 68.dp), overview = model::showRadarOverview)
+            }
+            AnimatedContent(
+                targetState = model.notice,
+                transitionSpec = {
+                    if (reducedMotion) (EnterTransition.None togetherWith ExitTransition.None)
+                    else (fadeIn(tween(170)) + slideInVertically(tween(180)) { -it / 3 }) togetherWith
+                        (fadeOut(tween(120)) + slideOutVertically(tween(130)) { -it / 3 })
+                },
+                label = "notice banner",
+            ) { n -> if (n != null) NoticeBanner(n) { model.notice = null } }
             StatusCards()
             // Kite closed in the middle of a drive: one big button to carry on.
-            val trip = model.resumeOffer
-            if (idle && trip != null) ResumeCard(trip, onGo = { model.resumeTrip() }, onClose = { model.dismissResume() })
+            val trip = model.resumeOffer.takeIf { idle }
+            AnimatedContent(
+                targetState = trip,
+                contentKey = { it != null },
+                transitionSpec = {
+                    if (reducedMotion) (EnterTransition.None togetherWith ExitTransition.None)
+                    else (fadeIn(tween(190)) + expandVertically(tween(200))) togetherWith
+                        (fadeOut(tween(130)) + shrinkVertically(tween(150)))
+                },
+                label = "resume card",
+            ) { savedTrip ->
+                if (savedTrip != null) ResumeCard(savedTrip, onGo = { model.resumeTrip() }, onClose = { model.dismissResume() })
+            }
         }
     }
     if (DemoScript.step == "searchfocus") LaunchedEffect(Unit) { kotlinx.coroutines.delay(8000); openSearch() }
     androidx.activity.compose.BackHandler(enabled = !searchOpen && (hasSheet || showCategories)) {
         when {
-            showCategories -> showCategories = false
+            showCategories -> model.placesMenuExpanded = false
             model.selected != null && model.detent == SheetDetent.FULL -> model.detent = SheetDetent.HALF
             model.selected != null -> model.closePlace()
             else -> model.backFromSearch()
@@ -290,11 +415,11 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
 /** "Centre on me", with sharing and parking on a long press. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LocateButton(model: AppModel) {
+private fun LocateButton(model: AppModel, enabled: Boolean = true) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     Box {
-        Box(Modifier.size(52.dp).glass(CircleShape).combinedClickable(onClick = { model.centerOnUser(ctx) }, onLongClick = { menu = true }),
+        Box(Modifier.size(52.dp).glass(CircleShape, solid = true).combinedClickable(enabled = enabled, onClick = { model.centerOnUser(ctx) }, onLongClick = { menu = true }),
             contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.MyLocation, "Centre on me", tint = interfaceAccentText, modifier = Modifier.size(24.dp))
         }
@@ -411,17 +536,27 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
     val ctx = LocalContext.current
     val s = AppSettings
     val clip = remember { ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
-    // Only checks whether the clipboard looks like a link (its type), without reading it.
-    val copiedLink = remember { clip.primaryClipDescription?.let { it.hasMimeType("text/plain") || it.hasMimeType("text/uri-list") } == true }
     Column(modifier.fillMaxWidth().background(interfaceGround)
         .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (s.noGoogle) Text(localizeLabel("OpenStreetMap search"), color = primaryText, modifier = Modifier.padding(vertical = 10.dp))
             else {
                 val open = s.osmOnlySearch
                 FilterChip(!open, { model.switchSearchSource(false) }, label = { Text(localizeLabel("Standard")) })
                 FilterChip(open, { model.switchSearchSource(true) }, label = { Text(localizeLabel("OpenStreetMap only")) })
             }
+            AssistChip(
+                onClick = {
+                    val text = clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
+                    if (!text.isNullOrBlank()) {
+                        done()
+                        model.openLink(text)
+                    } else android.widget.Toast.makeText(ctx, kt("No link in clipboard", "Ve schránce není odkaz"), android.widget.Toast.LENGTH_SHORT).show()
+                },
+                label = { Text(kt("Paste link", "Vložit odkaz")) },
+                leadingIcon = { Icon(Icons.Filled.Link, null, Modifier.size(18.dp)) },
+            )
         }
         val sug = model.suggestions
         if (model.query.isNotBlank()) {
@@ -437,18 +572,6 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
             }
             sug.queries.take(5).forEach { q -> IconRow(Icons.Filled.Search, q) { done(); model.search(q) } }
         } else {
-            if (copiedLink) {
-                Row(Modifier.fillMaxWidth().height(50.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Icon(Icons.Filled.Link, null, tint = secondaryText, modifier = Modifier.size(22.dp))
-                    Text(localizeLabel("Open a copied map link"), color = primaryText, modifier = Modifier.weight(1f))
-                    Text(localizeLabel("Paste"), color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clip(CircleShape).background(Vela.routeBlue).tap {
-                            val text = clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
-                            if (!text.isNullOrBlank()) { done(); model.openLink(text) }
-                        }.padding(horizontal = 14.dp, vertical = 6.dp))
-                }
-            }
             Shortcuts(model, done)
             if (s.recentPlaces.isNotEmpty() || s.recents.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 14.dp, bottom = 4.dp)) {

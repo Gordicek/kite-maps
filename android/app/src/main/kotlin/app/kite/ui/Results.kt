@@ -107,8 +107,42 @@ fun ResultsList(model: AppModel, modifier: Modifier = Modifier,
 
 @Composable
 fun ResultRow(model: AppModel, place: Place) {
+    val fuelPrice = remember(place.id, place.fuelPrice, model.searchFuelQuotes[place.id]) {
+        if (!FuelPrices.isStation(place)) null
+        else model.searchFuelQuotes[place.id]?.labels?.joinToString(" · ")
+            ?: place.fuelPrice.takeUnless { AppSettings.noGoogle }
+    }
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(interfaceGround)) {
-        PlaceResultSummary(place, onOpen = { model.select(place) }, here = model.userLatLng) {
+        PlaceResultSummary(
+            place,
+            onOpen = { model.select(place) },
+            here = model.userLatLng,
+            supporting = {
+                if (!fuelPrice.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.padding(top = 3.dp),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.LocalGasStation, null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(14.dp))
+                            Text(
+                                fuelPrice,
+                                fontSize = KType.caption,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            },
+        ) {
             FilledIconButton(
                 onClick = { model.selected = place; model.openDirections(place) },
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = interfaceAccent, contentColor = interfaceOnAccent),

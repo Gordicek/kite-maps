@@ -15,6 +15,8 @@ data class LatLng(val lat: Double, val lng: Double) {
     }
 }
 
+fun LatLng.isWebMercatorCoordinate(): Boolean = lat in -85.051129..85.051129 && lng in -180.0..180.0
+
 /** Where a point falls on a line: meters along it, and how far off it. */
 data class Projection(val along: Double, val offset: Double)
 

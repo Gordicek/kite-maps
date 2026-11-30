@@ -117,6 +117,31 @@ data class LaneApproach(val alongMeters: Double, val lanes: List<Lane>)
 /** The posted limit from [startMeters] on, in km/h; null where it isn't mapped. */
 data class SpeedLimit(val startMeters: Double, val kmh: Double?)
 
+/** Merge independent coverage in priority order. Unknown stretches can be supplied by a lower priority source. */
+object RoadSpeedLimits {
+    fun merge(vararg sources: List<SpeedLimit>): List<SpeedLimit> {
+        val active = sources.filter { it.isNotEmpty() }
+        if (active.size <= 1) return active.firstOrNull().orEmpty()
+        val indices = IntArray(active.size)
+        val current = arrayOfNulls<Double>(active.size)
+        return buildList {
+            for (boundary in active.flatMap { limits -> limits.map(SpeedLimit::startMeters) }.distinct().sorted()) {
+                for (i in active.indices) {
+                    val limits = active[i]
+                    while (indices[i] < limits.size && limits[indices[i]].startMeters <= boundary) {
+                        current[i] = limits[indices[i]++].kmh
+                    }
+                }
+                val kmh = current.firstOrNull { it != null }
+                if (isEmpty() || last().kmh != kmh) add(SpeedLimit(boundary, kmh))
+            }
+        }
+    }
+
+    fun displayAlong(along: Double, speedMps: Double, fixAgeMillis: Long): Double =
+        along + speedMps.coerceAtLeast(0.0) * fixAgeMillis.coerceIn(0L, 1_500L) / 1_000.0
+}
+
 /** A congested stretch of the route: level 1 slow, 2 heavy, 3 stopped. */
 data class TrafficSpan(val level: Int, val startMeters: Double, val lengthMeters: Double)
 

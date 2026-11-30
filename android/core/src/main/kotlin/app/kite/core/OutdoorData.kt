@@ -28,7 +28,8 @@ object OutdoorData {
         "picnic_site" to listOf("picnic site", "picnic sites", "piknik", "piknikova mista"),
         "bicycle_repair_station" to listOf("bicycle repair station", "bike repair", "servis kol"),
         "charging_station" to listOf("ev charging", "ev charging station", "ev charging stations", "dobijeci stanice"),
-        "fuel" to listOf("fuel", "fuel stations", "petrol stations", "gas stations", "cerpaci stanice", "benzinky"),
+        "fuel" to listOf("fuel", "fuel station", "fuel stations", "petrol station", "petrol stations", "gas station", "gas stations",
+            "cerpaci stanice", "cerpaci", "benzinka", "benzinky", "benzin", "nafta", "palivo", "tankovani", "tankstelle"),
         "pharmacy" to listOf("pharmacy", "pharmacies", "lekarna", "lekarny"),
     )
     private val categoryByName = aliases.flatMap { (category, names) -> names.map { it to category } }.toMap()
@@ -93,7 +94,8 @@ object OutdoorData {
         val location = point(row["center"].asMap() ?: row) ?: return@mapNotNull null
         val id = row["id"].long() ?: return@mapNotNull null
         val label = names[type] ?: type.replace('_', ' ').capitalizedFirst()
-        val name = (tags["name"] as? String)?.takeIf(String::isNotBlank) ?: label
+        val name = (tags["name:cs"] as? String)?.takeIf { PlaceContentLanguage.czech && it.isNotBlank() }
+            ?: (tags["name"] as? String)?.takeIf(String::isNotBlank) ?: label
         val address = listOfNotNull(tags["addr:street"] as? String, tags["addr:housenumber"] as? String)
             .joinToString(" ").takeIf(String::isNotBlank)
         Place("osm:${(row["type"] as? String)?.firstOrNull()?.uppercaseChar() ?: 'N'}$id", name, location, "osm",

@@ -24,6 +24,7 @@ import app.kite.R
 import app.kite.*
 import app.kite.core.Route
 import app.kite.core.RouteWeather
+import app.kite.core.TravelMode
 
 @Composable
 internal fun RouteWeatherCard(route: Route) {
@@ -44,7 +45,7 @@ internal fun RouteWeatherCard(route: Route) {
         if (open) Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0, 60, 120, 180).forEach { minutes ->
+                listOf(0, 60, 120, 180, 360, 720, 1440, 2880).forEach { minutes ->
                     FilterChip(offset == minutes, { offset = minutes }, label = {
                         Text(if (minutes == 0) stringResource(R.string.weather_now) else "+${minutes / 60} h")
                     })
@@ -75,8 +76,20 @@ internal fun RouteWeatherCard(route: Route) {
                         Text("${reading.celsius} °C", fontWeight = FontWeight.Bold, color = primaryText)
                         Text(Fmt.time(java.util.Date(reading.sample.time)), color = secondaryText, fontSize = KType.caption2)
                         reading.rainChance?.let { Text("☂ $it %", color = secondaryText, fontSize = KType.caption2) }
+                        if (route.mode == TravelMode.DRIVE) reading.roadRisk?.let { risk ->
+                            val title = when (risk) {
+                                RouteWeather.RoadRisk.WET -> kt("Possible wet road", "Možná mokrá vozovka")
+                                RouteWeather.RoadRisk.ICE -> kt("Possible ice", "Riziko náledí")
+                                RouteWeather.RoadRisk.SNOW -> kt("Possible snow or slush", "Riziko sněhu a břečky")
+                            }
+                            Text(title, color = interfaceAccentText, fontSize = KType.caption2, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
+            }
+            if (route.mode == TravelMode.DRIVE && entries.orEmpty().any { it.roadRisk != null }) {
+                Text(kt("Road risk estimated from the weather forecast.", "Riziko na vozovce je odhad z předpovědi počasí."),
+                    color = secondaryText, fontSize = KType.caption2)
             }
             Text("Open-Meteo", color = secondaryText, fontSize = KType.caption2)
         }

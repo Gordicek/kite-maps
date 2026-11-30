@@ -38,20 +38,36 @@ object MapStyler {
         label = null, halo = null, roadLabel = c(0x5F6368), roadHalo = c(0xFFFFFF), border = c(0x9AA0A6),
     )
 
-    fun apply(style: Style, isDark: Boolean, colors: MapPalette) {
+    fun apply(style: Style, isDark: Boolean, colors: MapPalette) = apply(style.layers, isDark, colors)
+
+    internal fun apply(layers: List<Layer>, isDark: Boolean, colors: MapPalette) {
         val standard = if (isDark) dark else light
-        val p = if (colors.horizon || colors == MapPalette.default(isDark)) standard else {
-            fun color(field: MapColor) = android.graphics.Color.parseColor(colors[field])
+        val baseline = MapPalette.default(isDark)
+        val baseFields = MapColor.entries.filter { it != MapColor.ROUTE }
+        val p = if (baseFields.all { colors[it].equals(baseline[it], true) }) standard else {
+            fun hex(field: MapColor): String {
+                if (colors.horizon && isDark) return colors.previewColor(field, true)
+                return colors[field]
+            }
+            fun color(field: MapColor) = android.graphics.Color.parseColor(hex(field))
             val land = color(MapColor.LAND)
             val street = color(MapColor.STREETS)
             val parks = color(MapColor.PARKS)
             val buildings = color(MapColor.BUILDINGS)
+            val highway = color(MapColor.HIGHWAYS)
+            fun mixed(a: MapColor, b: MapColor, fraction: Double) =
+                android.graphics.Color.parseColor(mixMapColor(hex(a), hex(b), fraction))
+            val streetCasing = mixed(MapColor.STREETS, MapColor.LAND, if (isDark) 0.76 else 0.85)
+            val label = if (isDark) c(0xEEF3FA) else c(0x303747)
+            val halo = if (isDark) c(0x121A25) else c(0xFFFFFF)
             Palette(land, color(MapColor.WATER), parks, parks, land, standard.landuseOpacity,
-                buildings, buildings, street, street, color(MapColor.HIGHWAYS), street, standard.path,
-                standard.casing, standard.motorwayCasing, standard.rail, land, street,
-                standard.label, standard.halo, standard.roadLabel, standard.roadHalo, standard.border)
+                buildings, mixed(MapColor.BUILDINGS, MapColor.LAND, 0.46),
+                street, mixed(MapColor.STREETS, MapColor.HIGHWAYS, 0.44), highway,
+                mixed(MapColor.STREETS, MapColor.LAND, 0.28), mixed(MapColor.STREETS, MapColor.PARKS, 0.43),
+                streetCasing, mixed(MapColor.HIGHWAYS, MapColor.LAND, 0.70), mixed(MapColor.STREETS, MapColor.LAND, 0.37), land, street,
+                label, halo, label, halo, standard.border)
         }
-        for (layer in style.layers) {
+        for (layer in layers) {
             val id = layer.id
             if (id.startsWith("vela") || id.startsWith("hr-heat")) continue
             if (id == "natural_earth" || id == "road_area_pattern") { layer.setProperties(visibility(Property.NONE)); continue }

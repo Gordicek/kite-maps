@@ -455,36 +455,37 @@ object Valhalla {
     data class Limits(val limits: List<SpeedLimit>, val ways: List<Overpass.LimitWay>, val entries: List<RoundaboutEntry> = emptyList())
 
     /** The limits along [line], and the roads it drives. Null when the server didn't answer. [progress] gets limits after each piece. */
-    suspend fun speedLimits(line: List<LatLng>, progress: (suspend (List<SpeedLimit>) -> Unit)? = null): Limits? {
-        if (line.size < 2) return Limits(emptyList(), emptyList())
+    suspend fun speedLimits(line: List<LatLng>, progress: (suspend (List<SpeedLimit>) -> Unit)? = null): Limits? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        if (line.size < 2) return@withContext Limits(emptyList(), emptyList())
         val cum = Geo.cumulative(line)
         val total = cum.last()
         val merged = mutableListOf<SpeedLimit>()
         val ways = mutableListOf<Overpass.LimitWay>()
         val entries = mutableListOf<RoundaboutEntry>()
         var start = 0.0
+        var answered = false
         while (start < total) {
-            val end = min(total, start + 25_000)
+            val end = min(total, start + if (start == 0.0) 9_000 else 20_000)
             val piece = Geo.slice(line, start, end, cum)
-            val data = fetch(thin(piece)) ?: return null
-            // Reading and placing a long route's roads is heavy: not on the main thread.
-            val (parsed, placed) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                val r = parse(data) ?: return@withContext null
-                r to Overpass.speedLimits(r.second, piece)
-            } ?: return null
-            val scale = if (parsed.third > 0) (end - start) / parsed.third else 1.0
-            var m = 0.0
-            while (m < end - start) {
-                val kmh = placed.lastOrNull { it.startMeters <= m }?.kmh ?: parsed.first.lastOrNull { it.startMeters * scale <= m }?.kmh
-                if (merged.lastOrNull()?.let { it.kmh != kmh } != false) merged.add(SpeedLimit(start + m, kmh))
-                m += 25
+            val data = fetch(thin(piece))
+            val parsed = data?.let(::parse)
+            val placed = parsed?.let { Overpass.speedLimits(it.second, piece) }.orEmpty()
+            if (parsed != null && data != null) {
+                answered = true
+                ways += parsed.second
+                entries += parseEntries(data)
             }
-            ways += parsed.second
-            entries += parseEntries(data)
+            for (limit in placed.ifEmpty { listOf(SpeedLimit(0.0, null)) }) {
+                // The next piece owns the boundary. The final sample in this piece is outside its coverage.
+                if (limit.startMeters >= end - start - 0.01 && limit.kmh == null) continue
+                if (merged.isEmpty() || merged.last().kmh != limit.kmh)
+                    merged += limit.copy(startMeters = start + limit.startMeters)
+            }
             start = end
-            if (start < total) progress?.invoke(merged + SpeedLimit(start, null))
+            if (answered && start < total && progress != null) progress(merged + SpeedLimit(start, null))
         }
-        return Limits(merged, ways, entries)
+        if (answered) Limits(merged, ways, entries) else null
     }
 
     /** Where the road meets each roundabout, and how many lanes it has there (the road matcher's lane count). */
@@ -515,7 +516,7 @@ object Valhalla {
     private val limitAttributes = listOf("edge.speed_limit", "edge.way_id", "edge.names", "edge.length", "edge.begin_shape_index",
         "edge.end_shape_index", "edge.lane_count", "edge.roundabout", "shape")
 
-    data class PathSection(val from: Double, val to: Double, val surface: String?, val type: String?)
+    data class PathSection(val from: Double, val to: Double, val surface: String?, val type: String?, val roadClass: String? = null)
 
     suspend fun pathSections(route: Route, maxMeters: Double = Double.POSITIVE_INFINITY): List<PathSection> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         val line = route.polyline
@@ -528,7 +529,7 @@ object Valhalla {
         val distances = Geo.cumulative(line)
         val total = distances.last().coerceAtMost(maxMeters)
         val sections = mutableListOf<PathSection>()
-        val attributes = listOf("shape", "edge.use", "edge.surface", "edge.begin_shape_index", "edge.end_shape_index")
+        val attributes = listOf("shape", "edge.use", "edge.surface", "edge.road_class", "edge.begin_shape_index", "edge.end_shape_index")
         var from = 0.0
         while (from < total) {
             val to = min(total, from + 8_000.0)
@@ -537,7 +538,7 @@ object Valhalla {
             for (section in data?.let { parsePathSections(it, piece) }.orEmpty()) {
                 val next = section.copy(from = section.from + from, to = section.to + from)
                 val previous = sections.lastOrNull()
-                if (previous != null && previous.surface == next.surface && previous.type == next.type &&
+                if (previous != null && previous.surface == next.surface && previous.type == next.type && previous.roadClass == next.roadClass &&
                     kotlin.math.abs(previous.to - next.from) < 2.0) {
                     sections[sections.lastIndex] = previous.copy(to = next.to)
                 } else sections += next
@@ -567,9 +568,10 @@ object Valhalla {
             if (b.along - from < 1.0) return@mapNotNull null
             val surface = (edge["surface"] as? String)?.takeUnless { it.isBlank() || it == "unknown" }
             val type = (edge["use"] as? String)?.takeUnless { it.isBlank() || it == "other" }
-            if (surface == null && type == null) return@mapNotNull null
+            val roadClass = (edge["road_class"] as? String)?.takeUnless { it.isBlank() || it == "other" }
+            if (surface == null && type == null && roadClass == null) return@mapNotNull null
             previousEnd = b.along
-            PathSection(from, b.along, surface, type)
+            PathSection(from, b.along, surface, type, roadClass)
         }
     }
 

@@ -35,14 +35,15 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
     val transit = model.transitGuidance
     val maneuver = nav?.nextManeuver
     val progress = nav?.progress
-    val distance = progress?.distanceToNext?.let(Fmt::distance)
+    val distance = progress?.takeUnless { nav?.paused == true }?.distanceToNext?.let(Fmt::distance)
     val instruction = when {
+        nav?.paused == true -> kt("Navigation paused", "Navigace pozastavena")
         nav?.arrived == true || transit?.phase == TransitGuidance.Phase.COMPLETE -> stringResource(R.string.nav_arrived)
         maneuver != null -> maneuver.road?.takeIf { it.isNotBlank() } ?: Banner.headline(maneuver)
         transit != null -> transit.nextStop?.name ?: transit.leg?.toName ?: transit.destination.name
         else -> "Kite"
     }
-    val eta = progress?.remainingSeconds?.let(Fmt::arrival)
+    val eta = progress?.takeUnless { nav?.paused == true }?.remainingSeconds?.let(Fmt::arrival)
     val accent = Color(0xFF8BF2D6)
     val panel = Color(0xFF123437)
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -82,9 +83,13 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
                     overflow = TextOverflow.Ellipsis)
             }
         }
-        if (eta != null) Text(eta, color = Color.White, fontSize = if (compact) 13.sp else 15.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp).background(panel, RoundedCornerShape(10.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp))
-        if (showMapbox) MapboxAttribution(Modifier.align(Alignment.BottomStart).padding(4.dp))
+        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(4.dp),
+            verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (showMapbox) MapboxAttribution(compact = true)
+            Spacer(Modifier.weight(1f))
+            if (eta != null) Text(eta, color = Color.White, fontSize = if (compact) 13.sp else 15.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.background(panel, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+        }
     }
 }
