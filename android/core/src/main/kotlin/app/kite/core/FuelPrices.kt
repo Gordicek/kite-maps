@@ -17,7 +17,6 @@ object FuelPrices {
 
     private const val GB_FEED = "https://github.com/PimpinPumpkin/Vela/releases/download/fuel-gb/fuel-gb.csv.gz"
     private const val TANK_ONO_URL = "https://m.tank-ono.cz/cz/index.php?page=cenik"
-    private const val CZ_AVG_URL = "https://data.kurzy.cz/json/komodity/id[motorova-nafta;benzin-cz]mena[czk].json"
     private const val MAX_AGE = 7 * 24 * 60 * 60L
 
     private val lock = Mutex()
@@ -27,8 +26,6 @@ object FuelPrices {
     private val czLock = Mutex()
     private var onoCheckedAt = 0L
     private var onoQuote: Quote? = null
-    private var czAvgCheckedAt = 0L
-    private var czAvgQuote: Quote? = null
 
     private val csvComma = Regex(",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)")
     private val currency = Regex(
@@ -164,32 +161,22 @@ object FuelPrices {
     }
 
     private suspend fun fetchCzechQuotes(candidates: List<Place>): Map<String, Quote> {
+        // Only show real station-specific prices (Tank ONO exact nationwide price list).
+        // Never fill unrelated stations with a fake/identical national average.
+        val onoStations = candidates.filter { "ono" in Place.fold(it.name) }
+        if (onoStations.isEmpty()) return emptyMap()
         val now = System.currentTimeMillis() / 1000
-        val hasOno = candidates.any { "ono" in Place.fold(it.name) }
-        val (ono, avg) = czLock.withLock {
-            if (hasOno && (onoQuote == null && now - onoCheckedAt > 300 || now - onoCheckedAt > 3600)) {
+        val ono = czLock.withLock {
+            if (onoQuote == null && now - onoCheckedAt > 300 || now - onoCheckedAt > 3600) {
                 onoCheckedAt = now
                 runCatching {
                     val resp = Http.get(TANK_ONO_URL)
                     if (resp.ok) parseTankOnoHtml(resp.text, now)?.let { onoQuote = it }
                 }
             }
-            if (czAvgQuote == null && now - czAvgCheckedAt > 300 || now - czAvgCheckedAt > 6 * 3600) {
-                czAvgCheckedAt = now
-                runCatching {
-                    val resp = Http.get(CZ_AVG_URL)
-                    if (resp.ok) parseCzechAverageJson(resp.text, now)?.let { czAvgQuote = it }
-                }
-            }
-            onoQuote to czAvgQuote
-        }
-        val out = LinkedHashMap<String, Quote>()
-        for (p in candidates) {
-            val folded = Place.fold(p.name)
-            val q = if ("ono" in folded && ono != null) ono else avg
-            if (q != null) out[p.id] = q
-        }
-        return out
+            onoQuote
+        } ?: return emptyMap()
+        return onoStations.associate { it.id to ono }
     }
 
     private suspend fun fetchAustriaQuotes(candidates: List<Place>): Map<String, Quote> {

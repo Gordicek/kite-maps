@@ -1462,11 +1462,11 @@ class AppModel {
         val d = directions ?: return
         if (d.transit) return
         edit { it.copy(transit = true, startRequested = false, readyToStartRouteId = null) }
-        val needsFallback = d.trips != null && d.trips.isEmpty() && !settings.noGoogle && d.transitEarlier == null && d.transitLater == null
-        if (d.trips == null || needsFallback || d.transitTime == null && System.currentTimeMillis() - transitLoadedAt > 120_000) {
+        val needsReload = d.trips.isNullOrEmpty() || d.transitTime == null && System.currentTimeMillis() - transitLoadedAt > 120_000
+        if (needsReload) {
             loadTransit()
         } else {
-            recommendTransitWalk(d.trips)
+            recommendTransitWalk(d.trips!!)
         }
         frameRoute()
     }

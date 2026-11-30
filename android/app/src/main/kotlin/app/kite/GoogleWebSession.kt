@@ -292,8 +292,8 @@ internal object GoogleWebSession {
                   setTimeout(attempt, 1800);
                 })();
             """.trimIndent()
-            var injected = false
             withContext(Dispatchers.Main) {
+                view.stopLoading()
                 transitOnError = { deferred.complete("") }
                 transitOnPageFinished = { v, loadedUrl ->
                     val u = loadedUrl.orEmpty()
@@ -302,8 +302,7 @@ internal object GoogleWebSession {
                             "(function(){var b=document.querySelector('form button[type=\"submit\"],button[aria-label*=\"Accept\"],button[aria-label*=\"Přijmout\"]');if(b)b.click();})();",
                             null,
                         )
-                    } else if (!injected && u.isNotBlank() && u != "about:blank") {
-                        injected = true
+                    } else if (u.contains("/maps/dir/") && pending.containsKey(id)) {
                         v.evaluateJavascript(extractJs, null)
                     }
                 }
@@ -320,7 +319,7 @@ internal object GoogleWebSession {
                 transitOnPageFinished = null
                 transitOnError = null
                 runCatching {
-                    view.loadUrl("about:blank")
+                    view.stopLoading()
                     view.onPause()
                 }
             }

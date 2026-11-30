@@ -133,10 +133,11 @@ object GoogleTransitParser {
     }
 
     private fun assignWalkGeometry(legs: List<TransitLeg>, origin: LatLng, destination: LatLng): List<TransitLeg> {
+        fun validCoord(c: LatLng?) = c?.takeIf { it.isWebMercatorCoordinate() && (it.lat != 0.0 || it.lng != 0.0) }
         return legs.mapIndexed { i, leg ->
             if (!leg.isWalk) leg else {
-                val from = (i - 1 downTo 0).firstNotNullOfOrNull { legs[it].calls.lastOrNull()?.at } ?: origin
-                val to = (i + 1..legs.lastIndex).firstNotNullOfOrNull { legs[it].calls.firstOrNull()?.at } ?: destination
+                val from = (i - 1 downTo 0).firstNotNullOfOrNull { validCoord(legs[it].calls.lastOrNull()?.at) } ?: origin
+                val to = (i + 1..legs.lastIndex).firstNotNullOfOrNull { validCoord(legs[it].calls.firstOrNull()?.at) } ?: destination
                 val fromName = (i - 1 downTo 0).firstNotNullOfOrNull { legs[it].toName.takeIf(String::isNotBlank) }.orEmpty()
                 val toName = (i + 1..legs.lastIndex).firstNotNullOfOrNull { legs[it].fromName.takeIf(String::isNotBlank) }.orEmpty()
                 val prevArrive = (i - 1 downTo 0).firstNotNullOfOrNull { legs[it].arrive }
