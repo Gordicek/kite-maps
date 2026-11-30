@@ -131,16 +131,16 @@ class BigUpdateFeatureTests {
 
     @Test
     fun czechFuelParsersAndEvFilterWorkCorrectly() {
-        val onoHtml = """<div class="divrow2">Natural 95</div><div class="divprice">33,90 Kč</div><div class="divrow2">Diesel</div><div class="divprice">33,50 Kč</div>"""
+        val onoHtml = """<div class="divrow2"><div class="divprgw">NATURAL 95</div><div class="divprice"> 35<sup>90</sup> </div></div><div class="divrow2"><div class="divprbw">DIESEL</div><div class="divprice"> 40<sup>50</sup> </div></div>"""
         val ono = FuelPrices.parseTankOnoHtml(onoHtml, 1_700_000_000L)
         assertNotNull(ono)
-        assertEquals(listOf("N95 33,90 Kč", "Nafta 33,50 Kč"), ono!!.labels)
+        assertEquals(listOf("N95 35,90 Kč", "Nafta 40,50 Kč"), ono!!.labels)
 
-        val avgJson = """{"komodity":{"benzin-cz":{"cena":35.9},"motorova-nafta":{"cena":35.4}}}"""
+        val avgJson = """[{"kod":"benzin-cz","data":[{"den":"2026-11-29","mena":"CZK","hodnota":37.33}]},{"kod":"motorova-nafta","data":[{"den":"2026-11-29","mena":"CZK","hodnota":41.85}]}]"""
         val avg = FuelPrices.parseCzechAverageJson(avgJson, 1_700_000_000L)
         assertNotNull(avg)
         assertTrue(avg!!.isRegionalAverage)
-        assertEquals(listOf("Ø ČR N95 35,90 Kč", "Nafta 35,40 Kč"), avg.labels)
+        assertEquals(listOf("Ø ČR N95 37,33 Kč", "Nafta 41,85 Kč"), avg.labels)
 
         val ev = Place(id = "ev1", name = "Tesla Supercharger", location = LatLng(50.0, 14.4), source = "google", category = "EV charging station")
         val petrol = Place(id = "f1", name = "Tank ONO", location = LatLng(50.0, 14.4), source = "google", category = "Čerpací stanice")

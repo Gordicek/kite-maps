@@ -150,6 +150,7 @@ internal object GoogleWebSession {
     private fun ensureTransitView(context: Context): WebView {
         transitView?.let { return it }
         val view = WebView(context.applicationContext)
+        view.layout(0, 0, 1024, 768)
         applyDesktopIdentity(view)
         seedConsentCookies(view)
         view.addJavascriptInterface(Bridge(), BRIDGE)
@@ -258,28 +259,37 @@ internal object GoogleWebSession {
         val deferred = CompletableDeferred<String>()
         pending[id] = deferred
         try {
+            // Recursively scan window.APP_INITIALIZATION_STATE (depth <= 6) for the LONGEST
+            // `)]}'`-guarded payload (> 5000 chars) so we never grab the 1.7 KB stub that appears first.
             val extractJs = """
                 (function(){
                   var id = ${JSONObject.quote(id)};
                   var tries = 0;
-                  function pick(){
-                    try {
-                      var s = window.APP_INITIALIZATION_STATE;
-                      if (s && s[3]) {
-                        var arr = s[3];
-                        for (var i = 0; i < arr.length; i++) {
-                          var v = arr[i];
-                          if (typeof v === 'string' && v.indexOf(")]}'") === 0 && v.length > 400) {
-                            $BRIDGE.onResult(id, v.slice(0, 6000000));
-                            return;
-                          }
-                        }
+                  function findBest(){
+                    var s = window.APP_INITIALIZATION_STATE, best = '';
+                    function scan(x, d){
+                      if (d > 6 || x == null) return;
+                      if (typeof x === 'string'){
+                        if (x.indexOf(")]}'") === 0 && x.length > best.length) best = x;
+                        return;
                       }
-                    } catch (e) {}
-                    if (++tries < 40) { setTimeout(pick, 250); }
-                    else { $BRIDGE.onResult(id, ''); }
+                      if (typeof x === 'object'){
+                        for (var k in x) scan(x[k], d + 1);
+                      }
+                    }
+                    try { scan(s, 0); } catch(e){}
+                    return best;
                   }
-                  setTimeout(pick, 1800);
+                  function attempt(){
+                    var best = findBest();
+                    if (best && best.length > 5000){
+                      $BRIDGE.onResult(id, best.slice(0, 6000000));
+                      return;
+                    }
+                    if (++tries < 14) { setTimeout(attempt, 600); }
+                    else { $BRIDGE.onResult(id, best ? best.slice(0, 6000000) : ''); }
+                  }
+                  setTimeout(attempt, 1800);
                 })();
             """.trimIndent()
             var injected = false

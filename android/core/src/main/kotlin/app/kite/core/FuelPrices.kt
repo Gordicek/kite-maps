@@ -129,15 +129,16 @@ object FuelPrices {
     }
 
     internal fun parseTankOnoHtml(html: String, nowSec: Long): Quote? {
-        // Tank ONO publishes uniform nationwide live prices (Natural 95, Diesel, LPG).
-        val clean = html.replace(Regex("<[^>]+>"), " ").replace("&nbsp;", " ").replace(Regex("\\s+"), " ")
+        // Tank ONO renders prices as `35<sup>90</sup>` (convert to `35,90` before stripping tags).
+        val withDecimals = html.replace(Regex("""(\d{2,3})\s*<sup[^>]*>\s*(\d{2})\s*</sup>""", RegexOption.IGNORE_CASE), "$1,$2")
+        val clean = withDecimals.replace(Regex("<[^>]+>"), " ").replace("&nbsp;", " ").replace(Regex("\\s+"), " ")
         fun findPrice(pattern: String): String? {
             val m = Regex(pattern, RegexOption.IGNORE_CASE).find(clean) ?: return null
             val v = m.groupValues[1].replace(',', '.').toDoubleOrNull()?.takeIf { it in 15.0..95.0 } ?: return null
             return String.format(Locale.US, "%.2f", v).replace('.', ',') + " Kč"
         }
-        val n95 = findPrice("""(?:Natural\s*95|N\s*95)[^\d]{1,25}(\d{2}[.,]\d{1,2})""")
-        val diesel = findPrice("""(?:Diesel|Nafta)[^\d]{1,25}(\d{2}[.,]\d{1,2})""")
+        val n95 = findPrice("""(?:Natural\s*95(?!\+)|N\s*95(?!\+))[^\d]{1,25}(\d{2}[.,]\d{1,2})""")
+        val diesel = findPrice("""(?:Diesel(?!\+)|Nafta(?!\+))[^\d]{1,25}(\d{2}[.,]\d{1,2})""")
         val labels = buildList {
             n95?.let { add("N95 $it") }
             diesel?.let { add("Nafta $it") }
@@ -146,12 +147,12 @@ object FuelPrices {
     }
 
     internal fun parseCzechAverageJson(body: String, nowSec: Long): Quote? {
-        val root = Json.parse(body).asMap() ?: return null
-        val commodities = root["komodity"]?.asMap() ?: root
-        fun readFuel(key: String): Double? {
-            val item = commodities[key]?.asMap() ?: return null
-            return (item["cena"] as? Number)?.toDouble()?.takeIf { it in 15.0..95.0 }
-                ?: (item["value"] as? Number)?.toDouble()?.takeIf { it in 15.0..95.0 }
+        // Live Kurzy.cz format: [{"kod":"benzin-cz","data":[{"den":"...","hodnota":37.33}]}, ...]
+        val items = Json.parse(body).asMaps().orEmpty()
+        fun readFuel(kod: String): Double? {
+            val entry = items.firstOrNull { (it["kod"] as? String).equals(kod, ignoreCase = true) } ?: return null
+            val series = entry["data"].asMaps().orEmpty()
+            return series.lastOrNull()?.let { (it["hodnota"] as? Number)?.toDouble() }?.takeIf { it in 15.0..95.0 }
         }
         val n95 = readFuel("benzin-cz")
         val diesel = readFuel("motorova-nafta")
