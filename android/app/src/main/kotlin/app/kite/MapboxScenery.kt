@@ -43,6 +43,7 @@ import com.mapbox.maps.interactions.standard.generated.StandardPoi
 import com.mapbox.maps.MapboxMap
 import com.mapbox.maps.plugin.attribution.AttributionDialogManagerImpl
 import com.mapbox.maps.plugin.attribution.attribution
+import com.mapbox.maps.plugin.compass.compass
 import com.mapbox.maps.plugin.gestures.addOnMapClickListener
 import com.mapbox.maps.plugin.gestures.addOnMapLongClickListener
 import com.mapbox.maps.plugin.logo.logo
@@ -218,6 +219,29 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
 
     fun refreshPinSizes() { style?.let(::applyPinSizes) }
 
+    fun refreshPoiDensity() { style?.let(::applyPoiDensity) }
+
+    private fun applyPoiDensity(st: Style) {
+        if (!st.isValid()) return
+        val density = AppSettings.mapPoiDensity
+        runCatching {
+            st.setStyleLayerProperty(KiteMap.GOOGLE_DOTS, "minzoom", Value.valueOf(density.dotMinZoom))
+            st.setStyleLayerProperty(KiteMap.GOOGLE_DOTS, "maxzoom", Value.valueOf(density.dotMaxZoom))
+            Value.fromJson(KiteMap.ambientDotFade(density)).value?.let {
+                st.setStyleLayerProperty(KiteMap.GOOGLE_DOTS, "circle-opacity", it)
+            }
+            for ((id, reviewed) in listOf(GOOGLE_PLACES to true, KiteMap.GOOGLE_UNREVIEWED to false)) {
+                st.setStyleLayerProperty(id, "minzoom", Value.valueOf(KiteMap.ambientMarkerZoom(reviewed, density)))
+                st.setStyleLayerProperty(id, "icon-padding", Value.valueOf(density.iconPadding))
+                Value.fromJson(KiteMap.ambientLabel(reviewed, density)).value?.let {
+                    st.setStyleLayerProperty(id, "text-field", it)
+                }
+            }
+            st.setStyleLayerProperty(OpenMapStyle.POIS, "minzoom", Value.valueOf(density.osmMinZoom))
+            st.setStyleLayerProperty(OpenMapStyle.POIS, "icon-padding", Value.valueOf(density.iconPadding))
+        }
+    }
+
     private fun applyPinSizes(st: Style) {
         val waze = AppSettings.wazeMapPercent.coerceIn(60, 160) / 100.0
         for (id in listOf("kite-vela-waze", "kite-vela-waze-group", "kite-vela-cameras")) {
@@ -324,6 +348,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         map.setPrefetchZoomDelta(1)
         mapView.logo.enabled = false
         mapView.attribution.enabled = false
+        mapView.compass.enabled = false
         var headingUpdatedAt = 0L
         cameraSubscription = map.subscribeCameraChangedCoalesced {
             if (!ready) return@subscribeCameraChangedCoalesced
@@ -1224,6 +1249,10 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         st.addLayer(SymbolLayer("kite-route-times", "vela-route-bubbles").slot("top")
             .iconImage(Expression.get("icon")).iconPadding(5.0).iconAllowOverlap(true)
             .iconIgnorePlacement(true).iconOffset(Expression.get("offset")).symbolSortKey(Expression.get("priority")))
+        st.addLayer(FillLayer("kite-city-boundary-fill", "kite-city-boundary").slot("middle")
+            .fillColor(0xFFE11D48.toInt()).fillOpacity(0.11).fillEmissiveStrength(0.6))
+        st.addLayer(line("kite-city-boundary-line", "kite-city-boundary", 0xFFE11D48.toInt(), 2.8)
+            .lineDasharray(listOf(2.4, 1.4)))
         st.addLayer(line("kite-path-section-edge", "kite-path-section", Color.WHITE, 15.0))
         st.addLayer(line("kite-path-section-fill", "kite-path-section", 0xFFE56C16.toInt(), 9.0))
         st.addLayer(SymbolLayer("kite-current-road-name", "vela-road-name").slot("top")
@@ -1300,23 +1329,24 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
 
     private fun addPlaces(st: Style) {
         MapIcons.registerMapPlaces(look.satellite) { id, bitmap -> st.addImage(id, bitmap) }
+        val density = AppSettings.mapPoiDensity
         st.addSource(VectorSource.Builder(OpenMapStyle.SOURCE).url(OpenMapStyle.tileJsonUrl()).build())
         st.addLayer(CircleLayer(KiteMap.GOOGLE_DOTS, "kite-google-places").slot("top")
-            .minZoom(KiteMap.AMBIENT_DOT_MIN_ZOOM).maxZoom(KiteMap.AMBIENT_DOT_MAX_ZOOM)
+            .minZoom(density.dotMinZoom).maxZoom(density.dotMaxZoom)
             .circleRadius(2.7).circleColor(Expression.toColor(Expression.get("color")))
-            .circleOpacity(Expression.fromRaw(KiteMap.AMBIENT_DOT_FADE)).circleStrokeWidth(0.0).circleEmissiveStrength(1.0))
+            .circleOpacity(Expression.fromRaw(KiteMap.ambientDotFade(density))).circleStrokeWidth(0.0).circleEmissiveStrength(1.0))
         fun marker(id: String, src: String) = SymbolLayer(id, src).slot("top")
-            .iconSize(if (id == GOOGLE_PLACES || id == KiteMap.GOOGLE_UNREVIEWED) 1.01 else 0.74).iconPadding(4.0).textOptional(true).textAnchor(TextAnchor.TOP)
+            .iconSize(if (id == GOOGLE_PLACES || id == KiteMap.GOOGLE_UNREVIEWED) 1.01 else 0.74).iconPadding(density.iconPadding).textOptional(true).textAnchor(TextAnchor.TOP)
             .textOffset(listOf(0.0, 1.05)).textSize(12.0).textField(Expression.fromRaw("""["step",["zoom"],"",14.3,["get","name"]]"""))
             .textColor(if (look.dark) Color.WHITE else 0xFF263A4F.toInt())
-            .textHaloColor(if (look.dark) 0xFF151F2A.toInt() else Color.WHITE).textHaloWidth(0.8).textHaloBlur(0.5).minZoom(13.0)
+            .textHaloColor(if (look.dark) 0xFF151F2A.toInt() else Color.WHITE).textHaloWidth(0.8).textHaloBlur(0.5).minZoom(density.osmMinZoom)
         fun googleMarker(id: String, reviewed: Boolean) = marker(id, "kite-google-places")
-            .minZoom(KiteMap.ambientMarkerZoom(reviewed)).iconImage(Expression.get("icon"))
+            .minZoom(KiteMap.ambientMarkerZoom(reviewed, density)).iconImage(Expression.get("icon"))
             .iconSize(Expression.fromRaw(KiteMap.ambientIconSize(MapPinSizes.read().google)))
             .iconAllowOverlap(Expression.fromRaw("""["step",["zoom"],false,16.5,true]"""))
-            .symbolSortKey(Expression.get("priority")).iconPadding(1.5).textPadding(2.0).textMaxWidth(13.0)
+            .symbolSortKey(Expression.get("priority")).iconPadding(density.iconPadding).textPadding(2.0).textMaxWidth(13.0)
             .iconEmissiveStrength(1.0).textEmissiveStrength(1.0)
-            .textOffset(listOf(0.0, 0.95)).textField(Expression.fromRaw(KiteMap.ambientLabel(reviewed)))
+            .textOffset(listOf(0.0, 0.95)).textField(Expression.fromRaw(KiteMap.ambientLabel(reviewed, density)))
             .filter(Expression.fromRaw("""["==",["get","reviewed"],$reviewed]"""))
         st.addLayer(googleMarker(KiteMap.GOOGLE_UNREVIEWED, false))
         st.addLayer(marker(OpenMapStyle.POIS, OpenMapStyle.SOURCE).sourceLayer("poi")
@@ -1597,7 +1627,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         private val WAZE_HITS = listOf("kite-vela-waze", "kite-vela-waze-group")
         private val viewportSources = setOf("kite-google-places", "vela-rail", KiteMap.TRANSIT_STOPS,
             "vela-waze", "vela-waze-group", "vela-livecams", "vela-cameras", "vela-waze-heat")
-        private val overlaySources = setOf(CROSS_STREETS, LOCATION, NavGlide.PUCK, "vela-route", "vela-route-alt", "kite-path-section",
+        private val overlaySources = setOf(CROSS_STREETS, LOCATION, NavGlide.PUCK, "vela-route", "vela-route-alt", "kite-city-boundary", "kite-path-section",
             "vela-route-traffic", "vela-turn-arrow", "vela-turn-head", "vela-transit", "vela-route-bubbles", "vela-results", "vela-selected",
             "vela-road-name", "vela-mine", "vela-waze", "vela-waze-group", "vela-cameras", "vela-livecams", "vela-signals", "vela-waze-heat", "kite-google-places", "kite-measure", "vela-rail", KiteMap.TRANSIT_STOPS, KiteMap.RIDE_STOPS, KiteMap.TRANSIT_VEHICLES, KiteMap.STREET_VIEW, KiteMap.PROFILE_PROBE, KiteMap.INDOOR, StopSearch.PINS)
     }

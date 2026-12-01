@@ -1225,12 +1225,22 @@ private fun MapContentSettings() {
     SettingsGroup(
         header = "Places on the map",
         footer = kt(
-            "Both combines Google Maps and OpenStreetMap places and hides duplicates so every place appears cleanly.",
-            "Režim Obojí spojuje místa z Google Maps i OpenStreetMap a skrývá duplicity, aby se zobrazila všechna místa.",
+            "Both combines Google Maps and OpenStreetMap places and hides duplicates. Balanced waits to show less important places until you zoom closer.",
+            "Režim Obojí spojuje místa z Google Maps i OpenStreetMap a skrývá duplicity. Vyvážená hustota zobrazí méně důležitá místa až při větším přiblížení.",
         ),
     ) {
         Column(Modifier.fillMaxWidth().settingsTarget("Google Maps places").padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Segmented(placeSources, s.mapPlacesSource, { it.label }) { s.mapPlacesSource = it }
+        }
+        RowDivider()
+        Column(Modifier.fillMaxWidth().settingsTarget("Place density").padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingLabel(
+                kt("Place density & zoom level", "Hustota a přiblížení míst"),
+                Icons.Filled.FilterCenterFocus,
+                0x0F766E,
+                detail = kt("Controls how early less important icons appear on the map", "Určuje, jak blízko se na mapě zobrazí méně důležitá místa"),
+            )
+            Segmented(MapPoiDensity.entries, s.mapPoiDensity, { it.displayName }) { s.mapPoiDensity = it }
         }
         RowDivider()
         MapSettingLink("OpenStreetMap icon categories", Icons.Filled.Tune, 0x0F766E) { editOpenPlaces = true }
@@ -1717,27 +1727,43 @@ private fun PlacesSettings(model: AppModel) {
         }
     }
     SettingsGroup(
-        header = kt("Place card appearance", "Vzhled karty místa"),
-        footer = kt("Customize how much information and how photos appear when you tap a place.",
-            "Nastavte si rozložení karty místa, styl zobrazení fotek i jednotlivé bloky."),
+        header = kt("Place card studio", "Editor karty místa"),
+        footer = kt("Preview your place card live as you customize the card style, top action buttons, photo layout and details.",
+            "Živý náhled karty místa – naklikejte si styl karty, rozložení horních tlačítek, zobrazení fotek i detaily."),
     ) {
-        PickRow(
-            kt("Card layout", "Styl karty"),
-            Icons.Filled.ViewAgenda,
-            0x0F766E,
-            s.placeCardStyle,
-            PlaceCardStyle.entries,
-            { kt(it.en, it.cs) },
-        ) { s.placeCardStyle = it }
-        RowDivider()
-        PickRow(
-            kt("Photos style", "Zobrazení fotek"),
-            Icons.Filled.PhotoLibrary,
-            0x2563EB,
-            s.placePhotoStyle,
-            PlacePhotoStyle.entries,
-            { kt(it.en, it.cs) },
-        ) { s.placePhotoStyle = it }
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PlaceCardStudioPreview()
+            Text(kt("Card style", "Styl karty"), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 2.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (style in PlaceCardStyle.entries) {
+                    FilterChip(
+                        selected = s.placeCardStyle == style,
+                        onClick = { s.placeCardStyle = style },
+                        label = { Text(kt(style.en, style.cs), maxLines = 1) },
+                    )
+                }
+            }
+            Text(kt("Top action buttons", "Rozložení horních tlačítek"), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 2.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (barStyle in PlaceActionBarStyle.entries) {
+                    FilterChip(
+                        selected = s.placeActionBarStyle == barStyle,
+                        onClick = { s.placeActionBarStyle = barStyle },
+                        label = { Text(kt(barStyle.en, barStyle.cs), maxLines = 1) },
+                    )
+                }
+            }
+            Text(kt("Photos layout", "Zobrazení fotek"), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 2.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (photoStyle in PlacePhotoStyle.entries) {
+                    FilterChip(
+                        selected = s.placePhotoStyle == photoStyle,
+                        onClick = { s.placePhotoStyle = photoStyle },
+                        label = { Text(kt(photoStyle.en, photoStyle.cs), maxLines = 1) },
+                    )
+                }
+            }
+        }
         RowDivider()
         ToggleRow(
             kt("Quick actions row", "Řádek rychlých akcí"),
@@ -1804,6 +1830,215 @@ private fun PlacesSettings(model: AppModel) {
         MapSettingLink(kt("Add shortcut", "Přidat zkratku"), Icons.Filled.Add, 0x16A34A) { model.picking = PickKind.SHORTCUT }
     }
     ExternalLinksAndSearchSettings()
+}
+
+@Composable
+private fun PlaceCardStudioPreview() {
+    val s = AppSettings
+    val cardStyle = s.placeCardStyle
+    val actionStyle = s.placeActionBarStyle
+    val photoStyle = s.placePhotoStyle
+    val isMinimal = cardStyle == PlaceCardStyle.MINIMAL
+    val isCompact = cardStyle == PlaceCardStyle.COMPACT
+    val isM3 = cardStyle == PlaceCardStyle.MATERIAL3
+    val isBold = cardStyle == PlaceCardStyle.BOLD
+    var demoSaved by remember { mutableStateOf(false) }
+    val dark = LocalDark.current
+    val sheetBg = when {
+        s.amoledDark && dark -> Color(0xFF000000)
+        isM3 -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> interfaceSheet
+    }
+    val sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 12.dp, bottomEnd = 12.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .border(1.dp, if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(18.dp)),
+    ) {
+        RenderedMapPreview(mapPalette(dark), dark, Modifier.matchParentSize())
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 18.dp, start = 8.dp, end = 8.dp)
+                .clip(sheetShape)
+                .background(sheetBg)
+                .border(1.dp, if (dark) Color.White.copy(alpha = if (s.amoledDark) 0.18f else 0.10f) else Color.Black.copy(alpha = 0.07f), sheetShape)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isMinimal || isCompact) 7.dp else if (isBold) 11.dp else 9.dp),
+        ) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(secondaryText.copy(alpha = 0.35f)),
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) {
+                    PlaceCardTitle("ORLEN & Café Olomouc", lines = if (isMinimal || isCompact) 1 else 2, cardStyle = cardStyle)
+                }
+                Box(
+                    Modifier.size(30.dp).clip(CircleShape).background(interfaceGround),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Close, null, tint = secondaryText, modifier = Modifier.size(16.dp))
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        kt("4.8 ★ (312) · Fuel & Café · 450 m", "4,8 ★ (312) · Čerpací stanice · 450 m"),
+                        fontSize = 12.sp,
+                        color = secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        kt("Open · 24 hours", "Otevřeno · 0:00–24:00"),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF16A34A),
+                        maxLines = 1,
+                    )
+                    if (s.placeShowFuelPrice) {
+                        Row(
+                            Modifier
+                                .padding(top = 2.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(interfaceAccent.copy(alpha = 0.14f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.LocalGasStation, null, tint = interfaceAccentText, modifier = Modifier.size(13.dp))
+                            Text(
+                                kt("N95 35.90 CZK (today)", "N95 35,90 Kč · Nafta 35,40 Kč (dnes)"),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = interfaceAccentText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (actionStyle == PlaceActionBarStyle.HERO_PILL) {
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(interfaceGround).clickable { demoSaved = !demoSaved },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(if (demoSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, null, tint = interfaceAccentText, modifier = Modifier.size(17.dp))
+                    }
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(interfaceGround),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Share, null, tint = interfaceAccentText, modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+            PlaceActionBar(
+                actionBarStyle = actionStyle,
+                cardStyle = cardStyle,
+                saved = demoSaved,
+                onDirections = {},
+                onGo = {},
+                onSave = { demoSaved = !demoSaved },
+                onShare = {},
+            )
+            if (s.placeShowActions && !isMinimal) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        Icons.Filled.Call to kt("Call", "Volat"),
+                        Icons.Filled.Public to kt("Website", "Web"),
+                        Icons.Filled.DirectionsCar to "4 min",
+                    ).forEach { (icon, label) ->
+                        Surface(color = interfaceGround, shape = CircleShape) {
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(icon, null, tint = interfaceAccentText, modifier = Modifier.size(14.dp))
+                                Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+            if (photoStyle != PlacePhotoStyle.HIDDEN) {
+                val photoBgA = interfaceAccent.copy(alpha = 0.22f)
+                val photoBgB = interfaceGround
+                when (photoStyle) {
+                    PlacePhotoStyle.CAROUSEL -> Row(Modifier.fillMaxWidth().height(if (isCompact) 74.dp else 92.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.weight(1.9f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(photoBgA), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.PhotoCamera, null, tint = interfaceAccentText.copy(alpha = 0.8f), modifier = Modifier.size(28.dp))
+                            Surface(color = Color.Black.copy(alpha = 0.52f), shape = CircleShape, modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
+                                Text("1 / 8", Modifier.padding(horizontal = 7.dp, vertical = 2.dp), fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Box(Modifier.weight(0.9f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(photoBgB), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.LocalCafe, null, tint = secondaryText.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    PlacePhotoStyle.STRIP -> Row(Modifier.fillMaxWidth().height(if (isCompact) 58.dp else 68.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(Icons.Filled.PhotoCamera, Icons.Filled.LocalGasStation, Icons.Filled.LocalCafe).forEach { icon ->
+                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(photoBgB), contentAlignment = Alignment.Center) {
+                                Icon(icon, null, tint = interfaceAccentText.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                    PlacePhotoStyle.GRID -> Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(photoBgA), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.PhotoCamera, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                            }
+                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(photoBgB), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.LocalGasStation, null, tint = secondaryText, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(photoBgB), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.LocalCafe, null, tint = secondaryText, modifier = Modifier.size(18.dp))
+                            }
+                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(photoBgA), contentAlignment = Alignment.Center) {
+                                Text("+5", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = interfaceAccentText)
+                            }
+                        }
+                    }
+                    PlacePhotoStyle.HIDDEN -> Unit
+                }
+            }
+            if (s.placeShowPopularTimes && !s.noGoogle && !isMinimal) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(interfaceGround).padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(kt("Popular times", "Obvyklá návštěvnost"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = secondaryText)
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
+                        val bars = listOf(0.35f, 0.55f, 0.85f, 1f, 0.72f, 0.50f, 0.65f, 0.40f)
+                        bars.forEachIndexed { idx, h ->
+                            Box(
+                                Modifier
+                                    .width(7.dp)
+                                    .height((22f * h).dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (idx == 3) interfaceAccent else interfaceAccent.copy(alpha = 0.35f)),
+                            )
+                        }
+                    }
+                }
+            }
+            if (s.placeShowDetails) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(interfaceGround).padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Filled.Schedule, null, tint = interfaceAccentText, modifier = Modifier.size(14.dp))
+                    Text("Olomoucká 128 · +420 585 123 456", fontSize = 11.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
 }
 
 @Composable

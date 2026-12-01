@@ -132,7 +132,7 @@ object PlaceSearch {
         OutdoorData.combine(google, open.await())
     }
 
-    /** Ranked pins for a submitted map search, including exact-query autocomplete matches. */
+    /** Ranked pins for a submitted map search, blending relevance, prominence/reviews, exactness, and distance. */
     fun forMap(
         query: String, center: LatLng, spanMeters: Double?, results: List<Place>, suggestions: List<Place> = emptyList(),
     ): List<Place> {
@@ -142,8 +142,8 @@ object PlaceSearch {
             val label = name + SuggestParser.words(place.address.orEmpty())
             terms.isNotEmpty() && terms.all { term -> label.any { it == term || term.length >= 3 && it.startsWith(term) } }
         }
-        val merged = results + matching.filter { suggestion -> results.none(suggestion::matchesNearby) }
-        val ranked = merged.distinctBy { it.id }.sortedBy { it.location.distanceTo(center) }
+        val merged = (results + matching.filter { suggestion -> results.none(suggestion::matchesNearby) }).distinctBy { it.id }
+        val ranked = rank(query, center, merged)
         val nearbyRadius = ((spanMeters ?: 20_000.0) * 0.6).coerceIn(12_000.0, 40_000.0)
         val nearby = ranked.filter { it.location.distanceTo(center) <= nearbyRadius }
         if (nearby.isNotEmpty()) return nearby
@@ -152,7 +152,7 @@ object PlaceSearch {
         if (regional.isNotEmpty()) return regional.take(8)
 
         val name = Place.fold(query)
-        val destination = results.firstOrNull {
+        val destination = ranked.firstOrNull {
             val category = Place.fold(it.category.orEmpty())
             it.source == "postcodes.io" ||
                 Place.fold(it.name) == name && (category in geographicCategories || query.any(Char::isDigit) && category == "address")
@@ -160,7 +160,70 @@ object PlaceSearch {
         return listOfNotNull(destination)
     }
 
-    private val geographicCategories = setOf("city", "town", "village", "municipality", "hamlet", "suburb", "country", "state", "postcode")
+    fun rank(query: String, center: LatLng, places: List<Place>): List<Place> {
+        if (places.size <= 1) return places
+        val categoryQuery = OutdoorData.kind(query) != null || OutdoorData.classicKind(query) != null
+        return places.withIndex()
+            .sortedByDescending { (index, place) -> scorePlace(query, center, place, index, categoryQuery) }
+            .map { it.value }
+    }
+
+    internal fun scorePlace(
+        query: String,
+        center: LatLng,
+        place: Place,
+        providerIndex: Int,
+        categoryQuery: Boolean,
+    ): Double {
+        val distMeters = place.location.distanceTo(center)
+        val reviews = (place.reviewCount ?: 0).coerceAtLeast(0)
+        val rating = (place.rating ?: 0.0).coerceIn(0.0, 5.0)
+        val popularity = kotlin.math.ln(1.0 + reviews) * 16.0 + rating * 3.5
+
+        if (categoryQuery) {
+            return -(distMeters / 1000.0) * 18.0 + popularity * 0.45
+        }
+
+        val foldedQuery = Place.fold(query.trim())
+        val foldedName = Place.fold(place.name)
+        val queryWords = SuggestParser.words(query)
+        val nameWords = SuggestParser.words(place.name)
+        val catFolded = Place.fold(place.category.orEmpty())
+        val isGeo = catFolded in geographicCategories || isCzechCityCategory(catFolded)
+
+        var score = 0.0
+        when {
+            foldedName == foldedQuery -> score += if (isGeo) 190.0 else 150.0
+            foldedName.startsWith(foldedQuery) -> score += 95.0
+            queryWords.isNotEmpty() && queryWords.all { q -> nameWords.any { it == q } } -> {
+                score += 85.0
+                // Prefer concise primary titles like "Galerie Šantovka" (2 words) over nested POIs
+                // like "Z-BOX Galerie Šantovka" or "Parkoviště P1 Šantovka".
+                val extraWords = (nameWords.size - queryWords.size).coerceAtLeast(0)
+                score -= extraWords * 9.0
+                if (extraWords <= 1 && nameWords.lastOrNull() in queryWords) score += 22.0
+            }
+            queryWords.isNotEmpty() && queryWords.all { q -> nameWords.any { it.contains(q) } } -> {
+                score += 48.0 - (nameWords.size - queryWords.size).coerceAtLeast(0) * 6.0
+            }
+            foldedName.contains(foldedQuery) -> score += 35.0
+        }
+
+        score += popularity
+        if (isGeo && foldedName == foldedQuery) score += 55.0
+        score += (14 - providerIndex).coerceAtLeast(0) * 2.5
+        score -= kotlin.math.ln(1.0 + distMeters / 1000.0) * 16.0
+        return score
+    }
+
+    private fun isCzechCityCategory(foldedCategory: String): Boolean =
+        foldedCategory in setOf("mesto", "obec", "mestys", "statutarni mesto", "okres", "cast obce")
+
+    internal val geographicCategories = setOf(
+        "city", "town", "village", "municipality", "hamlet", "suburb",
+        "borough", "district", "county", "country", "state", "region",
+        "administrative", "locality", "postcode",
+    )
 
     /** OpenStreetMap's answer, or nothing if it fails; being cancelled still cancels. */
     private suspend fun photonOrNothing(q: String, center: LatLng): List<Place> = try {

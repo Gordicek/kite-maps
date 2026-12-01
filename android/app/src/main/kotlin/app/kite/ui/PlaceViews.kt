@@ -63,9 +63,175 @@ private val LH_PHOTO_REGEX = Regex("^https://lh\\d+\\.")
 private val PHOTO_SIZE_REGEX = Regex("=w\\d+-h\\d+")
 
 @Composable
-private fun PlaceCardTitle(name: String, lines: Int) {
-    Text(name, fontSize = 25.sp, lineHeight = 29.sp, fontWeight = FontWeight.ExtraBold,
+internal fun PlaceCardTitle(name: String, lines: Int, cardStyle: PlaceCardStyle = AppSettings.placeCardStyle) {
+    val (size, lineH, weight) = when (cardStyle) {
+        PlaceCardStyle.BOLD -> Triple(27.sp, 31.sp, FontWeight.Black)
+        PlaceCardStyle.MATERIAL3 -> Triple(23.sp, 27.sp, FontWeight.Bold)
+        PlaceCardStyle.COMPACT, PlaceCardStyle.MINIMAL -> Triple(21.sp, 25.sp, FontWeight.Bold)
+        PlaceCardStyle.FULL -> Triple(25.sp, 29.sp, FontWeight.ExtraBold)
+    }
+    Text(name, fontSize = size, lineHeight = lineH, fontWeight = weight,
         color = primaryText, maxLines = lines, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+internal fun PlaceActionBar(
+    actionBarStyle: PlaceActionBarStyle,
+    cardStyle: PlaceCardStyle,
+    saved: Boolean,
+    onDirections: () -> Unit,
+    onGo: () -> Unit,
+    onSave: () -> Unit,
+    onShare: () -> Unit,
+    shareMenu: @Composable () -> Unit = {},
+) {
+    val isM3 = cardStyle == PlaceCardStyle.MATERIAL3
+    val isBold = cardStyle == PlaceCardStyle.BOLD
+    val isCompact = cardStyle == PlaceCardStyle.COMPACT || cardStyle == PlaceCardStyle.MINIMAL
+    val pillShape = if (isM3) RoundedCornerShape(18.dp) else CircleShape
+    val tileShape = RoundedCornerShape(16.dp)
+    val tonalBg = if (isM3) MaterialTheme.colorScheme.secondaryContainer else interfaceGround
+    val tonalInk = if (isM3) MaterialTheme.colorScheme.onSecondaryContainer else interfaceAccentText
+    when (actionBarStyle) {
+        PlaceActionBarStyle.HERO_PILL -> {
+            val h = if (isBold) 58.dp else if (isCompact) 48.dp else 54.dp
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.weight(1f).heightIn(min = h).clip(pillShape).background(interfaceAccent).clickable(onClick = onDirections),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Directions, null, tint = interfaceOnAccent, modifier = Modifier.size(if (isBold) 26.dp else 23.dp))
+                    Text(localizeLabel("Directions"), fontSize = if (isCompact) 18.sp else 20.sp, fontWeight = FontWeight.ExtraBold, color = interfaceOnAccent, maxLines = 1)
+                }
+                Row(
+                    Modifier.heightIn(min = h).clip(pillShape).background(tonalBg).clickable(onClick = onGo).padding(horizontal = 22.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Navigation, null, tint = tonalInk, modifier = Modifier.size(21.dp))
+                    Text(localizeLabel("Go"), fontSize = if (isCompact) 18.sp else 20.sp, fontWeight = FontWeight.ExtraBold, color = tonalInk, maxLines = 1)
+                }
+            }
+        }
+        PlaceActionBarStyle.COMPACT_ROW -> {
+            val h = 44.dp
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).height(h).clip(pillShape).background(interfaceAccent).clickable(onClick = onDirections).padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Directions, null, tint = interfaceOnAccent, modifier = Modifier.size(20.dp))
+                    Text(localizeLabel("Directions"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = interfaceOnAccent, maxLines = 1)
+                }
+                Row(
+                    Modifier.height(h).clip(pillShape).background(tonalBg).clickable(onClick = onGo).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Navigation, null, tint = tonalInk, modifier = Modifier.size(18.dp))
+                    Text(localizeLabel("Go"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = tonalInk, maxLines = 1)
+                }
+                Box(
+                    Modifier.size(h).clip(pillShape).background(if (saved) interfaceAccent.copy(alpha = 0.16f) else tonalBg).clickable(onClick = onSave),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, null, tint = if (saved) interfaceAccentText else secondaryText, modifier = Modifier.size(20.dp))
+                }
+                Box {
+                    Box(Modifier.size(h).clip(pillShape).background(tonalBg).clickable(onClick = onShare), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Share, null, tint = tonalInk, modifier = Modifier.size(19.dp))
+                    }
+                    shareMenu()
+                }
+            }
+        }
+        PlaceActionBarStyle.M3_TONAL -> {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    Modifier.weight(1f).clip(tileShape).background(interfaceAccent).clickable(onClick = onDirections).padding(vertical = 10.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Filled.Directions, null, tint = interfaceOnAccent, modifier = Modifier.size(22.dp))
+                    Text(localizeLabel("Directions"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = interfaceOnAccent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Column(
+                    Modifier.weight(1f).clip(tileShape).background(tonalBg).clickable(onClick = onGo).padding(vertical = 10.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Filled.Navigation, null, tint = tonalInk, modifier = Modifier.size(22.dp))
+                    Text(localizeLabel("Go"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = tonalInk, maxLines = 1)
+                }
+                val saveBg = if (saved) interfaceAccent.copy(alpha = 0.18f) else tonalBg
+                val saveTint = if (saved) interfaceAccentText else tonalInk
+                Column(
+                    Modifier.weight(1f).clip(tileShape).background(saveBg).clickable(onClick = onSave).padding(vertical = 10.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, null, tint = saveTint, modifier = Modifier.size(22.dp))
+                    Text(if (saved) kt("Saved", "Uloženo") else kt("Save", "Uložit"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = saveTint, maxLines = 1)
+                }
+                Box(Modifier.weight(1f)) {
+                    Column(
+                        Modifier.fillMaxWidth().clip(tileShape).background(tonalBg).clickable(onClick = onShare).padding(vertical = 10.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Filled.Share, null, tint = tonalInk, modifier = Modifier.size(22.dp))
+                        Text(kt("Share", "Sdílet"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = tonalInk, maxLines = 1)
+                    }
+                    shareMenu()
+                }
+            }
+        }
+        PlaceActionBarStyle.BOLD_TOP -> {
+            Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(54.dp).clip(pillShape).background(interfaceAccent).clickable(onClick = onDirections),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Directions, null, tint = interfaceOnAccent, modifier = Modifier.size(25.dp))
+                    Text(localizeLabel("Directions"), fontSize = 19.sp, fontWeight = FontWeight.Black, color = interfaceOnAccent, maxLines = 1)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.weight(1.25f).height(42.dp).clip(tileShape).background(tonalBg).clickable(onClick = onGo),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Navigation, null, tint = tonalInk, modifier = Modifier.size(18.dp))
+                        Text(localizeLabel("Go"), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = tonalInk, maxLines = 1)
+                    }
+                    Row(
+                        Modifier.weight(1f).height(42.dp).clip(tileShape)
+                            .background(if (saved) interfaceAccent.copy(alpha = 0.16f) else tonalBg)
+                            .clickable(onClick = onSave),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, null, tint = if (saved) interfaceAccentText else tonalInk, modifier = Modifier.size(18.dp))
+                        Text(if (saved) kt("Saved", "Uloženo") else kt("Save", "Uložit"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (saved) interfaceAccentText else tonalInk, maxLines = 1)
+                    }
+                    Box(Modifier.weight(1f)) {
+                        Row(
+                            Modifier.fillMaxWidth().height(42.dp).clip(tileShape).background(tonalBg).clickable(onClick = onShare),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Share, null, tint = tonalInk, modifier = Modifier.size(18.dp))
+                            Text(kt("Share", "Sdílet"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = tonalInk, maxLines = 1)
+                        }
+                        shareMenu()
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -165,10 +331,35 @@ fun PlaceHeader(model: AppModel, place: Place) {
                 }
             }
             val saved = AppSettings.isSaved(place)
-            CircleIconButton(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                description = if (saved) "Manage saved place" else "Save place") { chooseLists = true }
-            Box {
-                CircleIconButton(Icons.Filled.Share, description = localizeLabel("Share place")) { share = true }
+            val actionBarStyle = AppSettings.placeActionBarStyle
+            val cardStyle = AppSettings.placeCardStyle
+            if (actionBarStyle == PlaceActionBarStyle.HERO_PILL) {
+                CircleIconButton(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                    description = if (saved) "Manage saved place" else "Save place") { chooseLists = true }
+                Box {
+                    CircleIconButton(Icons.Filled.Share, description = localizeLabel("Share place")) { share = true }
+                    DropdownMenu(share, { share = false }) {
+                        listOf("Open in Google Maps" to { ctx.open(place.shareUrl) },
+                            "Kite link" to { ctx.share(QuickLaunch.shareLink(place)) },
+                            "Share Google Maps link" to { ctx.share(place.shareUrl) },
+                            "Share place name" to { ctx.share(place.name) },
+                            "Share coordinates" to { ctx.share("${place.location.lat.plain()}, ${place.location.lng.plain()}") },
+                        ).forEach { (label, action) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { share = false; action() })
+                        }
+                    }
+                }
+            }
+        }
+        PlaceActionBar(
+            actionBarStyle = AppSettings.placeActionBarStyle,
+            cardStyle = AppSettings.placeCardStyle,
+            saved = AppSettings.isSaved(place),
+            onDirections = { model.openDirections(place) },
+            onGo = { model.openDirections(place, TravelMode.DRIVE, startNow = true) },
+            onSave = { chooseLists = true },
+            onShare = { share = true },
+            shareMenu = {
                 DropdownMenu(share, { share = false }) {
                     listOf("Open in Google Maps" to { ctx.open(place.shareUrl) },
                         "Kite link" to { ctx.share(QuickLaunch.shareLink(place)) },
@@ -179,22 +370,8 @@ fun PlaceHeader(model: AppModel, place: Place) {
                         DropdownMenuItem(text = { Text(label) }, onClick = { share = false; action() })
                     }
                 }
-            }
-        }
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.weight(1f).heightIn(min = 56.dp).clip(CircleShape).background(interfaceAccent)
-                .clickable { model.openDirections(place) }, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Directions, null, tint = interfaceOnAccent, modifier = Modifier.size(24.dp))
-                Text(localizeLabel("Directions"), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = interfaceOnAccent)
-            }
-            Row(Modifier.heightIn(min = 56.dp).clip(CircleShape).background(interfaceGround)
-                .clickable { model.openDirections(place, TravelMode.DRIVE, startNow = true) }.padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Navigation, null, tint = interfaceAccentText, modifier = Modifier.size(22.dp))
-                Text(localizeLabel("Go"), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = interfaceAccentText)
-            }
-        }
+            },
+        )
     }
     if (chooseLists) SavePlaceDialog(place, { chooseLists = false }) {
         chooseLists = false
@@ -401,8 +578,10 @@ fun PlaceBody(model: AppModel, place: Place) {
     val photoStyle = AppSettings.placePhotoStyle
     val isMinimal = cardStyle == PlaceCardStyle.MINIMAL
     val isCompact = cardStyle == PlaceCardStyle.COMPACT
+    val isBold = cardStyle == PlaceCardStyle.BOLD
+    val isM3 = cardStyle == PlaceCardStyle.MATERIAL3
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 80.dp),
-        verticalArrangement = Arrangement.spacedBy(if (isMinimal || isCompact) 10.dp else 14.dp)) {
+        verticalArrangement = Arrangement.spacedBy(if (isMinimal || isCompact) 10.dp else if (isBold) 16.dp else 14.dp)) {
         if (!isMinimal && AppSettings.placeShowActions) {
             PlaceActions(model, place, driveSeconds)
         }

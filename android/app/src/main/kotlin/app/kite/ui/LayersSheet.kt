@@ -206,6 +206,17 @@ fun LayersSheet(
                                     LayerPreset.set(MapLayer.GOOGLE_PLACES, showGoogle, editing)
                                     LayerPreset.set(MapLayer.OSM_PLACES, showOsm, editing)
                                 }
+                                if (s.mapPlacesSource != MapPlacesSource.OFF) {
+                                    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(
+                                            kt("Place density & zoom threshold", "Hustota a přiblížení míst na mapě"),
+                                            color = secondaryText,
+                                            fontSize = KType.caption,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Segmented(MapPoiDensity.entries, s.mapPoiDensity, { it.displayName }) { s.mapPoiDensity = it }
+                                    }
+                                }
                             }
                         }
                         item("interface") {

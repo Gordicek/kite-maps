@@ -36,10 +36,21 @@ enum class RoadStripStyle(val label: String) { CLASSIC("Classic"), MINIMAL("Bare
 
 enum class GuidanceCardStyle(val label: String, val csLabel: String) {
     CLASSIC("Material 3", "Material 3"),
+    VELA("Vela Classic", "Vela Classic"),
     COMPACT("Compact", "Kompaktní"),
     BOLD("Bold", "Výrazná"),
     HORIZON("Horizon Split", "Horizon Split"),
     GLASS("Minimal Glass", "Minimal Glass");
+
+    val displayName: String get() = kt(label, csLabel)
+}
+
+enum class TurnArrowStyle(val label: String, val csLabel: String) {
+    STANDARD("Standard", "Standardní"),
+    VELA_LARGE("Vela Large", "Vela velká"),
+    VELA_HUGE("Vela Huge", "Vela obří"),
+    M3_PILL("Material 3 Pill", "Material 3 pilulka"),
+    MINIMAL("Bare icon", "Čistá šipka");
 
     val displayName: String get() = kt(label, csLabel)
 }
@@ -90,8 +101,34 @@ enum class RoadStripPosition(val label: String) { BOTTOM("Bottom"), TOP("Top"), 
 
 enum class PlaceCardStyle(val en: String, val cs: String) {
     FULL("Full", "Plná"),
+    MATERIAL3("Material 3", "Material 3"),
+    BOLD("Bold", "Výrazná"),
     COMPACT("Compact", "Kompaktní"),
     MINIMAL("Minimal", "Minimalistická"),
+}
+
+enum class PlaceActionBarStyle(val en: String, val cs: String) {
+    HERO_PILL("Big Directions + Go", "Velká Trasa + Jet"),
+    COMPACT_ROW("Compact row", "Kompaktní řádek"),
+    M3_TONAL("Material 3 tiles", "Material 3 dlaždice"),
+    BOLD_TOP("Bold split bar", "Výrazná lišta"),
+}
+
+enum class MapPoiDensity(
+    val en: String,
+    val cs: String,
+    val reviewedZoom: Double,
+    val unreviewedZoom: Double,
+    val dotMinZoom: Double,
+    val dotMaxZoom: Double,
+    val iconPadding: Double,
+    val osmMinZoom: Double,
+) {
+    LESS("Sparse", "Méně míst", 14.2, 15.8, 13.0, 15.2, 9.0, 14.5),
+    BALANCED("Balanced", "Vyvážená", 13.35, 15.0, 12.2, 14.8, 5.5, 13.6),
+    MORE("Dense (all)", "Vše (hustá)", 12.65, 13.85, 11.8, 14.45, 2.0, 13.0);
+
+    val displayName: String get() = kt(en, cs)
 }
 
 enum class PlacePhotoStyle(val en: String, val cs: String) {
@@ -132,6 +169,14 @@ enum class DriveMarker(val label: String, val sprite: String, val top: Int? = nu
 
 enum class NavigationPlaceSource(val label: String) {
     BOTH("Both"), OPENSTREETMAP("OpenStreetMap"), GOOGLE("Google Maps")
+}
+
+enum class SearchSource(val en: String, val cs: String) {
+    BOTH("Both", "Obojí"),
+    GOOGLE("Google", "Google"),
+    OSM("OpenStreetMap", "OpenStreetMap");
+
+    val displayName: String get() = kt(en, cs)
 }
 
 enum class MapPlacesSource(val en: String, val cs: String) {
@@ -232,6 +277,15 @@ object AppSettings {
         { p -> p.getString("lastMapPosition", null)?.let(::decodeMapPosition) },
         { e, at -> e.putString("lastMapPosition", at?.let { "${it.lat},${it.lng}" }) })
     var osmOnlySearch by bool("osmOnlySearch")
+    var searchSource: SearchSource by Pref("searchSource",
+        { p ->
+            SearchSource.entries.firstOrNull { it.name == p.getString("searchSource", null) }
+                ?: if (p.getBoolean("osmOnlySearch", false)) SearchSource.OSM else SearchSource.BOTH
+        },
+        { e, v ->
+            e.putString("searchSource", v.name)
+            e.putBoolean("osmOnlySearch", v == SearchSource.OSM)
+        })
     var markerTheme by Pref("markerTheme",
         { p ->
             val parsed = MarkerTheme.entries.firstOrNull { it.name == p.getString("markerTheme", null) }
@@ -241,6 +295,9 @@ object AppSettings {
     var guidanceCardStyle by Pref("guidanceCardStyle",
         { p -> GuidanceCardStyle.entries.firstOrNull { it.name == p.getString("guidanceCardStyle", null) } ?: GuidanceCardStyle.CLASSIC },
         { e, style -> e.putString("guidanceCardStyle", style.name) })
+    var turnArrowStyle by Pref("turnArrowStyle",
+        { p -> TurnArrowStyle.entries.firstOrNull { it.name == p.getString("turnArrowStyle", null) } ?: TurnArrowStyle.STANDARD },
+        { e, style -> e.putString("turnArrowStyle", style.name) })
     var laneArrowStyle by Pref("laneArrowStyle",
         { p -> LaneArrowStyle.entries.firstOrNull { it.name == p.getString("laneArrowStyle", null) } ?: LaneArrowStyle.HORIZON },
         { e, style -> e.putString("laneArrowStyle", style.name) })
@@ -618,6 +675,12 @@ object AppSettings {
     var placeCardStyle: PlaceCardStyle by Pref("placeCardStyle",
         { p -> PlaceCardStyle.entries.firstOrNull { it.name == p.getString("placeCardStyle", null) } ?: PlaceCardStyle.FULL },
         { e, v -> e.putString("placeCardStyle", v.name) })
+    var placeActionBarStyle: PlaceActionBarStyle by Pref("placeActionBarStyle",
+        { p -> PlaceActionBarStyle.entries.firstOrNull { it.name == p.getString("placeActionBarStyle", null) } ?: PlaceActionBarStyle.HERO_PILL },
+        { e, v -> e.putString("placeActionBarStyle", v.name) })
+    var mapPoiDensity: MapPoiDensity by Pref("mapPoiDensity",
+        { p -> MapPoiDensity.entries.firstOrNull { it.name == p.getString("mapPoiDensity", null) } ?: MapPoiDensity.BALANCED },
+        { e, v -> e.putString("mapPoiDensity", v.name) })
     var placePhotoStyle: PlacePhotoStyle by Pref("placePhotoStyle",
         { p -> PlacePhotoStyle.entries.firstOrNull { it.name == p.getString("placePhotoStyle", null) } ?: PlacePhotoStyle.CAROUSEL },
         { e, v -> e.putString("placePhotoStyle", v.name) })

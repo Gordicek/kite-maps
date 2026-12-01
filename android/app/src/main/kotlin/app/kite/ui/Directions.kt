@@ -1848,7 +1848,11 @@ fun EndpointPicker(model: AppModel, destination: Boolean = false) {
             }
             if (query.isBlank()) {
                 item { SectionTitle("Nearby places") }
-                items(Category.all.distinctBy { it.query }, key = { it.query }) { IconRow(it.icon, it.label) { search(it.query) } }
+                item {
+                    CategoryTileGrid(Category.all.distinctBy { it.query }, columns = 3, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { c ->
+                        search(c.query)
+                    }
+                }
             } else {
                 items(suggestions.queries.distinct()) { next -> IconRow(Icons.Filled.Search, next) { search(next) } }
                 if (submitted != null && !searching && places.isEmpty()) item {
@@ -1970,7 +1974,11 @@ fun StopPicker(model: AppModel) {
                             listOf(Category("EV charging", Icons.Filled.EvStation, "ev charging station"),
                                 Category(if (Fmt.yards) "Toilets" else "Restrooms", Icons.Filled.Wc,
                                     if (Fmt.yards) "public toilets" else "public restroom"))
-                        items(categories.distinctBy { it.label }) { c -> IconRow(c.icon, c.label) { model.searchStops(c.query) } }
+                        item {
+                            CategoryTileGrid(categories.distinctBy { it.label }, columns = 3, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { c ->
+                                model.searchStops(c.query)
+                            }
+                        }
                         val s = AppSettings
                         val mine = (listOfNotNull(s.home?.let { it to Icons.Filled.Home }, s.work?.let { it to Icons.Filled.Work }) +
                             (s.placeShortcuts + s.saved.take(12)).map { it to Icons.Filled.Bookmark }).distinctBy { it.first.id }

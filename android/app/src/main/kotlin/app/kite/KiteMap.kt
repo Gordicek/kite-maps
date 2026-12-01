@@ -59,11 +59,20 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         /** Reports that always keep their own icon, never joining a numbered bubble. */
         val NEVER_GROUPED = setOf(WazeAlert.Kind.POLICE, WazeAlert.Kind.ACCIDENT)
         const val GOOGLE_DOTS = "kite-google-dots"
-        const val AMBIENT_DOT_MIN_ZOOM = 11.8
-        const val AMBIENT_DOT_MAX_ZOOM = 14.45
-        const val AMBIENT_DOT_FADE = """["interpolate",["linear"],["zoom"],11.8,["case",["==",["get","reviewed"],true],0.74,0.42],12.9,["case",["==",["get","reviewed"],true],0,0.52],14.45,0]"""
-        fun ambientMarkerZoom(reviewed: Boolean) = if (reviewed) 12.65 else 13.85
-        fun ambientLabel(reviewed: Boolean) = """["step",["zoom"],"",${if (reviewed) 13.05 else 14.35},["get","name"]]"""
+        fun ambientDotMinZoom(density: MapPoiDensity = AppSettings.mapPoiDensity) = density.dotMinZoom
+        fun ambientDotMaxZoom(density: MapPoiDensity = AppSettings.mapPoiDensity) = density.dotMaxZoom
+        fun ambientDotFade(density: MapPoiDensity = AppSettings.mapPoiDensity): String {
+            val min = density.dotMinZoom
+            val mid = (density.dotMinZoom + density.reviewedZoom) * 0.5
+            val max = density.dotMaxZoom
+            return """["interpolate",["linear"],["zoom"],$min,["case",["==",["get","reviewed"],true],0.74,0.42],$mid,["case",["==",["get","reviewed"],true],0,0.52],$max,0]"""
+        }
+        fun ambientMarkerZoom(reviewed: Boolean, density: MapPoiDensity = AppSettings.mapPoiDensity) =
+            if (reviewed) density.reviewedZoom else density.unreviewedZoom
+        fun ambientLabel(reviewed: Boolean, density: MapPoiDensity = AppSettings.mapPoiDensity): String {
+            val z = (if (reviewed) density.reviewedZoom else density.unreviewedZoom) + 0.45
+            return """["step",["zoom"],"",$z,["get","name"]]"""
+        }
         fun ambientIconSize(scale: Double) =
             """["interpolate",["linear"],["zoom"],12,${scale * 0.66},15,${scale * 0.83},19,$scale]"""
         const val GOOGLE_UNREVIEWED = "kite-google-unreviewed"
@@ -329,6 +338,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         lastWazeKey = null; lastLiveKey = ""; lastSignalsKey = ""; lastHeadKey = ""; lastNextRoadKey = ""; lastPuckKey = ""
         shownStopPins = null
         shownMeasurement = null
+        shownCityBoundaryId = null
         shownGooglePlaces = null
         shownTransitStops = null
         map?.let(::loadGooglePlaces)
@@ -372,6 +382,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private val originalLabels = mutableMapOf<String, Triple<PropertyValue<*>, PropertyValue<*>, PropertyValue<*>>>()
     private var lastResultsKey = ""
     private var lastResultPinsKey = ""
+    private var shownCityBoundaryId: String? = null
     private var lastRouteKey = ""
     private var lastMineKey = ""
     private var lastPuckKey = ""
@@ -770,6 +781,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         model.glide.restoreFollowingCamera()
         shownStopPins = null
         shownMeasurement = null
+        shownCityBoundaryId = null
         shownGooglePlaces = null
         shownTransitStops = null
         layerOptions = null
@@ -1043,6 +1055,33 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     fun refreshPinSizes() { map?.style?.let(::applyPinSizes) }
 
+    fun refreshPoiDensity() {
+        map?.style?.let(::applyPoiDensity)
+        scenery?.refreshPoiDensity()
+    }
+
+    private fun applyPoiDensity(style: Style) {
+        val density = AppSettings.mapPoiDensity
+        (style.getLayer(GOOGLE_DOTS) as? CircleLayer)?.apply {
+            minZoom = density.dotMinZoom.toFloat()
+            maxZoom = density.dotMaxZoom.toFloat()
+            setProperties(circleOpacity(raw(ambientDotFade(density))))
+        }
+        for ((id, reviewed) in listOf("kite-google-places" to true, GOOGLE_UNREVIEWED to false)) {
+            (style.getLayer(id) as? SymbolLayer)?.apply {
+                minZoom = ambientMarkerZoom(reviewed, density).toFloat()
+                setProperties(
+                    iconPadding(density.iconPadding.toFloat()),
+                    textField(raw(ambientLabel(reviewed, density))),
+                )
+            }
+        }
+        (style.getLayer(OpenMapStyle.POIS) as? SymbolLayer)?.apply {
+            minZoom = density.osmMinZoom.toFloat()
+            setProperties(iconPadding(density.iconPadding.toFloat()))
+        }
+    }
+
     private fun applyPinSizes(style: Style) {
         val waze = AppSettings.wazeMapPercent.coerceIn(60, 160) / 100f
         for (id in listOf("vela-waze", "vela-waze-group")) {
@@ -1114,7 +1153,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val browsing = !model.isGuiding && model.cruise == null && AppSettings.googleMapPlaces && model.directions == null
             && !model.searching && model.results.isEmpty()
         val camera = model.visibleCamera?.invoke() ?: m.cameraPosition
-        if (!googlePlacesEnabled() || camera.zoom < AMBIENT_DOT_MIN_ZOOM || !(driving || browsing) || model.tab != AppTab.MAP) {
+        if (!googlePlacesEnabled() || camera.zoom < ambientDotMinZoom() || !(driving || browsing) || model.tab != AppTab.MAP) {
             if (googlePlacesJob?.isActive == true) {
                 googlePlacesJob?.cancel()
                 googleArea = null
@@ -1253,20 +1292,21 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 GeoJsonOptions().withLineMetrics(metrics)))
         }
         MapIcons.registerMapPlaces(style, AppSettings.satellite)
+        val poiDensity = AppSettings.mapPoiDensity
         style.addSource(GeoJsonSource("kite-google-places", FeatureCollection.fromFeatures(emptyList()), GeoJsonOptions().withMaxZoom(18)))
         style.addLayer(CircleLayer(GOOGLE_DOTS, "kite-google-places").withProperties(
             circleRadius(2.7f), circleColor(toColor(get("color"))),
-            circleOpacity(raw(AMBIENT_DOT_FADE)), circleStrokeWidth(0f)).apply {
-                minZoom = AMBIENT_DOT_MIN_ZOOM.toFloat(); maxZoom = AMBIENT_DOT_MAX_ZOOM.toFloat()
+            circleOpacity(raw(ambientDotFade(poiDensity))), circleStrokeWidth(0f)).apply {
+                minZoom = poiDensity.dotMinZoom.toFloat(); maxZoom = poiDensity.dotMaxZoom.toFloat()
             })
         fun googleMarkers(id: String, reviewed: Boolean) = SymbolLayer(id, "kite-google-places").withProperties(
             iconImage(get("icon")), iconSize(raw(ambientIconSize(MapPinSizes.read().google))),
-            symbolSortKey(get("priority")), iconPadding(2f), textPadding(2f), textMaxWidth(13f),
-            textOptional(true), textField(raw(ambientLabel(reviewed))), textFont(overlayFont),
+            symbolSortKey(get("priority")), iconPadding(poiDensity.iconPadding.toFloat()), textPadding(2f), textMaxWidth(13f),
+            textOptional(true), textField(raw(ambientLabel(reviewed, poiDensity))), textFont(overlayFont),
             textSize(12f), textColor(c(if (dark) 0xE8EAED else 0x202124)),
             textHaloColor(if (dark) c(0x101A29) else Color.WHITE), textHaloWidth(0.85f), textHaloBlur(0.55f),
             textAnchor(Property.TEXT_ANCHOR_TOP), textOffset(arrayOf(0f, 0.95f)),
-        ).also { it.minZoom = ambientMarkerZoom(reviewed).toFloat(); it.setFilter(eq(get("reviewed"), literal(reviewed))) }
+        ).also { it.minZoom = ambientMarkerZoom(reviewed, poiDensity).toFloat(); it.setFilter(eq(get("reviewed"), literal(reviewed))) }
         style.addLayer(googleMarkers(GOOGLE_UNREVIEWED, false))
         src(RIDE_STOPS)
         style.addLayer(CircleLayer(RIDE_STOPS, RIDE_STOPS).withProperties(
@@ -1289,10 +1329,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             style.addSource(VectorSource(it, OpenMapStyle.tileJsonUrl()))
         }
         style.addLayer(SymbolLayer(OpenMapStyle.POIS, openSource).withSourceLayer("poi").withProperties(
-            iconImage(raw(OpenMapStyle.icon)), iconSize(0.73f), iconPadding(4f), textOptional(true),
+            iconImage(raw(OpenMapStyle.icon)), iconSize(0.73f), iconPadding(poiDensity.iconPadding.toFloat()), textOptional(true),
             textField(step(zoom(), literal(""), stop(15, coalesce(get("name"), literal(""))))),
             textFont(overlayFont), textSize(11f), textAnchor(Property.TEXT_ANCHOR_TOP), textOffset(arrayOf(0f, 1f))
-        ).also { it.minZoom = 13f })
+        ).also { it.minZoom = poiDensity.osmMinZoom.toFloat() })
         style.addLayer(googleMarkers("kite-google-places", true))
         for ((id, kind) in OpenMapStyle.trailLayers) {
             style.addSource(RasterSource(id, TileSet("tiles", OpenMapStyle.trailTile(kind)).apply {
@@ -1354,6 +1394,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP), iconAllowOverlap(true), iconIgnorePlacement(true),
             iconKeepUpright(false), iconOpacity(0.55f), visibility(Property.NONE)).apply { minZoom = 13f }
         listOf(altEdge, altFill, edge, fill, congestion, chevrons).forEach { insert(it) }
+        src("kite-city-boundary")
+        FillLayer("kite-city-boundary-fill", "kite-city-boundary").withProperties(
+            fillColor(c(0xE11D48)),
+            fillOpacity(0.11f),
+        ).let { insert(it) }
+        insert(line("kite-city-boundary-line", "kite-city-boundary", c(0xE11D48), 2.8f).withProperties(lineDasharray(arrayOf(2.4f, 1.4f))))
         src("kite-path-section")
         listOf(line("kite-path-section-edge", "kite-path-section", Color.WHITE, 16f),
             line("kite-path-section-fill", "kite-path-section", c(0xE56C16), 10f)).forEach { insert(it) }
@@ -1612,6 +1658,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 renderResults(null)
                 renderStopPins(null)
                 renderMeasure(null)
+                renderCityBoundary(null)
                 renderRoutes(null)
                 renderPuck(null)
                 if (!viewportMoving) {
@@ -1665,6 +1712,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         renderResults(style)
         renderStopPins(style)
         renderMeasure(style)
+        renderCityBoundary(style)
         renderRoutes(style)
         renderPuck(style)
         if (!viewportMoving) {
@@ -2055,6 +2103,18 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         setShape(style, "kite-measure", measure?.let { (a, b) -> listOf(polyline(listOf(a, b)), point(a), point(b)) }.orEmpty())
     }
 
+    private fun renderCityBoundary(style: Style?) {
+        val area = model.highlightedArea
+        val key = area?.placeId
+        if (key == shownCityBoundaryId && (style != null || scenery?.ready == true)) return
+        shownCityBoundaryId = key
+        val features = area?.rings?.mapNotNull { ring ->
+            if (ring.size < 4) return@mapNotNull null
+            Feature.fromGeometry(Polygon.fromLngLats(listOf(ring.map { Point.fromLngLat(it.lng, it.lat) })))
+        }.orEmpty()
+        setShape(style, "kite-city-boundary", features)
+    }
+
     private var badgeColors = MapIcons.BadgeColors.FALLBACK
     private val mapBadges = LinkedHashMap<String, android.graphics.Bitmap>()
     private val classicBadges = mutableSetOf<String>()
@@ -2308,9 +2368,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             setShape(style, "kite-path-section", if (points.size >= 2) listOf(polyline(points)) else emptyList())
         }
         val turnStyle = AppSettings.routeArrowStyle
-        val sliceWindow = follows || (n != null && viewportMoving)
-        // Re-slice the 24 km route geometry only every 800 m (or on route/traffic/follow change) instead of every 6 m!
-        val geomBucket = if (n != null && sliceWindow) (from / 800.0).toInt() else 0
+        val routeLength = main?.distanceMeters ?: 0.0
+        val sliceWindow = n != null && routeLength > 60_000.0
+        // Keep the full route loaded up to 60 km so panning or previewing steps never re-uploads or flickers the line.
+        val anchorMeters = if (model.navigatingStep != null) model.navigatingStep!!.alongMeters else from
+        val geomBucket = if (sliceWindow) (anchorMeters / 8_000.0).toInt() else 0
         val geomKey = "$context|$geomBucket|$sliceWindow|${traffic.hashCode()}"
         val arrowBucket = if (n != null) (from / if (n.route.mode == TravelMode.WALK) 10 else 25).toInt() else 0
         val arrowKey = "$turnStyle|${main?.id}|${model.plannedStep?.alongMeters}|${model.navigatingStep?.alongMeters}|$arrowBucket|${n?.paused}|${n?.nextManeuver?.alongMeters}"
@@ -2365,8 +2427,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val total = cum.lastOrNull() ?: return
         if (geomChanged) {
             lastRouteGeomKey = geomKey
-            val sliceStart = if (sliceWindow) (geomBucket * 800.0 - 150.0).coerceAtLeast(0.0) else 0.0
-            val to = if (sliceWindow) min(total, sliceStart + 24_000.0) else total
+            val sliceStart = if (sliceWindow) (geomBucket * 8_000.0 - 2_000.0).coerceAtLeast(0.0) else 0.0
+            val to = if (sliceWindow) min(total, sliceStart + 36_000.0) else total
             val ahead = if (sliceStart > 1 || to < total) Geo.slice(line, sliceStart, to, cum) else line
             val googleDrive = n != null && r.source == "google" && r.mode == TravelMode.DRIVE
             setShape(style, "vela-route", if (ahead.size >= 2) listOf(polyline(ahead, mapOf("googleDrive" to googleDrive))) else emptyList())

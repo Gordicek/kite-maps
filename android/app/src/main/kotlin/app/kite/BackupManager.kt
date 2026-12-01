@@ -37,11 +37,15 @@ object BackupManager {
             "avoidTolls" to s.avoidTolls,
             "markerTheme" to s.markerTheme.name,
             "guidanceCardStyle" to s.guidanceCardStyle.name,
+            "turnArrowStyle" to s.turnArrowStyle.name,
             "laneArrowStyle" to s.laneArrowStyle.name,
             "focusApproachLanes" to s.focusApproachLanes,
             "routeArrowStyle" to s.routeArrowStyle.name,
             "satelliteSource" to s.satelliteSource.name,
+            "searchSource" to s.searchSource.name,
             "placeCardStyle" to s.placeCardStyle.name,
+            "placeActionBarStyle" to s.placeActionBarStyle.name,
+            "mapPoiDensity" to s.mapPoiDensity.name,
             "placePhotoStyle" to s.placePhotoStyle.name,
             "interfacePalette" to s.interfacePalette.name,
             "theme" to s.theme.name,
@@ -87,6 +91,9 @@ object BackupManager {
         (root["guidanceCardStyle"] as? String)?.let { name ->
             GuidanceCardStyle.entries.firstOrNull { it.name == name }?.let { s.guidanceCardStyle = it }
         }
+        (root["turnArrowStyle"] as? String)?.let { name ->
+            TurnArrowStyle.entries.firstOrNull { it.name == name }?.let { s.turnArrowStyle = it }
+        }
         (root["laneArrowStyle"] as? String)?.let { name ->
             LaneArrowStyle.entries.firstOrNull { it.name == name }?.let { s.laneArrowStyle = it }
         }
@@ -97,8 +104,20 @@ object BackupManager {
         (root["satelliteSource"] as? String)?.let { name ->
             SatelliteSource.entries.firstOrNull { it.name == name }?.let { s.satelliteSource = it }
         }
+        (root["searchSource"] as? String)?.let { name ->
+            SearchSource.entries.firstOrNull { it.name == name }?.let {
+                s.searchSource = it
+                s.osmOnlySearch = (it == SearchSource.OSM)
+            }
+        }
         (root["placeCardStyle"] as? String)?.let { name ->
             PlaceCardStyle.entries.firstOrNull { it.name == name }?.let { s.placeCardStyle = it }
+        }
+        (root["placeActionBarStyle"] as? String)?.let { name ->
+            PlaceActionBarStyle.entries.firstOrNull { it.name == name }?.let { s.placeActionBarStyle = it }
+        }
+        (root["mapPoiDensity"] as? String)?.let { name ->
+            MapPoiDensity.entries.firstOrNull { it.name == name }?.let { s.mapPoiDensity = it }
         }
         (root["placePhotoStyle"] as? String)?.let { name ->
             PlacePhotoStyle.entries.firstOrNull { it.name == name }?.let { s.placePhotoStyle = it }

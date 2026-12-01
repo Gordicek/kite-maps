@@ -46,8 +46,8 @@ object OpenPlaceSearch {
     suspend fun suggestions(query: String, center: LatLng): SuggestParser.Result {
         val shortcuts = OutdoorData.categorySuggestions(query)
         if (shortcuts.isNotEmpty()) return SuggestParser.Result(queries = shortcuts)
-        return SuggestParser.Result(places = PlaceSearch.forMap(query, center, null,
-            names(query, center, 8, timeoutMillis = 2_500)).take(8))
+        val raw = names(query, center, 10, timeoutMillis = 2_500)
+        return SuggestParser.Result(places = PlaceSearch.rank(query, center, raw).take(8))
     }
 
     private suspend fun names(query: String, center: LatLng, limit: Int, bounds: Box? = null, timeoutMillis: Long): List<Place> =

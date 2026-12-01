@@ -223,6 +223,44 @@ internal fun ColorScheme.mapArtwork(dark: Boolean): MapPalette {
     return MapPalette(listOf(land, water, parks, buildings, road, highway, accent), horizon = true)
 }
 
+private fun refineExpressiveDark(raw: ColorScheme): ColorScheme {
+    val accent = raw.primary
+    val ground = lerp(Color(0xFF0D1016), accent, 0.045f)
+    val sheet = lerp(Color(0xFF151A22), accent, 0.055f)
+    val surface = lerp(Color(0xFF1E2430), accent, 0.065f)
+    val chip = lerp(Color(0xFF283040), accent, 0.08f)
+    val primary = lerp(accent, Color.White, if (accent.luminance() < 0.35f) 0.25f else 0f)
+    val onPrimary = if (primary.luminance() > 0.28f) Color(0xFF08141E) else Color.White
+    val secondaryContainer = lerp(surface, primary, 0.22f)
+    val onSecondaryContainer = lerp(primary, Color.White, 0.68f)
+    val primaryContainer = lerp(surface, primary, 0.28f)
+    val onPrimaryContainer = lerp(primary, Color.White, 0.78f)
+    return raw.copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        background = ground,
+        onBackground = Color(0xFFF3F5F8),
+        surface = sheet,
+        onSurface = Color(0xFFF3F5F8),
+        surfaceDim = ground,
+        surfaceBright = surface,
+        surfaceContainerLowest = sheet,
+        surfaceContainerLow = ground,
+        surfaceContainer = ground,
+        surfaceContainerHigh = surface,
+        surfaceContainerHighest = chip,
+        surfaceVariant = chip,
+        onSurfaceVariant = Color(0xFFA8B3C4),
+        outline = Color(0xFF475569),
+        outlineVariant = Color(0xFF2F3848),
+        surfaceTint = Color.Transparent,
+    )
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel: Boolean = false, content: @Composable () -> Unit) {
@@ -252,7 +290,7 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
     val context = LocalContext.current
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val systemSchemes = remember(context, configuration) {
-        if (android.os.Build.VERSION.SDK_INT >= 31) dynamicLightColorScheme(context) to dynamicDarkColorScheme(context)
+        if (android.os.Build.VERSION.SDK_INT >= 31) dynamicLightColorScheme(context) to refineExpressiveDark(dynamicDarkColorScheme(context))
         else null
     }
     val wallpaper = remember(systemSchemes) { systemSchemes?.let { it.first.mapArtwork(false) to it.second.mapArtwork(true) } }

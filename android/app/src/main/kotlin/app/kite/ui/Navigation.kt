@@ -892,6 +892,17 @@ internal fun GuidanceStylePreview() {
                     )
                 }
             }
+            Text(kt("Turn arrow style", "Šipka odbočení"), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 4.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (style in TurnArrowStyle.entries) {
+                    val selected = AppSettings.turnArrowStyle == style
+                    FilterChip(
+                        selected = selected,
+                        onClick = { AppSettings.turnArrowStyle = style },
+                        label = { Text(style.displayName, maxLines = 1) },
+                    )
+                }
+            }
             Text(kt("Lane arrow style", "Styl šipek jízdních pruhů"), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 4.dp))
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (style in LaneArrowStyle.entries) {
@@ -932,10 +943,18 @@ internal fun DrivingBanner(
     val headline = Banner.headline(maneuver)
     val parts = Banner.split(headline)
     val signDest = maneuver?.signDestination?.takeIf(String::isNotBlank)
-    val road = signDest ?: parts?.second ?: maneuver?.road?.takeIf { it.isNotBlank() && it != headline }
-    val instruction = parts?.first ?: headline
+    val rawRoad = signDest ?: parts?.second ?: maneuver?.road?.takeIf { it.isNotBlank() && it != headline }
+    val rawInstruction = parts?.first ?: headline
     val refs = remember(maneuver?.signRefs, maneuver?.instruction, maneuver?.road) {
-        (maneuver?.signRefs.orEmpty() + RoadRefs.find(listOfNotNull(maneuver?.instruction, maneuver?.road).joinToString(" "))).distinct().take(3)
+        val explicit = maneuver?.signRefs.orEmpty().distinct()
+        val parsed = RoadRefs.find(listOfNotNull(maneuver?.instruction, maneuver?.road).joinToString(" "))
+        (explicit + parsed).distinct().take(3)
+    }
+    val road = remember(rawRoad, refs) {
+        if (refs.isEmpty()) rawRoad else stripDisplayedRoadRefs(rawRoad, refs)
+    }
+    val instruction = remember(rawInstruction, refs) {
+        if (refs.isEmpty()) rawInstruction else stripDisplayedRoadRefs(rawInstruction, refs) ?: rawInstruction
     }
     val exitCode = maneuver?.exitCode?.takeIf(String::isNotBlank)
     val lanes = laneApproach?.let { LaneGuide.named(it.lanes) }
@@ -944,12 +963,14 @@ internal fun DrivingBanner(
         laneApproach != null && lanes != null && lanes.first.isNotEmpty() && approachDistance != null && approachDistance <= 350.0
     val farAway = !preview && distance != null && distance > 3_200 && maneuver?.type != ManeuverType.ARRIVE
     val style = AppSettings.guidanceCardStyle
+    val arrowStyle = AppSettings.turnArrowStyle
     val small = compact || farAway
     val slim = style == GuidanceCardStyle.COMPACT
+    val vela = style == GuidanceCardStyle.VELA
     val bold = style == GuidanceCardStyle.BOLD
     val horizon = style == GuidanceCardStyle.HORIZON
     val glass = style == GuidanceCardStyle.GLASS
-    val shape = RoundedCornerShape(if (slim) 16.dp else if (horizon) 24.dp else 22.dp)
+    val shape = RoundedCornerShape(if (slim) 16.dp else if (horizon) 24.dp else if (vela) 18.dp else 22.dp)
     val drivePanel = when {
         glass -> interfaceSheet.copy(alpha = 0.78f)
         bold -> MaterialTheme.colorScheme.surfaceContainerHighest
@@ -959,19 +980,25 @@ internal fun DrivingBanner(
     val drivePanelAccent = interfaceAccentText
     val driveInk = primaryText
     val insetInk = guidanceInk(drivePanelInset)
+    val arrowUsesAccent = arrowStyle == TurnArrowStyle.M3_PILL ||
+        (arrowStyle == TurnArrowStyle.STANDARD && bold) ||
+        (arrowStyle == TurnArrowStyle.VELA_LARGE && vela)
     val iconBackground = when {
-        bold -> interfaceAccent
+        arrowStyle == TurnArrowStyle.MINIMAL || (arrowStyle == TurnArrowStyle.STANDARD && slim) -> Color.Transparent
+        arrowUsesAccent -> interfaceAccent
+        arrowStyle == TurnArrowStyle.VELA_HUGE || vela -> drivePanelInset
         glass -> interfaceAccent.copy(alpha = 0.16f)
         horizon -> interfaceAccent.copy(alpha = 0.18f)
         else -> drivePanelInset
     }
     val iconInk = when {
-        bold -> guidanceInk(interfaceAccent)
+        iconBackground == Color.Transparent -> if (vela || arrowStyle == TurnArrowStyle.MINIMAL) drivePanelAccent else guidanceInk(drivePanel)
+        arrowUsesAccent -> guidanceInk(interfaceAccent)
         glass || horizon -> interfaceAccentText
         else -> guidanceInk(iconBackground)
     }
     val cardBorder = when {
-        bold -> BorderStroke(1.2.dp, drivePanelAccent.copy(alpha = 0.56f))
+        bold || vela -> BorderStroke(1.2.dp, drivePanelAccent.copy(alpha = if (vela) 0.42f else 0.56f))
         horizon -> BorderStroke(1.dp, drivePanelAccent.copy(alpha = 0.30f))
         glass -> BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
         else -> BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
@@ -1076,34 +1103,70 @@ internal fun DrivingBanner(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(if (slim) 10.dp else 13.dp),
                 ) {
-                    val size = when {
-                        slim -> 47.dp
-                        small -> 55.dp
-                        bold -> 80.dp
-                        else -> 76.dp
+                    val size = when (arrowStyle) {
+                        TurnArrowStyle.VELA_HUGE -> if (slim) 66.dp else if (small) 70.dp else 98.dp
+                        TurnArrowStyle.VELA_LARGE -> if (slim) 58.dp else if (small) 64.dp else 86.dp
+                        TurnArrowStyle.M3_PILL -> if (slim) 52.dp else if (small) 58.dp else 78.dp
+                        TurnArrowStyle.MINIMAL -> if (slim) 44.dp else if (small) 50.dp else 66.dp
+                        TurnArrowStyle.STANDARD -> when {
+                            slim -> 47.dp
+                            small -> 55.dp
+                            bold || vela -> 80.dp
+                            else -> 74.dp
+                        }
                     }
+                    val iconFraction = when (arrowStyle) {
+                        TurnArrowStyle.VELA_HUGE -> 0.88f
+                        TurnArrowStyle.VELA_LARGE -> 0.83f
+                        TurnArrowStyle.MINIMAL -> 0.86f
+                        TurnArrowStyle.M3_PILL -> 0.74f
+                        TurnArrowStyle.STANDARD -> if (bold || vela) 0.78f else 0.72f
+                    }
+                    val arrowShape = RoundedCornerShape(
+                        when (arrowStyle) {
+                            TurnArrowStyle.M3_PILL -> 22.dp
+                            TurnArrowStyle.VELA_HUGE, TurnArrowStyle.VELA_LARGE -> 18.dp
+                            else -> if (bold || horizon || vela) 18.dp else 14.dp
+                        },
+                    )
                     Box(
-                        Modifier.size(size).background(if (slim) Color.Transparent else iconBackground, RoundedCornerShape(if (bold || horizon) 18.dp else 14.dp)),
+                        Modifier.size(size).background(iconBackground, arrowShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val ink = if (slim) guidanceInk(drivePanel) else iconInk
+                        val ink = iconInk
                         if (maneuver?.type == ManeuverType.ROUNDABOUT && maneuver.exit != null) {
                             RoundaboutDiagram(maneuver.roundabout, maneuver.exit, leftTraffic, Modifier.size(size - 5.dp),
                                 inkColor = ink, routeColor = ink)
                         } else {
-                            Icon(maneuverIcon(maneuver?.type ?: ManeuverType.STRAIGHT), null, tint = ink, modifier = Modifier.size(size * if (bold) 0.78f else 0.72f))
+                            Icon(maneuverIcon(maneuver?.type ?: ManeuverType.STRAIGHT), null, tint = ink, modifier = Modifier.size(size * iconFraction))
                         }
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         if (preview) Text(localizeLabel("Upcoming turn"), color = driveInk, fontSize = 12.sp, maxLines = 1)
+                        val primaryLabel = road ?: instruction.takeIf { it.isNotBlank() }
+                        val secondaryText = if (road != null && (!small || maneuver?.type == ManeuverType.ROUNDABOUT || signDest != null)) {
+                            val cleanStreet = stripDisplayedRoadRefs(maneuver?.road, refs)
+                            if (signDest != null && !cleanStreet.isNullOrBlank() && cleanStreet != signDest) {
+                                "$instruction · $cleanStreet"
+                            } else instruction.takeIf { it.isNotBlank() && it != road }
+                        } else null
                         if (slim) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                                distance?.let {
-                                    Text(Fmt.distance(it), color = driveInk, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1, modifier = Modifier.widthIn(max = 110.dp), overflow = TextOverflow.Ellipsis)
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    distance?.let {
+                                        Text(Fmt.distance(it), color = driveInk, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1, modifier = Modifier.widthIn(max = 110.dp), overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (refs.isNotEmpty() && primaryLabel == null) {
+                                        refs.take(2).forEach { RoadShield(it) }
+                                    } else if (primaryLabel != null) {
+                                        Text(primaryLabel, color = driveInk, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    }
                                 }
-                                Text(road ?: instruction, color = driveInk, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                if (refs.isNotEmpty() && primaryLabel != null) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { refs.take(2).forEach { RoadShield(it) } }
+                                }
                             }
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1111,8 +1174,8 @@ internal fun DrivingBanner(
                                     Text(
                                         Fmt.distance(distance),
                                         color = driveInk,
-                                        fontSize = if (small) 26.sp else 35.sp,
-                                        lineHeight = if (small) 29.sp else 37.sp,
+                                        fontSize = if (small) 26.sp else if (vela) 37.sp else 35.sp,
+                                        lineHeight = if (small) 29.sp else 39.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
                                     )
@@ -1135,19 +1198,18 @@ internal fun DrivingBanner(
                                     refs.take(3).forEach { RoadShield(it) }
                                 }
                             }
-                            Text(
-                                road ?: instruction,
-                                color = driveInk,
-                                fontSize = if (small) 16.sp else 19.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (road != null && (!small || maneuver?.type == ManeuverType.ROUNDABOUT || signDest != null)) {
-                                val sub = if (signDest != null && !maneuver?.road.isNullOrBlank() && maneuver?.road != signDest) {
-                                    "$instruction · ${maneuver?.road}"
-                                } else instruction
-                                Text(sub, color = driveInk.copy(alpha = 0.84f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (primaryLabel != null) {
+                                Text(
+                                    primaryLabel,
+                                    color = driveInk,
+                                    fontSize = if (small) 16.sp else if (vela) 20.sp else 19.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (!secondaryText.isNullOrBlank()) {
+                                Text(secondaryText, color = driveInk.copy(alpha = 0.84f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1285,13 +1347,15 @@ fun InstructionBanner(nav: Navigator) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (p != null && !nav.arrived) Text(Fmt.distance(if (approaching) p.remainingMeters else p.distanceToNext), fontSize = 38.sp, fontWeight = FontWeight.ExtraBold, color = primaryText, maxLines = 1, lineHeight = 40.sp)
                 val head = instruction
-                val parts = Banner.split(head)
+                val cleanHead = if (refs.isEmpty()) head else stripDisplayedRoadRefs(head, refs) ?: ""
+                val parts = Banner.split(cleanHead)
                 if (parts != null) {
-                    // "At the end of the road, turn left" small, the road you turn onto big, like Waze.
                     Text(parts.first, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(parts.second, fontSize = 21.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 24.sp)
-                } else {
-                    Text(head, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 24.sp)
+                    if (parts.second.isNotBlank()) {
+                        Text(parts.second, fontSize = 21.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 24.sp)
+                    }
+                } else if (cleanHead.isNotBlank()) {
+                    Text(cleanHead, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 24.sp)
                 }
                 if (refs.isNotEmpty()) Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { refs.forEach { RoadShield(it) } }
                 else if (m?.type == ManeuverType.ROUNDABOUT) m.road?.let {
@@ -1941,18 +2005,55 @@ fun AverageCheckCard(check: AverageCheck) {
     }
 }
 
-/** Road numbers in an instruction ("I-80", "US 50", "A9", "M4"), for shields in the banner. */
+internal fun stripDisplayedRoadRefs(text: String?, refs: List<String>): String? {
+    if (text.isNullOrBlank()) return null
+    if (refs.isEmpty()) return text.trim().takeIf { it.isNotEmpty() }
+    var out: String = text.trim()
+    for (ref in refs) {
+        val raw = ref.trim()
+        if (raw.isEmpty()) continue
+        val variants = buildList {
+            add(Regex.escape(raw))
+            if (raw.startsWith("I-")) add(Regex.escape("I " + raw.drop(2)))
+            val m = Regex("""^([A-Z]+)(\d+[A-Z]?)$""").matchEntire(raw)
+            if (m != null) add(Regex.escape(m.groupValues[1]) + """\s+""" + Regex.escape(m.groupValues[2]))
+        }
+        val pattern = """(?:^|(?<=[\s(/,;·]))(?:${variants.joinToString("|")})(?=$|[\s)/,;·:])"""
+        out = out.replace(Regex(pattern, RegexOption.IGNORE_CASE), " ")
+    }
+    out = out
+        .replace(Regex("""\(\s*[/,;·\s]*\)"""), " ")
+        .replace(Regex("""\s*[/·,;]+\s*(?=[/·,;]|$)"""), " ")
+        .replace(Regex("""^\s*[/·,;:\-]+\s*"""), "")
+        .replace(Regex("""\s*[/·,;:\-]+\s*$"""), "")
+        .replace(Regex("""\s{2,}"""), " ")
+        .trim()
+    // Trim dangling prepositions left behind right before a stripped road ref ("Odbočte vpravo na" -> "Odbočte vpravo").
+    out = out.replace(Regex("""\s+(?:na|po|k|ke|do|směr|on|onto|to|toward)\s*$""", RegexOption.IGNORE_CASE), "").trim()
+    return out.takeIf { it.isNotEmpty() }
+}
+
+/** Road numbers in an instruction ("I-80", "US 50", "I/35", "D35", "E462", "A9", "M4"), for shields in the banner. */
 object RoadRefs {
-    private val re = Regex("""\b(I|US|CA|SR|State Route|Route|Hwy|Highway|A|B|M|E|N|D|SS)[- ]?(\d{1,4}[A-Z]?)\b""")
+    private val czClassRe = Regex("""\b(I|II|III)/(\d{1,5}[A-Z]?)\b""")
+    private val re = Regex("""\b(I-|US |CA |SR |State Route |Route |Hwy |Highway )(\d{1,4}[A-Z]?)\b|\b(A|B|M|E|N|D|R|SS)(\d{1,4}[A-Z]?)\b""")
     fun find(text: String): List<String> {
         val out = mutableListOf<String>()
+        for (m in czClassRe.findAll(text)) {
+            val ref = "${m.groupValues[1]}/${m.groupValues[2]}"
+            if (ref !in out) out += ref
+        }
         for (m in re.findAll(text)) {
-            val net = m.groupValues[1]; val num = m.groupValues[2]
-            val ref = when (net) {
-                "I" -> "I-$num"
-                "US" -> "US $num"
-                "CA", "SR", "State Route", "Route", "Hwy", "Highway" -> "SR $num"
-                else -> net + num
+            val ref = if (m.groupValues[1].isNotEmpty()) {
+                val net = m.groupValues[1].trimEnd('-', ' ')
+                val num = m.groupValues[2]
+                when (net) {
+                    "I" -> "I-$num"
+                    "US" -> "US $num"
+                    else -> "SR $num"
+                }
+            } else {
+                m.groupValues[3] + m.groupValues[4]
             }
             if (ref !in out) out += ref
         }

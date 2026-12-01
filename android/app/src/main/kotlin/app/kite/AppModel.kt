@@ -521,6 +521,9 @@ class AppModel {
         private set
     var navigatingStep by mutableStateOf<Maneuver?>(null)
         private set
+    var highlightedArea by mutableStateOf<CityBoundary?>(null)
+        private set
+    private var boundaryJob: Job? = null
     private var transitLoadedAt = 0L
     private var searchTask: Job? = null
 
@@ -612,7 +615,9 @@ class AppModel {
         searchCenter = vp.first
         searchZoom = map?.cameraPosition?.zoom
         canSearchHere = false
-        val osmOnly = settings.osmOnlySearch || settings.noGoogle
+        val searchSource = if (settings.noGoogle) SearchSource.OSM else settings.searchSource
+        val osmOnly = searchSource == SearchSource.OSM
+        val useBoth = searchSource == SearchSource.BOTH
         val user = userLatLng
         val sameQuery = !fromMap && suggestedQuery == Place.fold(q)
         val pendingSuggestions = suggestTask.takeIf { sameQuery }
@@ -633,6 +638,9 @@ class AppModel {
                 PlaceSearch.Result(OpenPlaceSearch.search(q, vp.first, vp.second).ifEmpty { openPreview })
             } else coroutineScope {
                 val full = async { PlaceSearch.search(q, vp.first, vp.second, useGoogle = true) }
+                val osmParallel = if (useBoth) async {
+                    runCatching { OpenPlaceSearch.search(q, vp.first, vp.second) }.getOrDefault(emptyList())
+                } else null
                 val local = async {
                     if (OutdoorData.classicKind(q) != null) return@async emptyList()
                     if (visibleSuggestions.isNotEmpty()) return@async visibleSuggestions
@@ -649,10 +657,12 @@ class AppModel {
                     }
                 }
                 val r = full.await()
-                val found = PlaceSearch.forMap(q, vp.first, vp.second, r.places, local.await())
+                val osmHits = osmParallel?.await().orEmpty()
+                val basePlaces = if (osmHits.isEmpty()) r.places else OutdoorData.combine(r.places, osmHits)
+                val found = PlaceSearch.forMap(q, vp.first, vp.second, basePlaces, local.await())
                 val places = if (found.isNotEmpty() || OutdoorData.classicKind(q) != null) found
                     else PlaceSearch.forMap(q, vp.first, vp.second, PlaceSearch.namedNearby(q, vp.first, 24_000.0, useGoogle = true))
-                PlaceSearch.Result(places, r.googleError)
+                PlaceSearch.Result(places, r.googleError.takeIf { places.isEmpty() })
             }
             var places = answer.places
             if (places.isNotEmpty() && !offlineUsed) {
@@ -693,10 +703,20 @@ class AppModel {
             } else if (answer.googleError != null) {
                 notice = "Google didn't answer, so these results are from OpenStreetMap."
             }
-            if (selected == null) detent = SheetDetent.HALF
-            if (selected == null && places.isNotEmpty() && !fromMap) {
-                val nearest = places.first().location
-                frame(places.take(8).filter { nearest.distanceTo(it.location) <= 35_000 }.map { it.location })
+            val exactCity = places.firstOrNull()?.takeIf { top ->
+                !fromMap &&
+                    OutdoorData.kind(q) == null &&
+                    CityBoundaryLookup.isGeographicPlace(top) &&
+                    Place.fold(top.name.substringBefore(",")) == Place.fold(q)
+            }
+            if (exactCity != null) {
+                select(exactCity, focus = true)
+            } else {
+                if (selected == null) detent = SheetDetent.HALF
+                if (selected == null && places.isNotEmpty() && !fromMap) {
+                    val nearest = places.first().location
+                    frame(places.take(8).filter { nearest.distanceTo(it.location) <= 35_000 }.map { it.location })
+                }
             }
         }
     }
@@ -708,7 +728,9 @@ class AppModel {
         suggestions = SuggestParser.Result()
         if (q.length < 2 || MapLinks.looksLikeLink(q)) return
         val vp = viewport
-        val osmOnly = settings.osmOnlySearch || settings.noGoogle
+        val searchSource = if (settings.noGoogle) SearchSource.OSM else settings.searchSource
+        val osmOnly = searchSource == SearchSource.OSM
+        val useBoth = searchSource == SearchSource.BOTH
         val user = userLatLng
         suggestTask = scope.launch {
             delay(if (Connectivity.online) 250 else 80)
@@ -731,12 +753,23 @@ class AppModel {
             }
             var places = emptyList<Place>()
             var queries = emptyList<String>()
-            run {
-                runCatching { GoogleClient.shared.suggest(q, vp.first, vp.second ?: 20_000.0) }.getOrNull()?.let {
-                    places = it.places; queries = it.queries
+            coroutineScope {
+                val gJob = async {
+                    runCatching { GoogleClient.shared.suggest(q, vp.first, vp.second ?: 20_000.0) }.getOrNull()
+                }
+                val osmJob = if (useBoth) async {
+                    runCatching { withTimeoutOrNull(1_400L) { OpenPlaceSearch.suggestions(q, vp.first).places } }.getOrNull().orEmpty()
+                } else null
+                gJob.await()?.let {
+                    places = it.places
+                    queries = it.queries
+                }
+                val osmPlaces = osmJob?.await().orEmpty()
+                if (osmPlaces.isNotEmpty()) {
+                    places = OutdoorData.combine(places, osmPlaces)
                 }
             }
-            places = PlaceSearch.nearFirst(places, vp.first)
+            places = PlaceSearch.rank(q, vp.first, places)
             if (places.isEmpty()) Postcodes.lookup(q)?.let { places = listOf(it) }
             if (PlaceSearch.needsNearbyFallback(places, vp.first)) {
                 val open = runCatching { Photon.search(q, vp.first, 8) }.getOrDefault(emptyList())
@@ -882,12 +915,17 @@ class AppModel {
         resolve(place)
     }
 
-    fun switchSearchSource(osmOnly: Boolean) {
-        if (settings.noGoogle || settings.osmOnlySearch == osmOnly) return
-        settings.osmOnlySearch = osmOnly
+    fun setSearchSource(source: SearchSource) {
+        val next = if (settings.noGoogle) SearchSource.OSM else source
+        if (settings.searchSource == next) return
+        settings.searchSource = next
         searchTask?.cancel()
         searching = false
         typed(query)
+    }
+
+    fun switchSearchSource(osmOnly: Boolean) {
+        setSearchSource(if (osmOnly) SearchSource.OSM else SearchSource.BOTH)
     }
 
     fun backFromSearch() {
@@ -896,6 +934,8 @@ class AppModel {
 
     fun clearSearch() {
         closeTransitStop()
+        boundaryJob?.cancel()
+        highlightedArea = null
         submittedSearch = null
         searchCenter = null
         searchZoom = null
@@ -1013,6 +1053,28 @@ class AppModel {
             camera.target?.kite()?.distanceTo(p.location) ?: 0.0, zoom - camera.zoom)
         placeFocusUntil = android.os.SystemClock.elapsedRealtime() + duration
         selected = p
+        boundaryJob?.cancel()
+        highlightedArea = null
+        if (CityBoundaryLookup.isGeographicPlace(p)) {
+            boundaryJob = scope.launch {
+                val boundary = withContext(Dispatchers.IO) {
+                    CityBoundaryLookup.fetch(p.name, p.location, p.id)
+                } ?: return@launch
+                ensureActive()
+                val cur = selected
+                if (cur != null && (cur.id == p.id || (CityBoundaryLookup.isGeographicPlace(cur) && Place.fold(cur.name) == Place.fold(p.name)))) {
+                    highlightedArea = boundary
+                    mapTick++
+                    frame(
+                        listOf(
+                            LatLng(boundary.bounds.s, boundary.bounds.w),
+                            LatLng(boundary.bounds.n, boundary.bounds.e),
+                        ),
+                        bottomFraction = 0.45f,
+                    )
+                }
+            }
+        }
         detent = SheetDetent.HALF
         if (m != null && camera != null) {
             browseFollowing = false
@@ -1029,6 +1091,8 @@ class AppModel {
 
     fun closePlace(restoreViewport: Boolean = true) {
         placeResolveJob?.cancel()
+        boundaryJob?.cancel()
+        highlightedArea = null
         selected = null
         if (results.isNotEmpty()) {
             detent = SheetDetent.HALF

@@ -287,12 +287,19 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                 showBody = !peekContent
                             }
                             Box {
+                                val extraTop = when (s.placeActionBarStyle) {
+                                    PlaceActionBarStyle.BOLD_TOP -> 40f
+                                    PlaceActionBarStyle.M3_TONAL -> 18f
+                                    PlaceActionBarStyle.COMPACT_ROW -> -12f
+                                    PlaceActionBarStyle.HERO_PILL -> 0f
+                                }
                                 val targetCardDp = when {
-                                    s.placePhotoStyle == PlacePhotoStyle.HIDDEN -> if (s.placeCardStyle == PlaceCardStyle.MINIMAL) 265f else 315f
-                                    s.placeCardStyle == PlaceCardStyle.MINIMAL -> 386f
-                                    s.placeCardStyle == PlaceCardStyle.COMPACT -> 392f
-                                    s.placePhotoStyle == PlacePhotoStyle.STRIP -> 386f
-                                    else -> 434f
+                                    s.placePhotoStyle == PlacePhotoStyle.HIDDEN -> (if (s.placeCardStyle == PlaceCardStyle.MINIMAL) 265f else 315f) + extraTop
+                                    s.placeCardStyle == PlaceCardStyle.MINIMAL -> 386f + extraTop
+                                    s.placeCardStyle == PlaceCardStyle.COMPACT -> 392f + extraTop
+                                    s.placeCardStyle == PlaceCardStyle.BOLD -> 454f + extraTop
+                                    s.placePhotoStyle == PlacePhotoStyle.STRIP -> 386f + extraTop
+                                    else -> 434f + extraTop
                                 }
                                 val placeHalf = (targetCardDp / full.value.coerceAtLeast(1f)).coerceIn(0.36f, 0.56f)
                                 BottomSheet(detent, { if (active) model.detent = it }, full, placePeekHeight, opaque = true,
@@ -661,9 +668,13 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (s.noGoogle) Text(localizeLabel("OpenStreetMap search"), color = primaryText, modifier = Modifier.padding(vertical = 10.dp))
             else {
-                val open = s.osmOnlySearch
-                FilterChip(!open, { model.switchSearchSource(false) }, label = { Text(localizeLabel("Standard")) })
-                FilterChip(open, { model.switchSearchSource(true) }, label = { Text(localizeLabel("OpenStreetMap only")) })
+                for (src in SearchSource.entries) {
+                    FilterChip(
+                        selected = s.searchSource == src,
+                        onClick = { model.setSearchSource(src) },
+                        label = { Text(src.displayName, maxLines = 1) },
+                    )
+                }
             }
             AssistChip(
                 onClick = {
@@ -682,8 +693,17 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
             IconRow(Icons.Filled.Search, "Search for “${model.query.trim()}”") { done(); model.search() }
         }
         if (model.query.isEmpty() && (s.osmOnlySearch || s.noGoogle)) {
-            listOf("Drinking water", "Public toilets", "Parking", "Bicycle parking", "Viewpoint").forEach { label ->
-                IconRow(Icons.Filled.Place, label) { done(); model.search(label) }
+            val osmCategories = listOf(
+                Category(kt("Drinking water", "Pitná voda"), Icons.Filled.WaterDrop, "Drinking water"),
+                Category(kt("Public toilets", "Veřejné WC"), Icons.Filled.Wc, "Public toilets"),
+                Category(kt("Parking", "Parkoviště"), Icons.Filled.LocalParking, "Parking"),
+                Category(kt("Bike parking", "Stojany na kola"), Icons.Filled.PedalBike, "Bicycle parking"),
+                Category(kt("Viewpoint", "Vyhlídka"), Icons.Filled.Landscape, "Viewpoint"),
+                Category(kt("Bench", "Lavička"), Icons.Filled.Weekend, "Bench"),
+            )
+            CategoryTileGrid(osmCategories, columns = 3, modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) { c ->
+                done()
+                model.search(c.query, title = c.label)
             }
         } else if (model.query.isNotEmpty() && !(sug.places.isEmpty() && sug.queries.isEmpty())) {
             sug.places.take(6).forEach { p ->
@@ -735,8 +755,58 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
             }
             // Recents first, like every maps app: most searches are for somewhere you've been.
             Text(localizeLabel("Nearby"), fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = secondaryText,
-                modifier = Modifier.padding(horizontal = 18.dp).padding(top = 14.dp, bottom = 4.dp))
-            Category.all.forEach { c -> IconRow(c.icon, c.label) { done(); model.search(c.query, title = c.label) } }
+                modifier = Modifier.padding(horizontal = 18.dp).padding(top = 14.dp, bottom = 8.dp))
+            CategoryTileGrid(Category.all, columns = 3, modifier = Modifier.padding(horizontal = 6.dp)) { c ->
+                done()
+                model.search(c.query, title = c.label)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CategoryTileGrid(
+    categories: List<Category>,
+    columns: Int = 3,
+    modifier: Modifier = Modifier,
+    onSelect: (Category) -> Unit,
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        categories.chunked(columns).forEach { rowItems ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowItems.forEach { category ->
+                    Surface(
+                        onClick = { onSelect(category) },
+                        modifier = Modifier.weight(1f).heightIn(min = 76.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = interfaceSurface,
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                        ) {
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(category.icon, null, tint = interfaceAccentText, modifier = Modifier.size(19.dp))
+                            }
+                            Text(
+                                localizeLabel(category.label),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                repeat(columns - rowItems.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
         }
     }
 }
