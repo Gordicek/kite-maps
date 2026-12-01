@@ -1,6 +1,7 @@
 package app.kite
 
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutInfo
@@ -18,26 +19,110 @@ internal object QuickLaunch {
         Intent(Intent.ACTION_VIEW, target, context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
-    private fun shortcut(context: Context, place: Place): ShortcutInfo {
+    private fun actionIntent(context: Context, action: String) =
+        Intent(action, null, context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+    private fun customShortcut(context: Context, place: Place, activity: ComponentName, rank: Int = 0): ShortcutInfo {
         val link = Uri.Builder().scheme("kite").authority("shortcut").appendQueryParameter("id", place.id).build()
-        return ShortcutInfo.Builder(context, place.id).setShortLabel(place.name.take(35)).setLongLabel(place.name.take(100))
-            .setIcon(Icon.createWithResource(context, R.drawable.ic_shortcut_home))
-            .setIntent(intent(context, link)).build()
+        val label = place.name.trim().ifEmpty { context.getString(R.string.shortcut_home) }
+        return ShortcutInfo.Builder(context, place.id)
+            .setActivity(activity)
+            .setRank(rank)
+            .setShortLabel(label.take(35))
+            .setLongLabel(label.take(100))
+            .setIcon(Icon.createWithResource(context, R.drawable.ic_shortcut_place))
+            .setIntent(intent(context, link))
+            .build()
     }
 
-    fun sync(context: Context, places: List<Place>) {
+    private fun builtInShortcut(
+        context: Context,
+        id: String,
+        action: String,
+        labelRes: Int,
+        iconRes: Int,
+        activity: ComponentName,
+        rank: Int,
+    ): ShortcutInfo {
+        val label = context.getString(labelRes)
+        return ShortcutInfo.Builder(context, id)
+            .setActivity(activity)
+            .setRank(rank)
+            .setShortLabel(label)
+            .setLongLabel(label)
+            .setIcon(Icon.createWithResource(context, iconRes))
+            .setIntent(actionIntent(context, action))
+            .build()
+    }
+
+    fun sync(
+        context: Context,
+        places: List<Place>,
+        home: Place? = AppSettings.home,
+        work: Place? = AppSettings.work,
+        parking: Place? = AppSettings.parking,
+    ) {
         val manager = context.getSystemService(ShortcutManager::class.java) ?: return
-        val entries = places.filter { it.id.startsWith(PREFIX) }.asReversed()
+        val activity = LauncherAppearance.activeComponent(context)
+        val entries = places.filter { it.id.isNotBlank() && it.name.isNotBlank() }
         val ids = entries.mapTo(mutableSetOf()) { it.id }
-        val slots = (manager.maxShortcutCountPerActivity - manager.manifestShortcuts.size).coerceAtLeast(0)
-        val dynamic = entries.take(slots).map { shortcut(context, it) }
+        val slots = (manager.maxShortcutCountPerActivity - manager.manifestShortcuts.size).coerceAtLeast(1)
+
+        // Build prioritized launcher shortcuts: configured Home & Work + ALL custom user shortcuts
+        // (and Parked Car when saved and a slot is available). If there are many custom shortcuts,
+        // ensure custom shortcuts always get launcher slots rather than being crowded out by unconfigured items.
+        val dynamic = mutableListOf<ShortcutInfo>()
+        fun addBuiltIn(id: String, action: String, labelRes: Int, iconRes: Int) {
+            if (dynamic.size < slots) {
+                dynamic += builtInShortcut(context, id, action, labelRes, iconRes, activity, dynamic.size)
+            }
+        }
+
+        val hasHome = home != null
+        val hasWork = work != null
+        val reserveForBuiltIns = when {
+            entries.isEmpty() -> slots
+            entries.size + (if (hasHome) 1 else 0) + (if (hasWork) 1 else 0) <= slots -> 2
+            slots >= 4 && hasHome && hasWork -> 2
+            hasHome -> 1
+            hasWork -> 1
+            else -> 0
+        }
+        var builtInsAdded = 0
+        if (hasHome && builtInsAdded < reserveForBuiltIns) {
+            addBuiltIn("home", "app.kite.HOME", R.string.shortcut_home, R.drawable.ic_shortcut_home)
+            builtInsAdded++
+        }
+        if (hasWork && builtInsAdded < reserveForBuiltIns) {
+            addBuiltIn("work", "app.kite.WORK", R.string.shortcut_work, R.drawable.ic_shortcut_work)
+            builtInsAdded++
+        }
+        for (place in entries) {
+            if (dynamic.size >= slots) break
+            dynamic += customShortcut(context, place, activity, dynamic.size)
+        }
+        if (parking != null && dynamic.size < slots) {
+            addBuiltIn("car", "app.kite.CAR", R.string.shortcut_car, R.drawable.ic_shortcut_car)
+        }
+        // If user has neither custom shortcuts nor Home/Work configured yet, still expose Home & Work.
+        if (dynamic.isEmpty()) {
+            addBuiltIn("home", "app.kite.HOME", R.string.shortcut_home, R.drawable.ic_shortcut_home)
+            addBuiltIn("work", "app.kite.WORK", R.string.shortcut_work, R.drawable.ic_shortcut_work)
+        }
+
         val obsolete = manager.pinnedShortcuts.filter { it.id.startsWith(PREFIX) && it.id !in ids }.map { it.id }
         if (obsolete.isNotEmpty()) manager.disableShortcuts(obsolete, "This place was removed from Kite.")
         val pinned = manager.pinnedShortcuts.associateBy { it.id }
-        val renamed = entries.filter { place -> pinned[place.id]?.let { it.shortLabel != place.name.take(35) || it.longLabel != place.name.take(100) } == true }
-        if (renamed.isNotEmpty()) manager.updateShortcuts(renamed.map { shortcut(context, it) })
+        val renamed = entries.filter { place ->
+            pinned[place.id]?.let {
+                it.shortLabel != place.name.take(35) || it.longLabel != place.name.take(100)
+            } == true
+        }
+        if (renamed.isNotEmpty()) manager.updateShortcuts(renamed.map { customShortcut(context, it, activity) })
         val current = manager.dynamicShortcuts
-        if (dynamic.map { it.id to it.shortLabel } != current.map { it.id to it.shortLabel }) {
+        if (dynamic.map { Triple(it.id, it.shortLabel, it.activity) } !=
+            current.map { Triple(it.id, it.shortLabel, it.activity) }) {
             manager.dynamicShortcuts = dynamic
         }
     }
@@ -49,7 +134,8 @@ internal object QuickLaunch {
 
     fun pin(context: Context, place: Place): Boolean {
         val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
-        return manager.isRequestPinShortcutSupported && manager.requestPinShortcut(shortcut(context, place), null)
+        val activity = LauncherAppearance.activeComponent(context)
+        return manager.isRequestPinShortcutSupported && manager.requestPinShortcut(customShortcut(context, place, activity), null)
     }
 }
 

@@ -40,4 +40,5 @@
     <string name="indoor_guide_unavailable">V tomto podlaží se nepodařilo najít pěší trasu. Zkontrolujte podlaží a polohu GPS.</string>
     <string name="indoor_guide_same_floor">Pěší trasa v tomto podlaží</string>
     <string name="nav_arrived">V cíli</string>
+    <string name="search_in_kite">Hledat v Kite</string>
 </resources>

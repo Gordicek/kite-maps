@@ -45,4 +45,5 @@
     <string name="indoor_guide_unavailable">A walking path is unavailable on this floor. Check the floor and your GPS position.</string>
     <string name="indoor_guide_same_floor">Walking path on this floor</string>
     <string name="nav_arrived">Arrived</string>
+    <string name="search_in_kite">Search in Kite</string>
 </resources>

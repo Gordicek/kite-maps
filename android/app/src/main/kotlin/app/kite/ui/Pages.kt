@@ -1026,12 +1026,17 @@ private fun MapAppearanceSettings(openProvider: () -> Unit, openControls: () -> 
 @Composable
 private fun MapIconDesignSettings() {
     val s = AppSettings
-    val current = s.markerTheme
-    SettingsGroup(header = "Map icon packs") {
-        PickRow("Icon pack", Icons.Filled.Palette, 0x6E467B, current,
-            MarkerTheme.selectable + listOf(current).filterNot { it in MarkerTheme.selectable },
-            { it.label }) { s.markerTheme = it }
-        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).height(92.dp).clip(RoundedCornerShape(16.dp))) {
+    val current = s.markerTheme.takeIf { it in MarkerTheme.selectable } ?: MarkerTheme.VELA
+    SettingsGroup(header = kt("Map icon packs", "Sady mapových ikonek")) {
+        PickRow(
+            kt("Icon pack", "Sada ikonek"),
+            Icons.Filled.Palette,
+            0x6E467B,
+            current,
+            MarkerTheme.selectable,
+            { it.label },
+        ) { s.markerTheme = it }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).height(96.dp).clip(RoundedCornerShape(16.dp))) {
             RenderedMapPreview(mapPalette(LocalDark.current), LocalDark.current, Modifier.fillMaxSize())
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 MapPinPreview(MapIcons.Sample.GOOGLE, s.googleIconPercent)
@@ -1718,14 +1723,175 @@ private fun PlacesSettings(model: AppModel) {
         ToggleRow(kt("Wait for popular times", "Počkat na obvyklou návštěvnost"), Icons.Filled.Schedule, 0x126782,
             s.waitForPopularTimes, enabled = !s.noGoogle) { s.waitForPopularTimes = it }
     }
-    SettingsGroup(header = "Shortcuts") {
+    SettingsGroup(
+        header = kt("Shortcuts", "Zkratky"),
+        footer = kt(
+            "Your shortcuts appear when you long-press the Kite icon in Android launcher. Use the pin icon to place any shortcut directly on your home screen.",
+            "Tvé zkratky se zobrazí po dlouhém podržení ikony Kite v launcheru. Ikonou špendlíku si libovolnou zkratku připneš přímo na plochu.",
+        ),
+    ) {
+        val ctx = LocalContext.current
         for (place in s.placeShortcuts) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 SettingLabel(place.name, Icons.Filled.Place, 0x2563EB, Modifier.weight(1f))
+                IconButton({
+                    if (!runCatching { QuickLaunch.pin(ctx, place) }.getOrDefault(false)) {
+                        android.widget.Toast.makeText(
+                            ctx,
+                            kt("This launcher does not support pinning shortcuts.", "Tento launcher nepodporuje připnutí zkratek na plochu."),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }) {
+                    Icon(Icons.Filled.PushPin, kt("Pin to home screen", "Připnout na plochu"), tint = secondaryText, modifier = Modifier.size(19.dp))
+                }
                 TextButton({ model.shortcutDraft = place }) { Text(localizeLabel("Edit")) }
             }
         }
-        MapSettingLink("Add shortcut", Icons.Filled.Add, 0x16A34A) { model.picking = PickKind.SHORTCUT }
+        MapSettingLink(kt("Add shortcut", "Přidat zkratku"), Icons.Filled.Add, 0x16A34A) { model.picking = PickKind.SHORTCUT }
+    }
+    ExternalLinksAndSearchSettings()
+}
+
+@Composable
+private fun ExternalLinksAndSearchSettings() {
+    val ctx = LocalContext.current
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    var linkStateTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) linkStateTick++
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val domainStats = remember(linkStateTick) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            runCatching {
+                val mgr = ctx.getSystemService(android.content.pm.verify.domain.DomainVerificationManager::class.java)
+                val state = mgr?.getDomainVerificationUserState(ctx.packageName)
+                if (state != null) {
+                    val total = state.hostToStateMap.size
+                    val enabled = state.hostToStateMap.values.count {
+                        it == android.content.pm.verify.domain.DomainVerificationUserState.DOMAIN_STATE_SELECTED ||
+                            it == android.content.pm.verify.domain.DomainVerificationUserState.DOMAIN_STATE_VERIFIED
+                    }
+                    Triple(state.isLinkHandlingAllowed, enabled, total)
+                } else null
+            }.getOrNull()
+        } else null
+    }
+    val hasGoogleMaps = remember {
+        runCatching { ctx.packageManager.getPackageInfo("com.google.android.apps.maps", 0) != null }.getOrDefault(false)
+    }
+    fun openDefaultLinkSettings(pkg: String) {
+        val action = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
+        } else {
+            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+        }
+        val intent = android.content.Intent(action, android.net.Uri.parse("package:$pkg"))
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { ctx.startActivity(intent) }.onFailure {
+            runCatching {
+                ctx.startActivity(
+                    android.content.Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:$pkg"),
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }
+    }
+
+    SettingsGroup(
+        header = kt("Open Google Maps links in Kite", "Otevírat odkazy Google Maps v Kite"),
+        footer = kt(
+            "Android 12+ requires approving external web links once in system settings. If Google Maps is installed, turn off \"Open supported links\" there too so links open straight in Kite.",
+            "Android 12+ vyžaduje jednorázové povolení webových odkazů v systémovém nastavení. Pokud máš v telefonu Google Maps, vypni u nich „Otevírat podporované odkazy“, aby vše otevíral rovnou Kite.",
+        ),
+    ) {
+        if (domainStats != null) {
+            val (allowed, enabled, total) = domainStats
+            val active = allowed && enabled > 0
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    if (active) Icons.Filled.CheckCircle else Icons.Filled.Link,
+                    null,
+                    tint = if (active) Color(0xFF16A34A) else interfaceAccentText,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (active) kt("Active ($enabled/$total domains)", "Aktivní ($enabled/$total domén)")
+                        else kt("Not enabled yet", "Zatím nepovoleno"),
+                        color = primaryText,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = KType.subheadline,
+                    )
+                    Text(
+                        kt("Tap below, then check maps.google.com, maps.app.goo.gl, google.com/maps…",
+                            "Klepni níže a zaškrtni maps.google.com, maps.app.goo.gl, maps.google.cz…"),
+                        color = secondaryText,
+                        fontSize = KType.caption,
+                    )
+                }
+            }
+            RowDivider()
+        }
+        MapSettingLink(
+            kt("Enable supported links for Kite", "Povolit podporované odkazy pro Kite"),
+            Icons.Filled.OpenInNew,
+            0x2563EB,
+        ) { openDefaultLinkSettings(ctx.packageName) }
+        if (hasGoogleMaps) {
+            RowDivider()
+            MapSettingLink(
+                kt("Turn off default links in Google Maps", "Vypnout výchozí odkazy v Google Maps"),
+                Icons.Filled.Settings,
+                0x64748B,
+            ) { openDefaultLinkSettings("com.google.android.apps.maps") }
+        }
+    }
+
+    SettingsGroup(
+        header = kt("Quick Search Launcher & Text Search", "Vyhledávání z launcheru (Quick Search)"),
+        footer = kt(
+            "Works in Kvaesitso, Sesame, Lawnchair, Niagara, Kiss or Pixel Search. You can also highlight any address in any app and pick \"Search in Kite\".",
+            "Funguje v Kvaesitso, Sesame, Lawnchair, Niagara, Kiss i Pixel Search. V libovolné aplikaci také stačí označit adresu a zvolit „Hledat v Kite“.",
+        ),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(kt("URL search template", "URL šablona vyhledávání"), color = primaryText, fontWeight = FontWeight.SemiBold, fontSize = KType.subheadline)
+                Text("kite://search?q=%s", color = secondaryText, fontSize = KType.caption)
+            }
+            TextButton({
+                ctx.copy("kite://search?q=%s")
+                android.widget.Toast.makeText(ctx, kt("Copied", "Zkopírováno"), android.widget.Toast.LENGTH_SHORT).show()
+            }) { Text(kt("Copy", "Kopírovat")) }
+        }
+        RowDivider()
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(kt("Standard Android Search Intent", "Standardní Android Search Intent"), color = primaryText, fontWeight = FontWeight.SemiBold, fontSize = KType.subheadline)
+                Text("android.intent.action.SEARCH · extra: query · app.kite.driving", color = secondaryText, fontSize = KType.caption)
+            }
+            TextButton({
+                ctx.copy("geo:0,0?q=%s")
+                android.widget.Toast.makeText(ctx, kt("Copied geo: template", "Zkopírována geo: šablona"), android.widget.Toast.LENGTH_SHORT).show()
+            }) { Text("geo:") }
+        }
     }
 }
 

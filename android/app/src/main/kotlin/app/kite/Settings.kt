@@ -11,8 +11,11 @@ import kotlin.reflect.KProperty
 
 enum class MapStyleMode(val label: String) { SYSTEM("App"), LIGHT("Light"), DARK("Dark"), SUN("Sunrise & sunset") }
 enum class MarkerTheme(val label: String, val resource: Int? = null, val assetPack: String? = null) {
-    CLASSIC("Kite Standard"),
-    VELA("Vela Maps"),
+    VELA("Kite Standard"),
+    CLASSIC("Kite Classic"),
+    M3_TONAL("Material 3 Tonal"),
+    MINIMAL("Minimal Crisp"),
+    // Legacy enum entries kept only for safe deserialization of older preferences.
     OSM_CARTO("OpenStreetMap Carto", assetPack = "osm-carto"),
     LUCIDE("Lucide", assetPack = "lucide"),
     MATERIAL("Material Rounded", assetPack = "material"),
@@ -21,7 +24,7 @@ enum class MarkerTheme(val label: String, val resource: Int? = null, val assetPa
     TRAIL("Trail", R.drawable.icon_trail);
 
     companion object {
-        val selectable = listOf(CLASSIC, VELA, OSM_CARTO, LUCIDE, MATERIAL)
+        val selectable = listOf(VELA, CLASSIC, M3_TONAL, MINIMAL)
     }
 }
 
@@ -182,7 +185,10 @@ object AppSettings {
         { e, at -> e.putString("lastMapPosition", at?.let { "${it.lat},${it.lng}" }) })
     var osmOnlySearch by bool("osmOnlySearch")
     var markerTheme by Pref("markerTheme",
-        { p -> MarkerTheme.entries.firstOrNull { it.name == p.getString("markerTheme", null) } ?: MarkerTheme.CLASSIC },
+        { p ->
+            val parsed = MarkerTheme.entries.firstOrNull { it.name == p.getString("markerTheme", null) }
+            if (parsed != null && parsed in MarkerTheme.selectable) parsed else MarkerTheme.VELA
+        },
         { e, v -> e.putString("markerTheme", v.name) })
     var guidanceCardStyle by Pref("guidanceCardStyle",
         { p -> GuidanceCardStyle.entries.firstOrNull { it.name == p.getString("guidanceCardStyle", null) } ?: GuidanceCardStyle.CLASSIC },

@@ -48,7 +48,7 @@ private fun String.lowercasedFirst() = if (isEmpty()) this else substring(0, 1).
  * when they leave it. The same rules as the iPhone app, line for line.
  */
 class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private val scope: CoroutineScope,
-                val transitWalk: Boolean = false, rejoinAtStart: Boolean = false, private val engineOverride: RouteEngine? = null) {
+                val transitWalk: Boolean = false, rejoinAtStart: Boolean = false, internal val engineOverride: RouteEngine? = null) {
     var destination by mutableStateOf(destination0); private set
     var originalParkingDestination by mutableStateOf<Place?>(null); private set
     var parkingOfferDismissed by mutableStateOf(false); private set
@@ -1157,6 +1157,12 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         fasterOffer = null
         fasterRoute = null
         if (fresh == null || stopped || paused || arrived) return
+        adopt(fresh)
+    }
+
+    /** Switch live guidance to a user-chosen alternative route without stopping navigation. */
+    fun switchRoute(fresh: Route) {
+        if (stopped || paused || arrived) return
         adopt(fresh)
     }
 

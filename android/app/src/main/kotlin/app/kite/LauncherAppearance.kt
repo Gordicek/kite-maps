@@ -8,6 +8,11 @@ import android.os.Build
 object LauncherAppearance {
     private val names = listOf("LauncherDefault", "LauncherMaps", "LauncherNight", "LauncherNightMaps")
 
+    fun activeComponent(context: Context): ComponentName {
+        val active = (if (AppSettings.launcherNightIcon) 2 else 0) + (if (AppSettings.launcherMapsName) 1 else 0)
+        return ComponentName(context.packageName, "app.kite.${names[active]}")
+    }
+
     fun apply(context: Context, night: Boolean, maps: Boolean) {
         val active = (if (night) 2 else 0) + (if (maps) 1 else 0)
         val manager = context.packageManager
@@ -29,5 +34,14 @@ object LauncherAppearance {
         }
         AppSettings.launcherNightIcon = night
         AppSettings.launcherMapsName = maps
+        runCatching {
+            QuickLaunch.sync(
+                context.applicationContext,
+                AppSettings.placeShortcuts,
+                AppSettings.home,
+                AppSettings.work,
+                AppSettings.parking,
+            )
+        }
     }
 }

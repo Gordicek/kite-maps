@@ -45,11 +45,21 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
     var showTrip by remember { mutableStateOf(false) }
     var tripDetent by remember { mutableStateOf(SheetDetent.FULL) }
     var showDepartures by remember(journey.legIndex) { mutableStateOf(false) }
+    var showSwitchTrip by remember { mutableStateOf(false) }
     var showAccess by remember(journey.legIndex, phase) { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(journey) {
         while (true) { delay(5000); now = System.currentTimeMillis() }
+    }
+    val transferAtRisk = remember(refreshedTrip, journey.legIndex, model.transitLive) {
+        val current = refreshedTrip.legs.getOrNull(journey.legIndex) ?: return@remember false
+        val nextTransit = refreshedTrip.legs.drop(journey.legIndex + 1).firstOrNull { !it.isWalk } ?: return@remember false
+        val arrDelay = (model.transitLive[current.tripId]?.exit?.arrivalDelay ?: current.delayMinutes ?: 0)
+        val arr = (model.transitLive[current.tripId]?.exit?.arrival ?: current.arrive)?.plus(if (model.transitLive[current.tripId]?.exit?.arrival != null) 0L else arrDelay * 60_000L)
+            ?: return@remember false
+        val dep = model.transitLive[nextTransit.tripId]?.board?.departure ?: nextTransit.depart ?: return@remember false
+        arr + 60_000L > dep
     }
     val walking = journey.walking
     if (walking != null && !showTrip) {
@@ -131,7 +141,27 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
                             }
                         }
                     }
-                    if (time != null && now > time + 180_000) Text(localizeLabel("This departure may have passed."), color = Vela.closed)
+                    if (time != null && now > time + 120_000) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            onClick = { showSwitchTrip = true; model.fetchTransitAlternatives() },
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(Icons.Filled.SwapHoriz, null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(18.dp))
+                                Text(
+                                    kt("This departure may have passed · Switch trip", "Tento spoj zřejmě ujel · Najít jiný spoj"),
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    fontSize = KType.caption,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton({ showDepartures = true }) { Text(localizeLabel("Departures")) }
                         Button(model::boardTransit, enabled = !journey.boarding) {
@@ -164,6 +194,27 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
                 }
                 TransitGuidance.Phase.COMPLETE -> {}
             }
+            if (phase != TransitGuidance.Phase.COMPLETE && transferAtRisk) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = { showSwitchTrip = true; model.fetchTransitAlternatives() },
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(18.dp))
+                        Text(
+                            kt("Transfer at risk due to delay · Switch trip", "Přestup je ohrožen zpožděním · Najít jiný spoj"),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontSize = KType.caption,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
             if (phase != TransitGuidance.Phase.COMPLETE)
                 TransitTransferNotes(refreshedTrip, model.transitLive, fromLeg = journey.legIndex)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -172,7 +223,7 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
                     if (entrances.isNotEmpty()) {
                         TextButton({ showAccess = true }) { Text(if (phase == TransitGuidance.Phase.RIDE) "Exits" else "Entrances") }
                     }
-                    TextButton(model::replanTransit) { Text(localizeLabel("Replan")) }
+                    TextButton({ showSwitchTrip = true; model.fetchTransitAlternatives() }) { Text(kt("Switch trip", "Jiný spoj")) }
                     TextButton({ confirmEnd = true }) { Text(localizeLabel("End")) }
                 } else Button(model::endNavigation) { Text(localizeLabel("Done")) }
             }
@@ -217,6 +268,89 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
         StationAccessDialog(accessAt, entrances, { showAccess = false }) {
             showAccess = false
             model.showStationEntrance(it)
+        }
+    }
+    if (showSwitchTrip) TripSheet(kt("Switch trip", "Jiný spoj"), kt("Close", "Zavřít"), { showSwitchTrip = false }) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    kt("Connections from your current location", "Spoje z tvé aktuální polohy"),
+                    color = secondaryText,
+                    fontSize = KType.footnote,
+                )
+                TextButton(model::fetchTransitAlternatives, enabled = !model.transitAlternativesLoading) {
+                    Text(kt("Refresh", "Obnovit"))
+                }
+            }
+            if (model.transitAlternativesLoading && model.transitAlternatives == null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(kt("Finding connections…", "Hledám spoje…"), color = secondaryText)
+                }
+            }
+            model.transitAlternativesError?.let { err ->
+                Text(err, color = Vela.closed, fontSize = KType.footnote)
+            }
+            for (alt in model.transitAlternatives.orEmpty()) {
+                val rideLegs = alt.legs.filterNot { it.isWalk }
+                Surface(
+                    color = interfaceGround,
+                    shape = RoundedCornerShape(18.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.16f)),
+                    onClick = {
+                        showSwitchTrip = false
+                        model.switchTransitTrip(alt)
+                    },
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            val times = listOfNotNull(alt.depart?.let { Fmt.time(Date(it)) }, alt.arrive?.let { Fmt.time(Date(it)) })
+                                .joinToString(" → ")
+                            Text(
+                                times.ifBlank { Fmt.duration(alt.durationSeconds.toDouble()) },
+                                color = primaryText,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = KType.headline,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(Fmt.duration(alt.durationSeconds.toDouble()), color = interfaceAccentText, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (rideLegs.isNotEmpty()) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                for (rl in rideLegs) LineChip(rl)
+                            }
+                        }
+                        val firstBoard = rideLegs.firstOrNull()?.fromName
+                        val transfers = (rideLegs.size - 1).coerceAtLeast(0)
+                        val meta = buildList {
+                            firstBoard?.takeIf(String::isNotBlank)?.let { add(kt("From $it", "Ze zastávky $it")) }
+                            add(
+                                when (transfers) {
+                                    0 -> kt("Direct", "Přímý spoj")
+                                    1 -> kt("1 transfer", "1 přestup")
+                                    else -> kt("$transfers transfers", "$transfers přestupy")
+                                },
+                            )
+                        }.joinToString(" · ")
+                        Text(meta, color = secondaryText, fontSize = KType.caption)
+                    }
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            OutlinedButton(
+                onClick = { showSwitchTrip = false; model.replanTransit() },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(kt("Open full route planner", "Otevřít celý plánovač trasy"))
+            }
         }
     }
     if (showDepartures) TripSheet("Departures", "Done", { showDepartures = false }) {

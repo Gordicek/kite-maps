@@ -86,6 +86,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
     val dark = LocalDark.current
     val ctx = LocalContext.current
     var showSteps by remember { mutableStateOf(false) }
+    var showAltRoutes by remember { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
     val parkingShown = nav.offerParking && !confirmEnd && !nav.paused
     LaunchedEffect(nav, parkingShown) {
@@ -471,8 +472,15 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                 // The things that used to be buttons on the map, out of the way until wanted.
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TripAction(Icons.Filled.Search, localizeLabel("Add stop")) { showSteps = false; model.addingStop = true }
+                    TripAction(Icons.Filled.AltRoute, kt("Routes", "Jiné trasy")) {
+                        showSteps = false
+                        showAltRoutes = true
+                        model.fetchNavAlternatives()
+                    }
                     TripAction(Icons.Filled.ShareLocation, kt("Share ETA", "Sdílet ETA")) { ctx.share(etaText()) }
                     TripAction(Icons.Filled.ZoomOutMap, kt("Overview", "Přehled")) { showSteps = false; model.overviewNav() }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TripAction(Icons.Filled.Terrain, kt("Profile", "Profil")) { showSteps = false; model.openProfile(nav.route) }
                 }
                 nav.stops.firstOrNull()?.let { stop ->
@@ -491,6 +499,93 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                     turnPreview = true
                     requestedTurn = step
                     model.previewNavTurn(step)
+                }
+            }
+        }
+    }
+    if (showAltRoutes) {
+        val currentRemaining = nav.progress?.remainingSeconds ?: nav.route.durationSeconds
+        TripSheet(kt("Alternative routes", "Alternativní trasy"), kt("Close", "Zavřít"), { showAltRoutes = false }) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        kt("Pick a route to switch live", "Klepnutím přepneš trasu za jízdy"),
+                        color = secondaryText,
+                        fontSize = KType.footnote,
+                    )
+                    TextButton(model::fetchNavAlternatives, enabled = !model.navAlternativesLoading) {
+                        Text(kt("Refresh", "Obnovit"))
+                    }
+                }
+                if (model.navAlternativesLoading && model.navAlternatives == null) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(kt("Finding alternative routes…", "Hledám alternativní trasy…"), color = secondaryText)
+                    }
+                }
+                model.navAlternativesError?.let { err ->
+                    Text(err, color = Vela.closed, fontSize = KType.footnote)
+                }
+                for (alt in model.navAlternatives.orEmpty()) {
+                    val deltaMin = kotlin.math.round((alt.durationSeconds - currentRemaining) / 60.0).toInt()
+                    val deltaLabel = when {
+                        deltaMin < 0 -> "${deltaMin} min"
+                        deltaMin > 0 -> "+$deltaMin min"
+                        else -> kt("Similar time", "Stejný čas")
+                    }
+                    val deltaColor = when {
+                        deltaMin < 0 -> Color(0xFF16A34A)
+                        deltaMin > 0 -> secondaryText
+                        else -> interfaceAccentText
+                    }
+                    Surface(
+                        color = interfaceGround,
+                        shape = RoundedCornerShape(18.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.16f)),
+                        onClick = {
+                            showAltRoutes = false
+                            model.switchNavRoute(alt)
+                        },
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    alt.summary?.takeIf(String::isNotBlank) ?: kt("Alternative route", "Alternativní trasa"),
+                                    color = primaryText,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = KType.headline,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "${Fmt.duration(alt.durationSeconds)} · ${Fmt.distance(alt.distanceMeters)}",
+                                    color = secondaryText,
+                                    fontSize = KType.footnote,
+                                )
+                            }
+                            Surface(color = deltaColor.copy(alpha = 0.14f), shape = RoundedCornerShape(10.dp)) {
+                                Text(
+                                    deltaLabel,
+                                    Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    color = deltaColor,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = KType.caption,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

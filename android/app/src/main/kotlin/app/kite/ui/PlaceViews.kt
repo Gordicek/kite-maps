@@ -780,7 +780,21 @@ private fun PlaceOverview(model: AppModel, place: Place) {
     val fuelText = remember(place.fuelPrice, liveFuel, model.searchFuelQuotes[place.id]) {
         val q = liveFuel ?: model.searchFuelQuotes[place.id]
         when {
-            q != null && q.labels.isNotEmpty() -> q.labels.joinToString(" · ")
+            q != null && q.labels.isNotEmpty() -> {
+                val date = if (q.updatedSeconds > 0L) {
+                    runCatching {
+                        val zone = java.time.ZoneId.systemDefault()
+                        val d = java.time.Instant.ofEpochSecond(q.updatedSeconds).atZone(zone).toLocalDate()
+                        val today = java.time.LocalDate.now(zone)
+                        when (d) {
+                            today -> " (${kt("today", "dnes")})"
+                            today.minusDays(1) -> " (${kt("yesterday", "včera")})"
+                            else -> " (${d.dayOfMonth}.${d.monthValue}.)"
+                        }
+                    }.getOrDefault("")
+                } else ""
+                q.labels.joinToString(" · ") + date
+            }
             !place.fuelPrice.isNullOrBlank() -> place.fuelPrice
             else -> null
         }

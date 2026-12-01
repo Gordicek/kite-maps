@@ -176,6 +176,20 @@ class MainActivity : ComponentActivity() {
         when (i.action) {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { model.openLink(it) }
             Intent.ACTION_VIEW -> i.dataString?.let { model.openLink(it) }
+            Intent.ACTION_SEARCH -> {
+                val q = i.getStringExtra(android.app.SearchManager.QUERY)?.trim()?.take(300)
+                if (!q.isNullOrBlank()) {
+                    if (app.kite.core.MapLinks.looksLikeLink(q)) model.openLink(q)
+                    else model.openKiteLink(app.kite.core.KiteLinks.Target.Search(q))
+                }
+            }
+            Intent.ACTION_PROCESS_TEXT -> {
+                val q = i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim()?.take(300)
+                if (!q.isNullOrBlank()) {
+                    if (app.kite.core.MapLinks.looksLikeLink(q)) model.openLink(q)
+                    else model.openKiteLink(app.kite.core.KiteLinks.Target.Search(q))
+                }
+            }
             "app.kite.HOME" -> model.perform(LaunchKind.HOME)
             "app.kite.WORK" -> model.perform(LaunchKind.WORK)
             "app.kite.CAR" -> model.perform(LaunchKind.CAR)
@@ -211,10 +225,13 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     val s = AppSettings
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val inPip = activity.inPip
-    LaunchedEffect(s.placeShortcuts) {
+    LaunchedEffect(s.placeShortcuts, s.home, s.work, s.parking, s.launcherNightIcon, s.launcherMapsName) {
         val places = s.placeShortcuts
+        val home = s.home
+        val work = s.work
+        val parking = s.parking
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { QuickLaunch.sync(activity.applicationContext, places) }
+            runCatching { QuickLaunch.sync(activity.applicationContext, places, home, work, parking) }
         }
     }
     val kiteMap = remember { KiteMap(model, ctx.applicationContext).also { DemoScript.kite = it } }

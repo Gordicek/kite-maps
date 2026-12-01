@@ -21,5 +21,7 @@ class KiteLinksTests {
         assertNull(KiteLinks.parse("kite://directions?lat=49.6&lng=180.1"))
         assertNull(KiteLinks.parse("kite://shortcut"))
         assertNull(KiteLinks.parse("https://map/?lat=49.6&lng=17.25"))
+        assertEquals(true, MapLinks.looksLikeLink("https://maps.google.cz/?q=Olomouc"))
+        assertEquals(true, MapLinks.looksLikeLink("https://g.co/maps/abc123"))
     }
 }

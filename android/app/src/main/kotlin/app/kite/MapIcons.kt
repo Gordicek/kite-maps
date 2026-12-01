@@ -160,9 +160,60 @@ object MapIcons {
             canvas.drawText(String(Character.toChars(glyph.code)), center, y - (text.ascent() + text.descent()) / 2f, text)
         }
 
+    private fun mixColor(base: Int, overlay: Int, overlayRatio: Float): Int {
+        val t = overlayRatio.coerceIn(0f, 1f)
+        val r = (Color.red(base) * (1f - t) + Color.red(overlay) * t).toInt().coerceIn(0, 255)
+        val g = (Color.green(base) * (1f - t) + Color.green(overlay) * t).toInt().coerceIn(0, 255)
+        val b = (Color.blue(base) * (1f - t) + Color.blue(overlay) * t).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
+
+    private fun shadeColor(color: Int, factor: Float): Int {
+        val r = (Color.red(color) * factor).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) * factor).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) * factor).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
+
     private val plates = mutableMapOf<MarkerTheme, Bitmap>()
-    private fun drawThemePlate(canvas: Canvas, icon: ImageVector, tint: Int, size: Float): Boolean {
+    private fun drawThemePlate(canvas: Canvas, icon: ImageVector, tint: Int, size: Float, emphasized: Boolean = false): Boolean {
         val theme = AppSettings.markerTheme
+        if (theme == MarkerTheme.M3_TONAL) {
+            val pad = size * 0.09f
+            val shape = RectF(pad, pad, size - pad, size - pad)
+            val corner = size * 0.30f
+            // Soft M3 elevation shadow
+            canvas.save()
+            canvas.translate(0f, size * 0.03f)
+            canvas.drawRoundRect(shape, corner, corner, paint(c(0x0B1220, 0.24f)).apply {
+                maskFilter = android.graphics.BlurMaskFilter(size * 0.055f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+            })
+            canvas.restore()
+            val container = if (emphasized) tint else mixColor(Color.WHITE, tint, 0.16f)
+            val border = if (emphasized) Color.WHITE else mixColor(Color.WHITE, tint, 0.48f)
+            val glyphColor = if (emphasized) Color.WHITE else shadeColor(tint, 0.70f)
+            canvas.drawRoundRect(shape, corner, corner, paint(container))
+            canvas.drawRoundRect(shape, corner, corner, paint(border, Paint.Style.STROKE, size * 0.055f))
+            val halfGlyph = size * 0.255f
+            val center = size / 2f
+            drawIcon(canvas, icon, RectF(center - halfGlyph, center - halfGlyph, center + halfGlyph, center + halfGlyph), glyphColor)
+            return true
+        }
+        if (theme == MarkerTheme.MINIMAL) {
+            val center = size / 2f
+            val radius = size * 0.41f
+            canvas.save()
+            canvas.translate(0f, size * 0.025f)
+            canvas.drawCircle(center, center, radius, paint(c(0x0B1220, 0.22f)).apply {
+                maskFilter = android.graphics.BlurMaskFilter(size * 0.045f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+            })
+            canvas.restore()
+            canvas.drawCircle(center, center, radius, paint(tint))
+            canvas.drawCircle(center, center, radius, paint(Color.WHITE, Paint.Style.STROKE, size * 0.058f))
+            val halfGlyph = size * 0.24f
+            drawIcon(canvas, icon, RectF(center - halfGlyph, center - halfGlyph, center + halfGlyph, center + halfGlyph), Color.WHITE)
+            return true
+        }
         if (theme.assetPack != null) {
             val center = size / 2f
             val radius = size * 0.43f
@@ -189,33 +240,49 @@ object MapIcons {
     private fun placeBadge(icon: ImageVector, tint: Int, search: Boolean): Bitmap {
         if (AppSettings.markerTheme == MarkerTheme.VELA) return velaPlace(icon, if (search) 49f else 51f, search)
         return image(44f, 44f) { cv ->
-            if (drawThemePlate(cv, icon, tint, 44f)) return@image
+            if (drawThemePlate(cv, icon, tint, 44f, emphasized = search)) return@image
+            // Redesigned Kite Classic: crisp tonal gradient in pure category hue + soft blur shadow + clean rim.
+            val topColor = mixColor(tint, Color.WHITE, 0.14f)
+            val bottomColor = shadeColor(tint, 0.78f)
             if (search) {
                 val marker = Path().apply {
                     moveTo(22f, 42f)
                     cubicTo(19.2f, 38.1f, 17.5f, 35.5f, 13.9f, 34f)
-                    arcTo(RectF(3.2f, 2f, 40.8f, 37f), 115f, 310f, false)
+                    arcTo(RectF(3.5f, 2.5f, 40.5f, 36.8f), 115f, 310f, false)
                     cubicTo(26.5f, 35.5f, 24.8f, 38.1f, 22f, 42f)
                     close()
                 }
                 cv.save()
-                cv.translate(0f, 1.1f)
-                cv.drawPath(marker, paint(c(0x101827, 0.62f), Paint.Style.STROKE, 2.7f))
+                cv.translate(0f, 1.4f)
+                cv.drawPath(marker, paint(c(0x0B1220, 0.34f)).apply {
+                    maskFilter = android.graphics.BlurMaskFilter(2.2f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+                })
                 cv.restore()
-                cv.drawPath(marker, paint(tint))
-                cv.drawPath(marker, paint(Color.WHITE, Paint.Style.STROKE, 2.0f))
-                drawIcon(cv, icon, RectF(12f, 9.5f, 32f, 29.5f), Color.WHITE)
+                val body = paint(tint).apply {
+                    shader = LinearGradient(0f, 2.5f, 0f, 40f, intArrayOf(topColor, tint, bottomColor), null, Shader.TileMode.CLAMP)
+                }
+                cv.drawPath(marker, body)
+                cv.drawPath(marker, paint(Color.WHITE, Paint.Style.STROKE, 2.1f))
+                drawIcon(cv, icon, RectF(12.2f, 9.8f, 31.8f, 29.4f), Color.WHITE)
                 return@image
             }
-            val shape = RectF(4f, 4f, 40f, 40f)
-            val corner = 10f
-            cv.drawRoundRect(RectF(shape.left, shape.top + 1.6f, shape.right, shape.bottom + 1.6f), corner, corner, paint(c(0x0B1828, 0.38f)))
+            val shape = RectF(4.5f, 4.5f, 39.5f, 39.5f)
+            val corner = 12f
+            cv.save()
+            cv.translate(0f, 1.5f)
+            cv.drawRoundRect(shape, corner, corner, paint(c(0x0B1220, 0.30f)).apply {
+                maskFilter = android.graphics.BlurMaskFilter(2.1f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+            })
+            cv.restore()
             val body = paint(tint).apply {
-                shader = LinearGradient(0f, 4f, 0f, 40f, intArrayOf(tint, c(0x111C34)), null, Shader.TileMode.CLAMP)
+                shader = LinearGradient(0f, 4.5f, 0f, 39.5f, intArrayOf(topColor, tint, bottomColor), null, Shader.TileMode.CLAMP)
             }
             cv.drawRoundRect(shape, corner, corner, body)
-            cv.drawRoundRect(shape, corner, corner, paint(c(0xFFFFFF, 0.85f), Paint.Style.STROKE, 2f))
-            drawIcon(cv, icon, RectF(11f, 11f, 33f, 33f), Color.WHITE)
+            // Subtle specular inner ring
+            val inner = RectF(6.2f, 6.2f, 37.8f, 37.8f)
+            cv.drawRoundRect(inner, corner - 1.5f, corner - 1.5f, paint(c(0xFFFFFF, 0.24f), Paint.Style.STROKE, 1.0f))
+            cv.drawRoundRect(shape, corner, corner, paint(Color.WHITE, Paint.Style.STROKE, 2.1f))
+            drawIcon(cv, icon, RectF(11.8f, 11.8f, 32.2f, 32.2f), Color.WHITE)
         }
     }
 
@@ -462,7 +529,7 @@ object MapIcons {
 
     fun waze(k: WazeAlert.Kind) = if (AppSettings.markerTheme.let { it == MarkerTheme.CLASSIC || it == MarkerTheme.VELA })
         badge(c(wazeColor(k))) { cv, _ -> drawIcon(cv, wazeIcon(k), RectF(12f, 12f, 34f, 34f), Color.WHITE) }
-        else image(34.5f, 34.5f) { drawThemePlate(it, wazeIcon(k), c(wazeColor(k)), 34.5f) }
+        else image(34.5f, 34.5f) { drawThemePlate(it, wazeIcon(k), c(wazeColor(k)), 34.5f, emphasized = true) }
 
     /** A 46-unit badge drawn at 34.5 dp: white rim, colored field, then the glyph. */
     private fun badge(color: Int, glyph: (Canvas, Int) -> Unit) = image(34.5f, 34.5f) { cv ->
@@ -541,9 +608,14 @@ object MapIcons {
                 maskFilter = android.graphics.BlurMaskFilter(1.05f, android.graphics.BlurMaskFilter.Blur.NORMAL)
             })
             cv.restore()
-            cv.drawPath(pin, paint(if (satellite) Color.WHITE else c(0x9AA0A6)))
-            cv.drawCircle(center, center, 8.15f, paint(categoryColor))
-            drawIcon(cv, icon, RectF(9f, 9f, 20f, 20f), Color.WHITE)
+            val topColor = mixColor(categoryColor, Color.WHITE, 0.14f)
+            val bottomColor = shadeColor(categoryColor, 0.80f)
+            cv.drawPath(pin, paint(if (satellite) Color.WHITE else Color.WHITE))
+            val innerPaint = paint(categoryColor).apply {
+                shader = LinearGradient(0f, 5f, 0f, 24f, intArrayOf(topColor, categoryColor, bottomColor), null, Shader.TileMode.CLAMP)
+            }
+            cv.drawCircle(center, center, 8.2f, innerPaint)
+            drawIcon(cv, icon, RectF(9.1f, 9.1f, 19.9f, 19.9f), Color.WHITE)
         }
     }
 

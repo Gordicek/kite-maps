@@ -16,22 +16,30 @@ import java.util.zip.GZIPInputStream
 
 object FuelPrices {
     data class Quote(val labels: List<String>, val updatedSeconds: Long, val isRegionalAverage: Boolean = false)
-    internal data class Station(val position: LatLng, val quote: Quote, val name: String = "")
+    internal data class Station(
+        val position: LatLng,
+        val quote: Quote,
+        val name: String = "",
+        val googlePlaceId: String? = null,
+    )
 
     private const val GB_FEED = "https://github.com/PimpinPumpkin/Vela/releases/download/fuel-gb/fuel-gb.csv.gz"
+    private const val KDE_TANKOVAT_NEAR = "https://kdetankovat.cz/api/stations/near"
     private const val TANK_ONO_URL = "https://m.tank-ono.cz/cz/index.php?page=cenik"
     private const val CESKY_BENZIN_N95 = "https://www.ceskybenzin.cz/mapa.php?typ_palivo=1"
     private const val CESKY_BENZIN_DIESEL = "https://www.ceskybenzin.cz/mapa.php?typ_palivo=3"
     private const val IPUMPUJ_N95 = "https://www.ipumpuj.cz/mapa.php?typ_palivo=1"
     private const val IPUMPUJ_DIESEL = "https://www.ipumpuj.cz/mapa.php?typ_palivo=3"
     private const val MAX_AGE = 7 * 24 * 60 * 60L
-    private const val CZ_MAX_AGE_DAYS = 21L
+    private const val CZ_MAX_AGE_DAYS = 7L
 
     private val lock = Mutex()
     private var checkedAt = 0L
     private var stations = emptyList<Station>()
 
+    private data class CzTileCache(val fetchedDay: LocalDate, val checkedAt: Long, val stations: List<Station>)
     private val czLock = Mutex()
+    private val kdeTiles = LinkedHashMap<Long, CzTileCache>()
     private var onoCheckedAt = 0L
     private var onoFetchedDay: LocalDate? = null
     private var onoQuote: Quote? = null
@@ -287,7 +295,73 @@ object FuelPrices {
         }
     }
 
+    private data class KdeEntry(
+        val id: Long,
+        val pos: LatLng,
+        val name: String,
+        val googlePlaceId: String?,
+        val price: Double,
+        val updatedSec: Long,
+    )
+
+    internal fun parseKdeTankovatNear(n95Json: String?, dieselJson: String?, nowSec: Long): List<Station> {
+        val minEpochSec = nowSec - CZ_MAX_AGE_DAYS * 86_400L
+        fun parseIsoEpoch(raw: String?): Long? = raw?.trim()?.takeIf(String::isNotBlank)?.let { s ->
+            runCatching { java.time.OffsetDateTime.parse(s).toEpochSecond() }.getOrNull()
+                ?: runCatching { java.time.Instant.parse(s).epochSecond }.getOrNull()
+        }
+        fun extract(json: String?): List<KdeEntry> {
+            if (json.isNullOrBlank()) return emptyList()
+            val root = runCatching { Json.parse(json).asMap() }.getOrNull() ?: return emptyList()
+            val list = root["stations"].asMaps().orEmpty()
+            return list.mapNotNull { m ->
+                val id = (m["id"] as? Number)?.toLong() ?: return@mapNotNull null
+                val lat = (m["lat"] as? Number)?.toDouble() ?: return@mapNotNull null
+                val lng = (m["lng"] as? Number)?.toDouble() ?: return@mapNotNull null
+                val priceObj = m["price"]?.asMap() ?: return@mapNotNull null
+                val price = (priceObj["price_czk"] as? Number)?.toDouble()?.takeIf { it in 15.0..95.0 }
+                    ?: return@mapNotNull null
+                if (priceObj["stale"] == true) return@mapNotNull null
+                val updatedSec = parseIsoEpoch(priceObj["updated_at"] as? String) ?: nowSec
+                if (updatedSec < minEpochSec) return@mapNotNull null
+                val pos = LatLng(lat, lng)
+                if (!nearCzechia(pos)) return@mapNotNull null
+                val title = listOfNotNull(m["brand"] as? String, m["title"] as? String, m["name"] as? String)
+                    .map(String::trim).filter(String::isNotBlank).distinct().joinToString(" ")
+                val placeId = (m["google_place_id"] as? String)?.trim()?.takeIf(String::isNotBlank)
+                KdeEntry(id, pos, title, placeId, price, updatedSec)
+            }
+        }
+        val n95List = extract(n95Json)
+        val dieselList = extract(dieselJson)
+        val byId = LinkedHashMap<Long, Pair<KdeEntry?, KdeEntry?>>()
+        for (e in n95List) byId[e.id] = e to null
+        for (e in dieselList) {
+            val prev = byId[e.id]
+            byId[e.id] = (prev?.first) to e
+        }
+        fun fmtCz(v: Double) = String.format(Locale.US, "%.2f", v).replace('.', ',') + " Kč"
+        return byId.values.mapNotNull { (n, d) ->
+            val ref = n ?: d ?: return@mapNotNull null
+            val labels = buildList {
+                n?.let { add("N95 ${fmtCz(it.price)}") }
+                d?.let { add("Nafta ${fmtCz(it.price)}") }
+            }
+            if (labels.isEmpty()) null
+            else Station(
+                position = ref.pos,
+                quote = Quote(labels, maxOf(n?.updatedSec ?: 0L, d?.updatedSec ?: 0L)),
+                name = ref.name,
+                googlePlaceId = ref.googlePlaceId,
+            )
+        }
+    }
+
     internal fun matchCzechStation(place: Place, list: List<Station>): Quote? {
+        val pid = place.placeId?.trim()?.takeIf(String::isNotBlank)
+        if (pid != null) {
+            list.firstOrNull { it.googlePlaceId == pid }?.let { return it.quote }
+        }
         val point = place.location
         val targetBrand = brandToken(place.name)
         val nearby = list.mapNotNull { st ->
@@ -344,38 +418,77 @@ object FuelPrices {
     private fun decodeCzHtml(body: ByteArray): String =
         runCatching { String(body, java.nio.charset.Charset.forName("windows-1250")) }.getOrElse { body.toString(Charsets.UTF_8) }
 
+    private val kdeHeaders = mapOf(
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+        "Accept" to "application/json",
+        "Referer" to "https://kdetankovat.cz/",
+    )
+
+    private fun kdeTileKey(p: LatLng): Long {
+        val latCell = kotlin.math.round(p.lat * 10.0).toLong()
+        val lngCell = kotlin.math.round(p.lng * 10.0).toLong()
+        return (latCell shl 32) xor (lngCell and 0xFFFFFFFFL)
+    }
+
+    private suspend fun fetchKdeTankovatArea(anchor: LatLng, today: LocalDate, now: Long, minTtl: Long): List<Station> {
+        val key = kdeTileKey(anchor)
+        val cached = czLock.withLock {
+            kdeTiles[key]?.takeIf { it.fetchedDay == today && now - it.checkedAt < minTtl }?.stations
+        }
+        if (cached != null) return cached
+        val latStr = String.format(Locale.US, "%.4f", anchor.lat)
+        val lngStr = String.format(Locale.US, "%.4f", anchor.lng)
+        val (n95Json, dieselJson) = coroutineScope {
+            val n = async {
+                runCatching {
+                    Http.get("$KDE_TANKOVAT_NEAR?lat=$latStr&lng=$lngStr&radius_km=10&fuel=natural95&sort=distance", kdeHeaders)
+                        .takeIf { it.ok }?.text
+                }.getOrNull()
+            }
+            val d = async {
+                runCatching {
+                    Http.get("$KDE_TANKOVAT_NEAR?lat=$latStr&lng=$lngStr&radius_km=10&fuel=nafta&sort=distance", kdeHeaders)
+                        .takeIf { it.ok }?.text
+                }.getOrNull()
+            }
+            n.await() to d.await()
+        }
+        val parsed = parseKdeTankovatNear(n95Json, dieselJson, now)
+        if (parsed.isNotEmpty()) {
+            czLock.withLock {
+                if (kdeTiles.size > 24) kdeTiles.entries.iterator().apply { if (hasNext()) { next(); remove() } }
+                kdeTiles[key] = CzTileCache(today, now, parsed)
+            }
+        }
+        return parsed
+    }
+
     private suspend fun fetchCzechQuotes(candidates: List<Place>, forceRefresh: Boolean = false): Map<String, Quote> {
         val now = System.currentTimeMillis() / 1000
         val today = LocalDate.now(ZoneId.of("Europe/Prague"))
         val hasOno = candidates.any { "ono" in Place.fold(it.name) }
-        val minTtl = if (forceRefresh) 2 * 60L else 15 * 60L
-        val (stationsData, ono) = czLock.withLock {
-            coroutineScope {
-                val stationsJob = async {
-                    val dayChanged = czFetchedDay != today
-                    if (czStations.isEmpty() || dayChanged || now - czStationsCheckedAt >= minTtl) {
-                        val n95Deferred = async {
-                            runCatching { Http.get(CESKY_BENZIN_N95, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
-                                ?.takeIf { czArrayRegex.containsMatchIn(it) }
-                                ?: runCatching { Http.get(IPUMPUJ_N95, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
-                        }
-                        val dieselDeferred = async {
-                            runCatching { Http.get(CESKY_BENZIN_DIESEL, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
-                                ?.takeIf { czArrayRegex.containsMatchIn(it) }
-                                ?: runCatching { Http.get(IPUMPUJ_DIESEL, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
-                        }
-                        val parsed = parseCeskyBenzinStations(n95Deferred.await(), dieselDeferred.await(), now)
-                        if (parsed.isNotEmpty()) {
-                            czStations = parsed
-                            czStationsCheckedAt = now
-                            czFetchedDay = today
-                        }
-                    }
-                    czStations
-                }
-                val onoJob = async {
+        val minTtl = if (forceRefresh) 2 * 60L else 30 * 60L
+
+        // Cluster candidates into at most 3 spatial tiles (radius 10 km covers ~20 km diameter each).
+        val tileAnchors = mutableListOf<LatLng>()
+        for (p in candidates) {
+            if (tileAnchors.none { it.distanceTo(p.location) <= 8_000.0 }) {
+                tileAnchors += p.location
+                if (tileAnchors.size >= 3) break
+            }
+        }
+
+        val (kdeStations, ono) = coroutineScope {
+            val kdeJob = async {
+                tileAnchors.map { anchor ->
+                    async { fetchKdeTankovatArea(anchor, today, now, minTtl) }
+                }.flatMap { it.await() }
+            }
+            val onoJob = async {
+                if (!hasOno) return@async null
+                czLock.withLock {
                     val onoDayChanged = onoFetchedDay != today
-                    if (hasOno && (onoQuote == null || onoDayChanged || now - onoCheckedAt >= minTtl)) {
+                    if (onoQuote == null || onoDayChanged || now - onoCheckedAt >= minTtl) {
                         runCatching {
                             val resp = Http.get(TANK_ONO_URL, browserHeaders)
                             if (resp.ok) parseTankOnoHtml(resp.text, now)?.let {
@@ -387,11 +500,19 @@ object FuelPrices {
                     }
                     onoQuote
                 }
-                stationsJob.await() to onoJob.await()
+            }
+            kdeJob.await() to onoJob.await()
+        }
+
+        val out = LinkedHashMap<String, Quote>()
+        // Match against fresh live per-station Czech feed (kdetankovat.cz: Google Places + chain feeds).
+        if (kdeStations.isNotEmpty()) {
+            for (p in candidates) {
+                matchCzechStation(p, kdeStations)?.let { out[p.id] = it }
             }
         }
-        val out = LinkedHashMap<String, Quote>()
-        // Fetch live official daily prices for any Globus hypermarket fuel stations directly from globus.cz.
+
+        // Direct official Globus live prices (override only if fresher or missing).
         val globusHits = candidates.mapNotNull { p ->
             if ("globus" !in Place.fold(p.name)) return@mapNotNull null
             val store = globusStores.minByOrNull { it.pos.distanceTo(p.location) }
@@ -414,13 +535,52 @@ object FuelPrices {
                     }
                 }.mapNotNull { def -> def.await().let { (id, q) -> q?.let { id to it } } }
             }
-            for ((id, q) in fetchedGlobus) out[id] = q
+            for ((id, q) in fetchedGlobus) {
+                val existing = out[id]
+                if (existing == null || q.updatedSeconds >= existing.updatedSeconds) out[id] = q
+            }
         }
-        for (p in candidates) {
-            if (p.id in out) continue
-            val isOno = "ono" in Place.fold(p.name)
-            val q = if (isOno && ono != null) ono else matchCzechStation(p, stationsData)
-            if (q != null) out[p.id] = q
+
+        // Direct official Tank ONO nationwide price list.
+        if (ono != null) {
+            for (p in candidates) {
+                if ("ono" in Place.fold(p.name)) {
+                    val existing = out[p.id]
+                    if (existing == null || ono.updatedSeconds >= existing.updatedSeconds) out[p.id] = ono
+                }
+            }
+        }
+
+        // Fallback to ceskybenzin.cz / ipumpuj.cz ONLY for any still-unmatched stations (within 7 days).
+        val remaining = candidates.filter { it.id !in out }
+        if (remaining.isNotEmpty()) {
+            val fallbackData = czLock.withLock {
+                val dayChanged = czFetchedDay != today
+                if (czStations.isEmpty() || dayChanged || now - czStationsCheckedAt >= minTtl) {
+                    val parsed = coroutineScope {
+                        val n95Deferred = async {
+                            runCatching { Http.get(CESKY_BENZIN_N95, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
+                                ?.takeIf { czArrayRegex.containsMatchIn(it) }
+                                ?: runCatching { Http.get(IPUMPUJ_N95, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
+                        }
+                        val dieselDeferred = async {
+                            runCatching { Http.get(CESKY_BENZIN_DIESEL, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
+                                ?.takeIf { czArrayRegex.containsMatchIn(it) }
+                                ?: runCatching { Http.get(IPUMPUJ_DIESEL, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
+                        }
+                        parseCeskyBenzinStations(n95Deferred.await(), dieselDeferred.await(), now)
+                    }
+                    if (parsed.isNotEmpty()) {
+                        czStations = parsed
+                        czStationsCheckedAt = now
+                        czFetchedDay = today
+                    }
+                }
+                czStations
+            }
+            for (p in remaining) {
+                matchCzechStation(p, fallbackData)?.let { out[p.id] = it }
+            }
         }
         return out
     }

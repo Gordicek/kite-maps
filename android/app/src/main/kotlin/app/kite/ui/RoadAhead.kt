@@ -128,7 +128,7 @@ internal fun RoadAheadPreview(percent: Int = AppSettings.wazeStripPercent) {
 @Composable
 private fun RoadGlyph(icon: ImageVector, label: String, size: Dp, tint: Color) {
     val theme = AppSettings.markerTheme
-    if (theme == app.kite.MarkerTheme.CLASSIC) {
+    if (theme == app.kite.MarkerTheme.VELA || theme == app.kite.MarkerTheme.CLASSIC) {
         Icon(icon, label, Modifier.size(size), tint = tint)
     } else {
         val bitmap = remember(theme, icon, tint) { MapIcons.stripBadge(icon, tint.toArgb()).asImageBitmap() }

@@ -62,7 +62,7 @@ object MapLinks {
     }
 
     private val linkRe = Regex(
-        "(https?://)?[A-Za-z0-9.-]*(google\\.[a-z.]+/maps|maps\\.google\\.[a-z.]+|goo\\.gl|share\\.google|waze\\.com|maps\\.apple\\.com)[^\\s]*",
+        "(https?://)?[A-Za-z0-9.-]*(google\\.[a-z.]+/maps|maps\\.google\\.[a-z.]+|goo\\.gl|g\\.co/(?:kgs|maps)|share\\.google|waze\\.com|maps\\.apple\\.com)[^\\s]*",
         RegexOption.IGNORE_CASE,
     )
 

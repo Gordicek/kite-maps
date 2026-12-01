@@ -230,6 +230,14 @@ class AppModel {
     var nav by mutableStateOf<Navigator?>(null)
         private set
     var transitGuidance by mutableStateOf<TransitGuidance?>(null)
+    var transitAlternatives by mutableStateOf<List<TransitTrip>?>(null)
+    var transitAlternativesLoading by mutableStateOf(false)
+    var transitAlternativesError by mutableStateOf<String?>(null)
+    var navAlternatives by mutableStateOf<List<Route>?>(null)
+    var navAlternativesLoading by mutableStateOf(false)
+    var navAlternativesError by mutableStateOf<String?>(null)
+    private var transitAltJob: Job? = null
+    private var navAltJob: Job? = null
         private set
     val mapNavigator: Navigator? get() = nav ?: transitGuidance?.walking
     val isGuiding: Boolean get() = nav != null || transitGuidance != null
@@ -2281,6 +2289,142 @@ class AppModel {
         showTransit()
     }
 
+    /** Load live alternative transit trips from the current location while staying in active transit navigation. */
+    fun fetchTransitAlternatives() {
+        val session = transitGuidance ?: return
+        val from = location.last?.coord
+            ?: session.leg?.calls?.firstOrNull()?.at
+            ?: session.leg?.path?.firstOrNull()
+            ?: return
+        val to = session.destination.location
+        transitAltJob?.cancel()
+        transitAlternativesLoading = true
+        transitAlternativesError = null
+        transitAltJob = scope.launch {
+            try {
+                val lang = if (PlaceContentLanguage.czech) "cs" else "en"
+                val opts = TransitOptions()
+                val page = runCatching {
+                    Transitous.plan(from, to, null, false, opts, null)
+                }.getOrNull()
+                ensureActive()
+                var trips = page?.trips.orEmpty()
+                if (trips.isEmpty() && !settings.noGoogle) {
+                    val gRes = runCatching {
+                        GoogleWebSession.planTransit(KiteApp.app, from, to, null, false, lang, opts)
+                    }.getOrNull()
+                    ensureActive()
+                    trips = gRes?.trips.orEmpty().distinctBy(GoogleTransitParser::dedupKey)
+                }
+                if (transitGuidance !== session) return@launch
+                val sorted = trips.filter { it.legs.isNotEmpty() }.sortedBy { it.arrive ?: it.depart ?: Long.MAX_VALUE }
+                transitAlternatives = sorted
+                if (sorted.isEmpty()) {
+                    transitAlternativesError = kt("No alternative connections found right now.", "Teď se nepodařilo najít jiné spoje.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (transitGuidance === session) {
+                    transitAlternativesError = Connectivity.explain(kt("Couldn't load alternative connections.", "Nepodařilo se načíst alternativní spoje."))
+                }
+            } finally {
+                if (currentCoroutineContext().isActive) transitAlternativesLoading = false
+            }
+        }
+    }
+
+    /** Seamlessly switch active transit navigation to [trip] without ending guidance or dropping GPS. */
+    fun switchTransitTrip(trip: TransitTrip) {
+        val old = transitGuidance ?: return
+        if (trip.legs.isEmpty()) return
+        transitAltJob?.cancel()
+        transitClockJob?.cancel()
+        transitWalkJob?.cancel()
+        transitBoardJob?.cancel()
+        transitDeparturesJob?.cancel()
+        old.walking?.stop()
+        transitAlternatives = null
+        transitAlternativesLoading = false
+        transitAlternativesError = null
+        val session = TransitGuidance(trip, old.destination)
+        transitGuidance = session
+        location.last?.let { session.observe(it) }
+        transitClockJob = scope.launch {
+            while (transitGuidance === session && session.phase != TransitGuidance.Phase.COMPLETE) {
+                delay(5_000)
+                session.tick(System.currentTimeMillis(), transitLive[session.leg?.tripId])
+            }
+        }
+        session.prepareLeg()
+        setTransitLeg(session)
+    }
+
+    /** Load live alternative routes from the current position during active driving/cycling/walking navigation. */
+    fun fetchNavAlternatives() {
+        val n = nav ?: return
+        val from = location.last?.coord ?: n.route.polyline.firstOrNull() ?: return
+        val to = n.destination.location
+        val mode = n.route.mode
+        val via = n.stops.map { it.location }
+        val heading = location.last?.takeIf { mode == TravelMode.DRIVE && it.speed >= 4 && it.courseKnown }?.course
+        val effective = VehicleProfiles.resolve(
+            profile = settings.vehicleProfile,
+            ownedVignettes = settings.ownedVignettes,
+            autoCountryVignette = settings.autoCountryVignette,
+            points = listOf(from) + via + to,
+            manualAvoidHighways = settings.avoidHighways,
+            manualAvoidTolls = settings.avoidTolls,
+        )
+        val engine = n.engineOverride ?: settings.routeEngine(mode)
+        navAltJob?.cancel()
+        navAlternativesLoading = true
+        navAlternativesError = null
+        navAltJob = scope.launch {
+            try {
+                val res = Directions.routes(
+                    from, to, mode,
+                    avoidHighways = if (mode == TravelMode.DRIVE) effective.avoidHighways else false,
+                    avoidTolls = if (mode == TravelMode.DRIVE) effective.avoidTolls else false,
+                    useGoogle = !settings.noGoogle,
+                    via = via,
+                    heading = heading,
+                    alternatives = true,
+                    mapboxToken = settings.activeMapboxToken,
+                    engine = engine,
+                )
+                ensureActive()
+                if (nav !== n) return@launch
+                val list = res.routes.sortedBy { it.durationSeconds }
+                navAlternatives = list
+                if (list.isEmpty()) {
+                    navAlternativesError = kt("No alternative routes available right now.", "Žádné alternativní trasy nejsou k dispozici.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (nav === n) {
+                    navAlternativesError = Connectivity.explain(kt("Couldn't load alternative routes.", "Nepodařilo se načíst alternativní trasy."))
+                }
+            } finally {
+                if (currentCoroutineContext().isActive) navAlternativesLoading = false
+            }
+        }
+    }
+
+    /** Switch active turn-by-turn navigation to [route] without interrupting GPS or voice guidance. */
+    fun switchNavRoute(route: Route) {
+        val n = nav ?: return
+        navAltJob?.cancel()
+        navAlternatives = null
+        navAlternativesLoading = false
+        navAlternativesError = null
+        n.switchRoute(route)
+        rememberTrip(n)
+        recenterNav()
+        mapTick++
+    }
+
     fun stopTransitOverview() {
         if (transitGuidance?.overviewing == true) map?.cancelTransitions()
         transitGuidance?.overviewing = false
@@ -2447,6 +2591,14 @@ class AppModel {
         transitBoardJob?.cancel()
         transitClockJob?.cancel()
         transitDeparturesJob?.cancel()
+        transitAltJob?.cancel()
+        navAltJob?.cancel()
+        transitAlternatives = null
+        transitAlternativesLoading = false
+        transitAlternativesError = null
+        navAlternatives = null
+        navAlternativesLoading = false
+        navAlternativesError = null
         transitGuidance?.walking?.stop()
         transitGuidance = null
         navigationPlace = null

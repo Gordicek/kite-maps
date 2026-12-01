@@ -42,4 +42,35 @@ class FuelPricesTests {
             FuelPrices.rankedStations(listOf(farther, duplicate, nearby, otherEntrance, primary), here).map { it.id })
     }
 
+    @Test fun parsesKdeTankovatAndMatchesByPlaceIdAndBrand() {
+        val now = java.time.OffsetDateTime.parse("2026-12-01T17:00:00+00:00").toEpochSecond()
+        val n95 = """
+            {"stations":[
+              {"id":2075,"name":"Globus čerpací stanice","title":"Globus Pražská","brand":"Globus","lat":49.6012,"lng":17.2192,"google_place_id":"ChIJ_globus","price":{"price_czk":35.9,"updated_at":"2026-12-01T11:17:44+00:00","stale":false}},
+              {"id":2073,"name":"ORLEN","title":"Orlen Olomouc","brand":"ORLEN","lat":49.5930,"lng":17.2500,"google_place_id":"ChIJ_orlen","price":{"price_czk":37.9,"updated_at":"2026-11-30T14:00:00+00:00","stale":false}},
+              {"id":9999,"name":"Stale Pump","title":"Stale","brand":"Shell","lat":49.5930,"lng":17.2505,"google_place_id":"ChIJ_stale","price":{"price_czk":39.9,"updated_at":"2026-11-10T10:00:00+00:00","stale":true}}
+            ]}
+        """.trimIndent()
+        val nafta = """
+            {"stations":[
+              {"id":2075,"name":"Globus čerpací stanice","title":"Globus Pražská","brand":"Globus","lat":49.6012,"lng":17.2192,"google_place_id":"ChIJ_globus","price":{"price_czk":40.5,"updated_at":"2026-12-01T11:17:44+00:00","stale":false}},
+              {"id":2073,"name":"ORLEN","title":"Orlen Olomouc","brand":"ORLEN","lat":49.5930,"lng":17.2500,"google_place_id":"ChIJ_orlen","price":{"price_czk":42.5,"updated_at":"2026-12-01T08:00:00+00:00","stale":false}}
+            ]}
+        """.trimIndent()
+        val stations = FuelPrices.parseKdeTankovatNear(n95, nafta, now)
+        assertEquals(2, stations.size)
+
+        // Exact google_place_id match even if coordinates drift slightly
+        val globus = Place("g:1", "Globus", LatLng(49.605, 17.225), "google", fuelStation = true, placeId = "ChIJ_globus")
+        assertEquals(listOf("N95 35,90 Kč", "Nafta 40,50 Kč"), FuelPrices.matchCzechStation(globus, stations)?.labels)
+
+        // Brand + proximity match without placeId
+        val orlen = Place("osm:2", "Benzina ORLEN", LatLng(49.5932, 17.2502), "osm", fuelStation = true)
+        assertEquals(listOf("N95 37,90 Kč", "Nafta 42,50 Kč"), FuelPrices.matchCzechStation(orlen, stations)?.labels)
+
+        // Never cross-match a different brand across the street
+        val shell = Place("osm:3", "Shell", LatLng(49.5931, 17.2501), "osm", fuelStation = true)
+        assertNull(FuelPrices.matchCzechStation(shell, stations))
+    }
+
 }
