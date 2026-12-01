@@ -26,8 +26,10 @@ import com.mapbox.maps.MapSnapshotOptions
 import com.mapbox.common.MapboxOptions
 import com.mapbox.maps.Size
 import com.mapbox.maps.Snapshotter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.maplibre.android.camera.CameraPosition
@@ -88,14 +90,14 @@ internal fun RenderedMapPreview(palette: MapPalette, dark: Boolean, modifier: Mo
         if (rendered != null) {
             val image = remember(rendered.bitmap) { rendered.bitmap.asImageBitmap() }
             Image(image, kt("Map preview of Olomouc", "Náhled mapy Olomouce"), Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit)
+                contentScale = ContentScale.Crop)
+        } else {
+            MapAppearanceScene(palette, Modifier.fillMaxSize())
         }
-        if (pending) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(32.dp)
-            .background(holder, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(17.dp), color = messageColor, strokeWidth = 2.dp)
+        if (pending) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp)
+            .background(holder.copy(alpha = 0.85f), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(15.dp), color = messageColor, strokeWidth = 2.dp)
         }
-        if (rendered == null && !pending) Text(kt("Map preview unavailable", "Náhled mapy se nepodařilo načíst"),
-            color = messageColor, fontSize = KType.caption, modifier = Modifier.padding(10.dp))
     }
 }
 
@@ -127,7 +129,9 @@ private suspend fun standardSnapshot(context: Context, look: PreviewLook, token:
 }
 
 private suspend fun openSnapshot(context: Context, look: PreviewLook): Bitmap? {
-    val base = libertyJson ?: Http.getOrNull(KiteMap.STYLE_URL)?.takeIf { it.ok }?.text ?: return null
+    val base = libertyJson ?: withContext(Dispatchers.IO) {
+        runCatching { Http.getOrNull(KiteMap.STYLE_URL)?.takeIf { it.ok }?.text }.getOrNull()
+    } ?: return null
     val (ids, style) = runCatching {
         val layers = JSONObject(base).getJSONArray("layers")
         val ids = List(layers.length()) { layers.getJSONObject(it).getString("id") }
@@ -138,28 +142,31 @@ private suspend fun openSnapshot(context: Context, look: PreviewLook): Bitmap? {
                 lineJoin(Property.LINE_JOIN_ROUND)))
         ids to style
     }.getOrNull() ?: return null
-    val snapshot = runCatching {
-        MapSnapshotter(context, MapSnapshotter.Options(WIDTH, HEIGHT)
-            .withStyleBuilder(style).withLogo(false).withAttribution(true).withPixelRatio(1f)
-            .withCameraPosition(CameraPosition.Builder().target(LatLng(LAT, LON)).zoom(ZOOM).build()))
-    }.getOrNull() ?: return null
-    return try {
-        suspendCancellableCoroutine { continuation ->
-            snapshot.setObserver(object : MapSnapshotter.Observer {
-                override fun onDidFinishLoadingStyle() {
-                    runCatching { MapStyler.apply(ids.mapNotNull(snapshot::getLayer), look.dark, look.palette) }
-                        .onFailure { if (continuation.isActive) continuation.resume(null) }
-                }
+    return withContext(Dispatchers.Main) {
+        runCatching { org.maplibre.android.MapLibre.getInstance(context) }
+        val snapshot = runCatching {
+            MapSnapshotter(context, MapSnapshotter.Options(WIDTH, HEIGHT)
+                .withStyleBuilder(style).withLogo(false).withAttribution(true).withPixelRatio(1f)
+                .withCameraPosition(CameraPosition.Builder().target(LatLng(LAT, LON)).zoom(ZOOM).build()))
+        }.getOrNull() ?: return@withContext null
+        try {
+            suspendCancellableCoroutine { continuation ->
+                snapshot.setObserver(object : MapSnapshotter.Observer {
+                    override fun onDidFinishLoadingStyle() {
+                        runCatching { MapStyler.apply(ids.mapNotNull(snapshot::getLayer), look.dark, look.palette) }
+                            .onFailure { if (continuation.isActive) continuation.resume(null) }
+                    }
 
-                override fun onStyleImageMissing(imageName: String) = Unit
-            })
-            snapshot.start(
-                { result -> if (continuation.isActive) continuation.resume(result.bitmap) },
-                { if (continuation.isActive) continuation.resume(null) },
-            )
+                    override fun onStyleImageMissing(imageName: String) = Unit
+                })
+                snapshot.start(
+                    { result -> if (continuation.isActive) continuation.resume(result.bitmap) },
+                    { if (continuation.isActive) continuation.resume(null) },
+                )
+            }
+        } finally {
+            snapshot.setObserver(null)
+            snapshot.cancel()
         }
-    } finally {
-        snapshot.setObserver(null)
-        snapshot.cancel()
     }
 }

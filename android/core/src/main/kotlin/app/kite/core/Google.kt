@@ -411,6 +411,31 @@ object SearchParser {
 
     private fun field(entry: Any?, key: String) = atPath(entry, paths[key]!!)
 
+    /** Extracts live per-fuel prices from Google's structured gas price list `[1, 86, 0]` when available. */
+    private fun extractGoogleFuelPrices(entry: Any?): String? {
+        val list = arr(at(entry, 1, 86, 0)) ?: return null
+        val labels = mutableListOf<String>()
+        for (item in list) {
+            val row = arr(item) ?: continue
+            val price = row.firstNotNullOfOrNull { v ->
+                FuelPrices.googleLabel(gstr(v) ?: gstr(at(v, 0)))
+            } ?: continue
+            val name = row.firstNotNullOfOrNull { v ->
+                gstr(v)?.takeIf { it != price && it.length in 2..28 && !it.startsWith("http") }
+            }
+            val shortName = when {
+                name == null -> null
+                "95" in name || "regular" in name.lowercase() || "natural" in name.lowercase() -> "N95"
+                "nafta" in name.lowercase() || "diesel" in name.lowercase() -> "Nafta"
+                else -> name
+            }
+            val formatted = if (shortName != null && !price.contains(shortName, ignoreCase = true)) "$shortName $price" else price
+            if (formatted !in labels) labels += formatted
+            if (labels.size >= 2) break
+        }
+        return labels.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+
     fun toPlace(entry: Any?, near: LatLng?, slim: Boolean = false): Place? {
         val name = gstr(field(entry, "name")) ?: return null
         val lat = gdbl(field(entry, "lat")) ?: return null
@@ -423,7 +448,7 @@ object SearchParser {
         p.reviewCount = gint(field(entry, "reviewCount"))
         p.fuelStation = gstr(field(entry, "placeType")) == "SearchResult.TYPE_GAS_STATION"
         if (FuelPrices.isStation(p)) {
-            p.fuelPrice = FuelPrices.googleLabel(gstr(field(entry, "fuelPrice")))
+            p.fuelPrice = extractGoogleFuelPrices(entry) ?: FuelPrices.googleLabel(gstr(field(entry, "fuelPrice")))
         }
         p.featureId = gstr(field(entry, "featureId"))
         p.placeId = gstr(field(entry, "placeId"))

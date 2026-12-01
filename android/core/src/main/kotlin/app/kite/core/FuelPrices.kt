@@ -33,8 +33,10 @@ object FuelPrices {
 
     private val czLock = Mutex()
     private var onoCheckedAt = 0L
+    private var onoFetchedDay: LocalDate? = null
     private var onoQuote: Quote? = null
     private var czStationsCheckedAt = 0L
+    private var czFetchedDay: LocalDate? = null
     private var czStations = emptyList<Station>()
 
     private val csvComma = Regex(",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)")
@@ -242,11 +244,17 @@ object FuelPrices {
             Triple(st, dist, brandMatch)
         }
         if (nearby.isEmpty()) return null
-        // Prefer exact brand match within 320 m (covers highway rest areas & retail parks);
+        // Prefer exact brand match within 320 m (newest date first, then closest);
         // otherwise accept closest station within 140 m if unambiguous.
-        val brandMatched = nearby.filter { it.third }.minByOrNull { it.second }
+        val brandMatched = nearby.filter { it.third }.sortedWith(
+            compareByDescending<Triple<Station, Double, Boolean>> { it.first.quote.updatedSeconds }
+                .thenBy { it.second },
+        ).firstOrNull()
         if (brandMatched != null) return brandMatched.first.quote
-        val byDist = nearby.filter { it.second <= 140.0 }.sortedBy { it.second }
+        val byDist = nearby.filter { it.second <= 140.0 }.sortedWith(
+            compareBy<Triple<Station, Double, Boolean>> { it.second }
+                .thenByDescending { it.first.quote.updatedSeconds },
+        )
         val best = byDist.firstOrNull() ?: return null
         if (byDist.getOrNull(1)?.let { it.second - best.second < 25.0 } == true) return null
         return best.first.quote
@@ -280,12 +288,14 @@ object FuelPrices {
 
     private suspend fun fetchCzechQuotes(candidates: List<Place>, forceRefresh: Boolean = false): Map<String, Quote> {
         val now = System.currentTimeMillis() / 1000
+        val today = LocalDate.now(ZoneId.of("Europe/Prague"))
         val hasOno = candidates.any { "ono" in Place.fold(it.name) }
-        val minTtl = if (forceRefresh) 5 * 60L else 15 * 60L
+        val minTtl = if (forceRefresh) 2 * 60L else 15 * 60L
         val (stationsData, ono) = czLock.withLock {
             coroutineScope {
                 val stationsJob = async {
-                    if (czStations.isEmpty() || now - czStationsCheckedAt >= minTtl) {
+                    val dayChanged = czFetchedDay != today
+                    if (czStations.isEmpty() || dayChanged || now - czStationsCheckedAt >= minTtl) {
                         val n95Deferred = async {
                             runCatching { Http.get(CESKY_BENZIN_N95, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
                                 ?.takeIf { czArrayRegex.containsMatchIn(it) }
@@ -300,17 +310,20 @@ object FuelPrices {
                         if (parsed.isNotEmpty()) {
                             czStations = parsed
                             czStationsCheckedAt = now
+                            czFetchedDay = today
                         }
                     }
                     czStations
                 }
                 val onoJob = async {
-                    if (hasOno && (onoQuote == null || now - onoCheckedAt >= minTtl)) {
+                    val onoDayChanged = onoFetchedDay != today
+                    if (hasOno && (onoQuote == null || onoDayChanged || now - onoCheckedAt >= minTtl)) {
                         runCatching {
                             val resp = Http.get(TANK_ONO_URL, browserHeaders)
                             if (resp.ok) parseTankOnoHtml(resp.text, now)?.let {
                                 onoQuote = it
                                 onoCheckedAt = now
+                                onoFetchedDay = today
                             }
                         }
                     }

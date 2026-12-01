@@ -392,6 +392,28 @@ object MapIcons {
                 cv.drawPath(p, paint(edgeColor, Paint.Style.STROKE, 7.5f).apply { strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND })
                 cv.drawPath(p, paint(fillColor))
             }
+            RouteArrowStyle.MATERIAL3 -> {
+                // Material 3 Expressive: soft pill-rounded arrowhead inside a tonal circular container feel
+                val outer = Path().apply {
+                    moveTo(32f, 7f)
+                    cubicTo(36f, 7f, 49f, 27f, 54f, 39f)
+                    cubicTo(56.5f, 45f, 52f, 49.5f, 46f, 47.5f)
+                    quadTo(32f, 42.5f, 18f, 47.5f)
+                    cubicTo(12f, 49.5f, 7.5f, 45f, 10f, 39f)
+                    cubicTo(15f, 27f, 28f, 7f, 32f, 7f)
+                    close()
+                }
+                cv.drawPath(outer, paint(edgeColor, Paint.Style.STROKE, 9f).apply { strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND })
+                cv.drawPath(outer, paint(fillColor))
+                val core = Path().apply {
+                    moveTo(32f, 16f)
+                    quadTo(40f, 29f, 44f, 39f)
+                    quadTo(32f, 35f, 20f, 39f)
+                    quadTo(24f, 29f, 32f, 16f)
+                    close()
+                }
+                cv.drawPath(core, paint(Color.parseColor("#6750A4")))
+            }
         }
     }
 

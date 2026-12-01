@@ -20,7 +20,13 @@ class KiteMapSurface(
     context: Context, private val lifecycle: Lifecycle, private val kite: KiteMap, private val scenery: MapboxScenery,
     private val model: AppModel,
 ) : FrameLayout(context) {
-    private val classic = MapView(context, MapLibreMapOptions.createFromAttributes(context).textureMode(true).camera(kite.startupCamera()))
+    private val classic = MapView(
+        context,
+        MapLibreMapOptions.createFromAttributes(context)
+            .textureMode(true)
+            .crossSourceCollisions(false)
+            .camera(kite.startupCamera()),
+    )
     private var standard: StandardMapView? = null
     private var activeToken: String? = null
     private var useStandard = false
@@ -111,7 +117,8 @@ class KiteMapSurface(
     init {
         addView(classic, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         classic.onCreate(null)
-        classic.setMaximumFps(60)
+        targetFps = resolveTargetFps(AppSettings.mapFrameRate)
+        classic.setMaximumFps(targetFps)
         kite.attach(classic)
         lifecycle.addObserver(observer)
     }

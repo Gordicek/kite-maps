@@ -111,6 +111,7 @@ fun PlaceHeader(model: AppModel, place: Place) {
                 var headerFuel by remember(place.id) { mutableStateOf(model.searchFuelQuotes[place.id]) }
                 LaunchedEffect(place.id, headerIsFuel) {
                     if (!headerIsFuel || !place.fuelPrice.isNullOrBlank()) return@LaunchedEffect
+                    delay(220)
                     val fetched = withContext(Dispatchers.IO) {
                         runCatching { FuelPrices.quotes(listOf(place), forceRefresh = true)[place.id] }.getOrNull()
                     }
@@ -119,17 +120,22 @@ fun PlaceHeader(model: AppModel, place: Place) {
                 val headerFuelText = remember(place.fuelPrice, headerFuel, model.searchFuelQuotes[place.id]) {
                     val q = headerFuel ?: model.searchFuelQuotes[place.id]
                     when {
+                        !place.fuelPrice.isNullOrBlank() -> place.fuelPrice
                         q != null && q.labels.isNotEmpty() -> {
                             val date = if (q.updatedSeconds > 0L) {
                                 runCatching {
-                                    val d = java.time.Instant.ofEpochSecond(q.updatedSeconds)
-                                        .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-                                    " (${d.dayOfMonth}.${d.monthValue}.)"
+                                    val zone = java.time.ZoneId.systemDefault()
+                                    val d = java.time.Instant.ofEpochSecond(q.updatedSeconds).atZone(zone).toLocalDate()
+                                    val today = java.time.LocalDate.now(zone)
+                                    when (d) {
+                                        today -> " (${kt("today", "dnes")})"
+                                        today.minusDays(1) -> " (${kt("yesterday", "včera")})"
+                                        else -> " (${d.dayOfMonth}.${d.monthValue}.)"
+                                    }
                                 }.getOrDefault("")
                             } else ""
                             q.labels.joinToString(" · ") + date
                         }
-                        !place.fuelPrice.isNullOrBlank() -> place.fuelPrice
                         else -> null
                     }
                 }
@@ -1155,9 +1161,12 @@ fun StreetViewTile(model: AppModel, place: Place, height: Dp) {
     fun heading(p: StreetView.Panorama): Double = place.streetViewHint?.takeIf { it.id == p.id }?.yaw
         ?: if (p.location.distanceTo(place.location) > 2) Geo.bearing(p.location, place.location) else p.heading
     LaunchedEffect(place.id, place.location, place.streetViewHint) {
+        delay(210)
         val hint = place.streetViewHint
-        val resolved = hint?.let { StreetView.byId(it.id) } ?: StreetView.find(place.location)
-            ?: hint?.let { StreetView.Panorama(it.id, place.location, heading = it.yaw ?: 0.0) }
+        val resolved = withContext(Dispatchers.IO) {
+            hint?.let { StreetView.byId(it.id) } ?: StreetView.find(place.location)
+                ?: hint?.let { StreetView.Panorama(it.id, place.location, heading = it.yaw ?: 0.0) }
+        }
         pano = resolved
         loaded = true
         if (resolved != null && DemoScript.step == "streetview") {

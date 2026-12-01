@@ -220,8 +220,8 @@ internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
         ),
         modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
     )
-    if (hasQuery || focused) {
-        SettingsGroup(if (!hasQuery) kt("Common settings", "Často hledané") else kt("Search results", "Výsledky hledání")) {
+    if (hasQuery) {
+        SettingsGroup(kt("Search results", "Výsledky hledání")) {
             if (matches.isEmpty()) Text(kt("No settings found", "Žádná odpovídající nastavení"), Modifier.padding(16.dp),
                 color = secondaryText)
             matches.forEachIndexed { index, result ->
@@ -230,7 +230,7 @@ internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
                 SettingsMenuRow(item, result.label, result.screen.title) { visit(result.screen, result.target.ifBlank { null }) }
             }
         }
-        if (hasQuery) return
+        return
     }
     for ((heading, entries) in menu) {
         SettingsGroup(kt(heading.first, heading.second)) {

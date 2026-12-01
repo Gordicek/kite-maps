@@ -83,7 +83,17 @@ class NavGlide : Choreographer.FrameCallback {
         val clamped = scale.coerceIn(0.03, 5.0)
         manualZoomTarget = clamped
         if (shownCoord == null) manualZoomShown = clamped
-        if (nav != null) start()
+        if (nav != null) {
+            if (running) {
+                // Cancel any delayed 48ms stationary tick so +/- taps animate at full display FPS immediately.
+                val choreographer = Choreographer.getInstance()
+                choreographer.removeFrameCallback(this)
+                lastFrame = 0L
+                choreographer.postFrameCallback(this)
+            } else {
+                start()
+            }
+        }
     }
 
     fun setPhoneHeading(value: Double?) {
@@ -352,7 +362,9 @@ class NavGlide : Choreographer.FrameCallback {
         if (running) {
             val stationary = !waitingForCameraAnchor && viewportInsetsBlend >= 0.999f &&
                 fixSpeed <= 0.5 && abs(shownPitch - targetPitch) < 0.15 &&
-                abs(northBlend - if (look == MapLook.NORTH) 1.0 else 0.0) < 0.005 && abs(shownAcross - targetAcross) < 1
+                abs(northBlend - if (look == MapLook.NORTH) 1.0 else 0.0) < 0.005 &&
+                abs(shownAcross - targetAcross) < 1 &&
+                abs(manualZoomShown - manualZoomTarget) < 0.001
             val choreographer = Choreographer.getInstance()
             if (stationary || nav?.following == false) choreographer.postFrameCallbackDelayed(this, 48L)
             else choreographer.postFrameCallback(this)

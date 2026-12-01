@@ -15,6 +15,7 @@ private val czechLabels by lazy { mapOf(
     "Open chevron" to "Dvojitá šipka",
     "Glow" to "Neonová",
     "Modern" to "Moderní",
+    "Material 3" to "Material 3",
     "Edit route" to "Upravit trasu",
     "Route preview" to "Náhled trasy",
     "Choose start" to "Vyberte začátek",

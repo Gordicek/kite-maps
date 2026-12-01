@@ -100,11 +100,12 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
         val full = maxHeight
         val placePeekHeight = minOf(118.dp, full * 0.32f)
         val reducedMotion = s.reducedMotion
-        val controlsAlpha by animateFloatAsState(
+        val controlsAlphaState = animateFloatAsState(
             targetValue = if (idle) 1f else 0f,
-            animationSpec = tween(if (reducedMotion) 0 else 135, easing = FastOutSlowInEasing),
+            animationSpec = tween(if (reducedMotion) 0 else 125, easing = FastOutSlowInEasing),
             label = "Map controls visibility",
         )
+        val controlsVisible by remember { derivedStateOf { idle || controlsAlphaState.value > 0.01f } }
         val risk = model.areaRisk
         val showRisk = s.wazeOn && s.wazePolice && s.policeRisk && risk != null && PoliceRisk.level(risk) != PoliceRisk.Level.LOW
         val bottomClearance = 86.dp
@@ -112,7 +113,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
 
         var showVehicleSheet by remember { mutableStateOf(false) }
 
-        if (idle || controlsAlpha > 0.01f) {
+        if (controlsVisible) {
             val effectiveLayout = if (s.parking != null && MapControlId.PARKING !in s.browseControlsLayout) {
                 s.browseControlsLayout.withAdded(MapControlId.PARKING, MapControlMode.BROWSE)
             } else s.browseControlsLayout
@@ -139,7 +140,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 visibleIds = visibleBrowseIds,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = controlsAlpha }
+                    .graphicsLayer { alpha = controlsAlphaState.value }
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(top = topClearance, bottom = bottomClearance, start = 16.dp, end = 16.dp),
@@ -286,7 +287,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                 showBody = !peekContent
                             }
                             Box {
-                                val placeHalf = (478f / full.value.coerceAtLeast(1f)).coerceIn(0.53f, 0.64f)
+                                val placeHalf = (434f / full.value.coerceAtLeast(1f)).coerceIn(0.49f, 0.56f)
                                 BottomSheet(detent, { if (active) model.detent = it }, full, placePeekHeight, opaque = true,
                                     halfFraction = placeHalf,
                                     dismissOnDragFromExpanded = false, detentAnimationMillis = MAP_CARD_MOTION_MS, stablePeekContent = true, acceptsInput = active, onDismiss = { if (active) model.closePlace() }, header = {

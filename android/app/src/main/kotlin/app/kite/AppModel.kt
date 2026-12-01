@@ -371,7 +371,7 @@ class AppModel {
         streetViewLookupJob?.cancel()
         notice = kt("Opening Street View…", "Otevírám Street View…")
         streetViewLookupJob = scope.launch {
-            val pano = withContext(Dispatchers.IO) { runCatching { StreetView.find(point, 65) }.getOrNull() }
+            val pano = withContext(Dispatchers.IO) { runCatching { StreetView.find(point, 95) }.getOrNull() }
             if (pano != null) {
                 notice = null
                 val look = if (pano.location.distanceTo(point) > 3.0) Geo.bearing(pano.location, point) else pano.heading
@@ -1010,7 +1010,7 @@ class AppModel {
             browseFollowing = false
             MapCam.animate(m, CameraPosition.Builder(camera).target(p.location.ml()).zoom(zoom)
                 .tilt(browsePitch).bearing(if (browseLook == MapLook.NORTH) 0.0 else camera.bearing).build(),
-                padding = intArrayOf(0, 120, 0, (mapHeightDp * 0.54f).toInt()),
+                padding = intArrayOf(0, 120, 0, (mapHeightDp * 0.49f).toInt()),
                 ms = duration, native = nativeCamera)
         }
         scope.launch {

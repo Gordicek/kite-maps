@@ -456,11 +456,16 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         val navigatingRoad = model.nav != null
         if (!ready || model.tab != AppTab.MAP || model.showLayers || model.isGuiding && !navigatingRoad || model.cruise != null ||
             model.directions != null || model.mapTransitTrip != null || model.indoorView != null ||
-            model.streetView != null || model.stopSearch != null || model.placingStop ||
+            model.stopSearch != null || model.placingStop ||
             model.placingEndpoint != null || model.profileRoute != null || model.offlineSelecting) return
         val pixel = ScreenCoordinate(x.toDouble(), y.toDouble())
         val point = mapView.mapboxMap.coordinateForPixel(pixel)
         if (!point.latitude().isFinite() || !point.longitude().isFinite()) return
+        if (model.streetViewMapTapped(point.kite())) {
+            tapUpDispatched = true
+            return
+        }
+        if (model.streetView != null) return
         tapUpDispatched = true
         if (navigatingRoad) reportAt(mapView, point) { navigationPlaceAt(mapView, point, longPress = false) }
         else browseAt(mapView, point, pixel)

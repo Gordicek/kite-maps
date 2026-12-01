@@ -470,6 +470,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             m.uiSettings.isLogoEnabled = false
             m.uiSettings.setAttributionMargins(24, 0, 0, 24)
             m.uiSettings.isAttributionEnabled = true
+            m.uiSettings.isRotateGesturesEnabled = true
+            m.uiSettings.isIncreaseRotateThresholdWhenScaling = false
+            m.uiSettings.isScaleVelocityAnimationEnabled = true
+            m.uiSettings.isRotateVelocityAnimationEnabled = true
+            m.uiSettings.isFlingVelocityAnimationEnabled = true
+            m.uiSettings.isQuickZoomGesturesEnabled = true
             m.prefetchesTiles = true
             m.prefetchZoomDelta = 2
             if (model.mapNavigator?.following == true) {

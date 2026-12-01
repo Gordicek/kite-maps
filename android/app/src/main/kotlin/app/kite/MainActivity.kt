@@ -322,7 +322,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         effectiveMapPalette, driving, indoor = model.indoorView != null, trees = detailed && s.mapTrees, buildings = s.mapBuildings,
         locale = s.language.locale, guiding = model.isGuiding || driving, tunnel = tunnelMap)
     LaunchedEffect(look) { scenery.setLook(look) }
-    val classicToken = mapboxToken.takeUnless { standardToken != null }
+    val classicToken = mapboxToken.takeIf { s.standardMap && usableStandardToken == null }
     val classicSatellite = satellite && usableStandardToken == null
     val classicStandby = usableStandardToken != null
     LaunchedEffect(model.compassSensorActive) { activity.setCompassActive(model.compassSensorActive) }

@@ -43,6 +43,7 @@ enum class RouteArrowStyle(val label: String, val sprite: String, val fill: Stri
     OPEN("Chevron", "turn-open", "#FFE6A5", "#2D2414", 6.5),
     NEON("Glow", "turn-neon", "#38BDF8", "#0B2545", 9.5),
     MINIMAL("Modern", "turn-ribbon", "#FFFFFF", "#1D4ED8", 8.5),
+    MATERIAL3("Material 3", "turn-m3", "#EADDFF", "#4F378B", 10.5),
 }
 
 enum class DriveMarker(val label: String, val sprite: String, val top: Int? = null, val tilted: Int? = null) {

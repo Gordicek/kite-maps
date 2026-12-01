@@ -126,11 +126,10 @@ internal fun MapControlsEditorScreen(
 
     // Transparent over the REAL LIVE KiteMapSurface underneath!
     Box(Modifier.fillMaxSize()) {
-        // Light touch interceptor so background clicks deselect active icon without moving live map accidentally
+        // Transparent touch interceptor so background clicks deselect active icon while keeping live map crystal clear
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (dark) 0.14f else 0.05f))
                 .clickable(
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                     indication = null,

@@ -478,7 +478,6 @@ fun SettingsPage(model: AppModel) {
     }) }
     var trail by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var target by rememberSaveable { mutableStateOf<String?>(null) }
-    var controlsInitialMode by rememberSaveable { mutableStateOf(MapControlMode.BROWSE) }
     var goingBack by remember { mutableStateOf(false) }
     var swipeDirection by remember { mutableIntStateOf(0) }
     var predictiveProgress by remember { mutableFloatStateOf(0f) }
@@ -494,7 +493,15 @@ fun SettingsPage(model: AppModel) {
     val pageTransition = rememberTransition(pageState, label = "Settings navigation")
     val scope = rememberCoroutineScope()
     var predictiveBack by remember { mutableStateOf(false) }
+    fun openControls(mode: MapControlMode) {
+        model.controlsEditorMode = mode
+    }
     fun open(destination: SettingsScreen, focus: String? = null) {
+        if (destination == SettingsScreen.CONTROLS) {
+            val navHint = focus?.contains("Navigation", ignoreCase = true) == true
+            openControls(if (navHint) MapControlMode.NAV_DRIVE else MapControlMode.BROWSE)
+            return
+        }
         goingBack = false
         predictiveBack = false
         swipeDirection = 0
@@ -502,9 +509,6 @@ fun SettingsPage(model: AppModel) {
         if (destination != screen) trail = ArrayList(trail + screen.name)
         target = focus
         screen = destination
-    }
-    fun openControls(mode: MapControlMode) {
-        model.controlsEditorMode = mode
     }
     fun back(fromGesture: Boolean = false) {
         goingBack = true
@@ -603,7 +607,6 @@ fun SettingsPage(model: AppModel) {
                 }
                 scrollMemory.SaveableStateProvider(sc.name) {
                     if (sc == SettingsScreen.OFFLINE) OfflineMapsPage(model)
-                    else if (sc == SettingsScreen.CONTROLS) MapControlsEditorScreen(controlsInitialMode, onClose = { back(fromGesture = false) })
                     else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 120.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         CompositionLocalProvider(LocalSettingTarget provides target.takeIf { sc == screen }) {
@@ -1057,6 +1060,7 @@ private fun NavigationIconSettings() {
                         RouteArrowStyle.OPEN -> kt("Chevron", "Dvojitá")
                         RouteArrowStyle.NEON -> kt("Glow", "Neonová")
                         RouteArrowStyle.MINIMAL -> kt("Modern", "Moderní")
+                        RouteArrowStyle.MATERIAL3 -> "Material 3"
                     }
                     FilterChip(
                         selected = selected,
