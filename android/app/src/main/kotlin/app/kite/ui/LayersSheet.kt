@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package app.kite.ui
 
 import androidx.compose.ui.res.stringResource
@@ -146,6 +148,21 @@ fun LayersSheet(
                                 Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     BasemapCard("Default", false, !s.satellite, Modifier.weight(1f)) { s.satellite = false }
                                     BasemapCard("Satellite", true, s.satellite, Modifier.weight(1f)) { s.satellite = true }
+                                }
+                                if (s.satellite) {
+                                    FlowRow(
+                                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        for (src in SatelliteSource.entries) {
+                                            FilterChip(
+                                                selected = s.satelliteSource == src,
+                                                onClick = { s.satelliteSource = src },
+                                                label = { Text(src.displayName, fontSize = 12.sp, maxLines = 1) },
+                                            )
+                                        }
+                                    }
                                 }
                                 LayerPresets(presets, selected, editing) { editing = null }
                             }

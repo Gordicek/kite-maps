@@ -9,6 +9,21 @@ object LauncherAppearance {
     private val names = listOf("LauncherDefault", "LauncherMaps", "LauncherNight", "LauncherNightMaps")
 
     fun activeComponent(context: Context): ComponentName {
+        val launcherIntent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            .setPackage(context.packageName)
+        val resolved = if (Build.VERSION.SDK_INT >= 33) {
+            context.packageManager.queryIntentActivities(
+                launcherIntent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.queryIntentActivities(launcherIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
+        resolved.firstOrNull()?.activityInfo?.let {
+            return ComponentName(it.packageName, it.name)
+        }
         val active = (if (AppSettings.launcherNightIcon) 2 else 0) + (if (AppSettings.launcherMapsName) 1 else 0)
         return ComponentName(context.packageName, "app.kite.${names[active]}")
     }

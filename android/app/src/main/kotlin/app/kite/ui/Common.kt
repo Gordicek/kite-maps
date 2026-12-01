@@ -122,7 +122,8 @@ fun BottomSheet(
         if (dismissing) return
         val end = height(effectiveDetent) - drag - velocity * 0.18f
         val dismissAction = dismiss
-        val canDismissFromHere = dismissOnDragFromExpanded || effectiveDetent == SheetDetent.PEEK
+        val lowestDetent = if (allowPeek) SheetDetent.PEEK else SheetDetent.HALF
+        val canDismissFromHere = dismissOnDragFromExpanded || effectiveDetent == lowestDetent
         if (dismissAction != null && canDismissFromHere && shouldDismissSheet(end, lowestVisible)) {
             dismissing = true
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

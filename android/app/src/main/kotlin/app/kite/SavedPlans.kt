@@ -14,10 +14,19 @@ data class SavedPlan(
     val transitDeparture: Long? = null,
     val transitLines: List<String> = emptyList(),
     val reminderAt: Long? = null,
+    val offlineTrip: TransitTrip? = null,
 ) {
-    fun toMap() = mapOf("id" to id, "name" to name, "points" to points.map(PlaceCodec::toMap),
-        "mode" to mode.name, "transit" to transit, "transitDeparture" to transitDeparture,
-        "transitLines" to transitLines, "reminderAt" to reminderAt)
+    fun toMap() = buildMap<String, Any?> {
+        put("id", id)
+        put("name", name)
+        put("points", points.map(PlaceCodec::toMap))
+        put("mode", mode.name)
+        put("transit", transit)
+        put("transitDeparture", transitDeparture)
+        put("transitLines", transitLines)
+        put("reminderAt", reminderAt)
+        offlineTrip?.let { put("offlineTrip", encodeTrip(it)) }
+    }
     fun shareText(): String {
         fun coords(p: Place) = "${p.location.lat.plain()},${p.location.lng.plain()}"
         val builder = Uri.parse("https://www.google.com/maps/dir/").buildUpon()
@@ -36,6 +45,96 @@ data class SavedPlan(
     }
 
     companion object {
+        private fun encodeCall(c: TransitCall) = mapOf(
+            "stopId" to c.stopId,
+            "name" to c.name,
+            "lat" to c.at.lat,
+            "lng" to c.at.lng,
+            "arrival" to c.arrival,
+            "departure" to c.departure,
+            "platform" to c.platform,
+        )
+
+        private fun decodeCall(m: Map<String, Any?>): TransitCall? {
+            val name = m["name"] as? String ?: return null
+            val lat = (m["lat"] as? Number)?.toDouble() ?: return null
+            val lng = (m["lng"] as? Number)?.toDouble() ?: return null
+            return TransitCall(
+                stopId = m["stopId"] as? String,
+                name = name,
+                at = LatLng(lat, lng),
+                arrival = (m["arrival"] as? Number)?.toLong(),
+                departure = (m["departure"] as? Number)?.toLong(),
+                platform = m["platform"] as? String,
+            )
+        }
+
+        private fun encodeTrip(t: TransitTrip) = mapOf(
+            "depart" to t.depart,
+            "arrive" to t.arrive,
+            "durationSeconds" to t.durationSeconds,
+            "transfers" to t.transfers,
+            "legs" to t.legs.map { l ->
+                mapOf(
+                    "isWalk" to l.isWalk,
+                    "mode" to l.mode,
+                    "line" to l.line,
+                    "color" to l.color,
+                    "textColor" to l.textColor,
+                    "headsign" to l.headsign,
+                    "fromName" to l.fromName,
+                    "toName" to l.toName,
+                    "depart" to l.depart,
+                    "arrive" to l.arrive,
+                    "durationSeconds" to l.durationSeconds,
+                    "distanceMeters" to l.distanceMeters,
+                    "stops" to l.stops,
+                    "path" to l.path.map { listOf(it.lat, it.lng) },
+                    "calls" to l.calls.map(::encodeCall),
+                    "tripId" to l.tripId,
+                )
+            },
+        )
+
+        private fun decodeTrip(m: Map<String, Any?>): TransitTrip? {
+            val legsRaw = m["legs"].asMaps() ?: return null
+            val legs = legsRaw.mapNotNull { lm ->
+                val mode = lm["mode"] as? String ?: return@mapNotNull null
+                val path = lm["path"].asList().orEmpty().mapNotNull { pt ->
+                    val coords = pt.asList() ?: return@mapNotNull null
+                    val la = (coords.getOrNull(0) as? Number)?.toDouble() ?: return@mapNotNull null
+                    val lo = (coords.getOrNull(1) as? Number)?.toDouble() ?: return@mapNotNull null
+                    LatLng(la, lo)
+                }
+                TransitLeg(
+                    isWalk = lm["isWalk"] == true,
+                    mode = mode,
+                    line = lm["line"] as? String ?: "",
+                    color = (lm["color"] as? Number)?.toLong(),
+                    textColor = (lm["textColor"] as? Number)?.toLong(),
+                    headsign = lm["headsign"] as? String,
+                    fromName = lm["fromName"] as? String ?: "",
+                    toName = lm["toName"] as? String ?: "",
+                    depart = (lm["depart"] as? Number)?.toLong(),
+                    arrive = (lm["arrive"] as? Number)?.toLong(),
+                    durationSeconds = (lm["durationSeconds"] as? Number)?.toDouble() ?: 0.0,
+                    distanceMeters = (lm["distanceMeters"] as? Number)?.toDouble() ?: 0.0,
+                    stops = (lm["stops"] as? Number)?.toInt() ?: 0,
+                    path = path,
+                    calls = lm["calls"].asMaps().orEmpty().mapNotNull(::decodeCall),
+                    tripId = lm["tripId"] as? String,
+                )
+            }
+            if (legs.isEmpty()) return null
+            return TransitTrip(
+                depart = (m["depart"] as? Number)?.toLong(),
+                arrive = (m["arrive"] as? Number)?.toLong(),
+                durationSeconds = (m["durationSeconds"] as? Number)?.toDouble() ?: 0.0,
+                transfers = (m["transfers"] as? Number)?.toInt() ?: 0,
+                legs = legs,
+            )
+        }
+
         fun fromMap(m: Map<String, Any?>): SavedPlan? {
             val name = m["name"] as? String ?: return null
             val points = m["points"].asMaps()?.mapNotNull(PlaceCodec::fromMap).orEmpty()
@@ -45,7 +144,8 @@ data class SavedPlan(
             return SavedPlan(name, points, mode, transit = m["transit"] == true, id = id,
                 transitDeparture = (m["transitDeparture"] as? Number)?.toLong(),
                 transitLines = m["transitLines"].asList().orEmpty().filterIsInstance<String>(),
-                reminderAt = (m["reminderAt"] as? Number)?.toLong())
+                reminderAt = (m["reminderAt"] as? Number)?.toLong(),
+                offlineTrip = m["offlineTrip"]?.asMap()?.let(::decodeTrip))
         }
     }
 }

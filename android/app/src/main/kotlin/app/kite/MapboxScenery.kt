@@ -72,7 +72,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     val palette: MapPalette = MapPalette.default(dark), val driving: Boolean = false, val indoor: Boolean = false, val trees: Boolean = true,
                     val buildings: Boolean = true,
                     val locale: java.util.Locale = java.util.Locale.getDefault(), val guiding: Boolean = false,
-                    val tunnel: Boolean = false)
+                    val tunnel: Boolean = false,
+                    val satelliteSource: SatelliteSource = SatelliteSource.GOOGLE_HD)
 
     private val badgeImages = LinkedHashMap<String, android.graphics.Bitmap>()
 
@@ -671,6 +672,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         val restoreClassic = value.palette == MapPalette.default(value.dark) && previous.palette != value.palette
         val tunnelTransition = previous.tunnel != value.tunnel && !horizonChanged
         if (previous.satellite != value.satellite ||
+            (value.satellite && previous.satelliteSource != value.satelliteSource) ||
             (!tunnelTransition && (restoreClassic || horizonChanged || horizonColorsReset || restoreNightLight))) load()
         else style?.let {
             try {
@@ -982,7 +984,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         lastLampCell = null
         lastLampCenter = null
         lampRequestAt = 0L
-        val payload = if (look.satellite) SatelliteStyle.json(mapbox = true)
+        val payload = if (look.satellite) SatelliteStyle.json(mapbox = true, source = look.satelliteSource)
             else StandardBasemap.json(look.dark, look.palette, look.buildings, look.trees, look.indoor, look.shadows)
         submittedCamera = null
         val request = ++styleRequest
@@ -1298,7 +1300,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
 
     private fun addPlaces(st: Style) {
         MapIcons.registerMapPlaces(look.satellite) { id, bitmap -> st.addImage(id, bitmap) }
-        st.addSource(VectorSource.Builder(OpenMapStyle.SOURCE).url(OpenMapStyle.TILEJSON).build())
+        st.addSource(VectorSource.Builder(OpenMapStyle.SOURCE).url(OpenMapStyle.tileJsonUrl()).build())
         st.addLayer(CircleLayer(KiteMap.GOOGLE_DOTS, "kite-google-places").slot("top")
             .minZoom(KiteMap.AMBIENT_DOT_MIN_ZOOM).maxZoom(KiteMap.AMBIENT_DOT_MAX_ZOOM)
             .circleRadius(2.7).circleColor(Expression.toColor(Expression.get("color")))

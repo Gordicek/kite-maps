@@ -645,6 +645,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         palette: MapPalette,
         basemapDark: Boolean = dark,
         standby: Boolean = false,
+        satelliteSource: SatelliteSource = AppSettings.satelliteSource,
     ) {
         val lightingChanged = this.dark != dark
         val appearanceChanged = this.dark != dark || mapPalette != palette
@@ -653,7 +654,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val id = if (basemapDark) "dark-v11" else "streets-v12"
         val wanted = when {
             standby -> Basemap("standby", json = STANDBY_STYLE_JSON)
-            satellite -> Basemap("satellite", json = SatelliteStyle.json(mapbox = false))
+            satellite -> Basemap("satellite-${satelliteSource.name}", json = SatelliteStyle.json(mapbox = false, source = satelliteSource))
             token == null -> Basemap(STYLE_URL)
             else -> Basemap("mapbox://styles/mapbox/$id", token)
         }
@@ -1285,7 +1286,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             textAnchor(Property.TEXT_ANCHOR_TOP), textOffset(arrayOf(0f, 1.0f))
         ).also { it.minZoom = TRANSIT_STOPS_ZOOM.toFloat() })
         val openSource = if (style.getSource("openmaptiles") != null) "openmaptiles" else OpenMapStyle.SOURCE.also {
-            style.addSource(VectorSource(it, OpenMapStyle.TILEJSON))
+            style.addSource(VectorSource(it, OpenMapStyle.tileJsonUrl()))
         }
         style.addLayer(SymbolLayer(OpenMapStyle.POIS, openSource).withSourceLayer("poi").withProperties(
             iconImage(raw(OpenMapStyle.icon)), iconSize(0.73f), iconPadding(4f), textOptional(true),

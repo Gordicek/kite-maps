@@ -27,4 +27,14 @@ class SatelliteStyleTests {
             assertEquals(if (mapbox) listOf("bottom" to "slot", "middle" to "slot", "top" to "slot") else emptyList(), slots)
         }
     }
+
+    @Test fun googleHdAndCuzkOrtofotoGenerateValidLayers() {
+        val google = assertNotNull(Json.obj(SatelliteStyle.json(true, SatelliteSource.GOOGLE_HD).encodeToByteArray()))
+        val gLayers = assertNotNull(google["layers"].asMaps())
+        assertEquals(1, gLayers.count { it["type"] == "raster" })
+
+        val cuzk = assertNotNull(Json.obj(SatelliteStyle.json(true, SatelliteSource.CUZK_CZ).encodeToByteArray()))
+        val cLayers = assertNotNull(cuzk["layers"].asMaps())
+        assertEquals(2, cLayers.count { it["type"] == "raster" })
+    }
 }

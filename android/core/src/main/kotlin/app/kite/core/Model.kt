@@ -117,6 +117,12 @@ data class Maneuver(
     var silent: Boolean = false,
     /** A slip road Google names without saying which side it leaves on. */
     var sideUnknown: Boolean = false,
+    /** Highway signpost destination text (e.g. "Brno, Prostějov"). */
+    var signDestination: String? = null,
+    /** Road numbers on the signpost (e.g. ["D35", "E462"]). */
+    var signRefs: List<String> = emptyList(),
+    /** Highway junction/exit number from the sign (e.g. "272", "37A"). */
+    var exitCode: String? = null,
 )
 
 /** Lane choices at an intersection passed between spoken maneuvers. */

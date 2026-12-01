@@ -6,6 +6,13 @@ import app.kite.core.ManeuverType
 /** Czech directions come from the maneuver, so names and exit numbers survive a provider change. */
 internal fun Maneuver.czechInstruction(): String {
     val name = road?.trim()?.takeIf { it.isNotBlank() }
+    val sign = signDestination?.trim()?.takeIf { it.isNotBlank() }
+    val exitBadge = exitCode?.trim()?.takeIf { it.isNotBlank() }
+    val isExitOrFork = type in setOf(
+        ManeuverType.RAMP_LEFT, ManeuverType.RAMP_RIGHT,
+        ManeuverType.FORK_LEFT, ManeuverType.FORK_RIGHT,
+        ManeuverType.KEEP_LEFT, ManeuverType.KEEP_RIGHT,
+    ) || exitBadge != null
     val action = when (type) {
         ManeuverType.DEPART -> if (name == null) "Vyrazte po trase" else "Pokračujte po ulici $name"
         ManeuverType.ARRIVE -> "Dorazili jste do cíle"
@@ -19,8 +26,8 @@ internal fun Maneuver.czechInstruction(): String {
         ManeuverType.SHARP_RIGHT -> "Zahněte ostře vpravo"
         ManeuverType.UTURN -> "Otočte se"
         ManeuverType.MERGE -> "Zařaďte se do provozu"
-        ManeuverType.RAMP_LEFT -> "Použijte nájezd vlevo"
-        ManeuverType.RAMP_RIGHT -> "Použijte nájezd vpravo"
+        ManeuverType.RAMP_LEFT -> if (exitBadge != null) "Sjeďte vlevo výjezdem $exitBadge" else "Použijte nájezd vlevo"
+        ManeuverType.RAMP_RIGHT -> if (exitBadge != null) "Sjeďte vpravo výjezdem $exitBadge" else "Použijte nájezd vpravo"
         ManeuverType.FORK_LEFT, ManeuverType.KEEP_LEFT -> "Držte se vlevo"
         ManeuverType.FORK_RIGHT, ManeuverType.KEEP_RIGHT -> "Držte se vpravo"
         ManeuverType.ROUNDABOUT -> when {
@@ -28,6 +35,10 @@ internal fun Maneuver.czechInstruction(): String {
             exit != null -> "Na kruhovém objezdu použijte ${exit}. výjezd"
             else -> "Vjeďte na kruhový objezd"
         }
+    }
+    if (isExitOrFork && sign != null) return "$action směr $sign"
+    if (sign != null && type != ManeuverType.DEPART && type != ManeuverType.ARRIVE && sign != name) {
+        return "$action směr $sign"
     }
     return if (name != null && type != ManeuverType.DEPART && type != ManeuverType.ARRIVE) "$action směrem na $name" else action
 }

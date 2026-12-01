@@ -118,6 +118,19 @@ fun SavedPage(model: AppModel) {
             ).show()
         }
     }
+    val importGpxTrackLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val xml = runCatching {
+            ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        }.getOrNull()
+        val ok = xml != null && model.openGpxTrack(xml)
+        android.widget.Toast.makeText(
+            ctx,
+            if (ok) kt("GPX route loaded — ready to navigate", "GPX trasa načtena — připravena k navigaci")
+            else kt("No track or route points found in GPX file", "V GPX souboru nebyla nalezena žádná trasa"),
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
+    }
     val importGpxKmlLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val xml = runCatching {
@@ -202,10 +215,15 @@ fun SavedPage(model: AppModel) {
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(localizeLabel("Lists"), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton({ importGpxTrackLauncher.launch(arrayOf("*/*")) }) {
+                            Icon(Icons.Filled.Route, null, Modifier.size(17.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(kt("GPX route", "Trasa GPX"))
+                        }
                         TextButton({ importGpxKmlLauncher.launch(arrayOf("*/*")) }) {
                             Icon(Icons.Filled.FileUpload, null, Modifier.size(17.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(kt("Import", "Import GPX/KML"))
+                            Text(kt("Places", "Místa"))
                         }
                         TextButton({
                             folderName = ""
@@ -1169,6 +1187,34 @@ private fun MapRenderingSettings(openProvider: () -> Unit) {
         ToggleRow("3D buildings", Icons.Filled.Apartment, 0x475569, s.mapBuildings) { s.mapBuildings = it }
     }
     SettingsGroup { MapSettingLink("Map provider", Icons.Filled.Storage, 0x526780, openProvider) }
+    val ctx = LocalContext.current
+    SettingsGroup(
+        header = kt("Satellite & OpenStreetMap data", "Satelit a data OpenStreetMap"),
+        footer = kt(
+            "OpenFreeMap builds fresh weekly OpenStreetMap snapshots automatically. Refresh clears the local tile cache to download the newest map edits immediately.",
+            "Podklad OpenFreeMap se automaticky aktualizuje každý týden. Tlačítkem vymažeš mezipaměť a ihned stáhneš nejnovější úpravy OSM.",
+        ),
+    ) {
+        PickRow(
+            kt("Satellite imagery", "Zdroj satelitních snímků"),
+            Icons.Filled.SatelliteAlt,
+            0x0F766E,
+            s.satelliteSource,
+            SatelliteSource.entries,
+            { it.displayName },
+        ) { s.satelliteSource = it }
+        RowDivider()
+        MapSettingLink(kt("Refresh OSM map data", "Aktualizovat OSM mapová data"), Icons.Filled.Refresh, 0x2563EB) {
+            OfflineMaps.clearOsmCache { ok ->
+                android.widget.Toast.makeText(
+                    ctx,
+                    if (ok) kt("OSM tile cache refreshed — zoom/pan to load latest map", "Mezipaměť OSM obnovena — mapa načte nejnovější data")
+                    else kt("Could not clear tile cache", "Nepodařilo se obnovit mezipaměť mapy"),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
 }
 
 @Composable
@@ -1238,6 +1284,13 @@ private fun NavigationSettings(openTraffic: () -> Unit, openControls: () -> Unit
         if (s.navigationPictureInPicture) ToggleRow("Portrait picture-in-picture", Icons.Filled.CropPortrait, 0x2563EB, s.portraitPip) { s.portraitPip = it }
         RowDivider()
         ToggleRow("Hold anywhere to add a stop", Icons.Filled.AddLocationAlt, 0x0F766E, s.navigationHoldAnywhere) { s.navigationHoldAnywhere = it }
+        RowDivider()
+        ToggleRow(
+            kt("Focus approach lanes before traffic lights", "Zvýraznit jízdní pruhy před křižovatkou"),
+            Icons.Filled.AltRoute,
+            0x0F766E,
+            s.focusApproachLanes,
+        ) { s.focusApproachLanes = it }
         RowDivider()
         MapSettingLink("Places while navigating", Icons.Filled.Place, 0x0F766E) { editNavigationPlaces = true }
         RowDivider()
@@ -1726,8 +1779,8 @@ private fun PlacesSettings(model: AppModel) {
     SettingsGroup(
         header = kt("Shortcuts", "Zkratky"),
         footer = kt(
-            "Your shortcuts appear when you long-press the Kite icon in Android launcher. Use the pin icon to place any shortcut directly on your home screen.",
-            "Tvé zkratky se zobrazí po dlouhém podržení ikony Kite v launcheru. Ikonou špendlíku si libovolnou zkratku připneš přímo na plochu.",
+            "Synced in launcher icon menu: ${QuickLaunch.syncedCount} shortcuts. Long-press the Kite icon to open them, or tap the pin icon to place one on your home screen.",
+            "V menu ikony aplikace: ${QuickLaunch.syncedCount} zkratek. Dlouze podrž ikonu Kite na ploše pro jejich otevření, nebo klepni na špendlík pro připnutí přímo na plochu.",
         ),
     ) {
         val ctx = LocalContext.current
@@ -1891,6 +1944,55 @@ private fun ExternalLinksAndSearchSettings() {
                 ctx.copy("geo:0,0?q=%s")
                 android.widget.Toast.makeText(ctx, kt("Copied geo: template", "Zkopírována geo: šablona"), android.widget.Toast.LENGTH_SHORT).show()
             }) { Text("geo:") }
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val ok = runCatching {
+            val payload = BackupManager.exportJson()
+            ctx.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(payload) }
+            true
+        }.getOrDefault(false)
+        android.widget.Toast.makeText(
+            ctx,
+            if (ok) kt("Backup exported", "Záloha uložena") else kt("Backup export failed", "Uložení zálohy se nezdařilo"),
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
+    }
+    val restoreBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val summary = runCatching {
+            val raw = ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return@runCatching null
+            BackupManager.restoreJson(raw)?.also {
+                QuickLaunch.sync(ctx.applicationContext, AppSettings.placeShortcuts, AppSettings.home, AppSettings.work, AppSettings.parking)
+            }
+        }.getOrNull()
+        android.widget.Toast.makeText(
+            ctx,
+            if (summary != null) {
+                kt(
+                    "Restored ${summary.savedPlaces} places, ${summary.shortcuts} shortcuts, ${summary.savedPlans} plans",
+                    "Obnoveno: ${summary.savedPlaces} míst, ${summary.shortcuts} zkratek, ${summary.savedPlans} tras",
+                )
+            } else kt("Invalid backup file", "Neplatný soubor se zálohou"),
+            android.widget.Toast.LENGTH_LONG,
+        ).show()
+    }
+    SettingsGroup(
+        header = kt("Backup & restore", "Záloha a obnovení dat"),
+        footer = kt(
+            "Saves your Home/Work, custom shortcuts, favorite stops, saved places, itineraries, vehicle vignettes, and map layout settings into one portable file.",
+            "Uloží Domů/Práci, vlastní zkratky, oblíbené zastávky, uložená místa, trasy, dálniční známky i nastavení vzhledu mapy do jednoho souboru.",
+        ),
+    ) {
+        MapSettingLink(kt("Export backup (.json)", "Exportovat zálohu (.json)"), Icons.Filled.FileDownload, 0x0F766E) {
+            val date = java.time.LocalDate.now().toString()
+            exportBackupLauncher.launch("kite-driving-backup-$date.json")
+        }
+        RowDivider()
+        MapSettingLink(kt("Restore from backup", "Obnovit ze zálohy"), Icons.Filled.Restore, 0x2563EB) {
+            restoreBackupLauncher.launch(arrayOf("application/json", "*/*"))
         }
     }
 }

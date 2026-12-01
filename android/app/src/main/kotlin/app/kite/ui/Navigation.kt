@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.ui.text.drawText
 import androidx.compose.foundation.verticalScroll
@@ -467,38 +468,85 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
     androidx.activity.compose.BackHandler { if (confirmEnd) confirmEnd = false else if (!nav.arrived) confirmEnd = true else model.endNavigation() }
 
     if (showSteps) {
+        val fromIndex = nav.progress?.nextIndex ?: 0
+        val stepItems = remember(nav.route.maneuvers, fromIndex) {
+            val out = mutableListOf<Maneuver>()
+            for (m in nav.route.maneuvers.drop(fromIndex.coerceIn(0, nav.route.maneuvers.size))) {
+                if (m.silent && out.isNotEmpty()) out[out.size - 1] = out.last().copy(distanceMeters = out.last().distanceMeters + m.distanceMeters)
+                else if (!m.silent) out += m
+            }
+            out
+        }
         TripSheet("Your trip", "Done", { showSteps = false }) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                // The things that used to be buttons on the map, out of the way until wanted.
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TripAction(Icons.Filled.Search, localizeLabel("Add stop")) { showSteps = false; model.addingStop = true }
-                    TripAction(Icons.Filled.AltRoute, kt("Routes", "Jiné trasy")) {
-                        showSteps = false
-                        showAltRoutes = true
-                        model.fetchNavAlternatives()
+            LazyColumn(
+                Modifier.fillMaxSize().navigationBarsPadding(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 56.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "actions-row-1") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TripAction(Icons.Filled.Search, localizeLabel("Add stop")) { showSteps = false; model.addingStop = true }
+                        TripAction(Icons.Filled.AltRoute, kt("Routes", "Jiné trasy")) {
+                            showSteps = false
+                            showAltRoutes = true
+                            model.fetchNavAlternatives()
+                        }
+                        TripAction(Icons.Filled.ShareLocation, kt("Share ETA", "Sdílet ETA")) { ctx.share(etaText()) }
+                        TripAction(Icons.Filled.ZoomOutMap, kt("Overview", "Přehled")) { showSteps = false; model.overviewNav() }
                     }
-                    TripAction(Icons.Filled.ShareLocation, kt("Share ETA", "Sdílet ETA")) { ctx.share(etaText()) }
-                    TripAction(Icons.Filled.ZoomOutMap, kt("Overview", "Přehled")) { showSteps = false; model.overviewNav() }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TripAction(Icons.Filled.Terrain, kt("Profile", "Profil")) { showSteps = false; model.openProfile(nav.route) }
+                item(key = "actions-row-2") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TripAction(Icons.Filled.Terrain, kt("Profile", "Profil")) { showSteps = false; model.openProfile(nav.route) }
+                    }
                 }
                 nav.stops.firstOrNull()?.let { stop ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(interfaceSurface).padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Place, null, tint = interfaceAccentText)
-                        Column(Modifier.weight(1f)) {
-                            Text(localizeLabel("Next stop"), fontSize = KType.caption, color = secondaryText)
-                            Text(stop.name, maxLines = 2, overflow = TextOverflow.Ellipsis, color = primaryText)
+                    item(key = "next-stop") {
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(interfaceSurface).padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Place, null, tint = interfaceAccentText)
+                            Column(Modifier.weight(1f)) {
+                                Text(localizeLabel("Next stop"), fontSize = KType.caption, color = secondaryText)
+                                Text(stop.name, maxLines = 2, overflow = TextOverflow.Ellipsis, color = primaryText)
+                            }
+                            TextButton(nav::removeNextStop, enabled = !nav.rerouting && !nav.arrived) { Text(localizeLabel("Skip stop")) }
                         }
-                        TextButton(nav::removeNextStop, enabled = !nav.rerouting && !nav.arrived) { Text(localizeLabel("Skip stop")) }
                     }
                 }
-                ExpandableSteps(nav.route, nav.progress?.nextIndex ?: 0, initiallyOpen = true) { step ->
-                    showSteps = false
-                    turnPreview = true
-                    requestedTurn = step
-                    model.previewNavTurn(step)
+                item(key = "steps-header") {
+                    Surface(color = interfaceSurface, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 8.dp, bottomEnd = 8.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Filled.FormatListNumbered, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                            Text(localizeLabel("Steps"), fontWeight = FontWeight.Bold, color = primaryText, modifier = Modifier.weight(1f))
+                            Text("${stepItems.size}", fontSize = KType.caption, color = secondaryText)
+                        }
+                    }
+                }
+                items(stepItems, key = { "${it.alongMeters}-${it.type.name}-${it.instruction.hashCode()}" }) { m ->
+                    Surface(
+                        color = interfaceSurface,
+                        shape = RoundedCornerShape(14.dp),
+                        onClick = {
+                            showSteps = false
+                            turnPreview = true
+                            requestedTurn = m
+                            model.previewNavTurn(m)
+                        },
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Icon(maneuverIcon(m.type), null, tint = primaryText, modifier = Modifier.size(28.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(Banner.headline(m), fontSize = 17.sp, fontWeight = FontWeight.Medium, color = primaryText)
+                                m.signDestination?.takeIf(String::isNotBlank)?.let {
+                                    Text(it, fontSize = KType.subheadline, color = interfaceAccentText, fontWeight = FontWeight.SemiBold)
+                                }
+                                m.laneHint?.let { Text(it, fontSize = KType.subheadline, color = secondaryText) }
+                                if (m.distanceMeters > 0) Text(Fmt.distance(m.distanceMeters), fontSize = KType.subheadline, color = secondaryText)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -779,28 +827,96 @@ private fun DrivingTurns(
 
 @Composable
 internal fun GuidanceStylePreview() {
-    val example = remember(czechUi) {
-        Maneuver(ManeuverType.TURN_RIGHT, kt("Turn right", "Odbočte vpravo"), LatLng(49.59, 17.25), 0.0, 340.0,
-            road = "Komenského", lanes = listOf(Lane(listOf("left"), false), Lane(listOf("straight"), false),
-                Lane(listOf("right"), true)))
+    var previewApproach by remember { mutableStateOf(false) }
+    val exampleSign = remember(czechUi) {
+        Maneuver(
+            ManeuverType.RAMP_RIGHT,
+            kt("Take exit 272 toward Brno, Prostějov", "Sjeďte výjezdem 272 směr Brno, Prostějov"),
+            LatLng(49.59, 17.25),
+            0.0,
+            340.0,
+            road = "Olomoucká",
+            lanes = listOf(
+                Lane(listOf("straight"), false),
+                Lane(listOf("straight"), false),
+                Lane(listOf("straight", "slight right"), true),
+                Lane(listOf("slight right"), true),
+            ),
+            signDestination = "Brno, Prostějov",
+            signRefs = listOf("D35", "E462"),
+            exitCode = "272",
+        )
+    }
+    val farTurn = remember(czechUi) {
+        Maneuver(
+            ManeuverType.TURN_RIGHT,
+            kt("Turn right onto Třída Svobody", "Odbočte vpravo na Třída Svobody"),
+            LatLng(49.59, 17.25),
+            2100.0,
+            2100.0,
+            road = "Třída Svobody",
+        )
+    }
+    val intersectionApproach = remember(czechUi) {
+        LaneApproach(
+            180.0,
+            listOf(
+                Lane(listOf("left"), false),
+                Lane(listOf("straight"), true),
+                Lane(listOf("straight"), true),
+                Lane(listOf("right"), false),
+            ),
+        )
     }
     val following = remember(czechUi) {
-        example.copy(type = ManeuverType.TURN_LEFT, instruction = kt("Turn left", "Odbočte vlevo"),
-            road = "Husova", lanes = emptyList())
+        exampleSign.copy(
+            type = ManeuverType.TURN_LEFT,
+            instruction = kt("Turn left", "Odbočte vlevo"),
+            road = "Pražská",
+            lanes = emptyList(),
+            signDestination = null,
+            signRefs = emptyList(),
+            exitCode = null,
+        )
     }
     SettingsGroup(kt("Instruction preview", "Náhled navigačního pokynu"), searchAnchor = "Guidance card style") {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Segmented(GuidanceCardStyle.entries, AppSettings.guidanceCardStyle, { style ->
-                when (style) {
-                    GuidanceCardStyle.CLASSIC -> kt("Classic", "Klasická")
-                    GuidanceCardStyle.COMPACT -> kt("Compact", "Kompaktní")
-                    GuidanceCardStyle.BOLD -> kt("Bold", "Výrazná")
+            Text(kt("Card style", "Styl karty"), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 4.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (style in GuidanceCardStyle.entries) {
+                    val selected = AppSettings.guidanceCardStyle == style
+                    FilterChip(
+                        selected = selected,
+                        onClick = { AppSettings.guidanceCardStyle = style },
+                        label = { Text(style.displayName, maxLines = 1) },
+                    )
                 }
-            }) { AppSettings.guidanceCardStyle = it }
+            }
+            Text(kt("Lane arrow style", "Styl šipek jízdních pruhů"), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 4.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (style in LaneArrowStyle.entries) {
+                    val selected = AppSettings.laneArrowStyle == style
+                    FilterChip(
+                        selected = selected,
+                        onClick = { AppSettings.laneArrowStyle = style },
+                        label = { Text(style.displayName, maxLines = 1) },
+                    )
+                }
+            }
+            Segmented(
+                listOf(false, true),
+                previewApproach,
+                { if (it) kt("Traffic lights & lanes", "Křižovatka s pruhy") else kt("Exit & road signs", "Odbočka s cedulí") },
+            ) { previewApproach = it }
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))) {
                 RenderedMapPreview(mapPalette(LocalDark.current), LocalDark.current, Modifier.matchParentSize())
                 Box(Modifier.fillMaxWidth().padding(8.dp)) {
-                    DrivingBanner(example, 340.0, following, compact = false, preview = false, onSteps = null)
+                    if (previewApproach) {
+                        DrivingBanner(farTurn, 2100.0, null, compact = false, preview = false, onSteps = null,
+                            laneApproach = intersectionApproach, approachDistance = 180.0, forcePromoteLanes = true)
+                    } else {
+                        DrivingBanner(exampleSign, 340.0, following, compact = false, preview = false, onSteps = null)
+                    }
                 }
             }
         }
@@ -810,128 +926,320 @@ internal fun GuidanceStylePreview() {
 @Composable
 internal fun DrivingBanner(
     maneuver: Maneuver?, distance: Double?, then: Maneuver?, compact: Boolean, preview: Boolean, onSteps: (() -> Unit)?,
-    laneApproach: LaneApproach? = null, approachDistance: Double? = null,
+    laneApproach: LaneApproach? = null, approachDistance: Double? = null, forcePromoteLanes: Boolean = false,
 ) {
     val leftTraffic = maneuver?.let { Geo.drivesOnLeft(it.location) } ?: false
     val headline = Banner.headline(maneuver)
     val parts = Banner.split(headline)
-    val road = parts?.second ?: maneuver?.road?.takeIf { it.isNotBlank() && it != headline }
+    val signDest = maneuver?.signDestination?.takeIf(String::isNotBlank)
+    val road = signDest ?: parts?.second ?: maneuver?.road?.takeIf { it.isNotBlank() && it != headline }
     val instruction = parts?.first ?: headline
+    val refs = remember(maneuver?.signRefs, maneuver?.instruction, maneuver?.road) {
+        (maneuver?.signRefs.orEmpty() + RoadRefs.find(listOfNotNull(maneuver?.instruction, maneuver?.road).joinToString(" "))).distinct().take(3)
+    }
+    val exitCode = maneuver?.exitCode?.takeIf(String::isNotBlank)
     val lanes = laneApproach?.let { LaneGuide.named(it.lanes) }
         ?: if (maneuver != null && (preview || distance != null && distance < 1_500)) LaneGuide.lanes(maneuver, leftTraffic) else null
+    val promoteLanes = (forcePromoteLanes || (AppSettings.focusApproachLanes && !preview && (distance == null || distance > 450.0))) &&
+        laneApproach != null && lanes != null && lanes.first.isNotEmpty() && approachDistance != null && approachDistance <= 350.0
     val farAway = !preview && distance != null && distance > 3_200 && maneuver?.type != ManeuverType.ARRIVE
     val style = AppSettings.guidanceCardStyle
     val small = compact || farAway
     val slim = style == GuidanceCardStyle.COMPACT
     val bold = style == GuidanceCardStyle.BOLD
-    val shape = RoundedCornerShape(if (slim) 15.dp else 21.dp)
-    val drivePanel = interfaceSheet
-    val drivePanelInset = interfaceChip
+    val horizon = style == GuidanceCardStyle.HORIZON
+    val glass = style == GuidanceCardStyle.GLASS
+    val shape = RoundedCornerShape(if (slim) 16.dp else if (horizon) 24.dp else 22.dp)
+    val drivePanel = when {
+        glass -> interfaceSheet.copy(alpha = 0.78f)
+        bold -> MaterialTheme.colorScheme.surfaceContainerHighest
+        else -> interfaceSheet
+    }
+    val drivePanelInset = if (glass) interfaceChip.copy(alpha = 0.82f) else interfaceChip
     val drivePanelAccent = interfaceAccentText
     val driveInk = primaryText
     val insetInk = guidanceInk(drivePanelInset)
-    val iconBackground = if (bold) interfaceAccent else drivePanelInset
-    val iconInk = guidanceInk(iconBackground)
+    val iconBackground = when {
+        bold -> interfaceAccent
+        glass -> interfaceAccent.copy(alpha = 0.16f)
+        horizon -> interfaceAccent.copy(alpha = 0.18f)
+        else -> drivePanelInset
+    }
+    val iconInk = when {
+        bold -> guidanceInk(interfaceAccent)
+        glass || horizon -> interfaceAccentText
+        else -> guidanceInk(iconBackground)
+    }
+    val cardBorder = when {
+        bold -> BorderStroke(1.2.dp, drivePanelAccent.copy(alpha = 0.56f))
+        horizon -> BorderStroke(1.dp, drivePanelAccent.copy(alpha = 0.30f))
+        glass -> BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+        else -> BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+    }
 
-    Column(Modifier.fillMaxWidth().clip(shape).background(drivePanel)
-        .border(1.dp, if (bold) drivePanelAccent.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.16f), shape)
-        .then(if (onSteps != null) Modifier.clickable(onClickLabel = localizeLabel("Show route steps"), onClick = onSteps) else Modifier)) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (small || slim) 7.dp else 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (slim) 10.dp else 13.dp),
-        ) {
-            val size = when {
-                slim -> 47.dp
-                small -> 55.dp
-                bold -> 80.dp
-                else -> 78.dp
+    AnimatedContent(promoteLanes, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) }, label = "laneFocus") { laneFocused ->
+        if (laneFocused && laneApproach != null && lanes != null && approachDistance != null) {
+            val laneAdvice = remember(lanes.first, czechUi) {
+                if (czechUi) LaneGuide.czechAdvice(lanes.first) else lanes.second
             }
-            Box(Modifier.size(size).background(if (slim) Color.Transparent else iconBackground,
-                RoundedCornerShape(if (bold) 19.dp else 12.dp)), contentAlignment = Alignment.Center) {
-                val ink = if (slim) guidanceInk(drivePanel) else iconInk
-                if (maneuver?.type == ManeuverType.ROUNDABOUT && maneuver.exit != null) {
-                    RoundaboutDiagram(maneuver.roundabout, maneuver.exit, leftTraffic, Modifier.size(size - 5.dp),
-                        inkColor = ink, routeColor = ink)
-                } else Icon(maneuverIcon(maneuver?.type ?: ManeuverType.STRAIGHT), null,
-                    tint = ink, modifier = Modifier.size(size * if (bold) 0.79f else 0.74f))
-            }
-            Column(Modifier.weight(1f)) {
-                if (preview) Text(localizeLabel("Upcoming turn"), color = driveInk, fontSize = 12.sp, maxLines = 1)
-                if (slim) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        distance?.let {
-                            Text(Fmt.distance(it), color = driveInk, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1, modifier = Modifier.widthIn(max = 110.dp), overflow = TextOverflow.Ellipsis)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (horizon) 6.dp else 0.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().clip(shape).background(drivePanel).border(cardBorder, shape)
+                        .then(if (onSteps != null) Modifier.clickable(onClickLabel = localizeLabel("Show route steps"), onClick = onSteps) else Modifier),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (compact) 8.dp else 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Surface(color = interfaceAccent.copy(alpha = 0.16f), shape = RoundedCornerShape(9.dp)) {
+                                    Text(
+                                        Fmt.distance(approachDistance),
+                                        Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        color = drivePanelAccent,
+                                        fontSize = if (compact) 18.sp else 22.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                }
+                                Text(
+                                    kt(
+                                        "Stay in ${laneAdvice.lowercase()}",
+                                        "Držte se: ${laneAdvice.lowercase()}",
+                                    ),
+                                    color = driveInk,
+                                    fontSize = if (compact) 14.sp else 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            LaneStrip(
+                                lanes.first,
+                                ManeuverType.STRAIGHT,
+                                null,
+                                tileSize = if (compact) 40.dp else 48.dp,
+                                background = drivePanel,
+                            )
                         }
-                        Text(road ?: instruction, color = driveInk, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     }
-                } else {
-                    if (distance != null) Text(Fmt.distance(distance), color = driveInk,
-                        fontSize = if (small) 26.sp else 36.sp, lineHeight = if (small) 29.sp else 38.sp,
-                        fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                    Text(road ?: instruction, color = driveInk, fontSize = if (small) 16.sp else 20.sp,
-                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (road != null && (!small || maneuver?.type == ManeuverType.ROUNDABOUT)) {
-                        Text(instruction, color = driveInk, fontSize = 13.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!horizon && maneuver != null && distance != null) {
+                        Row(
+                            Modifier.fillMaxWidth().background(drivePanelInset).padding(horizontal = 14.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(maneuverIcon(maneuver.type), null, tint = insetInk, modifier = Modifier.size(18.dp))
+                            Text(
+                                "${Fmt.distance(distance)} · ${road ?: instruction}",
+                                color = insetInk,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (horizon && maneuver != null && distance != null) {
+                    Surface(color = drivePanelInset, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(maneuverIcon(maneuver.type), null, tint = insetInk, modifier = Modifier.size(18.dp))
+                            Text(
+                                "${Fmt.distance(distance)} · ${road ?: instruction}",
+                                color = insetInk,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
-            if (bold && !farAway && then != null) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(43.dp).background(drivePanelInset, RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center) {
-                        Icon(maneuverIcon(then.type), null, tint = insetInk, modifier = Modifier.size(24.dp))
+            return@AnimatedContent
+        }
+
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (horizon) 6.dp else 0.dp)) {
+            Column(
+                Modifier.fillMaxWidth().clip(shape).background(drivePanel)
+                    .border(cardBorder, shape)
+                    .then(if (onSteps != null) Modifier.clickable(onClickLabel = localizeLabel("Show route steps"), onClick = onSteps) else Modifier),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (small || slim) 7.dp else 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (slim) 10.dp else 13.dp),
+                ) {
+                    val size = when {
+                        slim -> 47.dp
+                        small -> 55.dp
+                        bold -> 80.dp
+                        else -> 76.dp
                     }
-                    Text(localizeLabel("Then"), color = driveInk, fontSize = 11.sp, maxLines = 1)
+                    Box(
+                        Modifier.size(size).background(if (slim) Color.Transparent else iconBackground, RoundedCornerShape(if (bold || horizon) 18.dp else 14.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val ink = if (slim) guidanceInk(drivePanel) else iconInk
+                        if (maneuver?.type == ManeuverType.ROUNDABOUT && maneuver.exit != null) {
+                            RoundaboutDiagram(maneuver.roundabout, maneuver.exit, leftTraffic, Modifier.size(size - 5.dp),
+                                inkColor = ink, routeColor = ink)
+                        } else {
+                            Icon(maneuverIcon(maneuver?.type ?: ManeuverType.STRAIGHT), null, tint = ink, modifier = Modifier.size(size * if (bold) 0.78f else 0.72f))
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (preview) Text(localizeLabel("Upcoming turn"), color = driveInk, fontSize = 12.sp, maxLines = 1)
+                        if (slim) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                distance?.let {
+                                    Text(Fmt.distance(it), color = driveInk, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1, modifier = Modifier.widthIn(max = 110.dp), overflow = TextOverflow.Ellipsis)
+                                }
+                                Text(road ?: instruction, color = driveInk, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (distance != null) {
+                                    Text(
+                                        Fmt.distance(distance),
+                                        color = driveInk,
+                                        fontSize = if (small) 26.sp else 35.sp,
+                                        lineHeight = if (small) 29.sp else 37.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (exitCode != null) {
+                                    Surface(color = Color(0xFF0F766E), shape = RoundedCornerShape(7.dp)) {
+                                        Text(
+                                            kt("EXIT $exitCode", "VÝJEZD $exitCode"),
+                                            Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            if (refs.isNotEmpty()) {
+                                Row(Modifier.padding(top = 1.dp, bottom = 1.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    refs.take(3).forEach { RoadShield(it) }
+                                }
+                            }
+                            Text(
+                                road ?: instruction,
+                                color = driveInk,
+                                fontSize = if (small) 16.sp else 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (road != null && (!small || maneuver?.type == ManeuverType.ROUNDABOUT || signDest != null)) {
+                                val sub = if (signDest != null && !maneuver?.road.isNullOrBlank() && maneuver?.road != signDest) {
+                                    "$instruction · ${maneuver?.road}"
+                                } else instruction
+                                Text(sub, color = driveInk.copy(alpha = 0.84f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (bold && !farAway && then != null) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.size(43.dp).background(drivePanelInset, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                                Icon(maneuverIcon(then.type), null, tint = insetInk, modifier = Modifier.size(24.dp))
+                            }
+                            Text(localizeLabel("Then"), color = driveInk, fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                }
+                if (!horizon && lanes != null && maneuver != null) {
+                    Row(
+                        Modifier.fillMaxWidth().background(drivePanelInset).padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val turn = if (laneApproach != null) ManeuverType.STRAIGHT else maneuver.type
+                        val exit = if (laneApproach == null) maneuver.roundabout?.let { it.exits.getOrNull(it.taken) } else null
+                        if (lanes.first.isNotEmpty()) {
+                            LaneStrip(lanes.first, turn, exit, tileSize = if (compact || slim) 33.dp else 40.dp, background = drivePanelInset)
+                        } else {
+                            LaneHintText(lanes.second, insetInk)
+                        }
+                        if (approachDistance != null) Text(Fmt.distance(approachDistance), color = insetInk, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (!horizon && !farAway && then != null && !bold) {
+                    Row(
+                        Modifier.fillMaxWidth().background(drivePanelInset).padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(maneuverIcon(then.type), null, tint = insetInk, modifier = Modifier.size(19.dp))
+                        Text(localizeLabel("Then"), color = insetInk, fontSize = 13.sp)
+                        Text(Banner.headline(then), color = insetInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (!preview && distance != null && distance < 450 && maneuver?.type != ManeuverType.ARRIVE) {
+                    val progress = (1 - distance / 450).toFloat().coerceIn(0f, 1f)
+                    Box(Modifier.fillMaxWidth().height(3.dp).background(drivePanelInset)) {
+                        Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(drivePanelAccent))
+                    }
                 }
             }
-        }
-        if (lanes != null && maneuver != null) {
-            Row(Modifier.fillMaxWidth().background(drivePanelInset).padding(horizontal = 12.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically) {
-                val turn = if (laneApproach != null) ManeuverType.STRAIGHT else maneuver.type
-                val exit = if (laneApproach == null) maneuver.roundabout?.let { it.exits.getOrNull(it.taken) } else null
-                if (lanes.first.isNotEmpty()) {
-                    LaneStrip(lanes.first, turn, exit, tileSize = if (compact || slim) 33.dp else 40.dp, background = drivePanelInset)
-                } else {
-                    val hint = lanes.second
-                    val czechHint = when {
-                        hint.startsWith("rightmost lane", ignoreCase = true) -> "Použijte krajní pravý pruh"
-                        hint.startsWith("leftmost lane", ignoreCase = true) -> "Použijte krajní levý pruh"
-                        hint.startsWith("right lane", ignoreCase = true) -> "Použijte pravý pruh"
-                        hint.startsWith("left lane", ignoreCase = true) -> "Použijte levý pruh"
-                        hint.startsWith("middle lane", ignoreCase = true) -> "Použijte prostřední pruh"
-                        else -> Regex("^([0-9]+)\\s+(left|right) lanes?", RegexOption.IGNORE_CASE).find(hint)?.let {
-                            val count = it.groupValues[1].toIntOrNull() ?: 0
-                            "Použijte $count ${if (count in 2..4) "pruhy" else "pruhů"} ${if (it.groupValues[2].equals("left", true)) "vlevo" else "vpravo"}"
-                        } ?: hint
+            if (horizon && ((lanes != null && maneuver != null) || (!farAway && then != null))) {
+                Surface(
+                    color = drivePanelInset,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (lanes != null && maneuver != null) {
+                            val turn = if (laneApproach != null) ManeuverType.STRAIGHT else maneuver.type
+                            val exit = if (laneApproach == null) maneuver.roundabout?.let { it.exits.getOrNull(it.taken) } else null
+                            if (lanes.first.isNotEmpty()) {
+                                LaneStrip(lanes.first, turn, exit, tileSize = if (compact) 33.dp else 38.dp, background = drivePanelInset)
+                            } else {
+                                LaneHintText(lanes.second, insetInk)
+                            }
+                            if (approachDistance != null) Text(Fmt.distance(approachDistance), color = insetInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        } else if (then != null) {
+                            Icon(maneuverIcon(then.type), null, tint = insetInk, modifier = Modifier.size(18.dp))
+                            Text(localizeLabel("Then"), color = insetInk, fontSize = 13.sp)
+                            Text(Banner.headline(then), color = insetInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
-                    Text(kt(hint, czechHint), color = insetInk, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                if (approachDistance != null) Text(Fmt.distance(approachDistance), color = insetInk, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        if (!farAway && then != null && !bold) {
-            Row(Modifier.fillMaxWidth().background(drivePanelInset).padding(horizontal = 14.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(maneuverIcon(then.type), null, tint = insetInk, modifier = Modifier.size(19.dp))
-                Text(localizeLabel("Then"), color = insetInk, fontSize = 13.sp)
-                Text(Banner.headline(then), color = insetInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (!preview && distance != null && distance < 450 && maneuver?.type != ManeuverType.ARRIVE) {
-            val progress = (1 - distance / 450).toFloat().coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth().height(3.dp).background(drivePanelInset)) {
-                Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(drivePanelAccent))
             }
         }
     }
+}
+
+@Composable
+private fun LaneHintText(hint: String, color: Color) {
+    val czechHint = when {
+        hint.startsWith("rightmost lane", ignoreCase = true) -> "Použijte krajní pravý pruh"
+        hint.startsWith("leftmost lane", ignoreCase = true) -> "Použijte krajní levý pruh"
+        hint.startsWith("right lane", ignoreCase = true) -> "Použijte pravý pruh"
+        hint.startsWith("left lane", ignoreCase = true) -> "Použijte levý pruh"
+        hint.startsWith("middle lane", ignoreCase = true) -> "Použijte prostřední pruh"
+        else -> Regex("^([0-9]+)\\s+(left|right) lanes?", RegexOption.IGNORE_CASE).find(hint)?.let {
+            val count = it.groupValues[1].toIntOrNull() ?: 0
+            "Použijte $count ${if (count in 2..4) "pruhy" else "pruhů"} ${if (it.groupValues[2].equals("left", true)) "vlevo" else "vpravo"}"
+        } ?: hint
+    }
+    Text(kt(hint, czechHint), color = color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
 /**
@@ -1661,6 +1969,27 @@ fun RoadShield(ref: String) {
         else -> null
     }
     when {
+        Regex("^(?:D|R)\\d+$").matches(ref) -> Box(
+            Modifier.height(24.dp).clip(RoundedCornerShape(5.dp)).background(hex(0xD32F2F))
+                .border(1.2.dp, Color.White, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(ref, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1)
+        }
+        Regex("^E\\d+$").matches(ref) -> Box(
+            Modifier.height(24.dp).clip(RoundedCornerShape(5.dp)).background(hex(0x008751))
+                .border(1.2.dp, Color.White, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(ref, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1)
+        }
+        Regex("^(?:I|II|III)/\\d+$").matches(ref) -> Box(
+            Modifier.height(24.dp).clip(RoundedCornerShape(5.dp)).background(hex(0x0B57D0))
+                .border(1.2.dp, Color.White, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(ref, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1)
+        }
         ref.startsWith("I-") -> {
             val n = ref.drop(2)
             Box(Modifier.size(if (n.length > 2) 40.dp else 32.dp, 32.dp).clip(ShieldShape).background(hex(0x003F87)).border(1.5.dp, Color.White, ShieldShape)) {
@@ -1726,24 +2055,138 @@ fun LaneStrip(
     val selectedInk = ink
     val selectedFill = (if (ink == Color.White) Color(0xFF2E343C) else Color(0xFFE0E3E9))
         .copy(alpha = 0.92f).compositeOver(base)
+    val style = AppSettings.laneArrowStyle
+    val accentColor = interfaceAccent
+    val accentInk = interfaceAccentText
     val recommendedLabel = kt("Recommended lane", "Doporučený jízdní pruh")
     val otherLabel = kt("Other lane", "Jiný jízdní pruh")
     BoxWithConstraints {
         val shown = lanes.take(6)
         if (shown.isEmpty()) return@BoxWithConstraints
-        val spacing = 4.dp
+        val spacing = if (style == LaneArrowStyle.HORIZON || style == LaneArrowStyle.HIGHWAY) 0.dp else 4.dp
         val tile = minOf(tileSize, (maxWidth - spacing * (shown.size - 1)) / shown.size.toFloat())
         if (tile <= 0.dp) return@BoxWithConstraints
-        Row(horizontalArrangement = Arrangement.spacedBy(spacing)) {
-            shown.forEach { lane ->
-                val shape = RoundedCornerShape(tile * 0.26f)
-                val frame = if (lane.valid) Modifier.background(selectedFill, shape)
-                    .border(1.dp, selectedInk.copy(alpha = 0.72f), shape) else Modifier
-                Box(Modifier.size(tile).then(frame).semantics {
-                    contentDescription = if (lane.valid) recommendedLabel else otherLabel
-                }, contentAlignment = Alignment.Center) {
-                    Icon(laneIcon(pick(lane)), null, tint = if (lane.valid) selectedInk else ink.copy(alpha = 0.44f),
-                        modifier = Modifier.size(tile * if (lane.valid) 0.84f else 0.68f))
+
+        when (style) {
+            LaneArrowStyle.HORIZON -> {
+                val pillShape = RoundedCornerShape(14.dp)
+                val capsuleBg = if (LocalDark.current) Color(0xFF151920) else Color(0xFF1E242E)
+                Row(
+                    Modifier
+                        .clip(pillShape)
+                        .background(capsuleBg)
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), pillShape)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    shown.forEachIndexed { idx, lane ->
+                        if (idx > 0) {
+                            Box(Modifier.width(1.dp).height(tile * 0.62f).background(Color.White.copy(alpha = 0.16f)))
+                        }
+                        val cellModifier = if (lane.valid) {
+                            Modifier.size(tile).background(accentColor.copy(alpha = 0.24f), RoundedCornerShape(10.dp))
+                        } else Modifier.size(tile)
+                        Box(
+                            cellModifier.semantics { contentDescription = if (lane.valid) recommendedLabel else otherLabel },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                laneIcon(pick(lane)),
+                                null,
+                                tint = if (lane.valid) Color.White else Color.White.copy(alpha = 0.34f),
+                                modifier = Modifier.size(tile * if (lane.valid) 0.84f else 0.66f),
+                            )
+                        }
+                    }
+                }
+            }
+            LaneArrowStyle.HIGHWAY -> {
+                val signBlue = Color(0xFF0B57D0)
+                val signShape = RoundedCornerShape(10.dp)
+                Row(
+                    Modifier
+                        .clip(signShape)
+                        .background(signBlue)
+                        .border(1.5.dp, Color.White.copy(alpha = 0.88f), signShape)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    shown.forEachIndexed { idx, lane ->
+                        if (idx > 0) {
+                            Box(Modifier.width(1.dp).height(tile * 0.65f).background(Color.White.copy(alpha = 0.36f)))
+                        }
+                        Box(
+                            Modifier.size(tile).semantics { contentDescription = if (lane.valid) recommendedLabel else otherLabel },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                laneIcon(pick(lane)),
+                                null,
+                                tint = if (lane.valid) Color.White else Color.White.copy(alpha = 0.34f),
+                                modifier = Modifier.size(tile * if (lane.valid) 0.84f else 0.64f),
+                            )
+                        }
+                    }
+                }
+            }
+            LaneArrowStyle.M3_TONAL -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                    shown.forEach { lane ->
+                        val shape = RoundedCornerShape(tile * 0.32f)
+                        val fill = if (lane.valid) accentColor.copy(alpha = 0.22f).compositeOver(base) else Color.Transparent
+                        Box(
+                            Modifier.size(tile)
+                                .then(if (lane.valid) Modifier.background(fill, shape).border(1.dp, accentInk.copy(alpha = 0.55f), shape) else Modifier)
+                                .semantics { contentDescription = if (lane.valid) recommendedLabel else otherLabel },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                laneIcon(pick(lane)),
+                                null,
+                                tint = if (lane.valid) accentInk else ink.copy(alpha = 0.38f),
+                                modifier = Modifier.size(tile * if (lane.valid) 0.84f else 0.66f),
+                            )
+                        }
+                    }
+                }
+            }
+            LaneArrowStyle.MINIMAL -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                    shown.forEach { lane ->
+                        Box(
+                            Modifier.size(tile).semantics { contentDescription = if (lane.valid) recommendedLabel else otherLabel },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                laneIcon(pick(lane)),
+                                null,
+                                tint = if (lane.valid) accentInk else ink.copy(alpha = 0.30f),
+                                modifier = Modifier.size(tile * if (lane.valid) 0.88f else 0.64f),
+                            )
+                        }
+                    }
+                }
+            }
+            LaneArrowStyle.STANDARD -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                    shown.forEach { lane ->
+                        val shape = RoundedCornerShape(tile * 0.26f)
+                        val frame = if (lane.valid) Modifier.background(selectedFill, shape)
+                            .border(1.dp, selectedInk.copy(alpha = 0.72f), shape) else Modifier
+                        Box(
+                            Modifier.size(tile).then(frame).semantics {
+                                contentDescription = if (lane.valid) recommendedLabel else otherLabel
+                            },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                laneIcon(pick(lane)),
+                                null,
+                                tint = if (lane.valid) selectedInk else ink.copy(alpha = 0.44f),
+                                modifier = Modifier.size(tile * if (lane.valid) 0.84f else 0.68f),
+                            )
+                        }
+                    }
                 }
             }
         }

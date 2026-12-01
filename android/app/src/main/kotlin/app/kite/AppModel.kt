@@ -1254,7 +1254,7 @@ class AppModel {
         val d = directions?.takeUnless { it.missingOrigin } ?: return null
         val points = d.orderedPlaces().map { it ?: currentWaypoint() ?: return null }
         return SavedPlan(name.trim().ifEmpty { "${points.first().name} → ${points.last().name}" }, points, d.mode, transit = d.transit,
-            transitDeparture = trip?.depart, transitLines = trip?.savedLineKeys().orEmpty())
+            transitDeparture = trip?.depart, transitLines = trip?.savedLineKeys().orEmpty(), offlineTrip = trip.takeIf { d.transit })
     }
 
     fun saveTransitPlan(trip: TransitTrip) {
@@ -1270,6 +1270,54 @@ class AppModel {
         }
     }
 
+    fun openGpxUri(context: android.content.Context, uri: android.net.Uri) {
+        scope.launch(Dispatchers.IO) {
+            val xml = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()
+            withContext(Dispatchers.Main) {
+                val ok = xml != null && openGpxTrack(xml)
+                if (!ok) {
+                    android.widget.Toast.makeText(
+                        context,
+                        kt("Could not open GPX track.", "Nepodařilo se načíst GPX trasu."),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
+
+    fun openGpxTrack(xml: String, preferredMode: TravelMode = settings.defaultMode): Boolean {
+        val track = GpxParser.parse(xml) ?: return false
+        val startAt = track.points.first()
+        val endAt = track.points.last()
+        val startPlace = Place("gpx:start:${startAt.lat},${startAt.lng}", kt("Start", "Start"), startAt, "gpx")
+        val endPlace = Place("gpx:end:${endAt.lat},${endAt.lng}", track.name, endAt, "gpx")
+        val mode = preferredMode
+        val routes = mapOf(
+            TravelMode.DRIVE to listOf(GpxParser.toRoute(track, TravelMode.DRIVE)),
+            TravelMode.BIKE to listOf(GpxParser.toRoute(track, TravelMode.BIKE)),
+            TravelMode.WALK to listOf(GpxParser.toRoute(track, TravelMode.WALK)),
+        )
+        tab = AppTab.MAP
+        clearSearch()
+        closeStopSearch(restore = false)
+        addingStop = false
+        resetPlanRequests()
+        directions = DirectionsState(
+            destination = endPlace,
+            mode = mode,
+            start = startPlace,
+            routes = routes,
+            selected = 0,
+            transit = false,
+        )
+        detent = SheetDetent.HALF
+        frameRoute()
+        return true
+    }
+
     fun openSavedPlan(plan: SavedPlan) {
         tab = AppTab.MAP
         clearSearch()
@@ -1282,9 +1330,15 @@ class AppModel {
         directions = DirectionsState(plan.points.last(), mode = plan.mode,
             stops = plan.points.drop(1).dropLast(1), start = first, transit = plan.transit,
             transitTime = departure?.let { max(now, it - 60_000) },
-            preferredTransitLines = plan.transitLines.takeIf { departure != null }.orEmpty())
+            preferredTransitLines = plan.transitLines.takeIf { departure != null }.orEmpty(),
+            trips = if (plan.transit && plan.offlineTrip != null) listOf(plan.offlineTrip) else null,
+            transitSource = if (plan.transit && plan.offlineTrip != null) "offline" else null)
         detent = SheetDetent.HALF
-        loadPlan()
+        if (plan.transit && plan.offlineTrip != null && !Connectivity.online) {
+            frameRoute()
+        } else {
+            loadPlan()
+        }
     }
 
     fun setMode(m: TravelMode) {

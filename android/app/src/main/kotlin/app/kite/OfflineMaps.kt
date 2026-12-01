@@ -133,4 +133,12 @@ internal object OfflineMaps {
             override fun onError(error: String) { message = error }
         })
     }
+
+    fun clearOsmCache(onDone: (Boolean) -> Unit = {}) {
+        OpenMapStyle.refreshRevision++
+        manager.clearAmbientCache(object : OfflineManager.FileSourceCallback {
+            override fun onSuccess() { onDone(true) }
+            override fun onError(message: String) { onDone(false) }
+        })
+    }
 }

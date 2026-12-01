@@ -1347,6 +1347,36 @@ private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int,
             }
         }
     }
+    val railSet = remember { setOf(TransitModeFilter.TRAM, TransitModeFilter.TRAIN, TransitModeFilter.METRO) }
+    val allModes = remember { TransitModeFilter.entries.toSet() }
+    val onlyRail = state.transitOptions.modes == railSet
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        FilterChip(
+            selected = state.transitOptions.direct,
+            onClick = { model.setTransitOptions(state.transitOptions.copy(direct = !state.transitOptions.direct)) },
+            label = { Text(kt("Direct", "Bez přestupů"), maxLines = 1) },
+        )
+        FilterChip(
+            selected = onlyRail,
+            onClick = {
+                model.setTransitOptions(state.transitOptions.copy(modes = if (onlyRail) allModes else railSet))
+            },
+            label = { Text(kt("Tram & Rail", "Jen tramvaj / vlak"), maxLines = 1) },
+        )
+        FilterChip(
+            selected = state.transitOptions.wheelchair,
+            onClick = { model.setTransitOptions(state.transitOptions.copy(wheelchair = !state.transitOptions.wheelchair)) },
+            label = { Text(kt("Step-free", "Bezbariérové"), maxLines = 1) },
+        )
+        FilterChip(
+            selected = state.transitOptions.bicycle,
+            onClick = { model.setTransitOptions(state.transitOptions.copy(bicycle = !state.transitOptions.bicycle)) },
+            label = { Text(kt("Bike", "S kolem"), maxLines = 1) },
+        )
+    }
     TransitPlannerOptions(state.transitOptions, model::setTransitOptions)
     if (state.missingOrigin) return
     state.recommendedWalk?.let { walk ->
@@ -1879,6 +1909,7 @@ fun StopPicker(model: AppModel) {
         Box(Modifier.align(Alignment.BottomCenter)) {
             BottomSheet(detent, ::resize, height, opaque = true, allowPeek = false,
                 halfFraction = 0.62f, fullFraction = 1f, edgeToEdge = true,
+                onDismiss = { hideKeyboard(); close() }, dismissOnDragFromExpanded = false,
                 header = {
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton({ hideKeyboard(); close() }) {

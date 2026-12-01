@@ -361,6 +361,20 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                         colors = commuteColors,
                     )
                 }
+                for (stop in s.favoriteStops) {
+                    val stopIcon = when (app.kite.core.TransitMapStop.vehicle(stop)) {
+                        app.kite.core.TransitLeg.Vehicle.TRAM -> Icons.Filled.Tram
+                        app.kite.core.TransitLeg.Vehicle.TRAIN -> Icons.Filled.Train
+                        app.kite.core.TransitLeg.Vehicle.METRO -> Icons.Filled.Subway
+                        else -> Icons.Filled.DirectionsBus
+                    }
+                    AssistChip(
+                        onClick = { model.openSaved(stop) },
+                        label = { Text(stop.name, fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                        leadingIcon = { Icon(stopIcon, null, Modifier.size(16.dp)) },
+                        colors = commuteColors,
+                    )
+                }
             }
             if (idle && s.categoryMenu) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {

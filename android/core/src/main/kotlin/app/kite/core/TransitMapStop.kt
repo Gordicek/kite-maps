@@ -32,16 +32,28 @@ object TransitMapStop {
 
     fun vehicle(place: Place): Vehicle? {
         val category = nameKey(place.category.orEmpty())
-        if ((place.id.startsWith(PLATFORM_PREFIX) || place.id.startsWith(STATION_PREFIX)) && category == "transit stop") return null
+        val explicitPlatform = place.id.startsWith(PLATFORM_PREFIX) || place.id.startsWith(STATION_PREFIX)
+        if (explicitPlatform && category == "transit stop") return null
         val words = category.split(' ').toSet()
         val name = nameKey(place.name).takeIf { category in generic || place.id.startsWith("mapbox-stop:") }.orEmpty()
+        val hasTram = words.any { it in setOf("tram", "tramvaj", "streetcar") } || "light rail" in category || "rail light" in category
+        val hasBus = words.any { it in setOf("bus", "coach", "trolleybus", "autobus") } || "autobusove nadrazi" in name
+        val hasMetro = words.any { it in setOf("subway", "metro", "underground") }
+        val hasFerry = words.any { it in setOf("ferry", "trajekt") }
+        val hasTrain = words.any { it in setOf("rail", "railway", "train", "vlak", "zeleznicni") } ||
+            "hlavni nadrazi" in name || "zeleznicni" in name
+        val count = listOf(hasTram, hasBus, hasMetro, hasFerry, hasTrain).count { it }
+        // Mixed multimodal stop or generic map pin: do not lock to a single mode filter.
+        if (count > 1) return null
         return when {
-            words.any { it in setOf("bus", "coach", "trolleybus", "autobus") } || "autobusove nadrazi" in name -> Vehicle.BUS
-            words.any { it in setOf("subway", "metro", "underground") } -> Vehicle.METRO
-            words.any { it in setOf("tram", "tramvaj", "streetcar") } || "light rail" in category || "rail light" in category -> Vehicle.TRAM
-            words.any { it in setOf("ferry", "trajekt") } -> Vehicle.FERRY
-            words.any { it in setOf("rail", "railway", "train", "vlak", "zeleznicni") } ||
-                "hlavni nadrazi" in name || "zeleznicni" in name -> Vehicle.TRAIN
+            hasTram -> Vehicle.TRAM
+            hasMetro -> Vehicle.METRO
+            hasFerry -> Vehicle.FERRY
+            hasTrain -> Vehicle.TRAIN
+            // Google/Mapbox often label Czech combined or tram stops generically as "bus stop";
+            // only lock bus when it's an explicit Transitous platform.
+            hasBus && explicitPlatform -> Vehicle.BUS
+            hasBus -> Vehicle.BUS
             else -> null
         }
     }

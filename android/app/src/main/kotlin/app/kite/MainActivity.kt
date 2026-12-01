@@ -175,7 +175,19 @@ class MainActivity : ComponentActivity() {
         i ?: return
         when (i.action) {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { model.openLink(it) }
-            Intent.ACTION_VIEW -> i.dataString?.let { model.openLink(it) }
+            Intent.ACTION_VIEW -> {
+                val uri = i.data
+                val isGpx = uri != null && (
+                    uri.scheme in setOf("content", "file") ||
+                        i.dataString?.endsWith(".gpx", ignoreCase = true) == true ||
+                        i.type?.contains("gpx", ignoreCase = true) == true
+                    )
+                if (isGpx && uri != null) {
+                    model.openGpxUri(this, uri)
+                } else {
+                    i.dataString?.let { model.openLink(it) }
+                }
+            }
             Intent.ACTION_SEARCH -> {
                 val q = i.getStringExtra(android.app.SearchManager.QUERY)?.trim()?.take(300)
                 if (!q.isNullOrBlank()) {
@@ -348,14 +360,15 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     val look = MapboxScenery.Look(mapDark, satellite, detailed && s.terrain3D && model.indoorView == null, s.terrain,
         detailed && s.buildingShadows, detailed && s.streetLamps, s.mapTraffic && !driving,
         effectiveMapPalette, driving, indoor = model.indoorView != null, trees = detailed && s.mapTrees, buildings = s.mapBuildings,
-        locale = s.language.locale, guiding = model.isGuiding || driving, tunnel = tunnelMap)
+        locale = s.language.locale, guiding = model.isGuiding || driving, tunnel = tunnelMap,
+        satelliteSource = s.satelliteSource)
     LaunchedEffect(look) { scenery.setLook(look) }
     val classicToken = mapboxToken.takeIf { s.standardMap && usableStandardToken == null }
     val classicSatellite = satellite && usableStandardToken == null
     val classicStandby = usableStandardToken != null
     LaunchedEffect(model.compassSensorActive) { activity.setCompassActive(model.compassSensorActive) }
-    LaunchedEffect(mapDark, baseMapDark, classicSatellite, classicToken, classicStandby, look.palette) {
-        kiteMap.applyBasemap(mapDark, classicSatellite, classicToken, look.palette, basemapDark = baseMapDark, standby = classicStandby)
+    LaunchedEffect(mapDark, baseMapDark, classicSatellite, s.satelliteSource, classicToken, classicStandby, look.palette) {
+        kiteMap.applyBasemap(mapDark, classicSatellite, classicToken, look.palette, basemapDark = baseMapDark, standby = classicStandby, satelliteSource = s.satelliteSource)
     }
     LaunchedEffect(s.markerTheme) { kiteMap.refreshMarkerTheme(); scenery.refreshMarkerTheme() }
     LaunchedEffect(s.googleIconPercent, s.osmIconPercent, s.resultIconPercent, s.wazeMapPercent) {

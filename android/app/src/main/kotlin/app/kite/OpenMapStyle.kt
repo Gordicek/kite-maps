@@ -21,6 +21,15 @@ object OpenMapStyle {
     const val TILEJSON = "https://tiles.openfreemap.org/planet"
     const val POIS = "kite-osm-pois"
     const val SOURCE = "kite-osm-tiles"
+    @Volatile var refreshRevision: Int = 0
+
+    fun tileJsonUrl(): String {
+        val now = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
+        val week = now.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+        val year = now.get(java.time.temporal.IsoFields.WEEK_BASED_YEAR)
+        val rev = refreshRevision
+        return if (rev > 0) "$TILEJSON?w=${year}w${week}&r=$rev" else "$TILEJSON?w=${year}w${week}"
+    }
     const val HIKING = "kite-hiking"
     const val CYCLING = "kite-cycling"
     const val WALK_PATHS = "kite-walk-paths"

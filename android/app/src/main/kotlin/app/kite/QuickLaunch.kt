@@ -14,6 +14,8 @@ import app.kite.core.Place
 
 internal object QuickLaunch {
     private const val PREFIX = "shortcut:"
+    @Volatile var syncedCount: Int = 0; private set
+    @Volatile var lastSyncError: String? = null; private set
 
     fun intent(context: Context, target: Uri = Uri.parse("kite://map")) =
         Intent(Intent.ACTION_VIEW, target, context, MainActivity::class.java)
@@ -91,11 +93,11 @@ internal object QuickLaunch {
         }
         var builtInsAdded = 0
         if (hasHome && builtInsAdded < reserveForBuiltIns) {
-            addBuiltIn("home", "app.kite.HOME", R.string.shortcut_home, R.drawable.ic_shortcut_home)
+            addBuiltIn("kite_home", "app.kite.HOME", R.string.shortcut_home, R.drawable.ic_shortcut_home)
             builtInsAdded++
         }
         if (hasWork && builtInsAdded < reserveForBuiltIns) {
-            addBuiltIn("work", "app.kite.WORK", R.string.shortcut_work, R.drawable.ic_shortcut_work)
+            addBuiltIn("kite_work", "app.kite.WORK", R.string.shortcut_work, R.drawable.ic_shortcut_work)
             builtInsAdded++
         }
         for (place in entries) {
@@ -103,27 +105,35 @@ internal object QuickLaunch {
             dynamic += customShortcut(context, place, activity, dynamic.size)
         }
         if (parking != null && dynamic.size < slots) {
-            addBuiltIn("car", "app.kite.CAR", R.string.shortcut_car, R.drawable.ic_shortcut_car)
+            addBuiltIn("kite_car", "app.kite.CAR", R.string.shortcut_car, R.drawable.ic_shortcut_car)
         }
         // If user has neither custom shortcuts nor Home/Work configured yet, still expose Home & Work.
         if (dynamic.isEmpty()) {
-            addBuiltIn("home", "app.kite.HOME", R.string.shortcut_home, R.drawable.ic_shortcut_home)
-            addBuiltIn("work", "app.kite.WORK", R.string.shortcut_work, R.drawable.ic_shortcut_work)
+            addBuiltIn("kite_home", "app.kite.HOME", R.string.shortcut_home, R.drawable.ic_shortcut_home)
+            addBuiltIn("kite_work", "app.kite.WORK", R.string.shortcut_work, R.drawable.ic_shortcut_work)
         }
 
         val obsolete = manager.pinnedShortcuts.filter { it.id.startsWith(PREFIX) && it.id !in ids }.map { it.id }
-        if (obsolete.isNotEmpty()) manager.disableShortcuts(obsolete, "This place was removed from Kite.")
+        if (obsolete.isNotEmpty()) runCatching { manager.disableShortcuts(obsolete, "This place was removed from Kite.") }
         val pinned = manager.pinnedShortcuts.associateBy { it.id }
         val renamed = entries.filter { place ->
             pinned[place.id]?.let {
                 it.shortLabel != place.name.take(35) || it.longLabel != place.name.take(100)
             } == true
         }
-        if (renamed.isNotEmpty()) manager.updateShortcuts(renamed.map { customShortcut(context, it, activity) })
-        val current = manager.dynamicShortcuts
-        if (dynamic.map { Triple(it.id, it.shortLabel, it.activity) } !=
-            current.map { Triple(it.id, it.shortLabel, it.activity) }) {
-            manager.dynamicShortcuts = dynamic
+        if (renamed.isNotEmpty()) runCatching { manager.updateShortcuts(renamed.map { customShortcut(context, it, activity) }) }
+        val ok = runCatching {
+            val current = manager.dynamicShortcuts
+            if (dynamic.map { Triple(it.id, it.shortLabel, it.activity) } !=
+                current.map { Triple(it.id, it.shortLabel, it.activity) }) {
+                manager.dynamicShortcuts = dynamic
+            }
+            syncedCount = dynamic.size
+            lastSyncError = null
+        }
+        ok.onFailure {
+            lastSyncError = it.message ?: it.javaClass.simpleName
+            syncedCount = manager.dynamicShortcuts.size
         }
     }
 

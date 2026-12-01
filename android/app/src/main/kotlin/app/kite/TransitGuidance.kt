@@ -126,10 +126,11 @@ class TransitGuidance(val trip: TransitTrip, val destination: Place) {
         val stop = leg?.toName?.takeIf(String::isNotBlank) ?: return
         toldExit = true
         val text = if (scheduled) kt("Scheduled exit coming up at $stop.", "Blíží se plánovaný výstup na zastávce $stop.")
-            else kt("Get off at the next stop, $stop.", "Na příští zastávce vystupte. $stop.")
+            else kt("Get off at the next stop, $stop.", "Vystupuješ na příští zastávce: $stop.")
         announce(text)
         if (AppSettings.transitExitAlerts) {
             TransitReminders.exit(text)
+            DriveService.show(KiteApp.app, kt("Get off next stop!", "Vystupuješ na příští zastávce!"), stop)
             vibrateExitAlert()
         }
     }

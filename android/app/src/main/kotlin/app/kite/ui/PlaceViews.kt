@@ -918,8 +918,35 @@ fun DepartureBoard(place: Place, maxRows: Int = 8, heading: Boolean = true, expa
             delay(30_000)
         }
     }
+    val isFavoriteStop = AppSettings.favoriteStops.any { it.id == place.id || (it.name == place.name && it.location.distanceTo(place.location) < 80.0) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (heading) Text(localizeLabel("Departures"), fontSize = KType.headline, fontWeight = FontWeight.SemiBold, color = primaryText)
+        if (heading) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(localizeLabel("Departures"), fontSize = KType.headline, fontWeight = FontWeight.SemiBold, color = primaryText, modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = {
+                        val current = AppSettings.favoriteStops
+                        AppSettings.favoriteStops = if (isFavoriteStop) {
+                            current.filterNot { it.id == place.id || (it.name == place.name && it.location.distanceTo(place.location) < 80.0) }
+                        } else {
+                            (current + place.copy(distanceMeters = null)).distinctBy { it.id }
+                        }
+                    },
+                ) {
+                    Icon(
+                        if (isFavoriteStop) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                        null,
+                        tint = if (isFavoriteStop) interfaceAccentText else secondaryText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (isFavoriteStop) kt("Favorite stop", "Oblíbená zastávka") else kt("Pin stop", "Oblíbit zastávku"),
+                        fontSize = KType.caption,
+                    )
+                }
+            }
+        }
         val b = board
         when {
             b != null && b.departures.isNotEmpty() -> {

@@ -34,8 +34,56 @@ enum class MapColorMode(val label: String) {
 
 enum class RoadStripStyle(val label: String) { CLASSIC("Classic"), MINIMAL("Bare line"), CONTRAST("Event cards") }
 
-enum class GuidanceCardStyle(val label: String) {
-    CLASSIC("Classic"), COMPACT("Compact"), BOLD("Bold")
+enum class GuidanceCardStyle(val label: String, val csLabel: String) {
+    CLASSIC("Material 3", "Material 3"),
+    COMPACT("Compact", "Kompaktní"),
+    BOLD("Bold", "Výrazná"),
+    HORIZON("Horizon Split", "Horizon Split"),
+    GLASS("Minimal Glass", "Minimal Glass");
+
+    val displayName: String get() = kt(label, csLabel)
+}
+
+enum class LaneArrowStyle(val label: String, val csLabel: String) {
+    STANDARD("Kite Standard", "Kite Standard"),
+    HORIZON("Horizon Pill", "Horizon Pill"),
+    M3_TONAL("Material 3 Tonal", "Material 3 Tonal"),
+    HIGHWAY("Highway Sign", "Dálniční cedule"),
+    MINIMAL("Minimal", "Minimalistický");
+
+    val displayName: String get() = kt(label, csLabel)
+}
+
+enum class SatelliteSource(
+    val label: String,
+    val csLabel: String,
+    val credit: String,
+    val shortCredit: String,
+    val infoUrl: String,
+) {
+    GOOGLE_HD(
+        "Google Satellite HD",
+        "Google Satelit HD",
+        "Imagery © Google",
+        "Imagery © Google",
+        "https://maps.google.com",
+    ),
+    CUZK_CZ(
+        "ČÚZK Ortofoto ČR (Ultra HD)",
+        "ČÚZK Ortofoto ČR (Ultra HD)",
+        "Ortofoto © ČÚZK · Google",
+        "© ČÚZK / Google",
+        "https://geoportal.cuzk.cz/",
+    ),
+    ESRI(
+        "Esri World Imagery",
+        "Esri World Imagery",
+        "Imagery © Esri, Vantor, Earthstar Geographics",
+        "Imagery © Esri",
+        "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer",
+    );
+
+    val displayName: String get() = kt(label, csLabel)
 }
 
 enum class RoadStripPosition(val label: String) { BOTTOM("Bottom"), TOP("Top"), LEFT("Left"), RIGHT("Right") }
@@ -193,6 +241,13 @@ object AppSettings {
     var guidanceCardStyle by Pref("guidanceCardStyle",
         { p -> GuidanceCardStyle.entries.firstOrNull { it.name == p.getString("guidanceCardStyle", null) } ?: GuidanceCardStyle.CLASSIC },
         { e, style -> e.putString("guidanceCardStyle", style.name) })
+    var laneArrowStyle by Pref("laneArrowStyle",
+        { p -> LaneArrowStyle.entries.firstOrNull { it.name == p.getString("laneArrowStyle", null) } ?: LaneArrowStyle.HORIZON },
+        { e, style -> e.putString("laneArrowStyle", style.name) })
+    var focusApproachLanes by bool("focusApproachLanes", true)
+    var satelliteSource by Pref("satelliteSource",
+        { p -> SatelliteSource.entries.firstOrNull { it.name == p.getString("satelliteSource", null) } ?: SatelliteSource.GOOGLE_HD },
+        { e, src -> e.putString("satelliteSource", src.name) })
     var roadStripStyle by Pref("roadStripStyle",
         { p -> RoadStripStyle.entries.firstOrNull { it.name == p.getString("roadStripStyle", null) } ?: RoadStripStyle.CLASSIC },
         { e, v -> e.putString("roadStripStyle", v.name) })
@@ -624,6 +679,7 @@ object AppSettings {
     var home: Place? by place("home")
     var work: Place? by place("work")
     var placeShortcuts: List<Place> by places("placeShortcuts")
+    var favoriteStops: List<Place> by places("favoriteStops")
     /** Where the car is parked, with when in `statusText`. */
     var parking: Place? by place("parking")
     var welcomed by bool("welcomed")

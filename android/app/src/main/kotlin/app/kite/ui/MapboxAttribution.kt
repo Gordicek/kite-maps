@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +28,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kite.AppSettings
+import app.kite.LocalDark
 import app.kite.SatelliteStyle
 import app.kite.R
 
@@ -38,18 +40,41 @@ internal fun MapboxAttribution(modifier: Modifier = Modifier, compact: Boolean =
     val context = LocalContext.current
     val mapbox = LocalMapboxAttribution.current
     val satellite = AppSettings.satellite
-    Row(modifier.clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = 0.92f))
-        .clickable(onClickLabel = "Map attribution") { if (satellite || mapbox?.invoke() != true) open = true }
-        .padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Image(painterResource(R.drawable.mapbox_attribution_black), "Mapbox", Modifier.height(if (compact) 15.dp else 20.dp))
-        if (satellite) Text("Imagery © Esri", Modifier.padding(start = 5.dp), color = Color(0xFF24303C), fontSize = if (compact) 8.sp else 10.sp, maxLines = 1)
+    val dark = LocalDark.current
+    val bgColor = if (dark || satellite) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.36f)
+    val logoAlpha = if (dark || satellite) 0.38f else 0.42f
+    val logoFilter = if (dark || satellite) androidx.compose.ui.graphics.ColorFilter.tint(Color.White.copy(alpha = logoAlpha)) else null
+    val textColor = if (dark || satellite) Color.White.copy(alpha = 0.48f) else Color(0xFF24303C).copy(alpha = 0.52f)
+    Row(
+        modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(bgColor)
+            .clickable(onClickLabel = "Map attribution") { if (satellite || mapbox?.invoke() != true) open = true }
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(
+            painterResource(R.drawable.mapbox_attribution_black),
+            "Mapbox",
+            modifier = Modifier.height(if (compact) 12.dp else 14.dp).let { if (logoFilter == null) it.alpha(logoAlpha) else it },
+            colorFilter = logoFilter,
+        )
+        if (satellite) {
+            Text(
+                AppSettings.satelliteSource.shortCredit,
+                Modifier.padding(start = 4.dp),
+                color = textColor,
+                fontSize = if (compact) 7.5.sp else 9.sp,
+                maxLines = 1,
+            )
+        }
     }
     if (open) AlertDialog(
         onDismissRequest = { open = false },
         title = { Text("Map attribution") },
         text = {
             Column {
-                if (satellite) TextButton({ context.open(SatelliteStyle.URL) }) { Text(SatelliteStyle.CREDIT) }
+                if (satellite) TextButton({ context.open(AppSettings.satelliteSource.infoUrl) }) { Text(AppSettings.satelliteSource.credit) }
                 TextButton({ context.open("https://www.mapbox.com/about/maps/") }) { Text("© Mapbox") }
                 TextButton({ context.open("https://www.openstreetmap.org/copyright") }) { Text("© OpenStreetMap") }
                 TextButton({ context.open("https://apps.mapbox.com/feedback/") }) { Text("Improve this map") }

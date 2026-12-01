@@ -183,6 +183,7 @@ object OSRM {
                     val at = loc(m["location"]) ?: Geo.point(line, along, cum)
                     val mt = maneuverType(type, modifier, Geo.drivesOnLeft(at))
                     val signs = Signs(step["destinations"] as? String, step["exits"] as? String, maneuvers.lastOrNull()?.road)
+                    val banner = parseBannerSign(step["bannerInstructions"])
                     val supplied = (m["instruction"] as? String)?.takeIf { source == "mapbox" && it.isNotBlank() }
                     val exit = if (roundaboutStep) {
                         (m["exit"].int() ?: step["exit"].int())?.takeIf { it > 0 }
@@ -196,7 +197,12 @@ object OSRM {
                         projected.offset <= 12 && abs(it - estimate) <= 55 &&
                             it >= (maneuvers.lastOrNull()?.alongMeters ?: 0.0)
                     } ?: estimate.coerceAtLeast(maneuvers.lastOrNull()?.alongMeters ?: 0.0)
-                    val man = Maneuver(mt, text, at, progress, dist, stepRoad)
+                    val man = Maneuver(
+                        mt, text, at, progress, dist, stepRoad,
+                        signDestination = banner?.destination ?: signs.towardNames,
+                        signRefs = (banner?.refs.orEmpty() + signs.refs + listOfNotNull(ref)).distinct().take(3),
+                        exitCode = banner?.exitCode ?: signs.number,
+                    )
                     man.lanes = lanes(step)
                     man.exit = exit
                     if (type == "roundabout" || type == "rotary") {
@@ -429,8 +435,58 @@ object OSRM {
         }
     }
 
+    internal data class BannerSign(val destination: String?, val refs: List<String>, val exitCode: String?)
+
+    internal fun parseBannerSign(raw: Any?): BannerSign? {
+        val primary = raw.asMaps()?.firstOrNull()?.get("primary").asMap() ?: return null
+        val comps = primary["components"].asMaps().orEmpty()
+        var exitNum: String? = null
+        val refs = mutableListOf<String>()
+        val texts = mutableListOf<String>()
+        for (c in comps) {
+            val ctype = c["type"] as? String ?: continue
+            val text = (c["text"] as? String)?.trim()?.takeIf(String::isNotBlank)
+            when (ctype) {
+                "exit-number" -> if (exitNum == null && text != null) exitNum = text
+                "exit" -> Unit
+                "icon" -> {
+                    val shieldName = (c["mapbox_shield"].asMap()?.get("display_ref") as? String)?.trim()
+                        ?: text
+                    if (!shieldName.isNullOrBlank()) refs += shieldName
+                }
+                else -> {
+                    val shieldRef = (c["mapbox_shield"].asMap()?.get("display_ref") as? String)?.trim()
+                    if (!shieldRef.isNullOrBlank()) refs += shieldRef
+                    else if (text != null && text != "/") texts += text
+                }
+            }
+        }
+        val dest = texts.joinToString(" ").replace(Regex("\\s+"), " ").trim().takeIf(String::isNotBlank)
+            ?: (primary["text"] as? String)?.trim()?.takeIf(String::isNotBlank)
+        return BannerSign(dest, refs.distinct(), exitNum)
+    }
+
     /** What the road signs at a junction say, and the road being left, for slip road wording. */
     data class Signs(val destinations: String? = null, val exits: String? = null, val from: String? = null) {
+        /** Parsed road numbers before ":" in OSRM `destinations`, e.g. `["D35", "E462"]` from `"D35, E462: Brno, Prostějov"`. */
+        val refs: List<String>
+            get() {
+                val d = destinations?.replace(";", ",")?.trim() ?: return emptyList()
+                val parts = d.split(":", limit = 2).map { it.trim() }
+                if (parts.size < 2) return emptyList()
+                return parts[0].split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            }
+
+        /** Clean signpost city/target names without road numbers, e.g. `"Brno, Prostějov"`. */
+        val towardNames: String?
+            get() {
+                val d = destinations?.replace(";", ",")?.trim() ?: return null
+                val parts = d.split(":", limit = 2).map { it.trim() }
+                val rawNames = (if (parts.size == 2) parts[1] else parts[0]).split(",")
+                    .map { it.replace(Regex("\\([^)]*\\)"), "").trim() }.filter { it.isNotEmpty() }
+                return rawNames.take(3).joinToString(", ").ifEmpty { null }
+            }
+
         /** "Eastleigh and Southampton" from "A335: Eastleigh, Southampton"; the road numbers if that's all there is. */
         val toward: String?
             get() {
@@ -439,9 +495,9 @@ object OSRM {
                 val parts = d.split(":", limit = 2).map { it.trim() }
                 val names = (if (parts.size == 2) parts[1] else parts[0]).split(",")
                     .map { it.replace(Regex("\\([^)]*\\)"), "").trim() }.filter { it.isNotEmpty() }
-                val refs = if (parts.size == 2) parts[0].split(",").map { it.trim() } else emptyList()
+                val refsList = if (parts.size == 2) parts[0].split(",").map { it.trim() } else emptyList()
                 var pick = names.take(2)
-                if (pick.isEmpty()) pick = refs.take(2)
+                if (pick.isEmpty()) pick = refsList.take(2)
                 if (pick.isEmpty()) return null
                 return if (pick.size == 2) "${pick[0]} and ${pick[1]}" else pick[0]
             }

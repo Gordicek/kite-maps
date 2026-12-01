@@ -130,13 +130,13 @@ data class TransitLeg(
         WALK, BUS, METRO, TRAM, TRAIN, FERRY, OTHER;
 
         companion object {
-            fun of(mode: String): Vehicle = when (mode) {
+            fun of(mode: String): Vehicle = when (mode.uppercase()) {
                 "WALK", "BIKE", "CAR", "RENTAL" -> WALK
                 "BUS", "COACH", "TROLLEYBUS", "ODM", "FLEX" -> BUS
                 "SUBWAY", "METRO" -> METRO
-                "TRAM", "CABLE_CAR", "FUNICULAR", "AERIAL_LIFT" -> TRAM
+                "TRAM", "LIGHT_RAIL", "STREETCAR", "CABLE_CAR", "FUNICULAR", "AERIAL_LIFT" -> TRAM
                 "FERRY" -> FERRY
-                else -> if (mode.contains("RAIL") || mode == "SUBURBAN" || mode == "LONG_DISTANCE") TRAIN else OTHER
+                else -> if (mode.contains("RAIL", ignoreCase = true) || mode.equals("SUBURBAN", ignoreCase = true) || mode.equals("LONG_DISTANCE", ignoreCase = true)) TRAIN else OTHER
             }
         }
     }
@@ -416,33 +416,67 @@ object Transitous {
 
     /** A map icon identifies one platform or a station and its own platforms. */
     suspend fun departuresAtStop(place: Place, resolvedId: String? = null): Board? {
+        val explicitPlatform = place.id.startsWith(TransitMapStop.PLATFORM_PREFIX)
         val vehicle = TransitMapStop.vehicle(place)
-        val station = TransitMapStop.isStation(place)
-        val stopId = when {
-            place.id.startsWith(TransitMapStop.PLATFORM_PREFIX) -> place.id.removePrefix(TransitMapStop.PLATFORM_PREFIX)
+        val station = TransitMapStop.isStation(place) || !explicitPlatform
+        val directId = when {
+            explicitPlatform -> place.id.removePrefix(TransitMapStop.PLATFORM_PREFIX)
             place.id.startsWith(TransitMapStop.STATION_PREFIX) -> place.id.removePrefix(TransitMapStop.STATION_PREFIX)
             else -> resolvedId
         }
-        val id = stopId ?: matchMapStop(place, stops(OutdoorData.bounds(place.location, 160.0)).orEmpty())
-            ?.let { if (station) it.parentId ?: it.id else it.id } ?: return null
-        val modes = when (vehicle) {
-            TransitLeg.Vehicle.TRAIN -> "HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,SUBURBAN"
-            TransitLeg.Vehicle.BUS -> "BUS,COACH,ODM,FLEX"
-            TransitLeg.Vehicle.METRO -> "SUBWAY"
-            TransitLeg.Vehicle.TRAM -> "TRAM"
-            TransitLeg.Vehicle.FERRY -> "FERRY"
+        val stopIds = mutableListOf<String>()
+        if (directId != null) {
+            stopIds += directId
+        } else {
+            val nearby = stops(OutdoorData.bounds(place.location, 180.0)).orEmpty()
+            val primary = matchMapStop(place, nearby) ?: return null
+            val primaryId = if (station) primary.parentId ?: primary.id else primary.id
+            stopIds += primaryId
+            // Also include any other nearby platforms/stops sharing the same name within 85 m
+            // (e.g. a tram stop and adjacent bus stop that share one square name like "Tržnice").
+            val wantedKey = TransitMapStop.nameKey(primary.name)
+            for (alt in nearby) {
+                if (alt.at.distanceTo(place.location) <= 85.0 && TransitMapStop.nameKey(alt.name) == wantedKey) {
+                    val altId = alt.parentId ?: alt.id
+                    if (altId !in stopIds) stopIds += altId
+                    if (stopIds.size >= 3) break
+                }
+            }
+        }
+        // Only apply strict mode filter upfront for explicit Transitous platforms or rail/metro/ferry;
+        // for Google/OSM/Mapbox "bus" or "tram" map pins, query all modes if ambiguous or fallback cleanly.
+        val modes = when {
+            !explicitPlatform && vehicle in setOf(TransitLeg.Vehicle.BUS, TransitLeg.Vehicle.TRAM) -> null
+            vehicle == TransitLeg.Vehicle.TRAIN -> "HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,SUBURBAN"
+            vehicle == TransitLeg.Vehicle.BUS -> "BUS,COACH,ODM,FLEX"
+            vehicle == TransitLeg.Vehicle.METRO -> "SUBWAY"
+            vehicle == TransitLeg.Vehicle.TRAM -> "TRAM,LIGHT_RAIL"
+            vehicle == TransitLeg.Vehicle.FERRY -> "FERRY"
             else -> null
         }
-        // Transitous can return zero rows with radius=0 for a valid platform with a parent.
-        // Fetch the stop's service area, then use the boarding ID to enforce the board's scope.
-        val args = "stopId=${urlEnc(id)}&n=60"
-        val mode = modes?.let { "&mode=$it" }.orEmpty()
-        val payload = Http.getOrNull("$base/api/v6/stoptimes?$args$mode", headers, client)?.takeIf { it.ok }
-            ?: Http.getOrNull("$base/api/v1/stoptimes?$args", headers, client)?.takeIf { it.ok }
-            ?: return null
+
+        suspend fun fetchFor(ids: List<String>, modeParam: String?, strictVehicle: TransitLeg.Vehicle?): List<Departure> =
+            coroutineScope {
+                ids.map { id ->
+                    async {
+                        val args = "stopId=${urlEnc(id)}&n=60"
+                        val mode = modeParam?.let { "&mode=$it" }.orEmpty()
+                        val payload = Http.getOrNull("$base/api/v6/stoptimes?$args$mode", headers, client)?.takeIf { it.ok }
+                            ?: Http.getOrNull("$base/api/v1/stoptimes?$args", headers, client)?.takeIf { it.ok }
+                            ?: return@async emptyList()
+                        parseStopTimes(payload.body, place.name, exactStopId = id, vehicle = strictVehicle, includeChildStops = station)
+                    }
+                }.flatMap { it.await() }
+            }
+
+        var rows = fetchFor(stopIds, modes, vehicle.takeIf { explicitPlatform || modes != null })
+        // Fallback: if strict mode filter returned zero departures (common when a tram stop is tagged as bus stop on OSM/Google),
+        // retry unfiltered so every real departure at this stop appears with its true vehicle icon.
+        if (rows.isEmpty() && (modes != null || vehicle != null)) {
+            rows = fetchFor(stopIds, null, null)
+        }
         return withContext(Dispatchers.Default) {
-            val rows = parseStopTimes(payload.body, place.name, exactStopId = id, vehicle = vehicle, includeChildStops = station)
-            Board(place.name, rows.distinctBy { Triple(it.line, it.headsign, it.time) }.sortedBy { it.time }, id)
+            Board(place.name, rows.distinctBy { Triple(it.line, it.headsign, it.time) }.sortedBy { it.time }, stopIds.first())
         }
     }
 

@@ -18,7 +18,7 @@ object MapboxDirections {
         val coordinates = points.joinToString(";") { "${it.lng.plain()},${it.lat.plain()}" }
         val query = mutableListOf(
             "access_token=$token", "overview=full", "geometries=polyline6", "steps=true",
-            "roundabout_exits=true", "alternatives=$alternatives",
+            "roundabout_exits=true", "banner_instructions=true", "alternatives=$alternatives",
         )
         if (mode == TravelMode.DRIVE) query += "annotations=congestion,maxspeed"
         val profile = when (mode) {
