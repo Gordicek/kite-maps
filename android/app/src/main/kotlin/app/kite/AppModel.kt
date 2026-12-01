@@ -2492,8 +2492,8 @@ class AppModel {
         pendingZoomTarget = targetZoom
         pendingZoomAt = now
         val next = CameraPosition.Builder(camera).zoom(targetZoom).build()
-        if (nativeCamera?.invoke(next, 200) != true) {
-            map?.let { MapCam.animate(it, next, ms = 200, native = null, keepPadding = true) }
+        if (nativeCamera?.invoke(next, 240) != true) {
+            map?.let { MapCam.animate(it, next, ms = 240, native = null, keepPadding = true) }
         }
     }
 
@@ -2502,11 +2502,11 @@ class AppModel {
     fun zoomNavigation(step: Int) {
         val n = mapNavigator ?: return
         if (n.following) {
-            navZoomSteps = (navZoomSteps + step).coerceIn(-4, 10)
-            // Apply manual zoom directly via NavGlide's fast 130ms scale ease without resetting fixAt.
-            glide.setManualZoomScale(1.0 / 1.36.pow(navZoomSteps))
+            navZoomSteps = (navZoomSteps + step).coerceIn(-6, 12)
+            // Gentle 1.24× per tap with double-filtered S-curve ease in NavGlide (no harsh jump).
+            glide.setManualZoomScale(1.0 / 1.24.pow(navZoomSteps))
         } else {
-            animateZoomStep(step * 0.70)
+            animateZoomStep(step * 0.65)
         }
     }
 
@@ -2757,7 +2757,7 @@ class AppModel {
         glide.setPhoneHeading(phoneHeading.takeIf { guidanceCompass })
         val across = if (n.route.mode == TravelMode.DRIVE && android.os.SystemClock.elapsedRealtime() < navigationCameraUntil)
             min(view.across, 350.0 * settings.mapZoom.scale) else view.across
-        glide.setManualZoomScale(1.0 / 1.36.pow(navZoomSteps))
+        glide.setManualZoomScale(1.0 / 1.24.pow(navZoomSteps))
         glide.fix(n, f, across, view.pitch)
     }
 

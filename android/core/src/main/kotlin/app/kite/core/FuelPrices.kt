@@ -38,6 +38,27 @@ object FuelPrices {
     private var czStationsCheckedAt = 0L
     private var czFetchedDay: LocalDate? = null
     private var czStations = emptyList<Station>()
+    private val globusCache = LinkedHashMap<String, Pair<LocalDate, Quote>>()
+
+    private data class GlobusStore(val slug: String, val pos: LatLng)
+    private val globusStores = listOf(
+        GlobusStore("olomouc", LatLng(49.5919, 17.2036)),
+        GlobusStore("brno", LatLng(49.2610, 16.5880)),
+        GlobusStore("ostrava", LatLng(49.8390, 18.1490)),
+        GlobusStore("plzen", LatLng(49.7765, 13.3895)),
+        GlobusStore("pardubice", LatLng(50.0562, 15.7924)),
+        GlobusStore("liberec", LatLng(50.7689, 15.0168)),
+        GlobusStore("chomutov", LatLng(50.4712, 13.4280)),
+        GlobusStore("karlovy-vary", LatLng(50.2335, 12.8280)),
+        GlobusStore("opava", LatLng(49.9482, 17.8780)),
+        GlobusStore("havirov", LatLng(49.7966, 18.4190)),
+        GlobusStore("ceske-budejovice", LatLng(49.0005, 14.4420)),
+        GlobusStore("usti-nad-labem", LatLng(50.6400, 13.9985)),
+        GlobusStore("praha-cerny-most", LatLng(50.1086, 14.5815)),
+        GlobusStore("praha-zlicin", LatLng(50.0558, 14.2940)),
+        GlobusStore("praha-cakovice", LatLng(50.1552, 14.5142)),
+        GlobusStore("praha-sterboholy", LatLng(50.0706, 14.5415)),
+    )
 
     private val csvComma = Regex(",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)")
     private val czArrayRegex = Regex("""(\[\s*\{\s*"id"\s*:.*?\}\s*\])""", RegexOption.DOT_MATCHES_ALL)
@@ -147,6 +168,43 @@ object FuelPrices {
             stations
         }
         return candidates.mapNotNull { place -> match(place.location, data, now)?.let { place.id to it } }.toMap()
+    }
+
+    internal fun parseGlobusHtml(html: String, nowSec: Long): Quote? {
+        fun findFuel(pattern: String): String? {
+            val m = Regex(pattern, RegexOption.IGNORE_CASE).find(html) ?: return null
+            val v = m.groupValues[1].replace(',', '.').toDoubleOrNull()?.takeIf { it in 15.0..95.0 } ?: return null
+            return String.format(Locale.US, "%.2f", v).replace('.', ',') + " Kč"
+        }
+        val n95 = findFuel("""Natural\s*95(?!\s*Plus)["',\s:]{1,20}(\d{2}[.,]\d{2})""")
+            ?: findFuel("""Natural\s*95(?!\s*Plus)[^0-9]{1,80}(\d{2}[.,]\d{2})""")
+        val diesel = findFuel("""Diesel(?!\s*Plus)["',\s:]{1,20}(\d{2}[.,]\d{2})""")
+            ?: findFuel("""(?:Diesel|Nafta)(?!\s*Plus)[^0-9]{1,80}(\d{2}[.,]\d{2})""")
+        val labels = buildList {
+            n95?.let { add("N95 $it") }
+            diesel?.let { add("Nafta $it") }
+        }
+        return if (labels.isEmpty()) null else Quote(labels, nowSec, isRegionalAverage = false)
+    }
+
+    /** Parses live per-fuel prices extracted from a Google Maps station page (innerText or bootstrap). */
+    fun parseGoogleFuelSnapshot(text: String, nowSec: Long = System.currentTimeMillis() / 1000): Quote? {
+        if (text.isBlank()) return null
+        val clean = text.replace('\u00a0', ' ').replace('\u202f', ' ').replace(Regex("\\s+"), " ")
+        fun find(pattern: String): String? {
+            val m = Regex(pattern, RegexOption.IGNORE_CASE).find(clean) ?: return null
+            val v = m.groupValues[1].replace(',', '.').toDoubleOrNull()?.takeIf { it in 20.0..95.0 } ?: return null
+            return String.format(Locale.US, "%.2f", v).replace('.', ',') + " Kč"
+        }
+        val n95 = find("""(?:Natural\s*95|BA\s*95|Benz[ií]n\s*95|Regular|Unleaded|E10)[^0-9]{0,28}(\d{2}[.,]\d{1,2})\s*(?:Kč|CZK)""")
+            ?: find("""(\d{2}[.,]\d{1,2})\s*(?:Kč|CZK)[^A-Za-z0-9]{0,12}(?:Natural\s*95|BA\s*95|Benz[ií]n|Regular|E10)""")
+        val diesel = find("""(?:Nafta|Diesel|B7)[^0-9]{0,28}(\d{2}[.,]\d{1,2})\s*(?:Kč|CZK)""")
+            ?: find("""(\d{2}[.,]\d{1,2})\s*(?:Kč|CZK)[^A-Za-z0-9]{0,12}(?:Nafta|Diesel|B7)""")
+        val labels = buildList {
+            n95?.let { add("N95 $it") }
+            diesel?.let { add("Nafta $it") }
+        }
+        return if (labels.isEmpty()) null else Quote(labels, nowSec, isRegionalAverage = false)
     }
 
     internal fun parseTankOnoHtml(html: String, nowSec: Long): Quote? {
@@ -333,7 +391,33 @@ object FuelPrices {
             }
         }
         val out = LinkedHashMap<String, Quote>()
+        // Fetch live official daily prices for any Globus hypermarket fuel stations directly from globus.cz.
+        val globusHits = candidates.mapNotNull { p ->
+            if ("globus" !in Place.fold(p.name)) return@mapNotNull null
+            val store = globusStores.minByOrNull { it.pos.distanceTo(p.location) }
+                ?.takeIf { it.pos.distanceTo(p.location) <= 2_500.0 } ?: return@mapNotNull null
+            p to store
+        }
+        if (globusHits.isNotEmpty()) {
+            val fetchedGlobus = coroutineScope {
+                globusHits.map { (p, store) ->
+                    async {
+                        val cached = czLock.withLock { globusCache[store.slug]?.takeIf { it.first == today }?.second }
+                        val quote = cached ?: runCatching {
+                            val url = "https://www.globus.cz/${store.slug}/sluzby/cerpaci-stanice-a-myci-linka"
+                            val resp = Http.get(url, browserHeaders)
+                            if (resp.ok) parseGlobusHtml(resp.text, now) else null
+                        }.getOrNull()?.also { fresh ->
+                            czLock.withLock { globusCache[store.slug] = today to fresh }
+                        }
+                        p.id to quote
+                    }
+                }.mapNotNull { def -> def.await().let { (id, q) -> q?.let { id to it } } }
+            }
+            for ((id, q) in fetchedGlobus) out[id] = q
+        }
         for (p in candidates) {
+            if (p.id in out) continue
             val isOno = "ono" in Place.fold(p.name)
             val q = if (isOno && ono != null) ono else matchCzechStation(p, stationsData)
             if (q != null) out[p.id] = q

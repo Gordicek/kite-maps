@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import app.kite.*
 import app.kite.core.Lane
 import app.kite.core.LatLng
@@ -449,6 +450,39 @@ internal fun MapControlsEditorScreen(
                 }
             }
 
+            // Prominent top button to toggle the bottom icon & Road Ahead tray (zero flicker, easy to reach!)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier
+                        .shadow(6.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(if (trayOpen) interfaceSheet.copy(alpha = 0.96f) else interfaceAccent)
+                        .border(1.dp, if (trayOpen) secondaryText.copy(alpha = 0.24f) else Color.Transparent, CircleShape)
+                        .clickable { trayOpen = !trayOpen }
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Icon(
+                        if (trayOpen) Icons.Filled.KeyboardArrowDown else Icons.Filled.Tune,
+                        null,
+                        tint = if (trayOpen) primaryText else interfaceOnAccent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        if (trayOpen) kt("Hide buttons panel", "Skrýt panel tlačítek")
+                        else kt("Buttons (${layout.items.size}/${available.size}) & Road Ahead", "Tlačítka (${layout.items.size}/${available.size}) a Lišta"),
+                        color = if (trayOpen) primaryText else interfaceOnAccent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
             // Selected button quick action pill
             val sel = selected?.let(layout::get)
             AnimatedVisibility(visible = sel != null && draggingId == null, enter = fadeIn(), exit = fadeOut()) {
@@ -580,18 +614,11 @@ internal fun MapControlsEditorScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            kt("Buttons (${layout.items.size}/${available.size}) · drag on live map",
+                            kt("Buttons (${layout.items.size}/${available.size}) · drag icons on map",
                                 "Tlačítka (${layout.items.size}/${available.size}) · přetáhněte po mapě"),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = secondaryText,
-                        )
-                        Text(
-                            kt("Hide", "Skrýt"),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = interfaceAccentText,
-                            modifier = Modifier.clickable { trayOpen = false }.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
 
@@ -664,27 +691,6 @@ internal fun MapControlsEditorScreen(
                             }
                         }
                     }
-                }
-            }
-
-            if (!trayOpen) {
-                Row(
-                    Modifier
-                        .shadow(8.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(interfaceAccent)
-                        .clickable { trayOpen = true }
-                        .padding(horizontal = 18.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    Icon(Icons.Filled.Tune, null, tint = interfaceOnAccent, modifier = Modifier.size(18.dp))
-                    Text(
-                        kt("Buttons (+/−) & Road Ahead", "Tlačítka (+/−) a Lišta před vámi"),
-                        color = interfaceOnAccent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
                 }
             }
         }
@@ -808,63 +814,66 @@ private fun EditorDragCanvas(
         }
 
         layout.items.forEach { placed ->
-            val isDragging = draggingId == placed.id
-            val isSelected = selected == placed.id
-            val currentX = if (isDragging) dragPreviewX else placed.x
-            val currentY = if (isDragging) dragPreviewY else placed.y
-            val scale by animateFloatAsState(if (isDragging) 1.12f else if (isSelected) 1.05f else 1f, tween(110), label = "ctrlScale")
-            val latestPlaced by rememberUpdatedState(placed)
-            val latestTravelX by rememberUpdatedState(travelX)
-            val latestTravelY by rememberUpdatedState(travelY)
-            val latestStepY by rememberUpdatedState(stepY)
+            key(placed.id) {
+                val isDragging = draggingId == placed.id
+                val isSelected = selected == placed.id
+                val currentX = if (isDragging) dragPreviewX else placed.x
+                val currentY = if (isDragging) dragPreviewY else placed.y
+                val scale by animateFloatAsState(if (isDragging) 1.12f else if (isSelected) 1.05f else 1f, tween(110), label = "ctrlScale")
+                val latestPlaced by rememberUpdatedState(placed)
+                val latestTravelX by rememberUpdatedState(travelX)
+                val latestTravelY by rememberUpdatedState(travelY)
+                val latestStepY by rememberUpdatedState(stepY)
 
-            Box(
-                Modifier
-                    .offset {
-                        IntOffset(
-                            (currentX * travelX).roundToInt(),
-                            (currentY * travelY).roundToInt(),
+                Box(
+                    Modifier
+                        .zIndex(if (isDragging) 10f else if (isSelected) 5f else 1f)
+                        .offset {
+                            IntOffset(
+                                (currentX * travelX).roundToInt(),
+                                (currentY * travelY).roundToInt(),
+                            )
+                        }
+                        .size(controlSize)
+                        .graphicsLayer { scaleX = scale; scaleY = scale }
+                        .shadow(if (isDragging) 12.dp else 4.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(if (isDragging || isSelected) interfaceAccent else interfaceSheet.copy(alpha = 0.95f))
+                        .border(
+                            width = if (isDragging || isSelected) 2.dp else 1.dp,
+                            color = if (isDragging || isSelected) interfaceOnAccent else secondaryText.copy(alpha = 0.28f),
+                            shape = CircleShape,
                         )
-                    }
-                    .size(controlSize)
-                    .graphicsLayer { scaleX = scale; scaleY = scale }
-                    .shadow(if (isDragging) 12.dp else 4.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(if (isDragging || isSelected) interfaceAccent else interfaceSheet.copy(alpha = 0.95f))
-                    .border(
-                        width = if (isDragging || isSelected) 2.dp else 1.dp,
-                        color = if (isDragging || isSelected) interfaceOnAccent else secondaryText.copy(alpha = 0.28f),
-                        shape = CircleShape,
+                        .pointerInput(placed.id) {
+                            var rawX = 0f
+                            var rawY = 0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    rawX = latestPlaced.x
+                                    rawY = latestPlaced.y
+                                    onDragStart(latestPlaced.id, rawX, rawY)
+                                },
+                                onDragEnd = { onDragEnd(latestPlaced.id, latestStepY) },
+                                onDragCancel = { onDragCancel() },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    rawX = (rawX + dragAmount.x / latestTravelX).coerceIn(0f, 1f)
+                                    rawY = (rawY + dragAmount.y / latestTravelY).coerceIn(0f, 1f)
+                                    onDragSnap(latestPlaced.id, rawX, rawY, latestStepY)
+                                },
+                            )
+                        }
+                        .clickable { onSelect(placed.id) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        placed.id.icon,
+                        placed.id.label,
+                        tint = if (isDragging || isSelected) interfaceOnAccent else mapControlTint,
+                        modifier = Modifier.size(22.dp),
                     )
-                    .pointerInput(placed.id) {
-                        var rawX = 0f
-                        var rawY = 0f
-                        detectDragGestures(
-                            onDragStart = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                rawX = latestPlaced.x
-                                rawY = latestPlaced.y
-                                onDragStart(latestPlaced.id, rawX, rawY)
-                            },
-                            onDragEnd = { onDragEnd(latestPlaced.id, latestStepY) },
-                            onDragCancel = { onDragCancel() },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                rawX = (rawX + dragAmount.x / latestTravelX).coerceIn(0f, 1f)
-                                rawY = (rawY + dragAmount.y / latestTravelY).coerceIn(0f, 1f)
-                                onDragSnap(latestPlaced.id, rawX, rawY, latestStepY)
-                            },
-                        )
-                    }
-                    .clickable { onSelect(placed.id) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    placed.id.icon,
-                    placed.id.label,
-                    tint = if (isDragging || isSelected) interfaceOnAccent else mapControlTint,
-                    modifier = Modifier.size(22.dp),
-                )
+                }
             }
         }
     }

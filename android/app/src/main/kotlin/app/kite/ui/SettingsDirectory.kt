@@ -36,7 +36,9 @@ internal enum class SettingsScreen(val en: String, val cs: String) {
     NAVIGATION("Navigation & voice", "Navigace a hlas"),
     DRIVING("Driving", "Jízda autem"),
     TRANSIT("Walking & public transport", "Chůze a veřejná doprava"),
-    TRAFFIC("Traffic & cameras", "Doprava, radary a kamery"),
+    TRAFFIC("Traffic & Waze", "Doprava a Waze"),
+    CAMERAS("Speed & live cameras", "Radary a kamery"),
+    ROAD_AHEAD("Road ahead strip", "Lišta před vámi"),
     APPEARANCE("App appearance", "Vzhled aplikace"),
     PLACES("Search & my places", "Vyhledávání a moje místa"),
     LANGUAGE("Language & units", "Jazyk a jednotky"),
@@ -65,7 +67,9 @@ private val menu = listOf(
         MenuEntry(SettingsScreen.NAVIGATION, "Instructions, arrows, voice and picture-in-picture", "Pokyny, šipky, hlas a obraz v obraze", Icons.Filled.Navigation, 0x117575),
         MenuEntry(SettingsScreen.DRIVING, "Driving camera, zoom levels and parking", "Jízdní kamera, přiblížení a parkování", Icons.Filled.DirectionsCar, 0x285EC0),
         MenuEntry(SettingsScreen.TRANSIT, "Walking guidance, departures and transfers", "Pěší navigace, odjezdy a přestupy", Icons.Filled.DirectionsTransit, 0x7251A1),
-        MenuEntry(SettingsScreen.TRAFFIC, "Congestion, hazards, radars and alerts", "Provoz, nehody, radary a upozornění", Icons.Filled.WarningAmber, 0xAB4E37),
+        MenuEntry(SettingsScreen.TRAFFIC, "Congestion, rain radar and Waze road reports", "Provoz, srážkový radar a hlášení Waze", Icons.Filled.WarningAmber, 0xAB4E37),
+        MenuEntry(SettingsScreen.CAMERAS, "Speed radars, voice alerts, plate & live cameras", "Radary, hlasová upozornění, SPZ a živé kamery", Icons.Filled.Speed, 0xDC2626),
+        MenuEntry(SettingsScreen.ROAD_AHEAD, "Events bar ahead, design, position and size", "Lišta událostí na trase, styl, poloha a velikost", Icons.Filled.ViewStream, 0x0F766E),
     ),
     ("Personalization" to "Přizpůsobení") to listOf(
         MenuEntry(SettingsScreen.APPEARANCE, "Dark themes, Material 3 colors and icon", "Tmavé motivy, barvy Material 3 a ikona", Icons.Filled.Palette, 0x815797),
@@ -96,8 +100,10 @@ internal data class SettingMatch(
 private val wordBreak = Regex("[^\\p{L}\\p{N}]+")
 
 private val searchIndex = listOf(
-    SettingMatch(SettingsScreen.TRAFFIC, "Speed cameras", "Rychlostní radary", "radar radary speedcam kamery měření"),
-    SettingMatch(SettingsScreen.TRAFFIC, "Speed cameras only while navigating", "Radary jen při navigaci", "radar navigace waze skrýt"),
+    SettingMatch(SettingsScreen.CAMERAS, "Speed cameras", "Rychlostní radary", "radar radary speedcam kamery měření"),
+    SettingMatch(SettingsScreen.CAMERAS, "Speed cameras only while navigating", "Radary jen při navigaci", "radar navigace waze skrýt"),
+    SettingMatch(SettingsScreen.PLACES, "Place card appearance", "Vzhled karty místa", "karta místa fotky karusel mřížka minimalistický vzhled styl"),
+    SettingMatch(SettingsScreen.ROAD_AHEAD, "Road ahead strip", "Lišta událostí před vámi", "ahead bar lišta události semafory radary"),
     SettingMatch(SettingsScreen.NAVIGATION, "Voice guidance", "Hlasová navigace", "hlas pokyny mluvení zvuk ztlumit voice"),
     SettingMatch(SettingsScreen.DRIVING, "Parking near destination", "Parkování u cíle", "parkovat parking zaparkovat"),
     SettingMatch(SettingsScreen.DRIVING, "Parking button on the map", "Tlačítko parkování na mapě", "parkování parkoviště parking"),
@@ -137,7 +143,7 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.TRANSIT, "Nearby departures", "Odjezdy v okolí", "odjezdy vlak autobus tramvaj zastávky mhd"),
     SettingMatch(SettingsScreen.TRANSIT, "Walking side panel", "Boční panel při chůzi", "pěší semafory přechody"),
     SettingMatch(SettingsScreen.TRANSIT, "Learn my walking pace", "Učit se tempo chůze", "přestup walking tempo"),
-    SettingMatch(SettingsScreen.TRAFFIC, "Say when I'm over the speed limit", "Upozornění na překročení rychlosti", "rychlost limit audio"),
+    SettingMatch(SettingsScreen.CAMERAS, "Say when I'm over the speed limit", "Upozornění na překročení rychlosti", "rychlost limit audio"),
     SettingMatch(SettingsScreen.TRAFFIC, "Road ahead strip", "Přehled událostí na trase", "pás lajna lišta čára pruh"),
     SettingMatch(SettingsScreen.TRAFFIC, "Road ahead and map alerts", "Události na trase a upozornění", "semafory stopky přejezdy přechody hlášení"),
     SettingMatch(SettingsScreen.TRAFFIC, "License plate cameras", "Kamery čtoucí registrační značky", "spz anpr číslo"),

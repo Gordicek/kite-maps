@@ -13,6 +13,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import app.kite.core.FuelPrices
 import app.kite.core.GoogleClient
 import app.kite.core.GoogleTransitParser
 import app.kite.core.LatLng
@@ -301,6 +302,76 @@ internal object GoogleWebSession {
             withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
                 popularOnPageFinished = null
                 runCatching { view.onPause() }
+            }
+        }
+    }
+
+    /**
+     * Loads a gas station's Google Maps CID page in the warmed headless session and extracts
+     * today's live per-fuel prices (Natural 95 / Nafta / Diesel) directly from the rendered page.
+     */
+    suspend fun fetchFuelPrices(context: Context, listingUrl: String): FuelPrices.Quote? {
+        if (listingUrl.isBlank()) return null
+        return popularMutex.withLock {
+            val view = withContext(Dispatchers.Main) {
+                ensurePopularView(context).also {
+                    it.layout(0, 0, 1024, 900)
+                    it.onResume()
+                }
+            }
+            val id = UUID.randomUUID().toString()
+            val deferred = CompletableDeferred<String>()
+            pending[id] = deferred
+            try {
+                val target = if ("hl=" in listingUrl) listingUrl else "$listingUrl&hl=cs&gl=cz"
+                var injected = false
+                withContext(Dispatchers.Main) {
+                    popularOnPageFinished = { v, url ->
+                        val u = url.orEmpty()
+                        if (u.contains("consent.google.")) {
+                            v.evaluateJavascript(
+                                "(function(){var b=document.querySelector('form button[type=\"submit\"],button[aria-label*=\"Accept\"],button[aria-label*=\"Přijmout\"],button[aria-label*=\"Reject\"]');if(b)b.click();})();",
+                                null,
+                            )
+                        } else if (!injected && u.contains("/maps")) {
+                            injected = true
+                            val js = """
+                                (function(){
+                                  var id = ${JSONObject.quote(id)};
+                                  var tries = 0;
+                                  function poll(){
+                                    try {
+                                      var txt = (document.body && document.body.innerText) ? document.body.innerText : '';
+                                      if (/(?:Kč|CZK)/.test(txt) && /(?:Natural|Nafta|Diesel|Benz|Regular|95)/i.test(txt)) {
+                                        $BRIDGE.onResult(id, txt.slice(0, 12000));
+                                        return;
+                                      }
+                                      var s = window.APP_INITIALIZATION_STATE;
+                                      var raw = (s && s[3] && typeof s[3][6] === 'string') ? s[3][6] : '';
+                                      if (raw.length > 500 && /(?:Kč|CZK)/.test(raw) && /(?:Natural|Nafta|Diesel|95)/i.test(raw)) {
+                                        $BRIDGE.onResult(id, raw.slice(0, 180000));
+                                        return;
+                                      }
+                                    } catch(e){}
+                                    if (++tries < 14) setTimeout(poll, 350);
+                                    else $BRIDGE.onResult(id, (document.body && document.body.innerText || '').slice(0, 8000));
+                                  }
+                                  poll();
+                                })();
+                            """.trimIndent()
+                            v.evaluateJavascript(js, null)
+                        }
+                    }
+                    view.loadUrl(target)
+                }
+                val text = withTimeoutOrNull(8_500L) { deferred.await() }
+                text?.let { FuelPrices.parseGoogleFuelSnapshot(it) }
+            } finally {
+                pending.remove(id)
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                    popularOnPageFinished = null
+                    runCatching { view.onPause() }
+                }
             }
         }
     }

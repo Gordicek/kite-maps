@@ -471,13 +471,19 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             m.uiSettings.setAttributionMargins(24, 0, 0, 24)
             m.uiSettings.isAttributionEnabled = true
             m.uiSettings.isRotateGesturesEnabled = true
-            m.uiSettings.isIncreaseRotateThresholdWhenScaling = false
+            m.uiSettings.isDisableRotateWhenScaling = false
             m.uiSettings.isScaleVelocityAnimationEnabled = true
             m.uiSettings.isRotateVelocityAnimationEnabled = true
             m.uiSettings.isFlingVelocityAnimationEnabled = true
             m.uiSettings.isQuickZoomGesturesEnabled = true
-            m.prefetchesTiles = true
-            m.prefetchZoomDelta = 2
+            // Make two-finger rotation on MapLibre as effortless as Mapbox (default 15.3° is way too sticky).
+            runCatching {
+                m.gesturesManager.rotateGestureDetector.angleThreshold = 4.0f
+                m.gesturesManager.shoveGestureDetector.maxShoveAngle = 18.0f
+            }
+            // Disable aggressive tile prefetching on MapLibre so rapid pans/rotations don't stall GPU uploads.
+            m.prefetchesTiles = false
+            m.prefetchZoomDelta = 0
             if (model.mapNavigator?.following == true) {
                 model.glide.replayPuck()
                 model.glide.restoreFollowingCamera()
@@ -561,9 +567,14 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 if (scenery?.ready != true) refreshRouteBadges()
                 queueViewportRefresh()
             }
+            var lastMoveHeadingAt = 0L
             m.addOnCameraMoveListener {
                 if (!syncingClassic) {
-                    noteHeading(m)
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastMoveHeadingAt >= 80L) {
+                        lastMoveHeadingAt = now
+                        noteHeading(m)
+                    }
                     if (scenery?.ready == true && model.mapNavigator?.following != true) scenery?.syncFromKite(m.cameraPosition)
                 }
             }
@@ -604,6 +615,18 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         map = null
         view = null
         styleReady = false
+    }
+
+    private var turnArrowAccentHex: String? = null
+
+    fun refreshTurnArrowAccent(accentHex: String?) {
+        if (turnArrowAccentHex == accentHex) return
+        turnArrowAccentHex = accentHex
+        lastArrowKey = ""
+        lastHeadKey = ""
+        val bmp = MapIcons.turnHead(RouteArrowStyle.MATERIAL3, accentHex)
+        map?.style?.takeIf { styleReady }?.addImage(RouteArrowStyle.MATERIAL3.sprite, bmp)
+        render()
     }
 
     fun refreshWaze() {
@@ -1633,7 +1656,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             (style.getLayer("vela-route-edge") as? LineLayer)?.setProperties(lineWidth(raw(routeWidth(if (navigating) 13.0 else 15.0, 9.0))))
             visible(style, "vela-route-chevrons", showingMapbox && navigating)
         }
-        if (!showingMapbox) for (id in listOf("building", "building-3d")) visible(style, id, !s.satellite && !driving && s.mapBuildings)
+        if (!showingMapbox) {
+            // Keep crisp 2D buildings on OpenFreeMap; 3D fill-extrusions on MapLibre TextureView cause heavy frame drops.
+            visible(style, "building", !s.satellite && !driving && s.mapBuildings)
+            visible(style, "building-3d", false)
+        }
         renderResults(style)
         renderStopPins(style)
         renderMeasure(style)
@@ -2377,7 +2404,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 if (shaft.size >= 2) {
                     val tip = shaft.last(); val prev = Geo.point(line, max(a, b - 4), cum)
                     arrow = listOf(polyline(shaft, mapOf("part" to "shaft", "width" to (turnStyle.width * 0.68),
-                        "fill" to turnStyle.fill, "edge" to turnStyle.edge)))
+                        "fill" to turnStyle.resolvedFill(turnArrowAccentHex), "edge" to turnStyle.resolvedEdge(turnArrowAccentHex))))
                     head = tip to Geo.bearing(prev, tip)
                 }
                 nextRoadName(m)?.let { nextRoad = Geo.point(line, min(end + 55, total), cum) to it }

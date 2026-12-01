@@ -109,13 +109,23 @@ fun PlaceHeader(model: AppModel, place: Place) {
                 StatusText(place)
                 val headerIsFuel = remember(place.id, place.category, place.name, place.fuelStation) { FuelPrices.isStation(place) }
                 var headerFuel by remember(place.id) { mutableStateOf(model.searchFuelQuotes[place.id]) }
-                LaunchedEffect(place.id, headerIsFuel) {
+                LaunchedEffect(place.id, place.featureId, headerIsFuel) {
                     if (!headerIsFuel || !place.fuelPrice.isNullOrBlank()) return@LaunchedEffect
-                    delay(220)
+                    delay(180)
                     val fetched = withContext(Dispatchers.IO) {
                         runCatching { FuelPrices.quotes(listOf(place), forceRefresh = true)[place.id] }.getOrNull()
                     }
                     if (fetched != null) headerFuel = fetched
+                    // If the feed has no price or it's older than 24h (e.g. older crowdsourced report),
+                    // try Google Maps' live station page in the background for today's price!
+                    val isStale = fetched == null || (System.currentTimeMillis() / 1000 - fetched.updatedSeconds) > 36 * 3600L
+                    val cid = place.featureId?.let(GooglePlaceMedia::cid)
+                    if (isStale && !AppSettings.noGoogle && cid != null) {
+                        val live = runCatching {
+                            GoogleWebSession.fetchFuelPrices(ctx, "https://www.google.com/maps?cid=$cid")
+                        }.getOrNull()
+                        if (live != null) headerFuel = live
+                    }
                 }
                 val headerFuelText = remember(place.fuelPrice, headerFuel, model.searchFuelQuotes[place.id]) {
                     val q = headerFuel ?: model.searchFuelQuotes[place.id]
@@ -139,7 +149,7 @@ fun PlaceHeader(model: AppModel, place: Place) {
                         else -> null
                     }
                 }
-                if (headerIsFuel && headerFuelText != null) {
+                if (AppSettings.placeShowFuelPrice && headerIsFuel && headerFuelText != null) {
                     Row(
                         Modifier
                             .padding(top = 3.dp)
@@ -345,13 +355,19 @@ fun PlaceBody(model: AppModel, place: Place) {
         }
     }
     LaunchedEffect(mediaId) {
-        if (mediaId != null) delay(maxOf(220, model.placeFocusDelay()))
-        gallery = if (mediaId == null) emptyList() else try {
-            GoogleClient.shared.photos(mediaId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
+        if (mediaId == null) {
+            gallery = emptyList()
+            return@LaunchedEffect
+        }
+        delay(25)
+        gallery = withContext(Dispatchers.IO) {
+            try {
+                GoogleClient.shared.photos(mediaId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
         }
     }
     val basePhotos = when {
@@ -381,10 +397,16 @@ fun PlaceBody(model: AppModel, place: Place) {
         scroll.scrollTo(0)
         if (tab != "Reviews") moreJob?.cancel()
     }
+    val cardStyle = AppSettings.placeCardStyle
+    val photoStyle = AppSettings.placePhotoStyle
+    val isMinimal = cardStyle == PlaceCardStyle.MINIMAL
+    val isCompact = cardStyle == PlaceCardStyle.COMPACT
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 80.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        PlaceActions(model, place, driveSeconds)
-        val mediaTabs = buildList {
+        verticalArrangement = Arrangement.spacedBy(if (isMinimal || isCompact) 10.dp else 14.dp)) {
+        if (!isMinimal && AppSettings.placeShowActions) {
+            PlaceActions(model, place, driveSeconds)
+        }
+        val mediaTabs = if (isMinimal) listOf("Overview") else buildList {
             add("Overview")
             if (canReview) add("Reviews")
             if (mediaId != null || photos.isNotEmpty()) add("Photos")
@@ -398,7 +420,12 @@ fun PlaceBody(model: AppModel, place: Place) {
         }
         val selectedTab = tab.takeIf { it in mediaTabs } ?: "Overview"
         if (selectedTab == "Overview") {
-            PlacePhotoGallery(photos.take(10), place, model)
+            when (photoStyle) {
+                PlacePhotoStyle.CAROUSEL -> PlacePhotoGallery(photos.take(10), place, model, height = if (isCompact) 158.dp else 196.dp)
+                PlacePhotoStyle.STRIP -> PhotoStrip(photos.take(10), height = if (isCompact) 118.dp else 138.dp, opensViewer = true, streetView = place, model = model)
+                PlacePhotoStyle.GRID -> PlacePhotoGrid(photos.take(6), place, model)
+                PlacePhotoStyle.HIDDEN -> Unit
+            }
         }
         if (mediaTabs.size > 1) {
             Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp)) {
@@ -474,12 +501,16 @@ fun PlaceBody(model: AppModel, place: Place) {
             "Photos" -> PlacePhotos(mediaPlace, photos, loading = mediaId != null && gallery == null)
             "About" -> PlaceAbout(place)
             else -> {
-                val showReviews = canReview || allowsGoogle && !mediaPlace.featuredReview.isNullOrBlank()
-                PlaceOverview(model, mediaPlace)
-                if (allowsGoogle) {
+                val showReviews = !isMinimal && (canReview || allowsGoogle && !mediaPlace.featuredReview.isNullOrBlank())
+                if (AppSettings.placeShowDetails) {
+                    PlaceOverview(model, mediaPlace)
+                }
+                if (!isMinimal && allowsGoogle && AppSettings.placeShowPopularTimes) {
                     PopularTimesCard(mediaPlace.popularTimes.ifEmpty { extraPopularTimes })
                 }
-                IndoorPlaceActions(model, place, station = TransitMapStop.isStop(place))
+                if (!isMinimal) {
+                    IndoorPlaceActions(model, place, station = TransitMapStop.isStop(place))
+                }
                 if (showReviews && (reviews.orEmpty().isNotEmpty() || !mediaPlace.featuredReview.isNullOrBlank())) {
                     ReviewOverview(mediaPlace, reviews, canReview) { tab = "Reviews" }
                 }
@@ -934,28 +965,31 @@ private fun countdown(t: Long): String {
     return Fmt.time(java.util.Date(t))
 }
 
+private fun fastCardPhoto(u: String): String = u.replace(PHOTO_SIZE_REGEX, "=w720-h540")
+
 /** Swipeable top gallery with Street View as the first slide, followed by unique place photos. */
 @Composable
-fun PlacePhotoGallery(all: List<String>, place: Place, model: AppModel) {
+fun PlacePhotoGallery(all: List<String>, place: Place, model: AppModel, height: Dp = 196.dp) {
     val ctx = LocalContext.current
-    val urls = if (AppSettings.noGoogle) all.filterNot(::isGooglePhoto) else all
+    val urls = remember(all, AppSettings.noGoogle) {
+        if (AppSettings.noGoogle) all.filterNot(::isGooglePhoto) else all
+    }
     var viewing by remember { mutableStateOf<Int?>(null) }
     var pano by remember(place.id, place.streetViewHint) {
         mutableStateOf(place.streetViewHint?.let { StreetView.Panorama(it.id, place.location, heading = it.yaw ?: 0.0) })
     }
-    var panoLoaded by remember(place.id, place.streetViewHint) { mutableStateOf(false) }
+    var panoLoaded by remember(place.id, place.streetViewHint) { mutableStateOf(place.streetViewHint != null) }
     fun panoHeading(p: StreetView.Panorama): Double = place.streetViewHint?.takeIf { it.id == p.id }?.yaw
         ?: if (p.location.distanceTo(place.location) > 2) Geo.bearing(p.location, place.location) else p.heading
     if (!AppSettings.noGoogle) {
         LaunchedEffect(place.id, place.location, place.streetViewHint) {
-            val focusDelay = model.placeFocusDelay()
-            if (focusDelay > 0L) delay(focusDelay)
+            delay(16)
             val hint = place.streetViewHint
             val resolved = withContext(Dispatchers.IO) {
                 hint?.let { StreetView.byId(it.id) } ?: StreetView.find(place.location)
                     ?: hint?.let { StreetView.Panorama(it.id, place.location, heading = it.yaw ?: 0.0) }
             }
-            pano = resolved
+            if (resolved != null) pano = resolved
             panoLoaded = true
             if (resolved != null && DemoScript.step == "streetview") {
                 model.openStreetView(StreetViewRequest(place.name, resolved, panoHeading(resolved)))
@@ -977,17 +1011,18 @@ fun PlacePhotoGallery(all: List<String>, place: Place, model: AppModel) {
     if (totalSlides == 0) return
 
     val pager = rememberPagerState(pageCount = { totalSlides })
-    Box(Modifier.fillMaxWidth().height(198.dp).clip(RoundedCornerShape(22.dp)).background(interfaceSurface)) {
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+    Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(22.dp)).background(interfaceSurface)) {
+        HorizontalPager(state = pager, beyondViewportPageCount = 1, modifier = Modifier.fillMaxSize()) { page ->
             if (includeStreetView && page == 0) {
                 val p = pano
                 Box(Modifier.fillMaxSize().background(interfaceTonal).clickable { launchStreetView() }, contentAlignment = Alignment.Center) {
                     if (p != null) {
                         val heading = panoHeading(p)
                         val thumbnail = remember(ctx, p.id, heading) {
-                            ImageRequest.Builder(ctx).data(StreetView.thumbnailUrl(p, heading)).apply {
-                                StreetView.imageHeaders.forEach { (name, value) -> addHeader(name, value) }
-                            }.build()
+                            ImageRequest.Builder(ctx).data(StreetView.thumbnailUrl(p, heading))
+                                .size(720, 480).crossfade(120).apply {
+                                    StreetView.imageHeaders.forEach { (name, value) -> addHeader(name, value) }
+                                }.build()
                         }
                         AsyncImage(thumbnail, "Street View", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     } else if (!panoLoaded) {
@@ -1017,9 +1052,12 @@ fun PlacePhotoGallery(all: List<String>, place: Place, model: AppModel) {
             } else {
                 val photoIndex = if (includeStreetView) page - 1 else page
                 val photoUrl = urls.getOrNull(photoIndex) ?: return@HorizontalPager
+                val req = remember(ctx, photoUrl) {
+                    ImageRequest.Builder(ctx).data(fastCardPhoto(photoUrl)).size(720, 480).crossfade(120).build()
+                }
                 Box(Modifier.fillMaxSize()) {
                     AsyncImage(
-                        model = photoUrl,
+                        model = req,
                         contentDescription = "Photo ${photoIndex + 1}",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize().clickable { viewing = photoIndex },
@@ -1065,14 +1103,61 @@ fun PlacePhotoGallery(all: List<String>, place: Place, model: AppModel) {
 }
 
 @Composable
+fun PlacePhotoGrid(all: List<String>, place: Place, model: AppModel) {
+    val ctx = LocalContext.current
+    val urls = remember(all, AppSettings.noGoogle) {
+        if (AppSettings.noGoogle) all.filterNot(::isGooglePhoto) else all
+    }
+    var viewing by remember { mutableStateOf<Int?>(null) }
+    val showSv = !AppSettings.noGoogle
+    if (!showSv && urls.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().height(126.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showSv) {
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    StreetViewTile(model, place, 126.dp, fillWidth = true)
+                }
+            }
+            val firstPhoto = urls.firstOrNull()
+            if (firstPhoto != null) {
+                val req = remember(ctx, firstPhoto) {
+                    ImageRequest.Builder(ctx).data(fastCardPhoto(firstPhoto)).size(480, 360).crossfade(120).build()
+                }
+                AsyncImage(req, "Photo 1", contentScale = ContentScale.Crop,
+                    modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp))
+                        .background(secondaryText.copy(alpha = 0.15f)).clickable { viewing = 0 })
+            }
+        }
+        val extra = urls.drop(1).take(2)
+        if (extra.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().height(92.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                extra.forEachIndexed { idx, u ->
+                    val req = remember(ctx, u) {
+                        ImageRequest.Builder(ctx).data(fastCardPhoto(u)).size(420, 280).crossfade(120).build()
+                    }
+                    AsyncImage(req, "Photo ${idx + 2}", contentScale = ContentScale.Crop,
+                        modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp))
+                            .background(secondaryText.copy(alpha = 0.15f)).clickable { viewing = idx + 1 })
+                }
+            }
+        }
+    }
+    viewing?.let { start -> PhotoViewer(urls, start) { viewing = null } }
+}
+
+@Composable
 fun PhotoStrip(all: List<String>, height: Dp = 130.dp, opensViewer: Boolean = false, streetView: Place? = null, model: AppModel? = null) {
+    val ctx = LocalContext.current
     // "Use Kite without Google": a place saved earlier still has Google's photo links; don't load them.
-    val urls = if (AppSettings.noGoogle) all.filterNot(::isGooglePhoto) else all
+    val urls = remember(all, AppSettings.noGoogle) { if (AppSettings.noGoogle) all.filterNot(::isGooglePhoto) else all }
     var viewing by remember { mutableStateOf<Int?>(null) }
     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (streetView != null && model != null) item { StreetViewTile(model, streetView, height) }
         items(urls.size) { i ->
-            AsyncImage(urls[i], "Photo ${i + 1}", contentScale = ContentScale.Crop,
+            val req = remember(ctx, urls[i]) {
+                ImageRequest.Builder(ctx).data(fastCardPhoto(urls[i])).size(540, 380).crossfade(120).build()
+            }
+            AsyncImage(req, "Photo ${i + 1}", contentScale = ContentScale.Crop,
                 modifier = Modifier.size(height * 1.4f, height).clip(RoundedCornerShape(15.dp)).background(secondaryText.copy(alpha = 0.15f))
                     .then(if (opensViewer) Modifier.clickable { viewing = i } else Modifier))
         }
@@ -1153,34 +1238,39 @@ fun PhotoViewer(urls: List<String>, start: Int, close: () -> Unit) {
 
 /** The first tile of a place's photos: Google Street View looking at the place. */
 @Composable
-fun StreetViewTile(model: AppModel, place: Place, height: Dp) {
+fun StreetViewTile(model: AppModel, place: Place, height: Dp, fillWidth: Boolean = false) {
     val ctx = LocalContext.current
     if (AppSettings.noGoogle) return
-    var pano by remember(place.id, place.streetViewHint) { mutableStateOf<StreetView.Panorama?>(null) }
-    var loaded by remember(place.id, place.streetViewHint) { mutableStateOf(false) }
+    var pano by remember(place.id, place.streetViewHint) {
+        mutableStateOf(place.streetViewHint?.let { StreetView.Panorama(it.id, place.location, heading = it.yaw ?: 0.0) })
+    }
+    var loaded by remember(place.id, place.streetViewHint) { mutableStateOf(place.streetViewHint != null) }
     fun heading(p: StreetView.Panorama): Double = place.streetViewHint?.takeIf { it.id == p.id }?.yaw
         ?: if (p.location.distanceTo(place.location) > 2) Geo.bearing(p.location, place.location) else p.heading
     LaunchedEffect(place.id, place.location, place.streetViewHint) {
-        delay(210)
+        delay(20)
         val hint = place.streetViewHint
         val resolved = withContext(Dispatchers.IO) {
             hint?.let { StreetView.byId(it.id) } ?: StreetView.find(place.location)
                 ?: hint?.let { StreetView.Panorama(it.id, place.location, heading = it.yaw ?: 0.0) }
         }
-        pano = resolved
+        if (resolved != null) pano = resolved
         loaded = true
         if (resolved != null && DemoScript.step == "streetview") {
             model.openStreetView(StreetViewRequest(place.name, resolved, heading(resolved)))
         }
     }
+    val sizeMod = if (fillWidth) Modifier.fillMaxSize() else Modifier.size(height * 1.4f, height)
     val p = pano
     if (p != null) {
         val heading = heading(p)
-        Box(Modifier.size(height * 1.4f, height).clip(RoundedCornerShape(10.dp))
+        Box(sizeMod.clip(RoundedCornerShape(14.dp))
             .clickable { model.openStreetView(StreetViewRequest(place.name, p, heading)) }) {
-            val thumbnail = ImageRequest.Builder(ctx).data(StreetView.thumbnailUrl(p, heading)).apply {
-                StreetView.imageHeaders.forEach { (name, value) -> addHeader(name, value) }
-            }.build()
+            val thumbnail = remember(ctx, p.id, heading) {
+                ImageRequest.Builder(ctx).data(StreetView.thumbnailUrl(p, heading)).size(540, 380).crossfade(120).apply {
+                    StreetView.imageHeaders.forEach { (name, value) -> addHeader(name, value) }
+                }.build()
+            }
             AsyncImage(thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().background(secondaryText.copy(alpha = 0.15f)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.55f))))
             Row(Modifier.align(Alignment.BottomStart).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1189,12 +1279,12 @@ fun StreetViewTile(model: AppModel, place: Place, height: Dp) {
             }
         }
     } else {
-        Box(Modifier.size(height * 1.4f, height).clip(RoundedCornerShape(10.dp)).background(interfaceTonal)
+        Box(sizeMod.clip(RoundedCornerShape(14.dp)).background(interfaceTonal)
             .clickable {
                 val at = "${place.location.lat.plain()},${place.location.lng.plain()}"
                 ctx.open("https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=$at")
             }, contentAlignment = Alignment.Center) {
-            Text(if (loaded) "Open Street View" else "Loading Street View…", color = primaryText, fontWeight = FontWeight.SemiBold)
+            Text(if (loaded) kt("Open Street View", "Otevřít Street View") else kt("Loading…", "Načítání…"), color = primaryText, fontWeight = FontWeight.SemiBold, fontSize = KType.caption)
         }
     }
 }

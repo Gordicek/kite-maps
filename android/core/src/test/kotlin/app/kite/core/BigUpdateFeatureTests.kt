@@ -314,5 +314,16 @@ class BigUpdateFeatureTests {
         // Czech fuel brand detected even when Google category is generic/missing.
         val molNoCat = Place(id = "m1", name = "MOL Fresh Corner", location = LatLng(50.08, 14.42), source = "google", category = "Convenience store")
         assertTrue(FuelPrices.isStation(molNoCat))
+
+        // Globus Olomouc official live page parser & Google Maps live station text parser.
+        val globusHtml = """["Natural 95","35,90","Natural 95 Plus","36,90","Diesel","40,50","Diesel Plus","41,50"]"""
+        val gQuote = FuelPrices.parseGlobusHtml(globusHtml, 1_764_500_000L)
+        assertNotNull(gQuote)
+        assertEquals(listOf("N95 35,90 Kč", "Nafta 40,50 Kč"), gQuote!!.labels)
+
+        val gMapsText = "ORLEN Olomouc · Natural 95 38,90 Kč · Nafta 42,50 Kč · Aktualizováno dnes"
+        val gmQuote = FuelPrices.parseGoogleFuelSnapshot(gMapsText, 1_764_500_000L)
+        assertNotNull(gmQuote)
+        assertEquals(listOf("N95 38,90 Kč", "Nafta 42,50 Kč"), gmQuote!!.labels)
     }
 }

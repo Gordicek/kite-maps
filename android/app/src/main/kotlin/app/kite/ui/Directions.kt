@@ -135,6 +135,7 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
     LaunchedEffect(fullRoadSheet) {
         if (!fullRoadSheet) expandedOverFullSheet = false
     }
+    val replaying = model.routeReplay != null
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val full = maxHeight
         val collapsedByPan = model.routePreviewCompact
@@ -144,7 +145,7 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
         val fullTransit = transit && model.detent == SheetDetent.FULL
         val clearance = if (transit) statusTop + 6.dp else statusTop + 22.dp + fullSheetHeader + routeChipsHeight
         val (roadPeek, roadHalf) = roadPlannerStops(full.value, model.routePreviewHeaderDp, clearance.value)
-        Box(Modifier.align(Alignment.BottomCenter)) {
+        if (!replaying) Box(Modifier.align(Alignment.BottomCenter)) {
             BottomSheet(model.detent, { detent ->
                 if (detent != model.detent) expandedOverFullSheet = false
                 model.detent = detent
@@ -177,7 +178,7 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
             MapboxAttribution(Modifier.align(Alignment.TopStart).statusBarsPadding()
                 .padding(start = 16.dp, top = if (detail == null) cardHeight + 9.dp else 8.dp))
         }
-        if (d != null && !fullTransit && detail == null) {
+        if (!replaying && d != null && !fullTransit && detail == null) {
             Box(Modifier.statusBarsPadding().padding(top = 6.dp).onSizeChanged { cardHeight = with(density) { it.height.toDp() } }) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     EndpointsCard(model, d, compactEndpoints,
@@ -1083,7 +1084,7 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                     }
                 }
                 if (r.mode == TravelMode.DRIVE) {
-                    Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp)) {
+                    Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp), modifier = Modifier.amoledBorder(RoundedCornerShape(22.dp))) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             val best = d.current.minOfOrNull { it.durationSeconds } ?: r.durationSeconds
                             val fast = r.durationSeconds <= best + 30
@@ -1133,7 +1134,7 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                         }
                     }
                 }
-                Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp)) {
+                Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp), modifier = Modifier.amoledBorder(RoundedCornerShape(22.dp))) {
                     Column {
                         if (AppSettings.routeWeather) {
                             RouteWeatherCard(r)

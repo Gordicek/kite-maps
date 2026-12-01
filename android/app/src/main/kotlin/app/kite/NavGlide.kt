@@ -77,23 +77,19 @@ class NavGlide : Choreographer.FrameCallback {
     fun replayPuck() { publishPuck(publishedPuck) }
 
     private var manualZoomTarget = 1.0
+    private var manualZoomFiltered = 1.0
     private var manualZoomShown = 1.0
 
     fun setManualZoomScale(scale: Double) {
         val clamped = scale.coerceIn(0.03, 5.0)
+        if (abs(manualZoomTarget - clamped) < 1e-6 && shownCoord != null) return
         manualZoomTarget = clamped
-        if (shownCoord == null) manualZoomShown = clamped
-        if (nav != null) {
-            if (running) {
-                // Cancel any delayed 48ms stationary tick so +/- taps animate at full display FPS immediately.
-                val choreographer = Choreographer.getInstance()
-                choreographer.removeFrameCallback(this)
-                lastFrame = 0L
-                choreographer.postFrameCallback(this)
-            } else {
-                start()
-            }
+        if (shownCoord == null) {
+            manualZoomFiltered = clamped
+            manualZoomShown = clamped
         }
+        // Never reset lastFrame or interrupt a running Choreographer loop (resetting lastFrame forced dt=0 teleports on every GPS fix!).
+        if (nav != null && !running) start()
     }
 
     fun setPhoneHeading(value: Double?) {
@@ -412,11 +408,12 @@ class NavGlide : Choreographer.FrameCallback {
             (if (dt == 0.0) 1.0 else 1 - exp(-dt / 0.16)) + 360) % 360
         shownBearing = (shownBearing + shortestTurn(shownBearing, bearingTarget) *
             (if (dt == 0.0) 1.0 else 1 - exp(-dt / 0.45)) + 360) % 360
-        // Double-filtered S-curve zoom glide for automatic turn-approach zoom,
-        // plus a crisp single-stage 130ms ease for manual +/- taps so zoom buttons react instantly.
+        // Double-filtered S-curve zoom glide for both automatic turn-approach zoom and manual +/- taps
+        // so zoom buttons start and settle silky smooth with zero abrupt jump.
         if (dt == 0.0) {
             filteredAcross = targetAcross
             shownAcross = targetAcross
+            manualZoomFiltered = manualZoomTarget
             manualZoomShown = manualZoomTarget
         } else {
             val zoomingIn = targetAcross < shownAcross
@@ -424,8 +421,12 @@ class NavGlide : Choreographer.FrameCallback {
             val postTime = if (zoomingIn) 0.85 else 1.65
             filteredAcross += (targetAcross - filteredAcross) * (1 - exp(-dt / preTime))
             shownAcross += (filteredAcross - shownAcross) * (1 - exp(-dt / postTime))
-            manualZoomShown += (manualZoomTarget - manualZoomShown) * (1 - exp(-dt / 0.13))
-            if (abs(manualZoomTarget - manualZoomShown) < 0.0005) manualZoomShown = manualZoomTarget
+            manualZoomFiltered += (manualZoomTarget - manualZoomFiltered) * (1 - exp(-dt / 0.11))
+            manualZoomShown += (manualZoomFiltered - manualZoomShown) * (1 - exp(-dt / 0.14))
+            if (abs(manualZoomTarget - manualZoomShown) < 0.0005 && abs(manualZoomTarget - manualZoomFiltered) < 0.0005) {
+                manualZoomFiltered = manualZoomTarget
+                manualZoomShown = manualZoomTarget
+            }
         }
         if (!waitingForCameraAnchor) {
             shownPitch = easePitch(shownPitch, targetPitch, dt, System.nanoTime() < takeoffUntil)

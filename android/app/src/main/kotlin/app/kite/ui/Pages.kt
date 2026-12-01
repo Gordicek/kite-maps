@@ -194,7 +194,7 @@ fun SavedPage(model: AppModel) {
                     CustomShortcuts(model, done = {})
                 } }
                 s.parking?.let { car -> item("saved-parking") {
-                    Box(Modifier.padding(bottom = 18.dp).clip(RoundedCornerShape(24.dp)).background(interfaceSurface)) {
+                    Box(Modifier.padding(bottom = 18.dp).clip(RoundedCornerShape(24.dp)).background(interfaceSurface).amoledBorder(RoundedCornerShape(24.dp))) {
                         SavedRow(car, Icons.Filled.LocalParking, Vela.routeBlue, distance(car), null, ::show, ::go)
                     }
                 } }
@@ -245,7 +245,7 @@ fun SavedPage(model: AppModel) {
                                 )
                             }
                         },
-                        modifier = Modifier.padding(bottom = 12.dp).clip(RoundedCornerShape(18.dp)).tap { folderId = list.id },
+                        modifier = Modifier.padding(bottom = 12.dp).clip(RoundedCornerShape(18.dp)).amoledBorder(RoundedCornerShape(18.dp)).tap { folderId = list.id },
                     )
                 }
                 if (s.savedPlans.isNotEmpty()) {
@@ -412,7 +412,7 @@ private fun RowScope.MineTile(model: AppModel, icon: ImageVector, color: Color, 
     val dark = LocalDark.current
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.weight(1f)) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 118.dp).clip(RoundedCornerShape(24.dp)).background(interfaceSurface)
+        Column(Modifier.fillMaxWidth().heightIn(min = 118.dp).clip(RoundedCornerShape(24.dp)).background(interfaceSurface).amoledBorder(RoundedCornerShape(24.dp))
             .combinedClickable(onClick = { if (place != null) go(place) else model.picking = kind }, onLongClick = { if (place != null) menu = true })
             .padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Box(Modifier.size(48.dp).clip(CircleShape).background(if (place == null) Color.Gray else color), contentAlignment = Alignment.Center) {
@@ -541,9 +541,13 @@ fun SettingsPage(model: AppModel) {
             }
             back(fromGesture = true)
         } catch (_: CancellationException) {
-            predictiveBack = false
-            predictiveProgress = 0f
-            scope.launch { pageState.animateTo(currentPage) }
+            // Keep predictiveBack active while animating back to currentPage so the card settles seamlessly with zero flash.
+            scope.launch {
+                pageState.animateTo(currentPage)
+                predictiveBack = false
+                predictiveProgress = 0f
+                goingBack = false
+            }
         }
     }
     BackHandler(enabled = screen == SettingsScreen.MENU) {
@@ -621,12 +625,17 @@ fun SettingsPage(model: AppModel) {
                                 SettingsScreen.OFFLINE -> Unit
                                 SettingsScreen.ROUTING -> RoutePlanningSettings { open(SettingsScreen.PRIVACY, "Route providers") }
                                 SettingsScreen.NAVIGATION -> NavigationSettings(
-                                    openTraffic = { open(SettingsScreen.TRAFFIC, "Road ahead and map alerts") },
+                                    openTraffic = { open(SettingsScreen.ROAD_AHEAD, "Road ahead and map alerts") },
                                     openControls = { openControls(MapControlMode.NAV_DRIVE) },
                                 )
                                 SettingsScreen.DRIVING -> DrivingSettings()
                                 SettingsScreen.TRANSIT -> TransitSettings()
-                                SettingsScreen.TRAFFIC -> TrafficSettings()
+                                SettingsScreen.TRAFFIC -> TrafficSettings(
+                                    openCameras = { open(SettingsScreen.CAMERAS) },
+                                    openRoadAhead = { open(SettingsScreen.ROAD_AHEAD) },
+                                )
+                                SettingsScreen.CAMERAS -> CamerasAndLiveSettings()
+                                SettingsScreen.ROAD_AHEAD -> RoadAheadPageSettings()
                                 SettingsScreen.APPEARANCE -> AppearanceSettings()
                                 SettingsScreen.PLACES -> PlacesSettings(model)
                                 SettingsScreen.LANGUAGE -> LanguageSettings()
@@ -1287,30 +1296,55 @@ private fun DrivingSettings() {
 }
 
 @Composable
-private fun TrafficSettings() {
+private fun TrafficSettings(openCameras: () -> Unit, openRoadAhead: () -> Unit) {
+    val s = AppSettings
+    SettingsGroup(
+        header = "Traffic and weather",
+        footer = kt("Live road congestion, weather radar and route updates.", "Živý stav dopravy, srážkový radar a přepočet podle provozu."),
+    ) {
+        ToggleRow("Traffic on the map", Icons.Filled.Traffic, 0xAD362C, s.mapTraffic,
+            detail = kt("Color-coded congestion layer on the map.", "Barevná vrstva aktuální hustoty dopravy na mapě.")) { s.mapTraffic = it }
+        RowDivider()
+        ToggleRow(kt("Live traffic on the route", "Aktuální provoz na trase"), Icons.Filled.Route, 0xAD362C,
+            s.traffic,
+            detail = kt("Highlights jams directly along your active route.", "Zvýrazňuje kolony a zdržení přímo na vybrané trase.")) { s.traffic = it }
+        RowDivider()
+        ToggleRow("Rain radar", Icons.Filled.WaterDrop, 0x2563EB, s.rainRadar,
+            detail = kt("Live precipitation & CHMI forecast overlay.", "Živé srážky a předpověď ČHMÚ na mapě.")) { s.rainRadar = it }
+    }
+    SettingsGroup(header = kt("Alerts & cameras", "Upozornění a kamery")) {
+        MapSettingLink(kt("Speed & live cameras", "Radary a kamery"), Icons.Filled.Speed, 0xDC2626, openCameras)
+        RowDivider()
+        MapSettingLink(kt("Road ahead strip", "Lišta událostí před vámi"), Icons.Filled.ViewStream, 0x0F766E, openRoadAhead)
+    }
+    WazeSettings()
+}
+
+@Composable
+private fun CamerasAndLiveSettings() {
+    CameraSettings()
+    LiveCamSettings()
+}
+
+@Composable
+private fun RoadAheadPageSettings() {
     val s = AppSettings
     var editRoadAhead by rememberSaveable { mutableStateOf(false) }
     var editRoadReports by rememberSaveable { mutableStateOf(false) }
-    SettingsGroup(header = "Traffic and weather") {
-        ToggleRow("Traffic on the map", Icons.Filled.Traffic, 0xAD362C, s.mapTraffic) { s.mapTraffic = it }
-        RowDivider()
-        ToggleRow(kt("Live traffic on the route", "Aktuální provoz na trase"), Icons.Filled.Route, 0xAD362C,
-            s.traffic) { s.traffic = it }
-        RowDivider()
-        ToggleRow("Rain radar", Icons.Filled.WaterDrop, 0x2563EB, s.rainRadar) { s.rainRadar = it }
-    }
-    SettingsGroup(header = "Road ahead strip") {
+    SettingsGroup(
+        header = "Road ahead strip",
+        footer = kt("Shows upcoming traffic jams, radars, crossings and Waze reports ahead of you.",
+            "Zobrazuje nadcházející kolony, radary, přejezdy a hlášení Waze před vámi na trase."),
+    ) {
         ToggleRow("Road ahead strip", Icons.Filled.Traffic, 0x0F766E, s.roadAheadStrip) { s.roadAheadStrip = it }
         if (s.roadAheadStrip) {
             RowDivider()
-            ToggleRow("Hide an empty road-ahead strip", Icons.Filled.VisibilityOff, 0x0F766E, s.hideQuietRoadAhead) { s.hideQuietRoadAhead = it }
+            ToggleRow("Hide an empty road-ahead strip", Icons.Filled.VisibilityOff, 0x0F766E, s.hideQuietRoadAhead,
+                detail = kt("Automatically hides the bar when the road ahead is clear.", "Automaticky skryje lištu, když před vámi nic není.")) { s.hideQuietRoadAhead = it }
         }
         RowDivider()
-        MapSettingLink("Road ahead and map alerts", Icons.Filled.Traffic, 0xAD362C) { editRoadAhead = true }
+        MapSettingLink("Road ahead and map alerts", Icons.Filled.Tune, 0xAD362C) { editRoadAhead = true }
     }
-    CameraSettings()
-    LiveCamSettings()
-    WazeSettings()
     RoadStripDesignSettings()
     if (editRoadAhead) TripSheet("Road ahead and map", "Done", { editRoadAhead = false }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
@@ -1623,6 +1657,60 @@ private fun PlacesSettings(model: AppModel) {
             SettingLabel("Work", Icons.Filled.Work, 0x9333EA, Modifier.weight(1f))
             Text(s.work?.name ?: localizeLabel("Set"), color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
         }
+    }
+    SettingsGroup(
+        header = kt("Place card appearance", "Vzhled karty místa"),
+        footer = kt("Customize how much information and how photos appear when you tap a place.",
+            "Nastavte si rozložení karty místa, styl zobrazení fotek i jednotlivé bloky."),
+    ) {
+        PickRow(
+            kt("Card layout", "Styl karty"),
+            Icons.Filled.ViewAgenda,
+            0x0F766E,
+            s.placeCardStyle,
+            PlaceCardStyle.entries,
+            { kt(it.en, it.cs) },
+        ) { s.placeCardStyle = it }
+        RowDivider()
+        PickRow(
+            kt("Photos style", "Zobrazení fotek"),
+            Icons.Filled.PhotoLibrary,
+            0x2563EB,
+            s.placePhotoStyle,
+            PlacePhotoStyle.entries,
+            { kt(it.en, it.cs) },
+        ) { s.placePhotoStyle = it }
+        RowDivider()
+        ToggleRow(
+            kt("Quick actions row", "Řádek rychlých akcí"),
+            Icons.Filled.TouchApp,
+            0x0F766E,
+            s.placeShowActions,
+            enabled = s.placeCardStyle != PlaceCardStyle.MINIMAL,
+            detail = kt("Call, Website, Save, Share and ETA actions.", "Volat, Web, Uložit, Sdílet a čas jízdy."),
+        ) { s.placeShowActions = it }
+        RowDivider()
+        ToggleRow(
+            kt("Fuel prices in header", "Ceny paliv v hlavičce"),
+            Icons.Filled.LocalGasStation,
+            0xEA580C,
+            s.placeShowFuelPrice,
+        ) { s.placeShowFuelPrice = it }
+        RowDivider()
+        ToggleRow(
+            kt("Popular times chart", "Graf obvyklé návštěvnosti"),
+            Icons.Filled.BarChart,
+            0x126782,
+            s.placeShowPopularTimes,
+            enabled = !s.noGoogle && s.placeCardStyle != PlaceCardStyle.MINIMAL,
+        ) { s.placeShowPopularTimes = it }
+        RowDivider()
+        ToggleRow(
+            kt("Opening hours & contact details", "Otevírací doba a kontakty"),
+            Icons.Filled.Info,
+            0x475569,
+            s.placeShowDetails,
+        ) { s.placeShowDetails = it }
     }
     SettingsGroup(kt("Place information", "Údaje o místech"),
         kt("Try the exact same place again if Google omits the visit chart.",

@@ -348,10 +348,11 @@ object MapIcons {
         })
     }
 
-    /** The head of the turn arrow drawn on the road in 5 sleek styles, pointing up. */
-    fun turnHead(style: RouteArrowStyle = RouteArrowStyle.OUTLINED) = image(64f, 60f) { cv ->
-        val edgeColor = Color.parseColor(style.edge)
-        val fillColor = Color.parseColor(style.fill)
+    /** The head of the turn arrow drawn on the road in 6 sleek styles, pointing up. */
+    fun turnHead(style: RouteArrowStyle = RouteArrowStyle.OUTLINED, accentHex: String? = null) = image(64f, 60f) { cv ->
+        val edgeColor = Color.parseColor(style.resolvedEdge(accentHex))
+        val fillColor = Color.parseColor(style.resolvedFill(accentHex))
+        val coreColor = Color.parseColor(style.resolvedCore(accentHex))
         when (style) {
             RouteArrowStyle.OUTLINED -> {
                 val p = Path().apply { moveTo(32f, 8f); lineTo(55f, 45f); lineTo(9f, 45f); close() }
@@ -412,7 +413,7 @@ object MapIcons {
                     quadTo(24f, 29f, 32f, 16f)
                     close()
                 }
-                cv.drawPath(core, paint(Color.parseColor("#6750A4")))
+                cv.drawPath(core, paint(coreColor))
             }
         }
     }

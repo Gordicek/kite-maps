@@ -287,7 +287,14 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                 showBody = !peekContent
                             }
                             Box {
-                                val placeHalf = (434f / full.value.coerceAtLeast(1f)).coerceIn(0.49f, 0.56f)
+                                val targetCardDp = when {
+                                    s.placePhotoStyle == PlacePhotoStyle.HIDDEN -> if (s.placeCardStyle == PlaceCardStyle.MINIMAL) 265f else 315f
+                                    s.placeCardStyle == PlaceCardStyle.MINIMAL -> 386f
+                                    s.placeCardStyle == PlaceCardStyle.COMPACT -> 392f
+                                    s.placePhotoStyle == PlacePhotoStyle.STRIP -> 386f
+                                    else -> 434f
+                                }
+                                val placeHalf = (targetCardDp / full.value.coerceAtLeast(1f)).coerceIn(0.36f, 0.56f)
                                 BottomSheet(detent, { if (active) model.detent = it }, full, placePeekHeight, opaque = true,
                                     halfFraction = placeHalf,
                                     dismissOnDragFromExpanded = false, detentAnimationMillis = MAP_CARD_MOTION_MS, stablePeekContent = true, acceptsInput = active, onDismiss = { if (active) model.closePlace() }, header = {
@@ -370,6 +377,13 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                 trailingIconContentColor = interfaceOnAccent) else placesColors)
                         CommuteChips()
                     }
+                    AnimatedVisibility(
+                        visible = s.rainRadar && !showCategories && !searchOpen,
+                        enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(170)) + expandVertically(tween(180)),
+                        exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(tween(140)),
+                    ) {
+                        RadarCaption(Modifier.padding(top = 6.dp, end = 52.dp), overview = model::showRadarOverview)
+                    }
                     if (showMapbox) MapboxAttribution(Modifier.align(Alignment.End))
                     AnimatedVisibility(showCategories,
                         enter = androidx.compose.animation.expandVertically() + fadeIn(),
@@ -410,8 +424,8 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     Text(stringResource(R.string.search_here))
                 }
             }
-            AnimatedVisibility(
-                visible = idle && s.rainRadar && !showCategories && !searchOpen,
+            if (idle && !s.categoryMenu) AnimatedVisibility(
+                visible = s.rainRadar && !showCategories && !searchOpen,
                 enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(170)) + expandVertically(tween(180)),
                 exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(tween(140)),
             ) {

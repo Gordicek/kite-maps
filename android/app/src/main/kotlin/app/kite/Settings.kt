@@ -37,13 +37,40 @@ enum class GuidanceCardStyle(val label: String) {
 
 enum class RoadStripPosition(val label: String) { BOTTOM("Bottom"), TOP("Top"), LEFT("Left"), RIGHT("Right") }
 
+enum class PlaceCardStyle(val en: String, val cs: String) {
+    FULL("Full", "Plná"),
+    COMPACT("Compact", "Kompaktní"),
+    MINIMAL("Minimal", "Minimalistická"),
+}
+
+enum class PlacePhotoStyle(val en: String, val cs: String) {
+    CAROUSEL("Carousel", "Karusel"),
+    STRIP("Classic strip", "Klasický pás"),
+    GRID("Grid", "Mřížka"),
+    HIDDEN("Hidden", "Skryté"),
+}
+
 enum class RouteArrowStyle(val label: String, val sprite: String, val fill: String, val edge: String, val width: Double) {
     OUTLINED("Classic", "turn-head", "#FFFFFF", "#0F766E", 10.0),
     SOLID("Dart", "turn-solid", "#37E5CC", "#103843", 9.0),
     OPEN("Chevron", "turn-open", "#FFE6A5", "#2D2414", 6.5),
     NEON("Glow", "turn-neon", "#38BDF8", "#0B2545", 9.5),
     MINIMAL("Modern", "turn-ribbon", "#FFFFFF", "#1D4ED8", 8.5),
-    MATERIAL3("Material 3", "turn-m3", "#EADDFF", "#4F378B", 10.5),
+    MATERIAL3("Material 3", "turn-m3", "#EADDFF", "#4F378B", 10.5);
+
+    private fun activeAccentHex(accentHex: String?): String =
+        accentHex?.takeIf { it.startsWith("#") && it.length == 7 }
+            ?: AppSettings.mapUiAccent?.takeIf { it.startsWith("#") && it.length == 7 }
+            ?: "#0F9B8F"
+
+    fun resolvedFill(accentHex: String? = null): String =
+        if (this == MATERIAL3) mixMapColor(activeAccentHex(accentHex), "#FFFFFF", 0.72) else fill
+
+    fun resolvedEdge(accentHex: String? = null): String =
+        if (this == MATERIAL3) mixMapColor(activeAccentHex(accentHex), "#0A0A0C", 0.54) else edge
+
+    fun resolvedCore(accentHex: String? = null): String =
+        if (this == MATERIAL3) activeAccentHex(accentHex) else fill
 }
 
 enum class DriveMarker(val label: String, val sprite: String, val top: Int? = null, val tilted: Int? = null) {
@@ -526,6 +553,17 @@ object AppSettings {
     var autoCountryVignette by bool("autoCountryVignette", true)
     /** Show the quick vehicle profile & country vignette strip in the pre-navigation route preview card. */
     var showVehicleProfileStrip by bool("showVehicleProfileStrip", true)
+    /** Place card layout density & photo gallery presentation. */
+    var placeCardStyle: PlaceCardStyle by Pref("placeCardStyle",
+        { p -> PlaceCardStyle.entries.firstOrNull { it.name == p.getString("placeCardStyle", null) } ?: PlaceCardStyle.FULL },
+        { e, v -> e.putString("placeCardStyle", v.name) })
+    var placePhotoStyle: PlacePhotoStyle by Pref("placePhotoStyle",
+        { p -> PlacePhotoStyle.entries.firstOrNull { it.name == p.getString("placePhotoStyle", null) } ?: PlacePhotoStyle.CAROUSEL },
+        { e, v -> e.putString("placePhotoStyle", v.name) })
+    var placeShowActions by bool("placeShowActions", true)
+    var placeShowPopularTimes by bool("placeShowPopularTimes", true)
+    var placeShowFuelPrice by bool("placeShowFuelPrice", true)
+    var placeShowDetails by bool("placeShowDetails", true)
     /** Street View blue-line coverage overlay on the map. */
     var streetViewCoverage by bool("streetViewCoverage", false)
     /** "Use Kite without Google": search and routes from open data only. */

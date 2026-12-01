@@ -161,6 +161,14 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     private var overlayJob: Job? = null
     fun renders(source: String) = source in overlaySources
 
+    private var turnArrowAccentHex: String? = null
+
+    fun refreshTurnArrowAccent(accentHex: String?) {
+        turnArrowAccentHex = accentHex
+        val st = style ?: return
+        st.addImage(RouteArrowStyle.MATERIAL3.sprite, MapIcons.turnHead(RouteArrowStyle.MATERIAL3, accentHex))
+    }
+
     fun refreshMarkerTheme() {
         val st = style ?: return
         MapIcons.registerImages(look.dark) { id, bitmap -> st.addImage(id, bitmap) }
@@ -857,7 +865,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             interpolator(cameraEasing)
         })
         cameraEaseSync = model.scope.launch {
-            delay(duration + 32L)
+            delay(duration + 180L)
             cameraEase = null
             if (view === mapView && model.mapNavigator?.following != true) viewportSettled.run()
         }

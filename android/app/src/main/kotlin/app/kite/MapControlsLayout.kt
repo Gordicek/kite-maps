@@ -200,11 +200,31 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
         snapEdges: Boolean = true,
         stepY: Float = EQUAL_STEP_Y,
     ): MapControlsLayout {
-        val (sx, sy) = if (snapEdges) {
+        var (sx, sy) = if (snapEdges) {
             val snap = snapPosition(id, rawX, rawY, stepY)
             snap.x to snap.y
         } else {
             rawX.coerceIn(0f, 1f) to rawY.coerceIn(0f, 1f)
+        }
+        // Prevent two controls from ever landing on top of each other (e.g. + and - sticking together).
+        val others = items.filter { it.id != id }
+        val minY = (stepY * 0.78f).coerceAtLeast(0.065f)
+        val minX = 0.14f
+        fun overlaps(cx: Float, cy: Float) = others.any { abs(it.x - cx) < minX && abs(it.y - cy) < minY }
+        if (overlaps(sx, sy)) {
+            val step = stepY.coerceIn(0.08f, 0.16f)
+            val candidates = listOf(
+                sx to (sy + step).coerceIn(0f, 1f),
+                sx to (sy - step).coerceIn(0f, 1f),
+                (sx + minX).coerceIn(0f, 1f) to sy,
+                (sx - minX).coerceIn(0f, 1f) to sy,
+                sx to (sy + step * 2).coerceIn(0f, 1f),
+                sx to (sy - step * 2).coerceIn(0f, 1f),
+            )
+            candidates.firstOrNull { (cx, cy) -> !overlaps(cx, cy) }?.let { (cx, cy) ->
+                sx = cx
+                sy = cy
+            }
         }
         return copy(items = items.map { if (it.id == id) it.copy(x = sx, y = sy) else it })
     }

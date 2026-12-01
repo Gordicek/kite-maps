@@ -556,6 +556,13 @@ fun maneuverIcon(t: ManeuverType): ImageVector = when (t) {
     ManeuverType.ROUNDABOUT -> Icons.Filled.RoundaboutLeft
 }
 
+/** Subtle crisp border so pure-black AMOLED cards stand out cleanly against pure-black ground. */
+@Composable
+fun Modifier.amoledBorder(shape: Shape): Modifier =
+    if (LocalDark.current && interfaceSurface == Color.Black) {
+        this.border(1.dp, Color.White.copy(alpha = 0.22f), shape)
+    } else this
+
 /**
  * See-through look for everything floating over the map (the light look): the surface color with the
  * map showing faintly through it and a thin bright edge. No shadow: one would show through the glass.
@@ -563,11 +570,13 @@ fun maneuverIcon(t: ManeuverType): ImageVector = when (t) {
 @Composable
 fun Modifier.glass(shape: Shape, solid: Boolean = false): Modifier {
     val dark = LocalDark.current
-    val surface = interfaceSurface
+    val amoled = dark && interfaceSurface == Color.Black
+    // Solid floating cards (Start/Destination bar, dock, FABs) share interfaceSheet with BottomSheets so dark mode matches seamlessly.
+    val bg = if (solid) interfaceSheet else interfaceSurface
     return this
         .clip(shape)
-        .background(surface.copy(alpha = if (solid || surface == Color.Black) 1f else if (dark) 0.96f else 0.91f))
-        .border(0.75.dp, Color.White.copy(alpha = if (dark) 0.20f else 0.6f), shape)
+        .background(bg.copy(alpha = if (solid || amoled) 1f else if (dark) 0.96f else 0.91f))
+        .border(if (amoled) 1.dp else 0.75.dp, Color.White.copy(alpha = if (amoled) 0.24f else if (dark) 0.16f else 0.6f), shape)
 }
 
 /** Round buttons floating on the map (layers, location, compass). */

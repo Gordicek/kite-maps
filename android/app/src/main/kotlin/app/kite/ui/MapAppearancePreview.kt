@@ -30,6 +30,7 @@ import app.kite.LocalDark
 import app.kite.MapColor
 import app.kite.MapIcons
 import app.kite.MapPalette
+import app.kite.interfaceAccent
 import app.kite.mapPalette
 import app.kite.core.MapZoom
 
@@ -102,9 +103,14 @@ internal fun RouteArrowPreview(modifier: Modifier = Modifier) {
     val dark = LocalDark.current
     val palette = mapPalette(dark)
     val style = AppSettings.routeArrowStyle
-    val bitmap = remember(style) { MapIcons.turnHead(style).asImageBitmap() }
-    val fillCol = remember(style) { Color(android.graphics.Color.parseColor(style.fill)) }
-    val edgeCol = remember(style) { Color(android.graphics.Color.parseColor(style.edge)) }
+    val accent = interfaceAccent
+    val accentHex = remember(accent) {
+        String.format(java.util.Locale.ROOT, "#%06X", (accent.red * 255f).toInt().coerceIn(0, 255) shl 16 or
+            ((accent.green * 255f).toInt().coerceIn(0, 255) shl 8) or (accent.blue * 255f).toInt().coerceIn(0, 255))
+    }
+    val bitmap = remember(style, accentHex) { MapIcons.turnHead(style, accentHex).asImageBitmap() }
+    val fillCol = remember(style, accentHex) { Color(android.graphics.Color.parseColor(style.resolvedFill(accentHex))) }
+    val edgeCol = remember(style, accentHex) { Color(android.graphics.Color.parseColor(style.resolvedEdge(accentHex))) }
     Box(modifier.height(126.dp).clip(RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
         RenderedMapPreview(palette, dark, Modifier.fillMaxSize())
         // Draw the real turn shaft + casing + real arrowhead sprite curving right onto a cross street.

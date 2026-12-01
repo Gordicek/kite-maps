@@ -179,6 +179,7 @@ fun BottomSheet(
         else RoundedCornerShape(if (floating) 30.dp else 26.dp)
     }
     val elevation = if (floating) 5.dp else 0.dp
+    val amoled = dark && interfaceSheet == Color.Black
     val chrome = Modifier
         .graphicsLayer {
             shadowElevation = elevation.toPx()
@@ -186,7 +187,7 @@ fun BottomSheet(
             clip = true
         }
         .background(interfaceSheet.copy(alpha = if (opaque) 1f else 0.97f))
-        .border(0.75.dp, Color.White.copy(alpha = if (dark) 0.12f else 0.5f), shape)
+        .border(if (amoled) 1.dp else 0.75.dp, Color.White.copy(alpha = if (amoled) 0.24f else if (dark) 0.14f else 0.5f), shape)
     Column(
         Modifier
             .padding(horizontal = edgePad)

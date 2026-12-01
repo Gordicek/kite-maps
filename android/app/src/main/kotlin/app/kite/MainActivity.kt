@@ -226,6 +226,17 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     }
     val badges = LocalMapBadgeColors.current
     val scenery = remember(kiteMap) { MapboxScenery(model, kiteMap).also { kiteMap.scenery = it } }
+    val activeAccent = interfaceAccent
+    val activeAccentHex = remember(activeAccent) {
+        String.format(java.util.Locale.ROOT, "#%06X",
+            ((activeAccent.red * 255f).toInt().coerceIn(0, 255) shl 16) or
+                ((activeAccent.green * 255f).toInt().coerceIn(0, 255) shl 8) or
+                (activeAccent.blue * 255f).toInt().coerceIn(0, 255))
+    }
+    LaunchedEffect(activeAccentHex, scenery.ready) {
+        kiteMap.refreshTurnArrowAccent(activeAccentHex)
+        scenery.refreshTurnArrowAccent(activeAccentHex)
+    }
     LaunchedEffect(badges) {
         kiteMap.setBadgeColors(badges)
         scenery.setStreetChrome(badges)
@@ -618,7 +629,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             visible = showMapHud && s.rainRadar && model.profileRoute == null && model.stopSearch == null &&
                 (model.isGuiding || model.cruise != null || model.directions?.let { model.detent != SheetDetent.FULL } == true),
             modifier = Modifier.align(Alignment.TopStart)
-                .padding(start = 16.dp, end = 68.dp, top = if (model.isGuiding || model.directions != null) 254.dp else 166.dp),
+                .padding(start = 16.dp, end = 68.dp, top = if (model.isGuiding || model.directions != null) 216.dp else 132.dp),
             enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.94f),
             exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(130)) + scaleOut(tween(130), targetScale = 0.94f),
         ) {
@@ -628,7 +639,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         val activeReplay = if (showMapHud) model.routeReplay else null
         AnimatedContent(
             targetState = activeReplay,
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
             contentKey = { it != null },
             transitionSpec = {
                 if (reducedMotion) (EnterTransition.None togetherWith ExitTransition.None)
