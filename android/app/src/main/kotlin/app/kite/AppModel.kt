@@ -706,8 +706,8 @@ class AppModel {
             val exactCity = places.firstOrNull()?.takeIf { top ->
                 !fromMap &&
                     OutdoorData.kind(q) == null &&
-                    CityBoundaryLookup.isGeographicPlace(top) &&
-                    Place.fold(top.name.substringBefore(",")) == Place.fold(q)
+                    CityBoundaryLookup.isGeographicCandidate(top) &&
+                    (places.size == 1 || Place.fold(top.name.substringBefore(",")) == Place.fold(q))
             }
             if (exactCity != null) {
                 select(exactCity, focus = true)
@@ -1055,22 +1055,23 @@ class AppModel {
         selected = p
         boundaryJob?.cancel()
         highlightedArea = null
-        if (CityBoundaryLookup.isGeographicPlace(p)) {
+        if (CityBoundaryLookup.isGeographicCandidate(p)) {
             boundaryJob = scope.launch {
                 val boundary = withContext(Dispatchers.IO) {
-                    CityBoundaryLookup.fetch(p.name, p.location, p.id)
+                    CityBoundaryLookup.fetch(p.name, p.location, p.id, p.address)
                 } ?: return@launch
                 ensureActive()
                 val cur = selected
-                if (cur != null && (cur.id == p.id || (CityBoundaryLookup.isGeographicPlace(cur) && Place.fold(cur.name) == Place.fold(p.name)))) {
+                if (cur != null && (cur.id == p.id || (CityBoundaryLookup.isGeographicCandidate(cur) && Place.fold(cur.name) == Place.fold(p.name)))) {
                     highlightedArea = boundary
                     mapTick++
+                    val span = LatLng(boundary.bounds.s, boundary.bounds.w).distanceTo(LatLng(boundary.bounds.n, boundary.bounds.e))
                     frame(
                         listOf(
                             LatLng(boundary.bounds.s, boundary.bounds.w),
                             LatLng(boundary.bounds.n, boundary.bounds.e),
                         ),
-                        bottomFraction = 0.45f,
+                        bottomFraction = if (span > 150_000.0) 0.34f else 0.45f,
                     )
                 }
             }

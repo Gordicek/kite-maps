@@ -12,38 +12,91 @@ data class CityBoundary(
 )
 
 /**
- * Fetches administrative city/town boundary polygons from OpenStreetMap Nominatim when the user
- * searches for or opens a city/municipality (e.g. "Opava", "Olomouc") so Kite highlights it on the map.
+ * Fetches administrative city/town/region/country boundary polygons from OpenStreetMap Nominatim
+ * whenever the user searches for or opens any geographic place anywhere in the world.
  */
 object CityBoundaryLookup {
-    private val client = Http.client(10)
+    private val client = Http.client(12)
     private const val UA = "KiteMaps-Android/0.9 (+https://github.com/matteofx1/kite-maps)"
 
-    fun isGeographicPlace(place: Place): Boolean {
+    private val geoKeywords = setOf(
+        "city", "town", "village", "municipality", "hamlet", "suburb", "borough", "district",
+        "county", "state", "region", "province", "country", "nation", "continent", "island",
+        "administrative", "locality", "political", "archipelago",
+        // Czech & Central European administrative labels
+        "mesto", "obec", "mestys", "statutarni mesto", "okres", "kraj", "zeme", "stat",
+        "oblast", "ctvrt", "mestska cast", "ostrov", "statni utvar",
+        // DE / FR / IT / ES common Nominatim/Google labels
+        "stadt", "gemeinde", "bundesland", "land", "ville", "commune", "pays", "citta", "comune", "ciudad", "municipio", "pais",
+    )
+
+    fun isGeographicCandidate(place: Place): Boolean {
         val cat = Place.fold(place.category.orEmpty())
-        if (cat.isEmpty()) return false
-        if (cat in PlaceSearch.geographicCategories) return true
-        return cat in setOf("mesto", "obec", "mestys", "statutarni mesto", "okres", "kraj", "city or town") ||
-            cat.contains("city") || cat.contains("town") || cat.contains("municipality") || cat.contains("village")
+        if (cat.isNotEmpty()) {
+            if (cat in PlaceSearch.geographicCategories || cat in geoKeywords) return true
+            return geoKeywords.any { kw -> cat.contains(kw) }
+        }
+        // Google Maps often returns city/state/country cards with category == null and no commercial metadata.
+        val noBusinessMeta = place.rating == null &&
+            (place.reviewCount == null || place.reviewCount == 0) &&
+            place.phone.isNullOrBlank() &&
+            place.website.isNullOrBlank() &&
+            place.hours.isEmpty() &&
+            !place.fuelStation
+        val hasGeoOrigin = place.source == "google" && (!place.featureId.isNullOrBlank() || !place.address.isNullOrBlank())
+        return noBusinessMeta && hasGeoOrigin && place.name.isNotBlank() && place.name.none(Char::isDigit)
     }
 
-    suspend fun fetch(name: String, near: LatLng, placeId: String): CityBoundary? {
+    fun isGeographicPlace(place: Place): Boolean = isGeographicCandidate(place)
+
+    suspend fun fetch(
+        name: String,
+        near: LatLng,
+        placeId: String,
+        addressHint: String? = null,
+    ): CityBoundary? {
         val clean = name.substringBefore(",").trim()
         if (clean.length < 2) return null
-        val url = "https://nominatim.openstreetmap.org/search?q=${urlEnc(clean)}&format=jsonv2" +
-            "&polygon_geojson=1&polygon_threshold=0.0007&addressdetails=0&limit=5"
-        val res = try {
-            Http.getOrNull(url, mapOf("User-Agent" to UA), client) ?: return null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return null
+        val hintTail = addressHint
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() && !it.equals(clean, ignoreCase = true) && it.none(Char::isDigit) }
+            ?.takeLast(2)
+            ?.joinToString(", ")
+            ?.takeIf { it.isNotEmpty() }
+
+        val queries = buildList {
+            if (hintTail != null) add("$clean, $hintTail")
+            add(clean)
+        }.distinct()
+
+        for (q in queries) {
+            val url = "https://nominatim.openstreetmap.org/search?q=${urlEnc(q)}&format=jsonv2" +
+                "&polygon_geojson=1&polygon_threshold=0.0012&addressdetails=0&limit=6"
+            val res = try {
+                Http.getOrNull(url, mapOf("User-Agent" to UA), client)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            parse(res.body, clean, near, placeId)?.let { return it }
         }
-        return parse(res.body, clean, near, placeId)
+        return null
     }
+
+    private data class ScoredPolygon(
+        val nearInsideBox: Boolean,
+        val exactName: Boolean,
+        val administrative: Boolean,
+        val importance: Double,
+        val dist: Double,
+        val rings: List<List<LatLng>>,
+    )
 
     internal fun parse(body: ByteArray, queryName: String, near: LatLng, placeId: String): CityBoundary? {
         val list = runCatching { Json.parse(body).asMaps() }.getOrNull() ?: return null
+        val foldedQuery = Place.fold(queryName.substringBefore(",").trim())
         val candidates = list.mapNotNull { row ->
             val lat = (row["lat"] as? String)?.toDoubleOrNull() ?: row["lat"].num() ?: return@mapNotNull null
             val lon = (row["lon"] as? String)?.toDoubleOrNull() ?: row["lon"].num() ?: return@mapNotNull null
@@ -51,19 +104,53 @@ object CityBoundaryLookup {
             val type = geojson["type"] as? String ?: return@mapNotNull null
             val rings = extractOuterRings(type, geojson["coordinates"])
             if (rings.isEmpty()) return@mapNotNull null
+
             val cls = Place.fold((row["class"] as? String).orEmpty())
             val kind = Place.fold((row["type"] as? String).orEmpty())
-            val isBoundary = cls == "boundary" || cls == "place" || kind in PlaceSearch.geographicCategories
+            val isBoundary = cls == "boundary" || cls == "place" || kind in PlaceSearch.geographicCategories || kind in geoKeywords
             if (!isBoundary) return@mapNotNull null
-            val dist = LatLng(lat, lon).distanceTo(near)
-            if (dist > 45_000.0) return@mapNotNull null
-            Triple(dist, kind == "administrative" || kind == "city" || kind == "town", rings)
-        }
-        val best = candidates
-            .sortedWith(compareByDescending<Triple<Double, Boolean, List<List<LatLng>>>> { it.second }.thenBy { it.first })
-            .firstOrNull() ?: return null
 
-        val rings = best.third.map { downsampleRing(it, maxPoints = 320) }
+            val bboxRaw = row["boundingbox"].asList()?.mapNotNull { (it as? String)?.toDoubleOrNull() ?: it.num() }
+            val bbox = if (bboxRaw != null && bboxRaw.size >= 4) {
+                Box(bboxRaw[0], bboxRaw[2], bboxRaw[1], bboxRaw[3])
+            } else null
+
+            val nearInside = bbox != null &&
+                near.lat in (bbox.s - 0.15)..(bbox.n + 0.15) &&
+                near.lng in (bbox.w - 0.25)..(bbox.e + 0.25)
+
+            val bboxDiag = if (bbox != null) {
+                LatLng(bbox.s, bbox.w).distanceTo(LatLng(bbox.n, bbox.e))
+            } else 0.0
+
+            val dist = LatLng(lat, lon).distanceTo(near)
+            val rowName = Place.fold((row["name"] as? String).orEmpty())
+            val displayHead = Place.fold((row["display_name"] as? String).orEmpty().substringBefore(",").trim())
+            val exactName = rowName == foldedQuery || displayHead == foldedQuery
+
+            val acceptableDistance = nearInside ||
+                dist <= max(70_000.0, bboxDiag * 0.85) ||
+                (exactName && (cls == "boundary" || kind == "administrative" || kind == "country") && dist <= 350_000.0)
+            if (!acceptableDistance) return@mapNotNull null
+
+            val importance = (row["importance"] as? String)?.toDoubleOrNull() ?: row["importance"].num() ?: 0.0
+            val administrative = cls == "boundary" || kind in setOf("administrative", "country", "state", "region", "city", "town", "village")
+            ScoredPolygon(nearInside, exactName, administrative, importance, dist, rings)
+        }
+
+        val best = candidates.sortedWith(
+            compareByDescending<ScoredPolygon> { it.nearInsideBox }
+                .thenByDescending { it.exactName }
+                .thenByDescending { it.administrative }
+                .thenByDescending { it.importance }
+                .thenBy { it.dist },
+        ).firstOrNull() ?: return null
+
+        val rings = best.rings
+            .sortedByDescending { it.size }
+            .take(16)
+            .map { downsampleRing(it, maxPoints = 320) }
+
         var south = 90.0; var north = -90.0; var west = 180.0; var east = -180.0
         for (ring in rings) {
             for (pt in ring) {

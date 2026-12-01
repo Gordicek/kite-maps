@@ -172,8 +172,8 @@ enum class NavigationPlaceSource(val label: String) {
 }
 
 enum class SearchSource(val en: String, val cs: String) {
-    BOTH("Both", "Obojí"),
     GOOGLE("Google", "Google"),
+    BOTH("Both", "Obojí"),
     OSM("OpenStreetMap", "OpenStreetMap");
 
     val displayName: String get() = kt(en, cs)
@@ -277,10 +277,16 @@ object AppSettings {
         { p -> p.getString("lastMapPosition", null)?.let(::decodeMapPosition) },
         { e, at -> e.putString("lastMapPosition", at?.let { "${it.lat},${it.lng}" }) })
     var osmOnlySearch by bool("osmOnlySearch")
+    var defaultSearchSource: SearchSource by Pref("defaultSearchSource",
+        { p ->
+            SearchSource.entries.firstOrNull { it.name == p.getString("defaultSearchSource", null) }
+                ?: if (p.getBoolean("osmOnlySearch", false)) SearchSource.OSM else SearchSource.GOOGLE
+        },
+        { e, v -> e.putString("defaultSearchSource", v.name) })
     var searchSource: SearchSource by Pref("searchSource",
         { p ->
             SearchSource.entries.firstOrNull { it.name == p.getString("searchSource", null) }
-                ?: if (p.getBoolean("osmOnlySearch", false)) SearchSource.OSM else SearchSource.BOTH
+                ?: if (p.getBoolean("osmOnlySearch", false)) SearchSource.OSM else defaultSearchSource
         },
         { e, v ->
             e.putString("searchSource", v.name)

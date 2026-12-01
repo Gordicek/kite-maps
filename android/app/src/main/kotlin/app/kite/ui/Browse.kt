@@ -84,6 +84,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     fun openSearch() {
         if (searchOpen) return
         model.placesMenuExpanded = false
+        s.searchSource = if (s.noGoogle) SearchSource.OSM else s.defaultSearchSource
         previousQuery = model.query
         model.typed(model.query)
         searchOpen = true
@@ -502,6 +503,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
             DisposableEffect(window, searchBackground, dark) {
                 window?.let {
                     it.setWindowAnimations(R.style.Animation_KiteSearch)
+                    it.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                     it.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(searchBackground.toArgb()))
                     androidx.core.view.WindowCompat.setDecorFitsSystemWindows(it, false)
                     androidx.core.view.WindowCompat.getInsetsController(it, it.decorView).apply {
@@ -662,8 +664,15 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
     val ctx = LocalContext.current
     val s = AppSettings
     val clip = remember { ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
+    val scroll = rememberScrollState()
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(scroll) {
+        snapshotFlow { scroll.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) keyboard?.hide()
+        }
+    }
     Column(modifier.fillMaxWidth().background(interfaceGround)
-        .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        .verticalScroll(scroll).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (s.noGoogle) Text(localizeLabel("OpenStreetMap search"), color = primaryText, modifier = Modifier.padding(vertical = 10.dp))
@@ -760,6 +769,7 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                 done()
                 model.search(c.query, title = c.label)
             }
+            Spacer(Modifier.height(72.dp))
         }
     }
 }

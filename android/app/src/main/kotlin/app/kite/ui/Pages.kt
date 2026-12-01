@@ -1763,6 +1763,23 @@ private fun PlacesSettings(model: AppModel) {
                     )
                 }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(
+                    onClick = {
+                        s.placeCardStyle = PlaceCardStyle.FULL
+                        s.placeActionBarStyle = PlaceActionBarStyle.HERO_PILL
+                        s.placePhotoStyle = PlacePhotoStyle.CAROUSEL
+                        s.placeShowActions = true
+                        s.placeShowFuelPrice = true
+                        s.placeShowPopularTimes = true
+                        s.placeShowDetails = true
+                    },
+                ) {
+                    Icon(Icons.Filled.RestartAlt, null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(kt("Reset card studio", "Obnovit výchozí"))
+                }
+            }
         }
         RowDivider()
         ToggleRow(
@@ -1795,6 +1812,27 @@ private fun PlacesSettings(model: AppModel) {
             0x475569,
             s.placeShowDetails,
         ) { s.placeShowDetails = it }
+    }
+    SettingsGroup(
+        header = kt("Search engine", "Vyhledávání"),
+        footer = kt(
+            "Sets the default source when opening search. You can still switch between Google, Both and OpenStreetMap on the search screen.",
+            "Určuje výchozí zdroj při otevření vyhledávání. Přímo ve vyhledávání lze zdroj kdykoli přepnout.",
+        ),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingLabel(
+                kt("Default search source", "Výchozí zdroj vyhledávání"),
+                Icons.Filled.Search,
+                0x2563EB,
+            )
+            val sources = if (s.noGoogle) listOf(SearchSource.OSM) else SearchSource.entries
+            val current = if (s.noGoogle) SearchSource.OSM else s.defaultSearchSource
+            Segmented(sources, current, { it.displayName }) { picked ->
+                s.defaultSearchSource = picked
+                s.searchSource = picked
+            }
+        }
     }
     SettingsGroup(kt("Place information", "Údaje o místech"),
         kt("Try the exact same place again if Google omits the visit chart.",

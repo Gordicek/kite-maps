@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -84,6 +85,7 @@ internal fun MapControlsEditorScreen(
     var liveStepY by remember { mutableFloatStateOf(MapControlsLayout.EQUAL_STEP_Y) }
 
     val layout = s.controlsLayout(mode)
+    var undoStack by remember(mode) { mutableStateOf<List<MapControlsLayout>>(emptyList()) }
     val available = remember(mode) { MapControlId.forMode(mode) }
     val roadAheadOn = s.roadAheadEnabled(mode)
     val roadAheadPos = s.roadAheadPos(mode)
@@ -104,12 +106,19 @@ internal fun MapControlsEditorScreen(
 
     androidx.activity.compose.BackHandler(onBack = onClose)
 
-    fun updateLayout(next: MapControlsLayout) {
+    fun applyLayoutRaw(next: MapControlsLayout) {
         s.setControlsLayout(mode, next)
         if (mode == MapControlMode.BROWSE) {
             s.parkingButton = MapControlId.PARKING in next
             s.nearbyDeparturesButton = MapControlId.DEPARTURES in next
         }
+    }
+
+    fun updateLayout(next: MapControlsLayout) {
+        if (next != layout) {
+            undoStack = (undoStack + layout).takeLast(25)
+        }
+        applyLayoutRaw(next)
     }
 
     // Real sample maneuver for authentic live-looking DrivingBanner preview in navigation modes
@@ -424,6 +433,24 @@ internal fun MapControlsEditorScreen(
                 }
                 IconButton(
                     onClick = {
+                        val prev = undoStack.lastOrNull() ?: return@IconButton
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        undoStack = undoStack.dropLast(1)
+                        applyLayoutRaw(prev)
+                        selected = null
+                    },
+                    enabled = undoStack.isNotEmpty(),
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Undo,
+                        kt("Undo", "Zpět"),
+                        tint = if (undoStack.isNotEmpty()) primaryText else secondaryText.copy(alpha = 0.36f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         updateLayout(layout.withAlignedColumns(liveStepY))
                         if (mode.isNav) s.setRoadAheadSideY(mode, 0.5f)
@@ -435,6 +462,7 @@ internal fun MapControlsEditorScreen(
                 IconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        undoStack = (undoStack + layout).takeLast(25)
                         s.resetControlsLayout(mode)
                         if (mode == MapControlMode.BROWSE) {
                             s.parkingButton = true

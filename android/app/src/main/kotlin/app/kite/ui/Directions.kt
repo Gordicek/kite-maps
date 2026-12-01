@@ -1812,22 +1812,20 @@ fun EndpointPicker(model: AppModel, destination: Boolean = false) {
         val recentCount = if (idleSearch) recent.size else 0
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             item {
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!AppSettings.noGoogle) FilterChipLabel(if (osm) "OpenStreetMap" else kt("All sources", "Všechny zdroje"), osm, menu = false) { withinOsm = !withinOsm }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!destination || model.userLatLng != null) FilledTonalButton({
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (!AppSettings.noGoogle) {
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
+                            FilterChipLabel(if (osm) "OpenStreetMap" else kt("All sources", "Všechny zdroje"), osm, menu = false) { withinOsm = !withinOsm }
+                        }
+                    }
+                    if (!destination || model.userLatLng != null) {
+                        IconRow(Icons.Filled.MyLocation, kt("Your location", "Moje poloha")) {
                             if (destination) model.userLatLng?.let { pick(Place("here", kt("Your location", "Moje poloha"), it, "pin")) }
                             else { close(); model.setOrigin(null) }
-                        }, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.MyLocation, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(kt("Your location", "Moje poloha"))
                         }
-                        FilledTonalButton({ model.beginEndpointPin(destination) }, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.Map, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(kt("Pick on map", "Vybrat na mapě"))
-                        }
+                    }
+                    IconRow(Icons.Filled.AddLocationAlt, kt("Pick on map", "Vybrat na mapě")) {
+                        model.beginEndpointPin(destination)
                     }
                 }
             }
@@ -1958,15 +1956,6 @@ fun StopPicker(model: AppModel) {
                             return@LazyColumn
                         }
                         item { IconRow(Icons.Filled.AddLocationAlt, "Choose a point on the map") { model.beginStopPin() } }
-                        val stopQueries = AppSettings.recentStopSearches.take(5)
-                        val generalQueries = (AppSettings.recents + AppSettings.recentPlaces.map { it.name })
-                            .distinctBy { Place.fold(it) }.filterNot { query ->
-                            AppSettings.recentStopSearches.any { it.equals(query, ignoreCase = true) }
-                        }.take(5)
-                        if (stopQueries.isNotEmpty()) item { SectionTitle(kt("Recent stop searches", "Nedávná hledání zastávek")) }
-                        items(stopQueries) { recent -> IconRow(Icons.Filled.History, recent) { query = recent } }
-                        if (generalQueries.isNotEmpty()) item { SectionTitle(kt("Recent map searches", "Nedávná hledání na mapě")) }
-                        items(generalQueries) { recent -> IconRow(Icons.Filled.History, recent) { query = recent } }
                         item { SectionTitle("Along the route") }
                         val categories = Category.all.filter { it.icon in listOf(Icons.Filled.LocalGasStation,
                             Icons.Filled.LocalCafe, Icons.Filled.Restaurant, Icons.Filled.ShoppingCart,
@@ -1979,6 +1968,15 @@ fun StopPicker(model: AppModel) {
                                 model.searchStops(c.query)
                             }
                         }
+                        val stopQueries = AppSettings.recentStopSearches.take(5)
+                        val generalQueries = (AppSettings.recents + AppSettings.recentPlaces.map { it.name })
+                            .distinctBy { Place.fold(it) }.filterNot { query ->
+                            AppSettings.recentStopSearches.any { it.equals(query, ignoreCase = true) }
+                        }.take(5)
+                        if (stopQueries.isNotEmpty()) item { SectionTitle(kt("Recent stop searches", "Nedávná hledání zastávek")) }
+                        items(stopQueries) { recent -> IconRow(Icons.Filled.History, recent) { query = recent } }
+                        if (generalQueries.isNotEmpty()) item { SectionTitle(kt("Recent map searches", "Nedávná hledání na mapě")) }
+                        items(generalQueries) { recent -> IconRow(Icons.Filled.History, recent) { query = recent } }
                         val s = AppSettings
                         val mine = (listOfNotNull(s.home?.let { it to Icons.Filled.Home }, s.work?.let { it to Icons.Filled.Work }) +
                             (s.placeShortcuts + s.saved.take(12)).map { it to Icons.Filled.Bookmark }).distinctBy { it.first.id }

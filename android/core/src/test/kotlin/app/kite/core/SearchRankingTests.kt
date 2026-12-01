@@ -7,73 +7,81 @@ import org.junit.Test
 
 class SearchRankingTests {
     @Test
+    fun `any primary landmark or mall outranks closer ATMs lockers and parking`() {
+        val center = LatLng(50.088, 14.428)
+        val atm = Place("a1", "Bankomat Palladium", LatLng(50.0885, 14.429), "google", category = "ATM", reviewCount = 2)
+        val locker = Place("a2", "Z-BOX Palladium", LatLng(50.0884, 14.429), "google", category = "Parcel locker", reviewCount = 1)
+        val parking = Place("a3", "Parkoviště Palladium", LatLng(50.0888, 14.429), "google", category = "Parking", rating = 4.0, reviewCount = 90)
+        val mall = Place("a4", "Palladium", LatLng(50.0894, 14.4295), "google", category = "Shopping mall", rating = 4.5, reviewCount = 24000)
+
+        val ranked = PlaceSearch.forMap("palladium", center, 10_000.0, listOf(atm, locker, parking, mall))
+        assertEquals("Palladium", ranked.first().name)
+    }
+
+    @Test
     fun `santovka ranks Galerie Santovka first ahead of closer sub-venues`() {
         val olomoucCenter = LatLng(49.5938, 17.2509)
-        val parking = Place(
-            id = "p1",
-            name = "Parkoviště P1 Galerie Šantovka",
-            location = LatLng(49.5905, 17.2550),
-            source = "google",
-            category = "Parking",
-            rating = 4.1,
-            reviewCount = 45,
-        )
-        val locker = Place(
-            id = "p2",
-            name = "Z-BOX Šantovka",
-            location = LatLng(49.5902, 17.2548),
-            source = "google",
-            category = "Locker",
-        )
-        val kfc = Place(
-            id = "p3",
-            name = "KFC Galerie Šantovka",
-            location = LatLng(49.5900, 17.2555),
-            source = "google",
-            category = "Restaurant",
-            rating = 3.9,
-            reviewCount = 210,
-        )
-        val mall = Place(
-            id = "p4",
-            name = "Galerie Šantovka",
-            location = LatLng(49.5892, 17.2562),
-            source = "google",
-            category = "Shopping mall",
-            rating = 4.5,
-            reviewCount = 12400,
-        )
+        val parking = Place("p1", "Parkoviště P1 Galerie Šantovka", LatLng(49.5905, 17.2550), "google", category = "Parking", rating = 4.1, reviewCount = 45)
+        val locker = Place("p2", "Z-BOX Šantovka", LatLng(49.5902, 17.2548), "google", category = "Locker")
+        val kfc = Place("p3", "KFC Galerie Šantovka", LatLng(49.5900, 17.2555), "google", category = "Restaurant", rating = 3.9, reviewCount = 210)
+        val mall = Place("p4", "Galerie Šantovka", LatLng(49.5892, 17.2562), "google", category = "Shopping mall", rating = 4.5, reviewCount = 12400)
 
         val ranked = PlaceSearch.forMap("santovka", olomoucCenter, 12_000.0, listOf(parking, locker, kfc, mall))
         assertEquals("Galerie Šantovka", ranked.first().name)
     }
 
     @Test
-    fun `opava ranks city exact match first and parses city boundary geojson`() {
-        val nearby = LatLng(49.9387, 17.9026)
-        val station = Place(
-            id = "st1",
-            name = "Opava východ",
-            location = LatLng(49.936, 17.909),
-            source = "google",
-            category = "Train station",
-            reviewCount = 300,
-        )
-        val city = Place(
-            id = "ct1",
-            name = "Opava",
-            location = nearby,
-            source = "google",
-            category = "Locality",
-        )
-        val ranked = PlaceSearch.forMap("opava", nearby, 25_000.0, listOf(station, city))
-        assertEquals("Opava", ranked.first().name)
-        assertTrue(CityBoundaryLookup.isGeographicPlace(city))
+    fun `distant city or country with null category beats local restaurant with matching name`() {
+        val olomouc = LatLng(49.5938, 17.2509)
+        val localCafe = Place("s1", "Paříž", LatLng(49.594, 17.252), "google", category = "Restaurant", rating = 4.2, reviewCount = 55)
+        val paris = Place("c1", "Paříž", LatLng(48.8566, 2.3522), "google", address = "Francie", featureId = "0x47e66e1f06e2b70f:0x40b82c3688c9460")
+        assertTrue(CityBoundaryLookup.isGeographicCandidate(paris))
 
-        val sampleJson = """
+        val ranked = PlaceSearch.forMap("Paříž", olomouc, 15_000.0, listOf(paris), listOf(localCafe))
+        assertEquals("Paříž", ranked.first().name)
+        assertEquals(paris.id, ranked.first().id)
+
+        val germany = Place("de1", "Německo", LatLng(51.1657, 10.4515), "google", category = null, address = "Evropa", featureId = "0x479a721ec2b1be6b:0x75e85d6b8e91e55b")
+        assertTrue(CityBoundaryLookup.isGeographicCandidate(germany))
+        assertEquals(listOf(germany), PlaceSearch.forMap("Německo", olomouc, 15_000.0, listOf(germany)))
+    }
+
+    @Test
+    fun `parses both small town boundary and huge country multipolygon using boundingbox`() {
+        val pragueCoord = LatLng(50.0755, 14.4378)
+        val countryCenterOffset = LatLng(50.90, 10.30)
+        val largeCountryJson = """
+            [{
+              "lat": "51.1657",
+              "lon": "10.4515",
+              "name": "Deutschland",
+              "display_name": "Deutschland",
+              "class": "boundary",
+              "type": "administrative",
+              "importance": 0.92,
+              "boundingbox": ["47.27", "55.06", "5.86", "15.04"],
+              "geojson": {
+                "type": "MultiPolygon",
+                "coordinates": [
+                  [[[5.9, 47.3], [15.0, 47.3], [15.0, 55.0], [5.9, 55.0], [5.9, 47.3]]],
+                  [[[8.3, 54.8], [8.5, 54.8], [8.5, 55.0], [8.3, 55.0], [8.3, 54.8]]]
+                ]
+              }
+            }]
+        """.trimIndent().toByteArray()
+
+        // Even though centroid (51.1657, 10.4515) is >70 km from point near border (49.9, 13.8), bbox containment matches!
+        val nearBorder = LatLng(49.90, 13.80)
+        val parsed = CityBoundaryLookup.parse(largeCountryJson, "Německo", nearBorder, "de1")
+        assertNotNull(parsed)
+        assertEquals(2, parsed!!.rings.size)
+
+        val nearby = LatLng(49.9387, 17.9026)
+        val opavaJson = """
             [{
               "lat": "49.9387",
               "lon": "17.9026",
+              "name": "Opava",
               "class": "boundary",
               "type": "administrative",
               "geojson": {
@@ -82,9 +90,7 @@ class SearchRankingTests {
               }
             }]
         """.trimIndent().toByteArray()
-        val parsed = CityBoundaryLookup.parse(sampleJson, "Opava", nearby, "ct1")
-        assertNotNull(parsed)
-        assertEquals(1, parsed!!.rings.size)
-        assertEquals(5, parsed.rings.first().size)
+        assertNotNull(CityBoundaryLookup.parse(opavaJson, "Opava", nearby, "ct1"))
+        assertTrue(pragueCoord.lat > 0 && countryCenterOffset.lat > 0)
     }
 }

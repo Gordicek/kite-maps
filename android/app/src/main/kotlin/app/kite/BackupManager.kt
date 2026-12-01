@@ -42,6 +42,7 @@ object BackupManager {
             "focusApproachLanes" to s.focusApproachLanes,
             "routeArrowStyle" to s.routeArrowStyle.name,
             "satelliteSource" to s.satelliteSource.name,
+            "defaultSearchSource" to s.defaultSearchSource.name,
             "searchSource" to s.searchSource.name,
             "placeCardStyle" to s.placeCardStyle.name,
             "placeActionBarStyle" to s.placeActionBarStyle.name,
@@ -103,6 +104,9 @@ object BackupManager {
         }
         (root["satelliteSource"] as? String)?.let { name ->
             SatelliteSource.entries.firstOrNull { it.name == name }?.let { s.satelliteSource = it }
+        }
+        (root["defaultSearchSource"] as? String)?.let { name ->
+            SearchSource.entries.firstOrNull { it.name == name }?.let { s.defaultSearchSource = it }
         }
         (root["searchSource"] as? String)?.let { name ->
             SearchSource.entries.firstOrNull { it.name == name }?.let {
