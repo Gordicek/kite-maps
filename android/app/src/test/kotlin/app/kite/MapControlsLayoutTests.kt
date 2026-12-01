@@ -24,15 +24,20 @@ class MapControlsLayoutTests {
 
         val navDrive = MapControlsLayout.defaultNavigation(MapControlMode.NAV_DRIVE)
             .withAdded(MapControlId.SHARE_ETA, MapControlMode.NAV_DRIVE)
-            .withMoved(MapControlId.SHARE_ETA, 0.94f, 0.15f, snapEdges = true)
+            .withMoved(MapControlId.SHARE_ETA, 0.04f, 0.15f, snapEdges = true)
         assertTrue(MapControlId.SHARE_ETA in navDrive)
-        assertEquals(1f, navDrive.get(MapControlId.SHARE_ETA)!!.x, 0.001f)
+        assertTrue(MapControlId.SPEEDOMETER in navDrive)
+        assertEquals(0f, navDrive.get(MapControlId.SPEEDOMETER)!!.x, 0.001f)
+        assertEquals(1f, navDrive.get(MapControlId.VOICE)!!.x, 0.001f)
+        assertEquals(0f, navDrive.get(MapControlId.SHARE_ETA)!!.x, 0.001f)
         assertEquals(navDrive, MapControlsLayout.decode(navDrive.encode(), MapControlMode.NAV_DRIVE))
 
         val navBike = MapControlsLayout.defaultNavigation(MapControlMode.NAV_BIKE)
         val navWalk = MapControlsLayout.defaultNavigation(MapControlMode.NAV_WALK)
         assertTrue(MapControlId.SHARE_ETA in navBike)
+        assertTrue(MapControlId.SPEEDOMETER in navBike)
         assertTrue(MapControlId.SHARE_ETA in navWalk)
+        assertTrue(MapControlId.SPEEDOMETER in navWalk)
         assertEquals(navBike, MapControlsLayout.decode(navBike.encode(), MapControlMode.NAV_BIKE))
         assertEquals(navWalk, MapControlsLayout.decode(navWalk.encode(), MapControlMode.NAV_WALK))
     }

@@ -477,7 +477,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     // Redraw the map's layers whenever anything they show changes.
     LaunchedEffect(Unit) {
         snapshotFlow {
-            listOf(model.mapTick, model.results, model.searching, model.selected?.id, model.highlightedArea?.placeId, model.streetView != null, model.directions, model.detent.takeIf { model.directions != null }, model.pathSectionHighlight, model.mapNavigator, model.mapNavigator?.following, model.transitGuidance?.legIndex, model.transitGuidance?.overviewing, model.transitStepPreview, model.transitLive, model.stopSearch, model.measurement, model.nav?.routeWaze, model.mapNavigator?.roadControls, model.nav?.roadTraffic, model.openNowOnly, model.rating4Only,
+            listOf(model.mapTick, model.results, model.searching, model.selected?.id, model.highlightedArea?.placeId, model.streetView != null, model.directions, model.detent.takeIf { model.directions != null }, model.pathSectionHighlight, model.mapNavigator, model.mapNavigator?.following, model.transitGuidance?.legIndex, model.transitGuidance?.overviewing, model.transitStepPreview, model.transitLive, model.stopSearch, model.measurement, model.nav?.routeWaze, model.mapNavigator?.roadControls, model.nav?.roadTraffic, model.openNowOnly, model.rating4Only, model.priceFilter, model.sort,
                 s.mapTraffic, s.satellite, s.terrain, s.transitLines, s.streetViewCoverage, s.showBrowsingSpeedCameras, s.speedCameras, s.mapPlateCameras, s.mapBuildings, s.wazeOnMap, s.wazeHeatmap,
                 s.home, s.work, s.parking, s.saved, s.placeFolders, LocationService.authorized, model.tab,
                 s.welcomed, s.noGoogle, s.surveillanceCameras, s.wazeOn, s.wazeKinds, s.wazeMaxAge,
@@ -491,7 +491,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     val activeGuidance = model.nav?.let { !it.arrived } == true ||
         model.transitGuidance?.let { it.phase != TransitGuidance.Phase.COMPLETE } == true
     val autoPip = activeGuidance && s.navigationPictureInPicture
-    LaunchedEffect(autoPip, s.portraitPip) { activity.offerPip(autoPip, s.portraitPip) }
+    LaunchedEffect(autoPip, s.widePip) { activity.offerPip(autoPip, !s.widePip) }
     LaunchedEffect(screenOn, inPip) { activity.keepScreenOn(screenOn && !inPip) }
     LaunchedEffect(s.wazeOn, s.wazeOnMap, s.wazeHeatmap) {
         if (!s.wazeOn) WazeWeb.shutDown()

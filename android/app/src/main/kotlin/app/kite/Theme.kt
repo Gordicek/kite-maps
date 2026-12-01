@@ -65,9 +65,9 @@ object Vela {
     val camera = Color(0xFFFF8A00)
     val police = Color(0xFF2F7BFF)
 
-    fun accent(dark: Boolean) = if (dark) Color(0xFF3FA9F5) else Color(0xFF14B8A6)
+    fun accent(dark: Boolean) = if (dark) Color(0xFF64BEFF) else Color(0xFF14B8A6)
     fun onAccent(@Suppress("UNUSED_PARAMETER") dark: Boolean) = Color(0xFF04241F)
-    fun accentText(dark: Boolean) = if (dark) Color(0xFF3FA9F5) else teal
+    fun accentText(dark: Boolean) = if (dark) Color(0xFF64BEFF) else teal
     fun sheet(dark: Boolean) = if (dark) Color(0xFF14161B) else Color.White
     fun surface(dark: Boolean) = if (dark) Color(0xFF1D2027) else Color.White
     fun ground(dark: Boolean) = if (dark) Color(0xFF0C0E12) else Color(0xFFF3F6FA)
@@ -77,8 +77,8 @@ object Vela {
     fun warnText(dark: Boolean) = if (dark) Color(0xFFFBBF24) else Color(0xFF9A4A08)
     fun tonal(dark: Boolean) = if (dark) Color(0xFF12403C) else Color(0xFFCCFBF1)
     fun onTonal(dark: Boolean) = if (dark) Color(0xFF99F6E4) else Color(0xFF134E4A)
-    fun muted(dark: Boolean) = if (dark) Color(0xFF9A9AA3) else Color(0xFF64748B)
-    fun primary(dark: Boolean) = if (dark) Color(0xFFF4F5F7) else Color(0xFF0F172A)
+    fun muted(dark: Boolean) = if (dark) Color(0xFFC8D0DE) else Color(0xFF64748B)
+    fun primary(dark: Boolean) = if (dark) Color(0xFFFAFBFD) else Color(0xFF0F172A)
 }
 
 /** Whether the screen is in dark colors right now. */
@@ -232,20 +232,20 @@ private fun refineExpressiveDark(raw: ColorScheme): ColorScheme {
     val primary = lerp(accent, Color.White, if (accent.luminance() < 0.35f) 0.25f else 0f)
     val onPrimary = if (primary.luminance() > 0.28f) Color(0xFF08141E) else Color.White
     val secondaryContainer = lerp(surface, primary, 0.22f)
-    val onSecondaryContainer = lerp(primary, Color.White, 0.68f)
+    val onSecondaryContainer = lerp(primary, Color.White, 0.80f)
     val primaryContainer = lerp(surface, primary, 0.28f)
-    val onPrimaryContainer = lerp(primary, Color.White, 0.78f)
+    val onPrimaryContainer = Color(0xFFF5F8FF)
     return raw.copy(
         primary = primary,
         onPrimary = onPrimary,
         primaryContainer = primaryContainer,
         onPrimaryContainer = onPrimaryContainer,
         secondaryContainer = secondaryContainer,
-        onSecondaryContainer = onSecondaryContainer,
+        onSecondaryContainer = Color(0xFFF0F4FA),
         background = ground,
-        onBackground = Color(0xFFF3F5F8),
+        onBackground = Color(0xFFFAFBFD),
         surface = sheet,
-        onSurface = Color(0xFFF3F5F8),
+        onSurface = Color(0xFFFAFBFD),
         surfaceDim = ground,
         surfaceBright = surface,
         surfaceContainerLowest = sheet,
@@ -254,9 +254,9 @@ private fun refineExpressiveDark(raw: ColorScheme): ColorScheme {
         surfaceContainerHigh = surface,
         surfaceContainerHighest = chip,
         surfaceVariant = chip,
-        onSurfaceVariant = Color(0xFFA8B3C4),
-        outline = Color(0xFF475569),
-        outlineVariant = Color(0xFF2F3848),
+        onSurfaceVariant = Color(0xFFC8D0DE),
+        outline = Color(0xFF5D6B82),
+        outlineVariant = Color(0xFF333E50),
         surfaceTint = Color.Transparent,
     )
 }
@@ -348,8 +348,8 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
         surfaceContainerLow = animatedTones.sheet,
         surfaceContainerHigh = animatedTones.surface,
         surfaceContainerHighest = animatedTones.chip,
-        onSurface = scheme.onSurface.withContrast(animatedTones.sheet, Vela.primary(!dark)),
-        onSurfaceVariant = scheme.onSurfaceVariant.withContrast(animatedTones.surface, Vela.primary(!dark)),
+        onSurface = scheme.onSurface.withContrast(animatedTones.sheet, Vela.primary(dark)),
+        onSurfaceVariant = scheme.onSurfaceVariant.withContrast(animatedTones.surface, Vela.primary(dark)),
     ) else scheme
     val mapBadges = MapIcons.BadgeColors(defaultTones.sheet.toArgb(), scheme.onSurface.toArgb(), accent.toArgb(), onAccent.toArgb())
     val type = remember {
@@ -563,7 +563,7 @@ fun Stars(rating: Double, size: Dp = 13.dp) {
 
 /** "4.7 ★★★★★ (1,341) · 0.2 mi · Sushi restaurant · $10–20" */
 @Composable
-fun PlaceMetaLine(place: Place, showStars: Boolean = true, here: LatLng? = null, showDistance: Boolean = true, showRating: Boolean = true) {
+fun PlaceMetaLine(place: Place, showStars: Boolean = true, here: LatLng? = null, showDistance: Boolean = true, showRating: Boolean = true, showPrice: Boolean = true) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (showRating) {
             place.rating?.let { r ->
@@ -573,7 +573,17 @@ fun PlaceMetaLine(place: Place, showStars: Boolean = true, here: LatLng? = null,
             }
         }
         val meters = if (showDistance) here?.distanceTo(place.location) ?: place.distanceMeters else null
-        val rest = listOfNotNull(meters?.let { Fmt.distance(it) }, place.category, place.priceText)
+        val pricePart = if (showPrice) {
+            val sym = place.priceSymbols
+            val txt = place.priceText?.trim()?.takeIf { it.isNotEmpty() }
+            when {
+                sym != null && txt != null && txt.any(Char::isDigit) -> "$sym · $txt"
+                txt != null && txt.any(Char::isDigit) -> txt
+                sym != null -> sym
+                else -> txt
+            }
+        } else null
+        val rest = listOfNotNull(meters?.let { Fmt.distance(it) }, place.category, pricePart)
         if (rest.isNotEmpty()) {
             Text((if (showRating && place.rating != null) "· " else "") + rest.joinToString(" · "), color = secondaryText,
                 fontSize = KType.subheadline, maxLines = 1, overflow = TextOverflow.Ellipsis)

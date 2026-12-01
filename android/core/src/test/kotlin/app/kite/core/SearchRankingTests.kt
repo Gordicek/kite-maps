@@ -2,6 +2,7 @@ package app.kite.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -115,5 +116,45 @@ class SearchRankingTests {
         """.trimIndent().toByteArray()
         assertNotNull(CityBoundaryLookup.parse(opavaJson, "Opava", nearby, "ct1"))
         assertTrue(pragueCoord.lat > 0 && countryCenterOffset.lat > 0)
+    }
+
+    @Test fun priceParserExtractsLevelsAndAverageSpendPerPerson() {
+        val cz = PlacePriceParser.parse("$$", "200–400 Kč", null)
+        assertEquals("200–400 Kč", cz.first)
+        assertEquals(2, cz.second)
+        assertEquals(300, cz.third)
+
+        val czHigh = PlacePriceParser.parse(null, listOf("1 000–1 500 Kč"), null)
+        assertEquals("1 000–1 500 Kč", czHigh.first)
+        assertEquals(4, czHigh.second)
+        assertEquals(1250, czHigh.third)
+
+        val usd = PlacePriceParser.parse("$", "$10–20", 1)
+        assertEquals("$10–20", usd.first)
+        assertEquals(1, usd.second)
+        assertEquals(15, usd.third)
+
+        val symbolsOnly = PlacePriceParser.parse("$$$", null, null)
+        assertEquals("$$$", symbolsOnly.first)
+        assertEquals(3, symbolsOnly.second)
+        assertNull(symbolsOnly.third)
+
+        val places = listOf(
+            Place("a", "No Price", LatLng(49.9, 17.9), "google"),
+            Place("b", "Expensive", LatLng(49.9, 17.9), "google", priceText = "1 000–1 500 Kč", priceLevel = 4, avgPricePerPerson = 1250),
+            Place("c", "Cheap", LatLng(49.9, 17.9), "google", priceText = "150–250 Kč", priceLevel = 1, avgPricePerPerson = 200),
+            Place("d", "Tier Only", LatLng(49.9, 17.9), "google", priceText = "$$", priceLevel = 2),
+        )
+        val sortedAsc = places.sortedWith(
+            compareBy<Place> { it.priceSortValue == null }
+                .thenBy { it.priceSortValue ?: Double.MAX_VALUE },
+        )
+        assertEquals(listOf("Cheap", "Tier Only", "Expensive", "No Price"), sortedAsc.map { it.name })
+
+        val sortedDesc = places.sortedWith(
+            compareBy<Place> { it.priceSortValue == null }
+                .thenByDescending { it.priceSortValue ?: Double.MIN_VALUE },
+        )
+        assertEquals(listOf("Expensive", "Tier Only", "Cheap", "No Price"), sortedDesc.map { it.name })
     }
 }

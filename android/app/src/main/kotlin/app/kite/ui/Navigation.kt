@@ -314,6 +314,9 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                     add(MapControlId.MY_LOCATION)
                     add(MapControlId.SATELLITE)
                     add(MapControlId.NIGHT_MAP)
+                    if (nav.route.mode == TravelMode.DRIVE || walking) {
+                        add(MapControlId.SPEEDOMETER)
+                    }
                     if (nav.route.mode == TravelMode.DRIVE) {
                         add(MapControlId.VEHICLE_PROFILE)
                         add(MapControlId.FUEL_SEARCH)
@@ -327,6 +330,10 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                     controlSize = 48.dp,
                 ) { placed ->
                     when (placed.id) {
+                        MapControlId.SPEEDOMETER -> {
+                            if (nav.route.mode == TravelMode.DRIVE) GuidanceSpeedBadge(nav)
+                            else SpeedBadge(nav.speedMps, nav.speedLimitKmh, reliable = !nav.gpsLost)
+                        }
                         MapControlId.POLICE_RISK -> if (risk != null) PoliceRiskButton(risk, opensLeft = !placed.isLeft)
                         MapControlId.ZOOM_OUT -> MapFab(Icons.Filled.Remove, size = 48.dp,
                             modifier = Modifier.semantics { contentDescription = localizeLabel("Zoom out") }) { model.zoomNavigation(-1) }
@@ -392,39 +399,30 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                 if (showNavVehicleSheet) {
                     VehicleVignetteSheet(model) { showNavVehicleSheet = false }
                 }
-                val speed: @Composable () -> Unit = {
-                    Column(horizontalAlignment = if (AppSettings.swapNavigationSides) Alignment.Start else Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        buttonNote?.let { (title, detail) ->
-                            // Says which of the three the speaker (or the map view) is on now, for a moment.
-                            Column(Modifier.shadow(6.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(hex(0x0F172A).copy(alpha = 0.95f))
-                                .padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = interfaceAccentText)
-                                Text(detail, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color.White)
-                            }
-                        }
-                        if (nav.route.mode == TravelMode.DRIVE) GuidanceSpeedBadge(nav)
-                        else if (walking) SpeedBadge(nav.speedMps, nav.speedLimitKmh, reliable = !nav.gpsLost)
+                buttonNote?.let { (title, detail) ->
+                    // Says which of the three the speaker (or the map view) is on now, for a moment.
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .shadow(6.dp, RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(hex(0x0F172A).copy(alpha = 0.95f))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = interfaceAccentText)
+                        Text(detail, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color.White)
                     }
                 }
-                Row(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 16.dp)
-                        .fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    if (leftStrip && compactSideStrip) {
-                        RoadAheadStrip(nav, Modifier.align(Alignment.CenterVertically).padding(end = 8.dp),
-                            showLabels = false, verticalHeight = 128.dp) { model.wazeInfo = it }
-                    }
-                    if (AppSettings.swapNavigationSides) speed()
-                    Spacer(Modifier.weight(1f))
-                    if (!AppSettings.swapNavigationSides) speed()
-                    if (rightStrip && compactSideStrip) {
-                        RoadAheadStrip(nav, Modifier.align(Alignment.CenterVertically).padding(start = 8.dp),
-                            showLabels = false, verticalHeight = 128.dp) { model.wazeInfo = it }
-                    }
+                if (leftStrip && compactSideStrip) {
+                    RoadAheadStrip(nav, Modifier.align(Alignment.CenterStart).padding(start = 10.dp),
+                        showLabels = false, verticalHeight = 128.dp) { model.wazeInfo = it }
+                }
+                if (rightStrip && compactSideStrip) {
+                    RoadAheadStrip(nav, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
+                        showLabels = false, verticalHeight = 128.dp) { model.wazeInfo = it }
                 }
             }
             if (!nav.following) {

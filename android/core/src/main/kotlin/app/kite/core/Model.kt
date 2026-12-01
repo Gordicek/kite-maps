@@ -22,6 +22,8 @@ data class Place(
     var rating: Double? = null,
     var reviewCount: Int? = null,
     var priceText: String? = null,
+    var priceLevel: Int? = null,
+    var avgPricePerPerson: Int? = null,
     var website: String? = null,
     var phone: String? = null,
     var statusText: String? = null,
@@ -48,6 +50,12 @@ data class Place(
         if (a.isEmpty() || a != b) return false
         return location.distanceTo(other.location) <= 150
     }
+
+    val priceSymbols: String?
+        get() = priceLevel?.coerceIn(1, 4)?.let { "$".repeat(it) }
+
+    val priceSortValue: Double?
+        get() = avgPricePerPerson?.toDouble() ?: priceLevel?.let { it * 250.0 }
 
     /** A Google Maps link for the place, for sharing and for opening it in Google Maps. */
     val shareUrl: String

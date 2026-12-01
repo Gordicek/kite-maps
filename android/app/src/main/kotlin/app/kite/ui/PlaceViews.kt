@@ -978,6 +978,19 @@ private fun PlaceOverview(model: AppModel, place: Place) {
         if (isFuelStation && fuelText != null) {
             PlaceInfoCard(Icons.Filled.LocalGasStation, kt("Fuel prices", "Ceny paliv"), fuelText)
         }
+        val priceSummary = remember(place.id, place.priceLevel, place.priceText) {
+            val sym = place.priceSymbols
+            val txt = place.priceText?.trim()?.takeIf { it.isNotEmpty() }
+            when {
+                sym != null && txt != null && txt.any(Char::isDigit) -> "$sym · $txt ${kt("per person", "na osobu")}"
+                txt != null && txt.any(Char::isDigit) -> "$txt ${kt("per person", "na osobu")}"
+                sym != null -> sym
+                else -> txt
+            }
+        }
+        if (priceSummary != null && !isFuelStation) {
+            PlaceInfoCard(Icons.Filled.Payments, kt("Average spend", "Průměrná cena"), priceSummary)
+        }
         place.editorialSummary?.let { s -> Copyable(s) { Text(s, color = primaryText) } }
         place.address?.let { PlaceInfoCard(Icons.Outlined.Place, "Address", it) }
         if (TransitMapStop.isStop(place)) DepartureBoard(place) { model.previewDeparture(it, returnTo = place) }

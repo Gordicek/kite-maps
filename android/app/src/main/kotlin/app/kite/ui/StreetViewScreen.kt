@@ -8,6 +8,8 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
@@ -63,13 +65,14 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
     var fov by remember(req.pano.id) { mutableDoubleStateOf(80.0) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var changing by remember { mutableStateOf(false) }
+    var slowLoading by remember { mutableStateOf(false) }
     var failedStep by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<Job?>(null) }
     var tapRipple by remember { mutableStateOf<Pair<Offset, Long>?>(null) }
     val rippleProgress = remember { Animatable(0f) }
     val visited = remember(req.pano.id) { linkedMapOf(req.pano.id to req.pano) }
     val scope = rememberCoroutineScope()
-    val renderer = remember(pano.id) { PanoRenderer(pano, heading, pitch, fov) }
+    val renderer = remember(req.pano.id) { PanoRenderer(req.pano, req.heading, 0.0, 80.0) }
 
     LaunchedEffect(tapRipple) {
         if (tapRipple != null) {
@@ -79,29 +82,21 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
         }
     }
 
-    fun move(around: LatLng, link: StreetView.Link? = null, keepHeading: Double? = null) {
-        pending?.cancel()
-        changing = true
-        failedStep = false
-        pending = scope.launch {
-            val result = if (link != null) {
-                visited[link.id] ?: run {
-                    val nearby = StreetView.find(link.at, 12)
-                    if (nearby?.id == link.id) nearby else StreetView.byId(link.id)
-                        ?: nearby?.takeIf { it.location.distanceTo(link.at) < 16 }
-                }
-            } else StreetView.find(around, 55)?.takeIf { it.location.distanceTo(around) <= 95 }
-            if (result != null) {
-                visited[result.id] = result
-                if (visited.size > 16) visited.remove(visited.keys.first())
-                if (result.id != pano.id) {
-                    heading = keepHeading ?: link?.bearing ?: Geo.bearing(pano.location, result.location)
-                    pitch = pitch.coerceIn(-25.0, 20.0)
-                    pano = result
-                } else model.centerStreetView(pano.location)
-            } else failedStep = true
-            changing = false
+    LaunchedEffect(changing) {
+        if (!changing) {
+            slowLoading = false
+        } else {
+            delay(360)
+            if (changing) slowLoading = true
         }
+    }
+
+    fun screenToNdcClamped(tap: Offset): Offset {
+        val w = viewport.width.toFloat().coerceAtLeast(1f)
+        val h = viewport.height.toFloat().coerceAtLeast(1f)
+        val nx = ((tap.x / w) * 2f - 1f).coerceIn(-0.55f, 0.55f)
+        val ny = (1f - (tap.y / h) * 2f).coerceIn(-0.45f, 0.45f)
+        return Offset(nx, ny)
     }
 
     /** Projects a ground point (in meters along world bearing at y = -2.45m below camera) onto the screen. */
@@ -110,11 +105,138 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
         return renderer.projectToScreen(bearingDeg, Math.toDegrees(elRad), w, h)
     }
 
+    fun focusNdcForBearing(bearingDeg: Double): Offset {
+        if (viewport.width <= 0 || viewport.height <= 0) return Offset(0f, -0.08f)
+        val w = viewport.width.toFloat()
+        val h = viewport.height.toFloat()
+        val projected = projectGround(bearingDeg, 12.0, w, h) ?: return Offset(0f, -0.08f)
+        return screenToNdcClamped(projected)
+    }
+
+    fun move(
+        around: LatLng,
+        link: StreetView.Link? = null,
+        keepHeading: Double? = null,
+        focusNdc: Offset = Offset(0f, -0.08f),
+        customTarget: LatLng? = null,
+    ) {
+        pending?.cancel()
+        changing = true
+        failedStep = false
+        val reduced = AppSettings.reducedMotion
+        val startHeading = heading
+        val startPitch = pitch
+        val anticipatedHeading = keepHeading ?: link?.bearing ?: Geo.bearing(pano.location, customTarget ?: around)
+        renderer.setTransition(0f, 0f, focusNdc.x, focusNdc.y)
+
+        pending = scope.launch {
+            val warpAnim = Animatable(0f)
+            val fetchTask = async(Dispatchers.IO) {
+                val res = when {
+                    customTarget != null -> StreetView.find(customTarget, 22)
+                        ?.takeIf { it.id != pano.id && it.location.distanceTo(pano.location) in 6.0..48.0 }
+                        ?: if (link != null) {
+                            visited[link.id] ?: run {
+                                val nearby = StreetView.find(link.at, 12)
+                                if (nearby?.id == link.id) nearby else StreetView.byId(link.id)
+                                    ?: nearby?.takeIf { it.location.distanceTo(link.at) < 16 }
+                            }
+                        } else null
+                    link != null -> visited[link.id] ?: run {
+                        val nearby = StreetView.find(link.at, 12)
+                        if (nearby?.id == link.id) nearby else StreetView.byId(link.id)
+                            ?: nearby?.takeIf { it.location.distanceTo(link.at) < 16 }
+                    }
+                    else -> StreetView.find(around, 55)?.takeIf { it.location.distanceTo(around) <= 95 }
+                }
+                if (res != null && res.id != pano.id) {
+                    val prepared = renderer.prepareNext(res)
+                    res to prepared
+                } else {
+                    res to false
+                }
+            }
+
+            // Phase 1: Immediate responsive forward rush & subtle yaw alignment while next tiles decode.
+            if (!reduced) {
+                val turnDelta = (((anticipatedHeading - startHeading) % 360.0 + 540.0) % 360.0) - 180.0
+                val phase1Job = launch {
+                    warpAnim.animateTo(0.45f, tween(210, easing = FastOutLinearInEasing)) {
+                        val t = value / 0.45f
+                        val hNow = startHeading + turnDelta * 0.45 * t
+                        heading = ((hNow % 360.0) + 360.0) % 360.0
+                        renderer.setViewAndTransition(heading, pitch, fov, 0f, value, focusNdc.x, focusNdc.y)
+                    }
+                }
+                val (result, prepared) = fetchTask.await()
+                phase1Job.join()
+                if (result == null || result.id == pano.id || !prepared) {
+                    if (result?.id == pano.id) model.centerStreetView(pano.location)
+                    if (result == null) failedStep = true
+                    warpAnim.animateTo(0f, tween(160)) {
+                        renderer.setTransition(0f, value, focusNdc.x, focusNdc.y)
+                    }
+                    renderer.setTransition(0f, 0f, 0f, -0.08f)
+                    changing = false
+                    return@launch
+                }
+
+                visited[result.id] = result
+                if (visited.size > 16) visited.remove(visited.keys.first())
+                val finalHeading = keepHeading ?: link?.bearing ?: Geo.bearing(pano.location, result.location)
+                val finalPitch = startPitch.coerceIn(-22.0, 18.0)
+                val midHeading = heading
+                val turnRemain = (((finalHeading - midHeading) % 360.0 + 540.0) % 360.0) - 180.0
+                val startWarp = warpAnim.value.coerceAtLeast(0.25f)
+
+                // Phase 2: Smooth optical dolly-zoom morph & crossfade into next panorama.
+                val morphAnim = Animatable(0f)
+                val easeOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                morphAnim.animateTo(1f, tween(300, easing = easeOut)) {
+                    val b = value
+                    val wNow = startWarp + (1f - startWarp) * b
+                    val hNow = midHeading + turnRemain * b
+                    val pNow = startPitch + (finalPitch - startPitch) * b
+                    heading = ((hNow % 360.0) + 360.0) % 360.0
+                    pitch = pNow
+                    renderer.setViewAndTransition(heading, pNow, fov, b, wNow, focusNdc.x, focusNdc.y)
+                }
+                heading = ((finalHeading % 360.0) + 360.0) % 360.0
+                pitch = finalPitch
+                renderer.commitNext(result, heading, finalPitch, fov)
+                pano = result
+            } else {
+                val (result, prepared) = fetchTask.await()
+                if (result == null || result.id == pano.id || !prepared) {
+                    if (result?.id == pano.id) model.centerStreetView(pano.location)
+                    if (result == null) failedStep = true
+                    renderer.setTransition(0f, 0f, 0f, -0.08f)
+                    changing = false
+                    return@launch
+                }
+                visited[result.id] = result
+                if (visited.size > 16) visited.remove(visited.keys.first())
+                val finalHeading = keepHeading ?: link?.bearing ?: Geo.bearing(pano.location, result.location)
+                val finalPitch = startPitch.coerceIn(-22.0, 18.0)
+                val fadeAnim = Animatable(0f)
+                fadeAnim.animateTo(1f, tween(110)) {
+                    renderer.setViewAndTransition(finalHeading, finalPitch, fov, value, 0f, 0f, 0f)
+                }
+                heading = ((finalHeading % 360.0) + 360.0) % 360.0
+                pitch = finalPitch
+                renderer.commitNext(result, heading, finalPitch, fov)
+                pano = result
+            }
+            changing = false
+        }
+    }
+
     fun handlePanoramaTap(tap: Offset) {
         if (changing || viewport.width <= 0 || viewport.height <= 0) return
         val w = viewport.width.toFloat()
         val h = viewport.height.toFloat()
         val hitRadiusPx = with(density) { 48.dp.toPx() }
+        val tapNdc = screenToNdcClamped(tap)
 
         // 1. Direct tap on any 3D road arrow chevron.
         val hitLink = pano.links.mapNotNull { link ->
@@ -125,9 +247,8 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
 
         if (hitLink != null) {
             tapRipple = tap to System.currentTimeMillis()
-            // Preserve look direction if user is already looking roughly along the link; otherwise steer smoothly toward it.
             val nextHeading = if (Geo.diff(heading, hitLink.bearing) <= 42.0) heading else hitLink.bearing
-            move(hitLink.at, hitLink, keepHeading = nextHeading)
+            move(hitLink.at, hitLink, keepHeading = nextHeading, focusNdc = tapNdc)
             return
         }
 
@@ -144,40 +265,26 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
             val estDist = (2.45 / tan(Math.toRadians((-tapElev).coerceIn(4.2, 16.0)))).coerceIn(14.0, 34.0)
             val target = offsetLatLng(pano.location, bestLink.bearing, estDist)
             val nextHeading = if (Geo.diff(heading, bestLink.bearing) <= 45.0) heading else bestLink.bearing
-            pending?.cancel()
-            changing = true
-            failedStep = false
-            pending = scope.launch {
-                val far = StreetView.find(target, 22)?.takeIf { it.id != pano.id && it.location.distanceTo(pano.location) in 6.0..48.0 }
-                if (far != null) {
-                    visited[far.id] = far
-                    if (visited.size > 16) visited.remove(visited.keys.first())
-                    heading = nextHeading
-                    pano = far
-                    changing = false
-                } else {
-                    changing = false
-                    move(bestLink.at, bestLink, keepHeading = nextHeading)
-                }
-            }
+            move(bestLink.at, bestLink, keepHeading = nextHeading, focusNdc = tapNdc, customTarget = target)
             return
         }
 
         if (bestLink != null) {
             val nextHeading = if (Geo.diff(heading, bestLink.bearing) <= 45.0) heading else bestLink.bearing
-            move(bestLink.at, bestLink, keepHeading = nextHeading)
+            move(bestLink.at, bestLink, keepHeading = nextHeading, focusNdc = tapNdc)
         } else if (tapElev < -2.0) {
             // Even when graph links are missing at an intersection, search along the tapped direction.
             val estDist = (2.45 / tan(Math.toRadians((-tapElev).coerceIn(5.0, 28.0)))).coerceIn(8.0, 26.0)
             val target = offsetLatLng(pano.location, tapHeading, estDist)
-            move(target, link = null, keepHeading = tapHeading)
+            move(target, link = null, keepHeading = tapHeading, focusNdc = tapNdc)
         }
     }
 
     LaunchedEffect(model.streetViewTap) {
         val pick = model.streetViewTap?.first ?: return@LaunchedEffect
         val link = pano.links.minByOrNull { it.at.distanceTo(pick) }?.takeIf { it.at.distanceTo(pick) < 12 }
-        move(pick, link)
+        val bearing = link?.bearing ?: Geo.bearing(pano.location, pick)
+        move(pick, link, focusNdc = focusNdcForBearing(bearing))
     }
     LaunchedEffect(pano.id) {
         delay(65)
@@ -195,7 +302,7 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
                 .background(Color.Black)
                 .onSizeChanged { viewport = it },
         ) {
-            key(pano.id) {
+            key(req.pano.id) {
                 AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
                     GLSurfaceView(c).apply {
                         setEGLContextClientVersion(2)
@@ -208,22 +315,26 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(renderer, pano.id) {
+                        .pointerInput(renderer) {
                             detectTapGestures(
                                 onTap = { offset -> handlePanoramaTap(offset) },
                                 onDoubleTap = {
-                                    val nextFov = if (fov > 62.0) 48.0 else 80.0
-                                    fov = nextFov
-                                    renderer.setView(heading, pitch, nextFov)
+                                    if (!changing) {
+                                        val nextFov = if (fov > 62.0) 48.0 else 80.0
+                                        fov = nextFov
+                                        renderer.setView(heading, pitch, nextFov)
+                                    }
                                 },
                             )
                         }
                         .pointerInput(renderer) {
                             detectTransformGestures { _, pan, zoom, _ ->
-                                val state = renderer.gesture(pan.x, pan.y, zoom, size.width.toFloat())
-                                heading = state.first
-                                pitch = state.second
-                                fov = state.third
+                                if (!changing) {
+                                    val state = renderer.gesture(pan.x, pan.y, zoom, size.width.toFloat())
+                                    heading = state.first
+                                    pitch = state.second
+                                    fov = state.third
+                                }
                             }
                         },
                 )
@@ -231,7 +342,7 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
             }
 
             // 3D perspective ground chevrons projected directly onto the road for every neighbor link.
-            if (renderer.ready && viewport.width > 0 && viewport.height > 0) {
+            if (renderer.ready && !changing && viewport.width > 0 && viewport.height > 0) {
                 ComposeCanvas(Modifier.fillMaxSize()) {
                     // Read reactive heading/pitch/fov so arrows stay 100% locked to the 360° image.
                     @Suppress("UNUSED_VARIABLE") val hWatch = heading
@@ -292,9 +403,26 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
                 }
             }
 
-            if (!renderer.ready || changing) Box(Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
-                if (renderer.loading || changing) CircularProgressIndicator(color = Color.White)
+            if (!renderer.ready) Box(Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
+                if (renderer.loading) CircularProgressIndicator(color = Color.White)
                 else Text(localizeLabel("Panorama unavailable"), color = Color.White)
+            } else if (slowLoading) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 60.dp, end = 16.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
 
             // Top bar: Back, street/place header, Open in Google Maps.
@@ -407,40 +535,52 @@ private fun offsetLatLng(origin: LatLng, bearingDeg: Double, meters: Double): La
  * first, then a sharp one.
  */
 class PanoRenderer(
-    private val pano: StreetView.Panorama,
+    initialPano: StreetView.Panorama,
     startHeading: Double,
     startPitch: Double = 0.0,
     startFov: Double = 80.0,
 ) : GLSurfaceView.Renderer {
     var view: GLSurfaceView? = null
+    @Volatile private var activePano = initialPano
+    @Volatile private var nextPanoCandidate: StreetView.Panorama? = null
     @Volatile private var heading = startHeading
     @Volatile private var pitch = startPitch
     @Volatile private var fov = startFov
-    @Volatile private var pending: Bitmap? = null
+    @Volatile private var blend = 0f
+    @Volatile private var warp = 0f
+    @Volatile private var warpFocusX = 0f
+    @Volatile private var warpFocusY = -0.08f
+    @Volatile private var pendingA: Bitmap? = null
+    @Volatile private var pendingB: Bitmap? = null
+    @Volatile private var swapRequested = false
     var loading by mutableStateOf(true)
         private set
     var ready by mutableStateOf(false)
         private set
     private var program = 0
-    private var texture = 0
-    private var hasImage = false
+    private var texA = 0
+    private var texB = 0
+    private var hasImageA = false
+    private var hasImageB = false
     private var aspect = 1f
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var upgradeJob: Job? = null
     private val quad = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
         put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0)
     }
 
     init {
         scope.launch {
+            val targetPano = activePano
             for (zoom in listOf(2, 3)) {
-                val img = stitch(zoom, complete = zoom > 2) ?: continue
+                val img = stitch(targetPano, zoom, complete = zoom > 2) ?: continue
                 synchronized(this@PanoRenderer) {
-                    if (!isActive) {
+                    if (!isActive || activePano.id != targetPano.id) {
                         img.recycle()
                         return@launch
                     }
-                    pending?.recycle()
-                    pending = img
+                    pendingA?.recycle()
+                    pendingA = img
                 }
                 view?.requestRender()
                 withContext(Dispatchers.Main) { ready = true }
@@ -450,10 +590,13 @@ class PanoRenderer(
     }
 
     fun dispose() {
+        upgradeJob?.cancel()
         scope.cancel()
         synchronized(this) {
-            pending?.recycle()
-            pending = null
+            pendingA?.recycle()
+            pendingA = null
+            pendingB?.recycle()
+            pendingB = null
         }
         view = null
     }
@@ -463,6 +606,85 @@ class PanoRenderer(
         pitch = newPitch.coerceIn(-80.0, 80.0)
         fov = newFov.coerceIn(30.0, 100.0)
         view?.requestRender()
+    }
+
+    fun setTransition(newBlend: Float, newWarp: Float, focusX: Float, focusY: Float) {
+        blend = newBlend.coerceIn(0f, 1f)
+        warp = newWarp.coerceIn(0f, 1.2f)
+        warpFocusX = focusX
+        warpFocusY = focusY
+        view?.requestRender()
+    }
+
+    fun setViewAndTransition(
+        newHeading: Double,
+        newPitch: Double,
+        newFov: Double,
+        newBlend: Float,
+        newWarp: Float,
+        focusX: Float,
+        focusY: Float,
+    ) {
+        heading = ((newHeading % 360.0) + 360.0) % 360.0
+        pitch = newPitch.coerceIn(-80.0, 80.0)
+        fov = newFov.coerceIn(30.0, 100.0)
+        blend = newBlend.coerceIn(0f, 1f)
+        warp = newWarp.coerceIn(0f, 1.2f)
+        warpFocusX = focusX
+        warpFocusY = focusY
+        view?.requestRender()
+    }
+
+    /** Downloads and stitches zoom level 2 for [nextPano], staging it into texture B for morphing. */
+    suspend fun prepareNext(nextPano: StreetView.Panorama): Boolean {
+        val img = stitch(nextPano, zoom = 2, complete = false) ?: return false
+        synchronized(this) {
+            if (!scope.isActive) {
+                img.recycle()
+                return false
+            }
+            pendingB?.recycle()
+            pendingB = img
+            nextPanoCandidate = nextPano
+        }
+        view?.requestRender()
+        return true
+    }
+
+    /** Swaps B into A cleanly after a completed transition and asynchronously loads sharp zoom-3 tiles. */
+    fun commitNext(
+        nextPano: StreetView.Panorama,
+        newHeading: Double,
+        newPitch: Double,
+        newFov: Double,
+    ) {
+        upgradeJob?.cancel()
+        synchronized(this) {
+            activePano = nextPano
+            nextPanoCandidate = nextPano
+            swapRequested = true
+            pendingA?.recycle()
+            pendingA = null
+        }
+        heading = ((newHeading % 360.0) + 360.0) % 360.0
+        pitch = newPitch.coerceIn(-80.0, 80.0)
+        fov = newFov.coerceIn(30.0, 100.0)
+        blend = 0f
+        warp = 0f
+        view?.requestRender()
+
+        upgradeJob = scope.launch {
+            val sharp = stitch(nextPano, zoom = 3, complete = true) ?: return@launch
+            synchronized(this@PanoRenderer) {
+                if (!isActive || activePano.id != nextPano.id) {
+                    sharp.recycle()
+                    return@launch
+                }
+                pendingA?.recycle()
+                pendingA = sharp
+            }
+            view?.requestRender()
+        }
     }
 
     /** One screen width turns by about the field of view; a drag down looks up, like the iPhone app. */
@@ -484,7 +706,7 @@ class PanoRenderer(
     /** Projects world (bearingDeg, elevDeg) into viewport pixel coordinates matching the GL fragment shader. */
     fun projectToScreen(bearingDeg: Double, elevDeg: Double, w: Float, h: Float): Offset? {
         val (tx, ty) = spanFor(w, h)
-        var dLonDeg = ((bearingDeg - heading) % 360.0 + 540.0) % 360.0 - 180.0
+        val dLonDeg = ((bearingDeg - heading) % 360.0 + 540.0) % 360.0 - 180.0
         val dLon = Math.toRadians(dLonDeg)
         val el = Math.toRadians(elevDeg)
         val dx = cos(el) * sin(dLon)
@@ -494,7 +716,6 @@ class PanoRenderer(
         val p = Math.toRadians(pitch)
         val cp = cos(p)
         val sp = sin(p)
-        // Exact inverse of the fragment shader's X-axis pitch rotation.
         val cx = dx
         val cy = dy * cp - dz * sp
         val cz = dy * sp + dz * cp
@@ -531,14 +752,14 @@ class PanoRenderer(
     }
 
     /** All of the panorama's tiles at [zoom], drawn into one picture. */
-    private suspend fun stitch(zoom: Int, complete: Boolean = false): Bitmap? = coroutineScope {
-        val (w, h) = pano.size(zoom)
+    private suspend fun stitch(target: StreetView.Panorama, zoom: Int, complete: Boolean = false): Bitmap? = coroutineScope {
+        val (w, h) = target.size(zoom)
         if (w.toLong() * h > 10_000_000L) return@coroutineScope null
-        val size = pano.tileSize
+        val size = target.tileSize
         val cols = ceil(w / size.toDouble()).toInt()
         val rows = ceil(h / size.toDouble()).toInt()
         val tiles = (0 until rows).flatMap { y -> (0 until cols).map { x -> Triple(x, y, async {
-            Http.getOrNull(StreetView.tileUrl(pano, x, y, zoom), StreetView.imageHeaders)?.takeIf { it.ok }?.body?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            Http.getOrNull(StreetView.tileUrl(target, x, y, zoom), StreetView.imageHeaders)?.takeIf { it.ok }?.body?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         }) } }.mapNotNull { (x, y, d) -> d.await()?.let { Triple(x, y, it) } }
         if (tiles.isEmpty() || (complete && tiles.size < rows * cols)) {
             tiles.forEach { it.third.recycle() }
@@ -551,16 +772,25 @@ class PanoRenderer(
         out
     }
 
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES20.glClearColor(0f, 0f, 0f, 1f)
-        program = link(VERTEX, FRAGMENT)
-        val t = IntArray(1); GLES20.glGenTextures(1, t, 0); texture = t[0]
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+    private fun initTexture(id: Int) {
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-        hasImage = false
+    }
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        program = link(VERTEX, FRAGMENT)
+        val t = IntArray(2)
+        GLES20.glGenTextures(2, t, 0)
+        texA = t[0]
+        texB = t[1]
+        initTexture(texA)
+        initTexture(texB)
+        hasImageA = false
+        hasImageB = false
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -569,28 +799,64 @@ class PanoRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        val upload = synchronized(this) { pending.also { pending = null } }
-        upload?.let { b ->
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        var doSwap = false
+        var uploadA: Bitmap? = null
+        var uploadB: Bitmap? = null
+        synchronized(this) {
+            doSwap = swapRequested
+            swapRequested = false
+            uploadA = pendingA.also { pendingA = null }
+            uploadB = pendingB.also { pendingB = null }
+        }
+        if (doSwap && hasImageB) {
+            val tmp = texA
+            texA = texB
+            texB = tmp
+            hasImageA = true
+            hasImageB = false
+        }
+        uploadA?.let { b ->
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texA)
             GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0)
             b.recycle()
-            hasImage = true
+            hasImageA = true
+        }
+        uploadB?.let { b ->
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texB)
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0)
+            b.recycle()
+            hasImageB = true
         }
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        if (!hasImage) return
+        if (!hasImageA) return
+
         GLES20.glUseProgram(program)
         val pos = GLES20.glGetAttribLocation(program, "pos")
         GLES20.glEnableVertexAttribArray(pos)
         GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 0, quad)
+
         val t = tan(Math.toRadians(fov / 2)).toFloat()
         val tx = if (aspect >= 1) t * aspect else t
         val ty = if (aspect >= 1) t else t / aspect
+        val nextHeadingDeg = nextPanoCandidate?.heading ?: activePano.heading
+
         GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "span"), tx, ty)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "yaw"), Math.toRadians(heading - pano.heading).toFloat())
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "yawA"), Math.toRadians(heading - activePano.heading).toFloat())
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "yawB"), Math.toRadians(heading - nextHeadingDeg).toFloat())
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "pitch"), Math.toRadians(pitch).toFloat())
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "blend"), blend)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "warp"), warp)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "warpFocus"), warpFocusX, warpFocusY)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "hasB"), if (hasImageB) 1 else 0)
+
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "pano"), 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texA)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "panoA"), 0)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (hasImageB) texB else texA)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "panoB"), 1)
+
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
@@ -612,19 +878,39 @@ void main() { ndc = pos; gl_Position = vec4(pos, 0.0, 1.0); }
         private const val FRAGMENT = """
 precision highp float;
 varying vec2 ndc;
-uniform sampler2D pano;
+uniform sampler2D panoA;
+uniform sampler2D panoB;
 uniform vec2 span;
-uniform float yaw;
+uniform float yawA;
+uniform float yawB;
 uniform float pitch;
+uniform float blend;
+uniform float warp;
+uniform vec2 warpFocus;
+uniform int hasB;
 const float PI = 3.14159265;
-void main() {
-    vec3 d = normalize(vec3(ndc.x * span.x, ndc.y * span.y, 1.0));
+
+vec4 samplePano(sampler2D tex, vec2 pNdc, float yawVal) {
+    vec3 d = normalize(vec3(pNdc.x * span.x, pNdc.y * span.y, 1.0));
     float cp = cos(pitch), sp = sin(pitch);
     d = vec3(d.x, d.y * cp + d.z * sp, -d.y * sp + d.z * cp);
-    float lon = atan(d.x, d.z) + yaw;
+    float lon = atan(d.x, d.z) + yawVal;
     float lat = asin(clamp(d.y, -1.0, 1.0));
     vec2 uv = vec2(fract(lon / (2.0 * PI) + 0.5), 0.5 - lat / PI);
-    gl_FragColor = texture2D(pano, uv);
+    return texture2D(tex, uv);
+}
+
+void main() {
+    vec2 ndcA = mix(ndc, warpFocus, warp * 0.38);
+    vec4 colA = samplePano(panoA, ndcA, yawA);
+    if (hasB == 1 && blend > 0.001) {
+        float b = smoothstep(0.0, 1.0, blend);
+        vec2 ndcB = mix(ndc, warpFocus, -(1.0 - b) * 0.16 * warp);
+        vec4 colB = samplePano(panoB, ndcB, yawB);
+        gl_FragColor = mix(colA, colB, b);
+    } else {
+        gl_FragColor = colA;
+    }
 }
 """
     }

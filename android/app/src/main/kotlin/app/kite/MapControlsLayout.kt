@@ -57,7 +57,8 @@ enum class MapControlId(
     ADD_STOP("Add stop", "Zastávka", Icons.Filled.AddLocationAlt, MapControlMode.ALL_NAV),
     SHARE_ETA("Share ETA", "Sdílet ETA", Icons.Filled.ShareLocation, MapControlMode.ALL_NAV),
     ROUTE_OVERVIEW("Overview", "Přehled trasy", Icons.Filled.ZoomOutMap, MapControlMode.ALL_NAV),
-    PAUSE_NAV("Pause", "Pauza", Icons.Filled.Pause, MapControlMode.ALL_NAV);
+    PAUSE_NAV("Pause", "Pauza", Icons.Filled.Pause, MapControlMode.ALL_NAV),
+    SPEEDOMETER("Speedometer", "Rychloměr", Icons.Filled.Speed, MapControlMode.ALL_NAV);
 
     val label: String get() = kt(en, cs)
 
@@ -89,7 +90,7 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
 
     fun withAdded(id: MapControlId, mode: MapControlMode, stepY: Float = EQUAL_STEP_Y): MapControlsLayout {
         if (id in this) return this
-        val preferredX = if (mode == MapControlMode.BROWSE) 1f else 0f
+        val preferredX = if (id == MapControlId.SPEEDOMETER) 0f else 1f
         val step = stepY.coerceIn(0.08f, 0.16f)
         val candidates = (0..10).map { (0.04f + it * step).coerceAtMost(0.98f) }.distinct()
         val sameSide = items.filter { abs(it.x - preferredX) < 0.25f }
@@ -272,7 +273,8 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
         )
 
         fun defaultNavigation(mode: MapControlMode = MapControlMode.NAV_DRIVE, swapped: Boolean = false): MapControlsLayout {
-            val x = if (swapped) 1f else 0f
+            val x = if (swapped) 0f else 1f
+            val speedX = if (swapped) 1f else 0f
             return when (mode) {
                 MapControlMode.NAV_BIKE -> MapControlsLayout(
                     listOf(
@@ -282,6 +284,7 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
                         PlacedMapControl(MapControlId.COMPASS, x, 0.636f),
                         PlacedMapControl(MapControlId.SHARE_ETA, x, 0.748f),
                         PlacedMapControl(MapControlId.VOICE, x, 0.96f),
+                        PlacedMapControl(MapControlId.SPEEDOMETER, speedX, 0.96f),
                     )
                 )
                 MapControlMode.NAV_WALK -> MapControlsLayout(
@@ -292,6 +295,7 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
                         PlacedMapControl(MapControlId.SHARE_ETA, x, 0.676f),
                         PlacedMapControl(MapControlId.MY_LOCATION, x, 0.788f),
                         PlacedMapControl(MapControlId.VOICE, x, 0.96f),
+                        PlacedMapControl(MapControlId.SPEEDOMETER, speedX, 0.96f),
                     )
                 )
                 else -> MapControlsLayout(
@@ -303,6 +307,7 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
                         PlacedMapControl(MapControlId.MAP_LOOK, x, 0.628f),
                         PlacedMapControl(MapControlId.COMPASS, x, 0.740f),
                         PlacedMapControl(MapControlId.VOICE, x, 0.96f),
+                        PlacedMapControl(MapControlId.SPEEDOMETER, speedX, 0.96f),
                     )
                 )
             }

@@ -24,7 +24,15 @@ enum class PickKind { HOME, WORK, SHORTCUT }
 
 enum class SheetDetent { PEEK, HALF, FULL }
 
-enum class SortMode(val label: String) { RELEVANCE("Relevance"), DISTANCE("Distance"), RATING("Rating") }
+enum class SortMode(val en: String, val cs: String) {
+    RELEVANCE("Relevance", "Relevance"),
+    DISTANCE("Distance", "Vzdálenost"),
+    RATING("Rating", "Hodnocení"),
+    PRICE_LOW("Price: low to high", "Cena: od nejlevnější"),
+    PRICE_HIGH("Price: high to low", "Cena: od nejdražší");
+
+    val label: String get() = kt(en, cs)
+}
 
 /** What a home-screen shortcut asked the app to do once it's open. */
 enum class LaunchKind { HOME, WORK, CAR }
@@ -225,6 +233,7 @@ class AppModel {
     var detent by mutableStateOf(SheetDetent.HALF)
     var openNowOnly by mutableStateOf(false)
     var rating4Only by mutableStateOf(false)
+    var priceFilter by mutableStateOf<Int?>(null)
     var sort by mutableStateOf(SortMode.RELEVANCE)
     var directions by mutableStateOf<DirectionsState?>(null)
     var nav by mutableStateOf<Navigator?>(null)
@@ -248,6 +257,9 @@ class AppModel {
     private var transitCameraAt = 0L
     var showLayers by mutableStateOf(false)
     var controlsEditorMode by mutableStateOf<MapControlMode?>(null)
+    var settingsScreenName by mutableStateOf("MENU")
+    var settingsTrail by mutableStateOf<List<String>>(emptyList())
+    var settingsTarget by mutableStateOf<String?>(null)
     var placesMenuExpanded by mutableStateOf(false)
     var offlineSelecting by mutableStateOf(false)
     var offlineSettingsRequested by mutableStateOf(false)
@@ -571,10 +583,21 @@ class AppModel {
         var r = results
         if (openNowOnly) r = r.filter { it.openNow == true }
         if (rating4Only) r = r.filter { (it.rating ?: 0.0) >= 4 }
+        priceFilter?.let { lvl -> r = r.filter { it.priceLevel == lvl } }
         when (sort) {
             SortMode.RELEVANCE -> r
             SortMode.DISTANCE -> r.sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
             SortMode.RATING -> r.sortedByDescending { it.rating ?: 0.0 }
+            SortMode.PRICE_LOW -> r.sortedWith(
+                compareBy<Place> { it.priceSortValue == null }
+                    .thenBy { it.priceSortValue ?: Double.MAX_VALUE }
+                    .thenBy { it.priceLevel ?: Int.MAX_VALUE },
+            )
+            SortMode.PRICE_HIGH -> r.sortedWith(
+                compareBy<Place> { it.priceSortValue == null }
+                    .thenByDescending { it.priceSortValue ?: Double.MIN_VALUE }
+                    .thenByDescending { it.priceLevel ?: Int.MIN_VALUE },
+            )
         }
     }
 
@@ -616,6 +639,7 @@ class AppModel {
         if (!fromMap) {
             openNowOnly = false
             rating4Only = false
+            priceFilter = null
             sort = SortMode.RELEVANCE
         }
         val vp = searchViewport(fromMap)
@@ -954,6 +978,7 @@ class AppModel {
         query = ""
         results = emptyList()
         resultsTitle = ""
+        priceFilter = null
         selected = null
         searching = false
         notice = null

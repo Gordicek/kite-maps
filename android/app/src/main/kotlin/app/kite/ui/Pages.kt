@@ -490,18 +490,20 @@ private data class SettingsPageMotion(val screen: SettingsScreen, val depth: Int
 /** The Settings page of the dock: a short menu like Waze's, each row opening a page with its switches. */
 @Composable
 fun SettingsPage(model: AppModel) {
-    var screen by rememberSaveable { mutableStateOf(when (DemoScript.step) {
-        "wazesettings" -> SettingsScreen.TRAFFIC
-        "diagnostics" -> SettingsScreen.DIAGNOSTICS
-        "mapsettings" -> SettingsScreen.MAP
-        else -> SettingsScreen.MENU
-    }) }
-    var trail by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var target by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(DemoScript.step) {
+        when (DemoScript.step) {
+            "wazesettings" -> model.settingsScreenName = SettingsScreen.TRAFFIC.name
+            "diagnostics" -> model.settingsScreenName = SettingsScreen.DIAGNOSTICS.name
+            "mapsettings" -> model.settingsScreenName = SettingsScreen.MAP.name
+        }
+    }
+    val screen = SettingsScreen.entries.firstOrNull { it.name == model.settingsScreenName } ?: SettingsScreen.MENU
+    val trail = model.settingsTrail
+    val target = model.settingsTarget
     var goingBack by remember { mutableStateOf(false) }
     var swipeDirection by remember { mutableIntStateOf(0) }
     var predictiveProgress by remember { mutableFloatStateOf(0f) }
-    val previous = trail.lastOrNull()?.let(SettingsScreen::valueOf)
+    val previous = trail.lastOrNull()?.let { name -> SettingsScreen.entries.firstOrNull { it.name == name } }
         ?: if (screen == SettingsScreen.DIAGNOSTICS) SettingsScreen.ABOUT else SettingsScreen.MENU
     val depth = if (trail.isNotEmpty()) trail.size else when (screen) {
         SettingsScreen.MENU -> 0
@@ -526,17 +528,17 @@ fun SettingsPage(model: AppModel) {
         predictiveBack = false
         swipeDirection = 0
         predictiveProgress = 0f
-        if (destination != screen) trail = ArrayList(trail + screen.name)
-        target = focus
-        screen = destination
+        if (destination != screen) model.settingsTrail = trail + screen.name
+        model.settingsTarget = focus
+        model.settingsScreenName = destination.name
     }
     fun back(fromGesture: Boolean = false) {
         goingBack = true
         predictiveBack = fromGesture
         predictiveProgress = 0f
-        screen = previous
-        trail = ArrayList(trail.dropLast(1))
-        target = null
+        model.settingsScreenName = previous.name
+        model.settingsTrail = trail.dropLast(1)
+        model.settingsTarget = null
     }
     LaunchedEffect(model.offlineSettingsRequested) {
         if (model.offlineSettingsRequested) {
@@ -1571,6 +1573,7 @@ private fun NavigationSettings(
     openControls: () -> Unit,
 ) {
     val s = AppSettings
+    val ctx = LocalContext.current
     var editNavigationPlaces by rememberSaveable { mutableStateOf(false) }
     SettingsGroup(header = kt("Voice and controls", "Hlas a ovládání")) {
         ToggleRow("Voice guidance", Icons.AutoMirrored.Filled.VolumeUp, 0x0F766E, s.voice,
@@ -1587,11 +1590,25 @@ private fun NavigationSettings(
             open = openControls,
         )
         RowDivider()
-        ToggleRow("Swap navigation controls and speedometer", Icons.Filled.SwapHoriz, 0x2563EB, s.swapNavigationSides) {
-            s.swapNavigationSides = it
+        MapSettingLink(
+            kt("Mirror navigation controls & speedometer", "Prohodit strany tlačítek a rychloměru"),
+            Icons.Filled.SwapHoriz,
+            0x2563EB,
+            detail = kt(
+                "Mirrors all navigation buttons and speedometer left ↔ right. You can also drag them freely in the controls editor.",
+                "Zrcadlově prohodí tlačítka i rychloměr vlevo ↔ vpravo. Můžeš je také libovolně přetáhnout v editoru rozložení.",
+            ),
+            showChevron = false,
+        ) {
+            s.swapNavigationSides = !s.swapNavigationSides
             s.navControlsLayout = MapControlsLayout(s.navControlsLayout.items.map { item -> item.copy(x = 1f - item.x) })
             s.navBikeControlsLayout = MapControlsLayout(s.navBikeControlsLayout.items.map { item -> item.copy(x = 1f - item.x) })
             s.navWalkControlsLayout = MapControlsLayout(s.navWalkControlsLayout.items.map { item -> item.copy(x = 1f - item.x) })
+            android.widget.Toast.makeText(
+                ctx,
+                kt("Navigation controls & speedometer mirrored", "Rozložení navigace zrcadlově prohozeno"),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
         }
     }
     DrivingCameraAndParkingGroups()
@@ -1602,7 +1619,16 @@ private fun NavigationSettings(
         }
         if (s.navigationPictureInPicture) {
             RowDivider()
-            ToggleRow("Portrait picture-in-picture", Icons.Filled.CropPortrait, 0x2563EB, s.portraitPip) { s.portraitPip = it }
+            ToggleRow(
+                kt("Wide picture-in-picture", "Široký obraz v obraze (na šířku)"),
+                Icons.Filled.CropLandscape,
+                0x2563EB,
+                s.widePip,
+                detail = kt(
+                    "Default is compact portrait PiP. Turn on for a wide horizontal window.",
+                    "Výchozí je portrétní okno na výšku. Zapni pro široké okno na šířku.",
+                ),
+            ) { s.widePip = it }
         }
         RowDivider()
         ToggleRow("Hold anywhere to add a stop", Icons.Filled.AddLocationAlt, 0x0F766E, s.navigationHoldAnywhere,

@@ -40,12 +40,14 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -477,50 +479,28 @@ internal fun MapControlsEditorScreen(
                     Icon(Icons.Filled.RestartAlt, kt("Reset", "Obnovit"), tint = secondaryText, modifier = Modifier.size(20.dp))
                 }
             }
+        }
 
-            // Prominent top button to toggle the bottom icon & Road Ahead tray (zero flicker, easy to reach!)
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    Modifier
-                        .shadow(6.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(if (trayOpen) interfaceSheet.copy(alpha = 0.96f) else interfaceAccent)
-                        .border(1.dp, if (trayOpen) secondaryText.copy(alpha = 0.24f) else Color.Transparent, CircleShape)
-                        .clickable { trayOpen = !trayOpen }
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    Icon(
-                        if (trayOpen) Icons.Filled.KeyboardArrowDown else Icons.Filled.Tune,
-                        null,
-                        tint = if (trayOpen) primaryText else interfaceOnAccent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        if (trayOpen) kt("Hide buttons panel", "Skrýt panel tlačítek")
-                        else kt("Buttons (${layout.items.size}/${available.size}) & Road Ahead", "Tlačítka (${layout.items.size}/${available.size}) a Lišta"),
-                        color = if (trayOpen) primaryText else interfaceOnAccent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-
-            // Selected button quick action pill
-            val sel = selected?.let(layout::get)
+        // Bottom icon & Road Ahead tray — cleanly elevated above TripBar / system nav bar (never covers DrivingBanner!).
+        val sel = selected?.let(layout::get)
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp)
+                .padding(bottom = if (mode.isNav) 74.dp else 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             AnimatedVisibility(visible = sel != null && draggingId == null, enter = fadeIn(), exit = fadeOut()) {
                 sel?.let { item ->
                     Row(
                         Modifier
-                            .align(Alignment.CenterHorizontally)
                             .shadow(6.dp, CircleShape)
                             .clip(CircleShape)
                             .background(interfaceSheet.copy(alpha = 0.96f))
+                            .border(1.dp, secondaryText.copy(alpha = 0.18f), CircleShape)
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -551,19 +531,29 @@ internal fun MapControlsEditorScreen(
                     }
                 }
             }
-        }
 
-        // Bottom icon & Road Ahead tray — cleanly elevated above the system navigation bar!
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp)
-                .padding(bottom = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+            if (!trayOpen) {
+                Row(
+                    Modifier
+                        .shadow(8.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(interfaceAccent)
+                        .clickable { trayOpen = true }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Icon(Icons.Filled.Tune, null, tint = interfaceOnAccent, modifier = Modifier.size(18.dp))
+                    Text(
+                        if (mode.isNav) kt("Buttons (${layout.items.size}/${available.size}) & Road Ahead", "Tlačítka (${layout.items.size}/${available.size}) a Lišta")
+                        else kt("Buttons (${layout.items.size}/${available.size})", "Tlačítka (${layout.items.size}/${available.size})"),
+                        color = interfaceOnAccent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
             AnimatedVisibility(
                 visible = trayOpen,
                 enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { it / 2 },
@@ -639,15 +629,47 @@ internal fun MapControlsEditorScreen(
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            kt("Buttons (${layout.items.size}/${available.size}) · drag icons on map",
+                            kt("Buttons (${layout.items.size}/${available.size}) · drag on map",
                                 "Tlačítka (${layout.items.size}/${available.size}) · přetáhněte po mapě"),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
+                        if (mode.isNav) {
+                            Row(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(interfaceChip)
+                                    .clickable {
+                                        s.swapNavigationSides = !s.swapNavigationSides
+                                        updateLayout(MapControlsLayout(layout.items.map { item -> item.copy(x = 1f - item.x) }))
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Filled.SwapHoriz, null, tint = primaryText, modifier = Modifier.size(14.dp))
+                                Text(kt("Swap", "Prohodit"), color = primaryText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(interfaceChip)
+                                .clickable { trayOpen = false }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(Icons.Filled.KeyboardArrowDown, null, tint = primaryText, modifier = Modifier.size(15.dp))
+                            Text(kt("Hide", "Skrýt"), color = primaryText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
 
                     LazyRow(
@@ -841,66 +863,89 @@ private fun EditorDragCanvas(
             }
         }
 
+        val measuredSizes = remember { mutableStateMapOf<MapControlId, IntSize>() }
+        val defaultSpeedSize = with(density) { IntSize(68.dp.roundToPx(), 106.dp.roundToPx()) }
+
         layout.items.forEach { placed ->
             key(placed.id) {
+                val isSpeed = placed.id == MapControlId.SPEEDOMETER
+                val itemSize = measuredSizes[placed.id] ?: if (isSpeed) defaultSpeedSize else IntSize(fabPx.roundToInt(), fabPx.roundToInt())
+                val itemTravelX = (constraints.maxWidth - itemSize.width).toFloat().coerceAtLeast(1f)
+                val itemTravelY = (constraints.maxHeight - itemSize.height).toFloat().coerceAtLeast(1f)
                 val isDragging = draggingId == placed.id
                 val isSelected = selected == placed.id
                 val currentX = if (isDragging) dragPreviewX else placed.x
                 val currentY = if (isDragging) dragPreviewY else placed.y
-                val scale by animateFloatAsState(if (isDragging) 1.12f else if (isSelected) 1.05f else 1f, tween(110), label = "ctrlScale")
+                val scale by animateFloatAsState(if (isDragging) 1.08f else if (isSelected) 1.04f else 1f, tween(110), label = "ctrlScale")
                 val latestPlaced by rememberUpdatedState(placed)
-                val latestTravelX by rememberUpdatedState(travelX)
-                val latestTravelY by rememberUpdatedState(travelY)
+                val latestTravelX by rememberUpdatedState(itemTravelX)
+                val latestTravelY by rememberUpdatedState(itemTravelY)
                 val latestStepY by rememberUpdatedState(stepY)
 
-                Box(
-                    Modifier
-                        .zIndex(if (isDragging) 10f else if (isSelected) 5f else 1f)
-                        .offset {
-                            IntOffset(
-                                (currentX * travelX).roundToInt(),
-                                (currentY * travelY).roundToInt(),
-                            )
-                        }
-                        .size(controlSize)
-                        .graphicsLayer { scaleX = scale; scaleY = scale }
-                        .shadow(if (isDragging) 12.dp else 4.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(if (isDragging || isSelected) interfaceAccent else interfaceSheet.copy(alpha = 0.95f))
-                        .border(
-                            width = if (isDragging || isSelected) 2.dp else 1.dp,
-                            color = if (isDragging || isSelected) interfaceOnAccent else secondaryText.copy(alpha = 0.28f),
-                            shape = CircleShape,
+                val dragModifier = Modifier
+                    .zIndex(if (isDragging) 10f else if (isSelected) 5f else 1f)
+                    .onSizeChanged { if (it.width > 0 && it.height > 0) measuredSizes[placed.id] = it }
+                    .offset {
+                        IntOffset(
+                            (currentX * itemTravelX).roundToInt(),
+                            (currentY * itemTravelY).roundToInt(),
                         )
-                        .pointerInput(placed.id) {
-                            var rawX = 0f
-                            var rawY = 0f
-                            detectDragGestures(
-                                onDragStart = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    rawX = latestPlaced.x
-                                    rawY = latestPlaced.y
-                                    onDragStart(latestPlaced.id, rawX, rawY)
-                                },
-                                onDragEnd = { onDragEnd(latestPlaced.id, latestStepY) },
-                                onDragCancel = { onDragCancel() },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    rawX = (rawX + dragAmount.x / latestTravelX).coerceIn(0f, 1f)
-                                    rawY = (rawY + dragAmount.y / latestTravelY).coerceIn(0f, 1f)
-                                    onDragSnap(latestPlaced.id, rawX, rawY, latestStepY)
-                                },
-                            )
-                        }
-                        .clickable { onSelect(placed.id) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        placed.id.icon,
-                        placed.id.label,
-                        tint = if (isDragging || isSelected) interfaceOnAccent else mapControlTint,
-                        modifier = Modifier.size(22.dp),
-                    )
+                    }
+                    .graphicsLayer { scaleX = scale; scaleY = scale }
+                    .pointerInput(placed.id) {
+                        var rawX = 0f
+                        var rawY = 0f
+                        detectDragGestures(
+                            onDragStart = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                rawX = latestPlaced.x
+                                rawY = latestPlaced.y
+                                onDragStart(latestPlaced.id, rawX, rawY)
+                            },
+                            onDragEnd = { onDragEnd(latestPlaced.id, latestStepY) },
+                            onDragCancel = { onDragCancel() },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                rawX = (rawX + dragAmount.x / latestTravelX).coerceIn(0f, 1f)
+                                rawY = (rawY + dragAmount.y / latestTravelY).coerceIn(0f, 1f)
+                                onDragSnap(latestPlaced.id, rawX, rawY, latestStepY)
+                            },
+                        )
+                    }
+                    .clickable { onSelect(placed.id) }
+
+                if (isSpeed) {
+                    Box(
+                        dragModifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .then(
+                                if (isDragging || isSelected) Modifier.border(2.5.dp, interfaceAccent, RoundedCornerShape(18.dp))
+                                else Modifier,
+                            ),
+                    ) {
+                        SpeedBadge(mps = 13.9, limitKmh = 50.0, reliable = true)
+                    }
+                } else {
+                    Box(
+                        dragModifier
+                            .size(controlSize)
+                            .shadow(if (isDragging) 12.dp else 4.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(if (isDragging || isSelected) interfaceAccent else interfaceSheet.copy(alpha = 0.95f))
+                            .border(
+                                width = if (isDragging || isSelected) 2.dp else 1.dp,
+                                color = if (isDragging || isSelected) interfaceOnAccent else secondaryText.copy(alpha = 0.28f),
+                                shape = CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            placed.id.icon,
+                            placed.id.label,
+                            tint = if (isDragging || isSelected) interfaceOnAccent else mapControlTint,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
             }
         }
@@ -927,8 +972,8 @@ private fun QuickSideChip(label: String, active: Boolean, onClick: () -> Unit) {
 
 /**
  * Places live map controls according to the user's saved [MapControlsLayout] inside the available
- * safe-area [BoxWithConstraints]. Every control is centered inside a fixed [controlSize] slot so
- * icons (compass, location, voice, etc.) never drift off-center, and gaps match the 1:1 editor.
+ * safe-area [BoxWithConstraints]. Fixed controls use a [controlSize] slot while variable-size widgets
+ * (such as the speedometer) are measured dynamically so edges stay flush without clipping.
  */
 @Composable
 internal fun FloatingMapControlsLayer(
@@ -945,33 +990,47 @@ internal fun FloatingMapControlsLayer(
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val fabPx = with(density) { controlSize.toPx() }
-        val minGapPx = with(density) { (controlSize + 4.dp).toPx() }
-        val travelX = (constraints.maxWidth - fabPx).coerceAtLeast(1f)
-        val travelY = (constraints.maxHeight - fabPx).coerceAtLeast(1f)
+        val defaultSpeedSize = with(density) { IntSize(68.dp.roundToPx(), 106.dp.roundToPx()) }
+        val gapPx = with(density) { 4.dp.toPx() }
+        val measuredSizes = remember { mutableStateMapOf<MapControlId, IntSize>() }
 
-        val resolvedOffsets = remember(active, travelX, travelY, minGapPx) {
-            val positions = active.map { it to Offset(it.x * travelX, it.y * travelY) }.toMutableList()
+        fun sizeFor(id: MapControlId): IntSize =
+            measuredSizes[id] ?: if (id == MapControlId.SPEEDOMETER) defaultSpeedSize else IntSize(fabPx.roundToInt(), fabPx.roundToInt())
+
+        val sizeSnapshot = active.map { it.id to sizeFor(it.id) }
+        val resolvedOffsets = remember(active, constraints.maxWidth, constraints.maxHeight, sizeSnapshot, gapPx) {
+            val positions = active.map { ctrl ->
+                val sz = sizeFor(ctrl.id)
+                val tx = (constraints.maxWidth - sz.width).toFloat().coerceAtLeast(1f)
+                val ty = (constraints.maxHeight - sz.height).toFloat().coerceAtLeast(1f)
+                Triple(ctrl, Offset(ctrl.x * tx, ctrl.y * ty), sz)
+            }.toMutableList()
             val sortedIndices = positions.indices.sortedBy { positions[it].second.y }
             for (idxPos in 1 until sortedIndices.size) {
                 val i = sortedIndices[idxPos]
-                val (ctrl, pos) = positions[i]
+                val (ctrl, pos, curSz) = positions[i]
+                val maxY = (constraints.maxHeight - curSz.height).toFloat().coerceAtLeast(0f)
                 var y = pos.y
                 for (prevPosIdx in 0 until idxPos) {
-                    val prev = positions[sortedIndices[prevPosIdx]].second
-                    if (abs(pos.x - prev.x) < fabPx * 0.88f && abs(y - prev.y) < minGapPx) {
-                        y = (prev.y + minGapPx).coerceAtMost(travelY)
+                    val (_, prevPos, prevSz) = positions[sortedIndices[prevPosIdx]]
+                    val xOverlap = abs((pos.x + curSz.width / 2f) - (prevPos.x + prevSz.width / 2f)) < (curSz.width + prevSz.width) * 0.44f
+                    val minGap = prevSz.height + gapPx
+                    if (xOverlap && y >= prevPos.y && y - prevPos.y < minGap) {
+                        y = (prevPos.y + minGap).coerceAtMost(maxY)
                     }
                 }
-                positions[i] = ctrl to Offset(pos.x, y)
+                positions[i] = Triple(ctrl, Offset(pos.x, y), curSz)
             }
             positions.toList()
         }
 
-        for ((placed, offset) in resolvedOffsets) {
+        for ((placed, offset, _) in resolvedOffsets) {
+            val baseMod = Modifier
+                .onSizeChanged { if (it.width > 0 && it.height > 0) measuredSizes[placed.id] = it }
+                .offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }
+            val slotMod = if (placed.id == MapControlId.SPEEDOMETER) baseMod else baseMod.size(controlSize)
             Box(
-                Modifier
-                    .offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }
-                    .size(controlSize),
+                slotMod,
                 contentAlignment = Alignment.Center,
             ) {
                 render(placed)

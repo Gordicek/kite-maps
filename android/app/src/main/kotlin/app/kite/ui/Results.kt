@@ -38,7 +38,7 @@ fun ResultsHeader(model: AppModel) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(model.resultsTitle.replaceFirstChar { it.uppercase() }, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold,
                     color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${model.visibleResults.size} results", fontSize = KType.subheadline, color = secondaryText)
+                Text("${model.visibleResults.size} ${kt("results", "výsledků")}", fontSize = KType.subheadline, color = secondaryText)
             }
             val expanded = model.detent == SheetDetent.FULL
             CircleIconButton(if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
@@ -47,19 +47,54 @@ fun ResultsHeader(model: AppModel) {
             }
             CircleIconButton(Icons.Filled.Close, description = "Close results") { model.clearSearch() }
         }
+        val hasPriceData = model.results.any { it.priceLevel != null || !it.priceText.isNullOrBlank() }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChipLabel("Open now", model.openNowOnly, menu = false) { model.openNowOnly = !model.openNowOnly; model.mapTick++ }
-            var open by remember { mutableStateOf(false) }
+            FilterChipLabel(kt("Open now", "Otevřeno"), model.openNowOnly, menu = false) { model.openNowOnly = !model.openNowOnly; model.mapTick++ }
+            var openSort by remember { mutableStateOf(false) }
             Box {
-                FilterChipLabel(if (model.sort == SortMode.RELEVANCE) "Sort" else model.sort.label, model.sort != SortMode.RELEVANCE, menu = true) { open = true }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                FilterChipLabel(
+                    if (model.sort == SortMode.RELEVANCE) kt("Sort", "Seřadit") else model.sort.label,
+                    model.sort != SortMode.RELEVANCE,
+                    menu = true,
+                ) { openSort = true }
+                DropdownMenu(expanded = openSort, onDismissRequest = { openSort = false }) {
                     SortMode.entries.forEach { m ->
-                        DropdownMenuItem(text = { Text(m.label) }, onClick = { model.sort = m; model.mapTick++; open = false },
+                        DropdownMenuItem(text = { Text(m.label) }, onClick = { model.sort = m; model.mapTick++; openSort = false },
                             trailingIcon = { if (model.sort == m) Icon(Icons.Filled.Check, null) })
                     }
                 }
             }
-            FilterChipLabel("Rating 4.0+", model.rating4Only, menu = false) { model.rating4Only = !model.rating4Only; model.mapTick++ }
+            if (hasPriceData) {
+                var openPrice by remember { mutableStateOf(false) }
+                val activeLevel = model.priceFilter
+                Box {
+                    FilterChipLabel(
+                        activeLevel?.let { "$".repeat(it) } ?: kt("Price", "Cena"),
+                        activeLevel != null,
+                        menu = true,
+                    ) { openPrice = true }
+                    DropdownMenu(expanded = openPrice, onDismissRequest = { openPrice = false }) {
+                        DropdownMenuItem(
+                            text = { Text(kt("All prices", "Všechny ceny")) },
+                            onClick = { model.priceFilter = null; model.mapTick++; openPrice = false },
+                            trailingIcon = { if (activeLevel == null) Icon(Icons.Filled.Check, null) },
+                        )
+                        listOf(
+                            1 to "$ · ${kt("Inexpensive", "Levná")}",
+                            2 to "$$ · ${kt("Moderate", "Střední")}",
+                            3 to "$$$ · ${kt("Pricey", "Dražší")}",
+                            4 to "$$$$ · ${kt("Luxury", "Luxusní")}",
+                        ).forEach { (lvl, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = { model.priceFilter = lvl; model.mapTick++; openPrice = false },
+                                trailingIcon = { if (activeLevel == lvl) Icon(Icons.Filled.Check, null) },
+                            )
+                        }
+                    }
+                }
+            }
+            FilterChipLabel(kt("Rating 4.0+", "Hodnocení 4,0+"), model.rating4Only, menu = false) { model.rating4Only = !model.rating4Only; model.mapTick++ }
         }
     }
 }
@@ -189,41 +224,70 @@ internal fun PlaceResultSummary(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(place.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = primaryText,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            place.rating?.let { rating ->
+            if (place.rating != null || place.priceLevel != null || !place.priceText.isNullOrBlank()) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
-                        color = Vela.star.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(7.dp),
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    place.rating?.let { rating ->
+                        Surface(
+                            color = Vela.star.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(7.dp),
                         ) {
-                            Icon(Icons.Filled.Star, null, tint = Vela.star, modifier = Modifier.size(14.dp))
+                            Row(
+                                Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.Star, null, tint = Vela.star, modifier = Modifier.size(14.dp))
+                                Text(
+                                    String.format(java.util.Locale.US, "%.1f", rating),
+                                    fontSize = KType.caption,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = primaryText,
+                                )
+                            }
+                        }
+                        place.reviewCount?.let { count ->
                             Text(
-                                String.format(java.util.Locale.US, "%.1f", rating),
+                                "${Fmt.count(count)} ${kt("reviews", "hodnocení")}",
                                 fontSize = KType.caption,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = primaryText,
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryText.copy(alpha = 0.85f),
+                                maxLines = 1,
                             )
                         }
                     }
-                    place.reviewCount?.let { count ->
-                        Text(
-                            "${Fmt.count(count)} ${kt("reviews", "hodnocení")}",
-                            fontSize = KType.caption,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primaryText.copy(alpha = 0.85f),
-                            maxLines = 1,
-                        )
+                    val symbols = place.priceSymbols
+                    val rawPrice = place.priceText?.trim()?.takeIf { it.isNotEmpty() }
+                    val priceLabel = when {
+                        symbols != null && rawPrice != null && rawPrice.any(Char::isDigit) -> "$symbols · $rawPrice"
+                        rawPrice != null && rawPrice.any(Char::isDigit) -> rawPrice
+                        symbols != null -> symbols
+                        rawPrice != null -> rawPrice
+                        else -> null
+                    }
+                    if (priceLabel != null) {
+                        val dark = LocalDark.current
+                        val ink = if (dark) Vela.openDark else Vela.open
+                        Surface(
+                            color = ink.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(7.dp),
+                        ) {
+                            Text(
+                                priceLabel,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                fontSize = KType.caption,
+                                fontWeight = FontWeight.Bold,
+                                color = ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
-            PlaceMetaLine(place, showStars = false, here = here, showDistance = mapNumber == null, showRating = false)
+            PlaceMetaLine(place, showStars = false, here = here, showDistance = mapNumber == null, showRating = false, showPrice = false)
             place.address?.let {
                 Text(it, fontSize = KType.footnote, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

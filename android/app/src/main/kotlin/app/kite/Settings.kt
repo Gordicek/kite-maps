@@ -386,23 +386,31 @@ object AppSettings {
     var browseControlsLayout: MapControlsLayout by Pref("browseControlsLayout",
         { p -> MapControlsLayout.decode(p.getString("browseControlsLayout", null), MapControlMode.BROWSE) ?: MapControlsLayout.defaultBrowse() },
         { e, v -> e.putString("browseControlsLayout", v.encode()) })
+    private fun loadNavLayout(p: SharedPreferences, key: String, mode: MapControlMode): MapControlsLayout {
+        val raw = p.getString(key, null)
+        val swapped = p.getBoolean("swapMapSides", false)
+        val decoded = MapControlsLayout.decode(raw, mode)
+            ?: return MapControlsLayout.defaultNavigation(mode, swapped)
+        val speedMigratedKey = "navSpeedometerMigrated_${mode.name}"
+        if (MapControlId.SPEEDOMETER !in decoded && !p.getBoolean(speedMigratedKey, false)) {
+            val speedX = if (swapped) 1f else 0f
+            val updated = decoded.copy(items = decoded.items + PlacedMapControl(MapControlId.SPEEDOMETER, speedX, 0.96f))
+            p.edit().putBoolean(speedMigratedKey, true).putString(key, updated.encode()).apply()
+            return updated
+        }
+        if (!p.getBoolean(speedMigratedKey, false)) {
+            p.edit().putBoolean(speedMigratedKey, true).apply()
+        }
+        return decoded
+    }
     var navControlsLayout: MapControlsLayout by Pref("navControlsLayout",
-        { p ->
-            MapControlsLayout.decode(p.getString("navControlsLayout", null), MapControlMode.NAV_DRIVE)
-                ?: MapControlsLayout.defaultNavigation(MapControlMode.NAV_DRIVE, p.getBoolean("swapMapSides", false))
-        },
+        { p -> loadNavLayout(p, "navControlsLayout", MapControlMode.NAV_DRIVE) },
         { e, v -> e.putString("navControlsLayout", v.encode()) })
     var navBikeControlsLayout: MapControlsLayout by Pref("navBikeControlsLayout",
-        { p ->
-            MapControlsLayout.decode(p.getString("navBikeControlsLayout", null), MapControlMode.NAV_BIKE)
-                ?: MapControlsLayout.defaultNavigation(MapControlMode.NAV_BIKE, p.getBoolean("swapMapSides", false))
-        },
+        { p -> loadNavLayout(p, "navBikeControlsLayout", MapControlMode.NAV_BIKE) },
         { e, v -> e.putString("navBikeControlsLayout", v.encode()) })
     var navWalkControlsLayout: MapControlsLayout by Pref("navWalkControlsLayout",
-        { p ->
-            MapControlsLayout.decode(p.getString("navWalkControlsLayout", null), MapControlMode.NAV_WALK)
-                ?: MapControlsLayout.defaultNavigation(MapControlMode.NAV_WALK, p.getBoolean("swapMapSides", false))
-        },
+        { p -> loadNavLayout(p, "navWalkControlsLayout", MapControlMode.NAV_WALK) },
         { e, v -> e.putString("navWalkControlsLayout", v.encode()) })
 
     var bikeAheadStrip by bool("bikeAheadStrip", true)
@@ -503,7 +511,8 @@ object AppSettings {
             navBikeControlsLayout = MapControlsLayout.defaultNavigation(MapControlMode.NAV_BIKE, false)
             navWalkControlsLayout = MapControlsLayout.defaultNavigation(MapControlMode.NAV_WALK, false)
             navigationPictureInPicture = true
-            portraitPip = false
+            portraitPip = true
+            widePip = false
             navigationHoldAnywhere = false
             navigationPlaces = false
             guidanceCardStyle = GuidanceCardStyle.CLASSIC
@@ -600,7 +609,8 @@ object AppSettings {
         TravelMode.BIKE -> bikeEngine
     }
     var navigationHoldAnywhere by bool("navigationHoldAnywhere")
-    var portraitPip by bool("portraitPip")
+    var portraitPip by bool("portraitPip", true)
+    var widePip by bool("widePip", false)
     var driveNorthUp by bool("driveNorthUp")
     var browseNorthUp by bool("browseNorthUp", true)
     var preloadRouteProfile by bool("preloadRouteProfile", true)
@@ -880,7 +890,8 @@ object PlaceCodec {
     fun toMap(p: Place): Map<String, Any?> = linkedMapOf(
         "id" to p.id, "name" to p.name, "lat" to p.location.lat, "lng" to p.location.lng, "source" to p.source,
         "category" to p.category, "address" to p.address, "rating" to p.rating, "reviewCount" to p.reviewCount,
-        "priceText" to p.priceText, "website" to p.website, "phone" to p.phone, "statusText" to p.statusText,
+        "priceText" to p.priceText, "priceLevel" to p.priceLevel, "avgPricePerPerson" to p.avgPricePerPerson,
+        "website" to p.website, "phone" to p.phone, "statusText" to p.statusText,
         "openNow" to p.openNow, "permanentlyClosed" to p.permanentlyClosed, "hours" to p.hours, "photoUrls" to p.photoUrls,
         "featuredReview" to p.featuredReview, "editorialSummary" to p.editorialSummary,
         "about" to p.about.map { mapOf("title" to it.title, "items" to it.items) },
@@ -894,7 +905,8 @@ object PlaceCodec {
         return Place(
             id = m["id"].text() ?: return null, name = m["name"].text() ?: "", location = LatLng(lat, lng),
             source = m["source"].text() ?: "osm", category = m["category"].text(), address = m["address"].text(),
-            rating = m["rating"].num(), reviewCount = m["reviewCount"].int(), priceText = m["priceText"].text(),
+            rating = m["rating"].num(), reviewCount = m["reviewCount"].int(),
+            priceText = m["priceText"].text(), priceLevel = m["priceLevel"].int(), avgPricePerPerson = m["avgPricePerPerson"].int(),
             website = m["website"].text(), phone = m["phone"].text(), statusText = m["statusText"].text(),
             openNow = m["openNow"] as? Boolean, permanentlyClosed = m["permanentlyClosed"] as? Boolean ?: false,
             hours = m["hours"].asList()?.filterIsInstance<String>() ?: emptyList(),

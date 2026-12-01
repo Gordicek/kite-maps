@@ -350,7 +350,9 @@ object SearchParser {
         "category" to listOf(1, 13, 0),
         "rating" to listOf(1, 4, 7),
         "reviewCount" to listOf(1, 4, 8),
+        "priceLevel" to listOf(1, 4, 1),
         "priceText" to listOf(1, 4, 2),
+        "priceRange" to listOf(1, 4, 10),
         "fuelPrice" to listOf(1, 88, 0),
         "popularTimes" to listOf(1, 84),
         "placeType" to listOf(1, 88, 1),
@@ -459,7 +461,14 @@ object SearchParser {
         val joined = components?.joinToString(", ")?.ifEmpty { null }
         p.address = (gstr(field(entry, "address")) ?: joined)?.let { stripNamePrefix(it, name) }
         p.popularTimes = GooglePlaceMedia.popularTimes(field(entry, "popularTimes"))
-        p.priceText = gstr(field(entry, "priceText"))
+        val (parsedPrice, parsedLevel, parsedAvg) = PlacePriceParser.parse(
+            rawText = gstr(field(entry, "priceText")),
+            rawRange = field(entry, "priceRange"),
+            rawLevel = gint(field(entry, "priceLevel")),
+        )
+        p.priceText = parsedPrice
+        p.priceLevel = parsedLevel
+        p.avgPricePerPerson = parsedAvg
         p.website = gstr(field(entry, "website"))
         p.phone = gstr(field(entry, "phone"))
         val rich = gstr(field(entry, "statusRich"))
@@ -515,6 +524,94 @@ object SearchParser {
         trimmed.firstOrNull()?.let { if (!it.isDigit() && it !in ",·–-") return addr }
         val out = trimmed.trimStart(',', '·', '–', '-', ' ')
         return out.ifEmpty { addr }
+    }
+}
+
+/**
+ * Extracts normalized price tier (`1..4` -> `$`..`$$$$`), per-person price range string
+ * (e.g. `"200–400 Kč"`, `"$10–20"`), and numeric midpoint [avgPricePerPerson] from Google Maps entries.
+ */
+object PlacePriceParser {
+    private val rangeRegex = Regex("""(\d[\d\s\u00A0,.]*)\s*[–\-—~]\s*(\d[\d\s\u00A0,.]*)""")
+    private val singleNumberRegex = Regex("""(\d[\d\s\u00A0]*)""")
+
+    private fun extractString(node: Any?): String? {
+        gstr(node)?.takeIf { it.isNotBlank() }?.let { return it }
+        val list = arr(node) ?: return null
+        for (item in list) {
+            extractString(item)?.let { s ->
+                if (s.any(Char::isDigit) || s.any { it in "\$€£" } || "kč" in s.lowercase() || "czk" in s.lowercase()) {
+                    return s
+                }
+            }
+        }
+        return list.firstNotNullOfOrNull(::extractString)
+    }
+
+    private fun cleanInt(token: String): Int? =
+        token.replace("\u00A0", "").replace(" ", "").substringBefore(',').substringBefore('.').toIntOrNull()
+
+    fun parseAvgSpend(text: String?): Int? {
+        val raw = text?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        rangeRegex.find(raw)?.let { m ->
+            val a = cleanInt(m.groupValues[1]) ?: return null
+            val b = cleanInt(m.groupValues[2]) ?: return null
+            if (a > 0 && b >= a) return (a + b) / 2
+        }
+        val num = singleNumberRegex.find(raw)?.groupValues?.get(1)?.let(::cleanInt) ?: return null
+        val lower = raw.lowercase()
+        return when {
+            "+" in raw || "nad" in lower || "over" in lower || "more" in lower -> (num * 1.2).toInt()
+            "do " in lower || "under" in lower || "méně" in lower || "<" in raw -> (num * 0.75).toInt()
+            else -> num
+        }
+    }
+
+    private fun symbolLevel(text: String?): Int? {
+        val s = text?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        for (ch in listOf('$', '€', '£')) {
+            val count = s.count { it == ch }
+            if (count in 1..4 && !s.any(Char::isDigit)) return count
+        }
+        val kcCount = Regex("""kč""", RegexOption.IGNORE_CASE).findAll(s).count()
+        if (kcCount in 1..4 && !s.any(Char::isDigit)) return kcCount
+        return null
+    }
+
+    private fun inferLevelFromSpend(avg: Int, text: String): Int {
+        val lower = text.lowercase()
+        val isCzk = "kč" in lower || "czk" in lower || avg >= 70
+        return if (isCzk) {
+            when {
+                avg <= 200 -> 1
+                avg <= 450 -> 2
+                avg <= 850 -> 3
+                else -> 4
+            }
+        } else {
+            when {
+                avg <= 12 -> 1
+                avg <= 25 -> 2
+                avg <= 50 -> 3
+                else -> 4
+            }
+        }
+    }
+
+    fun parse(rawText: String?, rawRange: Any?, rawLevel: Int?): Triple<String?, Int?, Int?> {
+        val textTrimmed = rawText?.trim()?.takeIf { it.isNotEmpty() }
+        val rangeStr = extractString(rawRange)?.trim()?.takeIf { it.isNotEmpty() }
+        val preferredText = when {
+            rangeStr != null && (rangeStr.any(Char::isDigit) || "kč" in rangeStr.lowercase() || "$" in rangeStr || "€" in rangeStr) -> rangeStr
+            textTrimmed != null -> textTrimmed
+            else -> rangeStr
+        }
+        val avg = parseAvgSpend(preferredText) ?: parseAvgSpend(textTrimmed)
+        val level = rawLevel?.takeIf { it in 1..4 }
+            ?: symbolLevel(textTrimmed)
+            ?: symbolLevel(rangeStr)
+            ?: if (avg != null && preferredText != null) inferLevelFromSpend(avg, preferredText) else null
+        return Triple(preferredText, level, avg)
     }
 }
 
