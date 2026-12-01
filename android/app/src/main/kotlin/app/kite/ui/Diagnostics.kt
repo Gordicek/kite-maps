@@ -10,14 +10,17 @@ import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.kite.*
@@ -37,41 +40,62 @@ import kotlin.coroutines.resume
 /**
  * "Share diagnostics": checks that the services Kite leans on answer, and packs the results
  * (plus, if you choose, a picture of the map) into a ZIP you can send with a bug report.
- * Adapted from Ausbloke's Kite fork (github.com/NotDiscordOfficial/kite-maps), GPL-3.0.
- * Tests use a fixed spot in central London, never your position.
  */
 @Composable
 fun DiagnosticsSettings(model: AppModel) {
     val ctx = LocalContext.current
-    val dark = LocalDark.current
     val scope = rememberCoroutineScope()
     var includeMap by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Ready") }
+    val readyText = kt("Ready", "Připraveno")
+    var status by remember { mutableStateOf(readyText) }
     var report by remember { mutableStateOf<File?>(null) }
 
-    SettingsGroup(footer = "Checks that Waze and OpenStreetMap answer, and puts that with your Kite version, phone model and settings into a small file " +
-        "to send with a bug report. Nothing is sent until you share it. The map picture can show where you are, so leave it off unless it helps.") {
-        ToggleRow("Include a picture of the map", null, 0L, includeMap) { includeMap = it }
-        HorizontalDivider()
-        Text(if (running) "Testing…" else "Run tests", fontSize = KType.body, color = if (running) secondaryText else interfaceAccentText,
-            modifier = Modifier.fillMaxWidth().tap {
+    SettingsGroup(
+        header = kt("Diagnostics", "Diagnostika"),
+        footer = kt(
+            "Checks that Waze and OpenStreetMap answer, and puts that with your Kite version, phone model and settings into a small file to send with a bug report. Nothing is sent until you share it. The map picture can show where you are, so leave it off unless it helps.",
+            "Ověří dostupnost služeb Waze a OpenStreetMap a zabalí výsledek spolu s verzí aplikace, modelem telefonu a nastavením do malého ZIP souboru. Nic se neodesílá bez tvého potvrzení. Snímek mapy může ukázat tvoji polohu.",
+        ),
+    ) {
+        ToggleRow(
+            kt("Include a picture of the map", "Přiložit snímek mapy"),
+            Icons.Filled.Image,
+            0x2563EB,
+            includeMap,
+            detail = kt("Attaches a screenshot of the visible map area.", "Připojí aktuální náhled mapy do diagnostického balíčku."),
+        ) { includeMap = it }
+        RowDivider()
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 52.dp).tap {
                 if (running) return@tap
-                running = true; report = null; status = "Testing…"
+                running = true; report = null; status = kt("Testing…", "Testování…")
                 scope.launch {
                     report = runDiagnostics(ctx, model, includeMap) { status = it }
-                    status = if (report != null) "Ready to share." else "Couldn't make the file."
+                    status = if (report != null) kt("Ready to share.", "Připraveno ke sdílení.")
+                    else kt("Couldn't make the file.", "Nepodařilo se vytvořit soubor.")
                     running = false
                 }
-            }.padding(horizontal = 14.dp, vertical = 14.dp))
-        HorizontalDivider()
-        Text(status, fontSize = KType.footnote, color = secondaryText, modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
+            }.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SettingLabel(
+                if (running) kt("Testing…", "Testování…") else kt("Run tests", "Spustit testy"),
+                Icons.Filled.PlayArrow,
+                0x0F766E,
+                Modifier.weight(1f),
+                detail = status,
+            )
+        }
         report?.let { file ->
-            HorizontalDivider()
-            Row(Modifier.fillMaxWidth().tap { shareFile(ctx, file) }.padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Filled.Share, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
-                Text(localizeLabel("Share diagnostics"), fontSize = KType.body, color = interfaceAccentText)
+            RowDivider()
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 52.dp).tap { shareFile(ctx, file) }.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SettingLabel(kt("Share diagnostics", "Sdílet diagnostiku"), Icons.Filled.Share, 0x64748B, Modifier.weight(1f))
             }
         }
     }
@@ -100,7 +124,7 @@ private suspend fun runDiagnostics(ctx: Context, model: AppModel, includeMap: Bo
         "Service tests (fixed box in central London):",
     )
     suspend fun <T> timed(name: String, work: suspend () -> T?, describe: (T) -> String) {
-        progress("Testing $name…")
+        progress(kt("Testing $name…", "Testování: $name…"))
         val t0 = System.nanoTime()
         val result = runCatching { work() }.getOrNull()
         val ms = (System.nanoTime() - t0) / 1_000_000

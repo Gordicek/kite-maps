@@ -283,7 +283,6 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             val ring = (listOf(frame.at) + sweep + frame.at).map { Point.fromLngLat(it.lng, it.lat) }
             add(Feature.fromGeometry(Polygon.fromLngLats(listOf(ring))))
             add(point(frame.at, mapOf("role" to "position")))
-            frame.links.forEach { add(point(it, mapOf("role" to "link"))) }
         }
         setShape(style, STREET_VIEW, features)
     }
@@ -343,7 +342,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         shownTransitStops = null
         map?.let(::loadGooglePlaces)
         setShape(map?.style?.takeIf { styleReady }, "vela-rail", railFeatures)
-        if (model.streetViewFrame != null) refreshStreetView()
+        refreshStreetView()
         refreshProfileProbe()
         refreshIndoor()
         render()
@@ -758,7 +757,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         addVelaLayers(style)
         refreshRadar(style)
         styleReady = true
-        if (model.streetViewFrame != null) refreshStreetView()
+        refreshStreetView()
         refreshProfileProbe()
         refreshIndoor()
         applyPinSizes(style)
@@ -1512,8 +1511,6 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         src(STREET_VIEW)
         style.addLayer(FillLayer("$STREET_VIEW-cone", STREET_VIEW).withProperties(
             fillColor(c(0x0EA5A4)), fillOpacity(0.35f), fillOutlineColor(c(0x15807C))))
-        style.addLayer(CircleLayer("$STREET_VIEW-walk", STREET_VIEW).withFilter(eq(get("role"), literal("link"))).withProperties(
-            circleRadius(5f), circleColor(c(0x0EA5A4)), circleStrokeColor(Color.WHITE), circleStrokeWidth(1.7f)))
         style.addLayer(CircleLayer("$STREET_VIEW-position", STREET_VIEW).withFilter(eq(get("role"), literal("position"))).withProperties(
             circleRadius(8f), circleColor(c(0x127A79)), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.4f)))
         src("vela-selected")
@@ -1608,7 +1605,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private fun setShape(style: Style?, id: String, features: List<Feature>) {
         val collection = FeatureCollection.fromFeatures(features)
         val native = scenery
-        if (!standardVisible || native?.ready != true || !native.renders(id)) {
+        if (features.isEmpty() || !standardVisible || native?.ready != true || !native.renders(id)) {
             if (style != null && style.isFullyLoaded) {
                 runCatching { (style.getSource(id) as? GeoJsonSource)?.setGeoJson(collection) }
             }

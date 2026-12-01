@@ -581,11 +581,19 @@ class AppModel {
     val viewport: Pair<LatLng, Double?> get() = searchViewport()
     private fun searchViewport(fromMap: Boolean = false): Pair<LatLng, Double?> {
         val initial = LocationService.mapStartPosition() ?: settings.home?.location ?: LatLng(0.0, 0.0)
-        val m = map ?: return Pair(initial, null)
-        val c = m.cameraPosition.target ?: return Pair(initial, null)
-        val b = m.projection.visibleRegion.latLngBounds
-        val span = LatLng(b.latitudeSouth, b.longitudeWest).distanceTo(LatLng(b.latitudeNorth, b.longitudeEast)) / 1.4
+        val liveCam = visibleCamera?.invoke()
+        val m = map
+        val cam = liveCam ?: m?.cameraPosition ?: return Pair(initial, null)
+        val c = cam.target ?: return Pair(initial, null)
         val center = c.kite()
+        val span = if (liveCam != null || m == null) {
+            val metersPerTile = 40_075_016.686 * kotlin.math.cos(Math.toRadians(center.lat)).coerceAtLeast(0.1) /
+                Math.pow(2.0, cam.zoom.coerceIn(1.0, 21.0))
+            metersPerTile * (mapWidthDp.coerceAtLeast(320f) / 256.0) / 1.4
+        } else {
+            val b = m.projection.visibleRegion.latLngBounds
+            LatLng(b.latitudeSouth, b.longitudeWest).distanceTo(LatLng(b.latitudeNorth, b.longitudeEast)) / 1.4
+        }
         // A world view provides little local context for addresses or nearby businesses.
         val here = LocationService.mapStartPosition()
         if (!fromMap && here != null && span > 120_000) return Pair(here, 20_000.0)
@@ -714,8 +722,7 @@ class AppModel {
             } else {
                 if (selected == null) detent = SheetDetent.HALF
                 if (selected == null && places.isNotEmpty() && !fromMap) {
-                    val nearest = places.first().location
-                    frame(places.take(8).filter { nearest.distanceTo(it.location) <= 35_000 }.map { it.location })
+                    frameSearchResults(places)
                 }
             }
         }
@@ -1098,9 +1105,16 @@ class AppModel {
         if (results.isNotEmpty()) {
             detent = SheetDetent.HALF
             if (!restoreViewport) return
-            val nearest = results.first().location
-            frame(results.take(8).filter { nearest.distanceTo(it.location) <= 35_000 }.map { it.location })
+            frameSearchResults(results)
         }
+    }
+
+    private fun frameSearchResults(places: List<Place>) {
+        val first = places.firstOrNull()?.location ?: return
+        val tight = places.take(6).filter { first.distanceTo(it.location) <= 8_000.0 }
+        val cluster = if (tight.size >= 2 || places.size == 1) tight
+        else places.take(6).filter { first.distanceTo(it.location) <= 18_000.0 }.ifEmpty { listOf(places.first()) }
+        frame(cluster.map { it.location }, flat = true)
     }
 
     /** A tap on a place the basemap draws: look it up on Google by name at that spot. */
@@ -3458,14 +3472,14 @@ class AppModel {
         // Showing a place or a route: stop following, or the next fix would pull the map away.
         browseFollowing = false
         val pitch = if (isGuiding || flat) 0.0 else browsePitch
+        val topInset = top.coerceAtMost((mapHeightDp * 0.35f).toInt())
+        val bottomInset = (mapHeightDp * bottomFraction + 20).toInt().coerceAtMost((mapHeightDp * 0.55f).toInt())
         if (points.all { it == first }) {
             MapCam.animate(m, CameraPosition.Builder().target(first.ml()).zoom(MapCam.zoomFor(1200.0, first.lat, mapWidthDp))
-                .tilt(pitch).bearing(0.0).build(), ms = 300, native = nativeCamera)
+                .tilt(pitch).bearing(0.0).build(), padding = intArrayOf(0, topInset, 0, bottomInset), ms = 300, native = nativeCamera)
             return
         }
         val b = LatLngBounds.Builder().apply { points.forEach { include(it.ml()) } }.build()
-        val topInset = top.coerceAtMost((mapHeightDp * 0.35f).toInt())
-        val bottomInset = (mapHeightDp * bottomFraction + 20).toInt().coerceAtMost((mapHeightDp * 0.55f).toInt())
         MapCam.fit(m, b, intArrayOf(40, topInset, 40, bottomInset), ms = duration, native = nativeCamera, pitch = pitch, marginZoom = marginZoom)
     }
 

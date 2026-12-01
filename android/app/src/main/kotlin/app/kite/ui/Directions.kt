@@ -1063,7 +1063,8 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
     val d = model.directions ?: return
     val dark = LocalDark.current
     val ctx = LocalContext.current
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 80.dp),
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()
+        .padding(horizontal = 16.dp).padding(bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val r = d.route
         when {
@@ -1737,12 +1738,22 @@ fun EndpointPicker(model: AppModel, destination: Boolean = false) {
         val savedIds = myPlaces.mapTo(HashSet()) { it.id }
         s.recentPlaces.filterNot { it.id in savedIds }.distinctBy { it.id }.take(6)
     }
-    var jumpToMyPlaces by remember { mutableStateOf(false) }
-    LaunchedEffect(jumpToMyPlaces, query.isBlank()) {
-        if (jumpToMyPlaces && query.isBlank()) {
-            // First item is the picker actions, then the optional recent heading and rows.
-            list.scrollToItem(1 + if (recent.isEmpty()) 0 else 1 + recent.size)
-            jumpToMyPlaces = false
+    var jumpSection by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) keyboard?.hide()
+        }
+    }
+    LaunchedEffect(jumpSection, query.isBlank()) {
+        if (jumpSection != null && query.isBlank()) {
+            val targetIndex = when (jumpSection) {
+                "recent" -> 1
+                "my" -> 1 + if (recent.isEmpty()) 0 else 1 + recent.size
+                "nearby" -> 1 + (if (recent.isEmpty()) 0 else 1 + recent.size) + myPlaces.size
+                else -> 0
+            }
+            list.animateScrollToItem(targetIndex.coerceAtLeast(0))
+            jumpSection = null
         }
     }
     val title = if (destination) "Change destination" else "Change start"
@@ -1797,35 +1808,87 @@ fun EndpointPicker(model: AppModel, destination: Boolean = false) {
 
     PickerPage(title, ::close) {
         PickerSearchField(query, { query = it; submitted = null }, "Search places or addresses", autoFocus = false, onSearch = { search() })
-        if (myPlaces.isNotEmpty()) TextButton({
-            keyboard?.hide()
-            query = ""
-            submitted = null
-            jumpToMyPlaces = true
-        }, Modifier.padding(horizontal = 16.dp).align(Alignment.Start)) {
-            Icon(Icons.Filled.Bookmarks, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(kt("My places", "Moje místa"))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (myPlaces.isNotEmpty()) {
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        keyboard?.hide()
+                        query = ""
+                        submitted = null
+                        jumpSection = "my"
+                    },
+                    label = { Text(kt("My places", "Moje místa"), maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Filled.Bookmarks, null, Modifier.size(17.dp)) },
+                )
+            }
+            FilterChip(
+                selected = false,
+                onClick = {
+                    keyboard?.hide()
+                    query = ""
+                    submitted = null
+                    jumpSection = "nearby"
+                },
+                label = { Text(kt("Nearby", "V okolí"), maxLines = 1) },
+                leadingIcon = { Icon(Icons.Filled.Explore, null, Modifier.size(17.dp)) },
+            )
+            if (recent.isNotEmpty()) {
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        keyboard?.hide()
+                        query = ""
+                        submitted = null
+                        jumpSection = "recent"
+                    },
+                    label = { Text(kt("Recent", "Nedávná"), maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Filled.History, null, Modifier.size(17.dp)) },
+                )
+            }
+            if (!AppSettings.noGoogle) {
+                FilterChip(
+                    selected = osm,
+                    onClick = { withinOsm = !withinOsm },
+                    label = { Text(if (osm) "OpenStreetMap" else kt("All sources", "Všechny zdroje"), maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Filled.TravelExplore, null, Modifier.size(17.dp)) },
+                )
+            }
         }
         val places = if (query.isBlank()) recent + myPlaces else suggestions.places.distinctBy { it.id }.take(25)
         val idleSearch = query.isBlank()
         val recentCount = if (idleSearch) recent.size else 0
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (!AppSettings.noGoogle) {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
-                            FilterChipLabel(if (osm) "OpenStreetMap" else kt("All sources", "Všechny zdroje"), osm, menu = false) { withinOsm = !withinOsm }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            state = list,
+            contentPadding = PaddingValues(bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            item(key = "endpoint-actions") {
+                Surface(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    color = interfaceSurface,
+                    border = if (LocalDark.current && AppSettings.amoledDark) androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)) else null,
+                ) {
+                    Column {
+                        if (!destination || model.userLatLng != null) {
+                            IconRow(Icons.Filled.MyLocation, kt("Your location", "Moje poloha")) {
+                                if (destination) model.userLatLng?.let { pick(Place("here", kt("Your location", "Moje poloha"), it, "pin")) }
+                                else { close(); model.setOrigin(null) }
+                            }
+                            RowDivider()
                         }
-                    }
-                    if (!destination || model.userLatLng != null) {
-                        IconRow(Icons.Filled.MyLocation, kt("Your location", "Moje poloha")) {
-                            if (destination) model.userLatLng?.let { pick(Place("here", kt("Your location", "Moje poloha"), it, "pin")) }
-                            else { close(); model.setOrigin(null) }
+                        IconRow(Icons.Filled.AddLocationAlt, kt("Pick on map", "Vybrat na mapě")) {
+                            model.beginEndpointPin(destination)
                         }
-                    }
-                    IconRow(Icons.Filled.AddLocationAlt, kt("Pick on map", "Vybrat na mapě")) {
-                        model.beginEndpointPin(destination)
                     }
                 }
             }
@@ -1960,9 +2023,12 @@ fun StopPicker(model: AppModel) {
                         val categories = Category.all.filter { it.icon in listOf(Icons.Filled.LocalGasStation,
                             Icons.Filled.LocalCafe, Icons.Filled.Restaurant, Icons.Filled.ShoppingCart,
                             Icons.Filled.LocalParking, Icons.Filled.LocalPharmacy) } +
-                            listOf(Category("EV charging", Icons.Filled.EvStation, "ev charging station"),
+                            listOf(
+                                Category("EV charging", Icons.Filled.EvStation, "ev charging station"),
+                                Category(kt("Rest areas", "Odpočívadla"), Icons.Filled.Park, "rest area"),
                                 Category(if (Fmt.yards) "Toilets" else "Restrooms", Icons.Filled.Wc,
-                                    if (Fmt.yards) "public toilets" else "public restroom"))
+                                    if (Fmt.yards) "public toilets" else "public restroom"),
+                            )
                         item {
                             CategoryTileGrid(categories.distinctBy { it.label }, columns = 3, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { c ->
                                 model.searchStops(c.query)

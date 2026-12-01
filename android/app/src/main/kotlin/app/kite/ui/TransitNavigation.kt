@@ -249,7 +249,8 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
                     }
                 },
                 content = {
-                    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()
+                        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp)) {
                         if (walking != null) {
                             Text(localizeLabel("Walking directions"), color = primaryText, fontWeight = FontWeight.Bold, fontSize = KType.headline)
                             StepsList(walking.route, walking.progress?.nextIndex ?: 0)

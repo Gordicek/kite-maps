@@ -214,7 +214,17 @@ fun LayersSheet(
                                             fontSize = KType.caption,
                                             fontWeight = FontWeight.SemiBold,
                                         )
-                                        Segmented(MapPoiDensity.entries, s.mapPoiDensity, { it.displayName }) { s.mapPoiDensity = it }
+                                        SettingChoiceCards(
+                                            MapPoiDensity.entries.map {
+                                                val icon = when (it) {
+                                                    MapPoiDensity.LESS -> Icons.Filled.FilterAlt
+                                                    MapPoiDensity.BALANCED -> Icons.Filled.FilterCenterFocus
+                                                    MapPoiDensity.MORE -> Icons.Filled.SelectAll
+                                                }
+                                                ChoiceOption(it, it.displayName, icon)
+                                            },
+                                            s.mapPoiDensity,
+                                        ) { s.mapPoiDensity = it }
                                     }
                                 }
                             }
@@ -388,55 +398,36 @@ private fun BasemapPreview(satellite: Boolean, modifier: Modifier) {
 }
 
 @Composable
-private fun PlacesSourceOptions(selected: MapPlacesSource, modes: List<MapPlacesSource>, choose: (MapPlacesSource) -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
-    Row(Modifier.fillMaxWidth().clip(shape).background(interfaceGround).selectableGroup().padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        modes.forEach { mode ->
-            val (icon, label) = when (mode) {
-                MapPlacesSource.BOTH -> Icons.Filled.Layers to kt("Both", "Obě")
-                MapPlacesSource.GOOGLE -> Icons.Filled.Place to "Google"
-                MapPlacesSource.OPENSTREETMAP -> Icons.Filled.Map to "OSM"
-                MapPlacesSource.OFF -> Icons.Filled.VisibilityOff to kt("Off", "Vypnuto")
+internal fun PlacesSourceOptions(selected: MapPlacesSource, modes: List<MapPlacesSource>, choose: (MapPlacesSource) -> Unit) {
+    SettingChoiceCards(
+        modes.map { mode ->
+            when (mode) {
+                MapPlacesSource.BOTH -> ChoiceOption(mode, kt("Both", "Obě"), Icons.Filled.Layers)
+                MapPlacesSource.GOOGLE -> ChoiceOption(mode, "Google", Icons.Filled.Place)
+                MapPlacesSource.OPENSTREETMAP -> ChoiceOption(mode, "OSM", Icons.Filled.Map)
+                MapPlacesSource.OFF -> ChoiceOption(mode, kt("Off", "Vypnuto"), Icons.Filled.VisibilityOff)
             }
-            val on = mode == selected
-            val tint = if (on) interfaceAccentText else secondaryText
-            Column(Modifier.weight(1f).heightIn(min = 54.dp).clip(RoundedCornerShape(12.dp))
-                .background(if (on) interfaceSurface else Color.Transparent)
-                .selectable(on, role = Role.RadioButton) { choose(mode) }.padding(vertical = 7.dp, horizontal = 2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Icon(icon, null, tint = tint, modifier = Modifier.size(19.dp))
-                Text(label, fontSize = KType.caption, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                    color = if (on) primaryText else secondaryText, textAlign = TextAlign.Center, maxLines = 1)
-            }
-        }
-    }
+        },
+        selected,
+        onSelect = choose,
+    )
 }
 
 @Composable
-private fun <T> AppearanceOptions(selected: T, modes: List<T>, automaticLabel: String, choose: (T) -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
-    Row(Modifier.fillMaxWidth().clip(shape).background(interfaceGround).selectableGroup().padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        modes.forEachIndexed { index, mode ->
+internal fun <T> AppearanceOptions(selected: T, modes: List<T>, automaticLabel: String, choose: (T) -> Unit) {
+    SettingChoiceCards(
+        modes.mapIndexed { index, mode ->
             val (icon, label) = when (index) {
                 1 -> Icons.Filled.LightMode to kt("Light", "Světlý")
                 2 -> Icons.Filled.DarkMode to kt("Dark", "Tmavý")
                 3 -> Icons.Filled.WbTwilight to kt("Sunrise", "Slunce")
                 else -> Icons.Filled.SettingsBrightness to automaticLabel
             }
-            val on = mode == selected
-            val tint = if (on) interfaceAccentText else secondaryText
-            Column(Modifier.weight(1f).heightIn(min = 54.dp).clip(RoundedCornerShape(12.dp))
-                .background(if (on) interfaceSurface else Color.Transparent)
-                .selectable(on, role = Role.RadioButton) { choose(mode) }.padding(vertical = 7.dp, horizontal = 2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Icon(icon, if (index == 3) kt("Sunrise and sunset", "Podle východu a západu slunce") else null, tint = tint, modifier = Modifier.size(19.dp))
-                Text(label, fontSize = KType.caption, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                    color = if (on) primaryText else secondaryText, textAlign = TextAlign.Center)
-            }
-        }
-    }
+            ChoiceOption(mode, label, icon)
+        },
+        selected,
+        onSelect = choose,
+    )
 }
 
 @Composable

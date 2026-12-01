@@ -156,7 +156,7 @@ internal fun MapControlsEditorScreen(
                         .padding(top = 60.dp, start = 16.dp, end = 16.dp)
                         .fillMaxWidth()
                         .height(54.dp)
-                        .glass(CircleShape, s.solidMapSearch)
+                        .glass(CircleShape, solid = true)
                         .padding(horizontal = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),

@@ -372,7 +372,8 @@ object SearchParser {
 
     fun parse(root: Any?, near: LatLng?, slim: Boolean = false): List<Place> {
         val entries: List<Any?> = arr(atPath(root, paths["results"]!!))?.takeIf { it.isNotEmpty() }
-            ?: atThisPlaceEntries(root) ?: singleEntry(root) ?: emptyList()
+            ?: (singleEntry(root).orEmpty() + atThisPlaceEntries(root).orEmpty()).takeIf { it.isNotEmpty() }
+            ?: emptyList()
         val seen = HashSet<String>()
         return entries.mapNotNull { toPlace(it, near, slim) }.filter { seen.add(it.featureId ?: it.id) }
     }

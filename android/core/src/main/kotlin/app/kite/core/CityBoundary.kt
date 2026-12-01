@@ -30,12 +30,27 @@ object CityBoundaryLookup {
         "stadt", "gemeinde", "bundesland", "land", "ville", "commune", "pays", "citta", "comune", "ciudad", "municipio", "pais",
     )
 
+    private val commercialNameHints = setOf(
+        "galerie", "gallery", "mall", "shopping", "centrum", "center", "centre", "hotel", "penzion",
+        "restaurace", "restaurant", "bistro", "cafe", "kavar", "bar", "pub", "parkov", "parking",
+        "arena", "stadion", "stadium", "nemocnice", "hospital", "nadrazi", "station", "letiste", "airport",
+        "skola", "school", "univerzit", "university", "muzeum", "museum", "divadlo", "kino", "cinema",
+        "banka", "bank", "obchod", "market", "supermarket", "hypermarket", "lidl", "albert", "kaufland", "tesco", "ikea",
+    )
+
     fun isGeographicCandidate(place: Place): Boolean {
         val cat = Place.fold(place.category.orEmpty())
         if (cat.isNotEmpty()) {
             if (cat in PlaceSearch.geographicCategories || cat in geoKeywords) return true
             return geoKeywords.any { kw -> cat.contains(kw) }
         }
+        // Never treat autocomplete suggestion stubs as full city/country candidates before full resolution.
+        if (place.id.startsWith("suggest:")) return false
+        val foldedName = Place.fold(place.name)
+        if (place.name.isBlank() || place.name.any(Char::isDigit)) return false
+        if (commercialNameHints.any { hint -> foldedName.contains(hint) }) return false
+        // A street address with house/street digits (e.g. "Polská 1201/1, Olomouc") is not a city/country.
+        if (place.address?.any(Char::isDigit) == true) return false
         // Google Maps often returns city/state/country cards with category == null and no commercial metadata.
         val noBusinessMeta = place.rating == null &&
             (place.reviewCount == null || place.reviewCount == 0) &&
@@ -44,7 +59,7 @@ object CityBoundaryLookup {
             place.hours.isEmpty() &&
             !place.fuelStation
         val hasGeoOrigin = place.source == "google" && (!place.featureId.isNullOrBlank() || !place.address.isNullOrBlank())
-        return noBusinessMeta && hasGeoOrigin && place.name.isNotBlank() && place.name.none(Char::isDigit)
+        return noBusinessMeta && hasGeoOrigin
     }
 
     fun isGeographicPlace(place: Place): Boolean = isGeographicCandidate(place)
@@ -128,9 +143,10 @@ object CityBoundaryLookup {
             val displayHead = Place.fold((row["display_name"] as? String).orEmpty().substringBefore(",").trim())
             val exactName = rowName == foldedQuery || displayHead == foldedQuery
 
-            val acceptableDistance = nearInside ||
-                dist <= max(70_000.0, bboxDiag * 0.85) ||
-                (exactName && (cls == "boundary" || kind == "administrative" || kind == "country") && dist <= 350_000.0)
+            val acceptableDistance = when {
+                bboxDiag >= 100_000.0 -> nearInside || (bbox == null && dist <= 45_000.0)
+                else -> nearInside || dist <= max(15_000.0, bboxDiag * 0.65)
+            }
             if (!acceptableDistance) return@mapNotNull null
 
             val importance = (row["importance"] as? String)?.toDoubleOrNull() ?: row["importance"].num() ?: 0.0

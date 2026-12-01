@@ -19,15 +19,38 @@ class SearchRankingTests {
     }
 
     @Test
-    fun `santovka ranks Galerie Santovka first ahead of closer sub-venues`() {
+    fun `santovka ranks Galerie Santovka first ahead of closer sub-venues and never jumps to Slovak village Santovka`() {
         val olomoucCenter = LatLng(49.5938, 17.2509)
         val parking = Place("p1", "Parkoviště P1 Galerie Šantovka", LatLng(49.5905, 17.2550), "google", category = "Parking", rating = 4.1, reviewCount = 45)
         val locker = Place("p2", "Z-BOX Šantovka", LatLng(49.5902, 17.2548), "google", category = "Locker")
         val kfc = Place("p3", "KFC Galerie Šantovka", LatLng(49.5900, 17.2555), "google", category = "Restaurant", rating = 3.9, reviewCount = 210)
         val mall = Place("p4", "Galerie Šantovka", LatLng(49.5892, 17.2562), "google", category = "Shopping mall", rating = 4.5, reviewCount = 12400)
+        val slovakVillage = Place("sk1", "Santovka", LatLng(48.1008, 18.7736), "google", category = "Village", address = "Slovensko")
+        val mallSuggest = Place("suggest:abc", "Santovka Shopping Gallery", LatLng(49.5892, 17.2562), "google", address = "Polská 1, Olomouc")
 
-        val ranked = PlaceSearch.forMap("santovka", olomoucCenter, 12_000.0, listOf(parking, locker, kfc, mall))
+        // Suggest stub must NOT be treated as a geographic boundary candidate.
+        assertEquals(false, CityBoundaryLookup.isGeographicCandidate(mallSuggest))
+
+        val ranked = PlaceSearch.forMap("šantovka", olomoucCenter, 12_000.0, listOf(parking, slovakVillage, locker, kfc, mall), listOf(mallSuggest))
         assertEquals("Galerie Šantovka", ranked.first().name)
+
+        // Nominatim polygon for the Slovak village 170 km away must NEVER match the local mall in Olomouc.
+        val slovakVillageJson = """
+            [{
+              "lat": "48.1008",
+              "lon": "18.7736",
+              "name": "Santovka",
+              "display_name": "Santovka, Slovensko",
+              "class": "boundary",
+              "type": "administrative",
+              "boundingbox": ["48.08", "48.12", "18.75", "18.80"],
+              "geojson": {
+                "type": "Polygon",
+                "coordinates": [[[18.75, 48.08], [18.80, 48.08], [18.80, 48.12], [18.75, 48.12], [18.75, 48.08]]]
+              }
+            }]
+        """.trimIndent().toByteArray()
+        assertEquals(null, CityBoundaryLookup.parse(slovakVillageJson, "Santovka", LatLng(49.5892, 17.2562), "g1"))
     }
 
     @Test

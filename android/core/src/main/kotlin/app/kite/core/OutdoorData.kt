@@ -16,7 +16,8 @@ object OutdoorData {
     private val names = mapOf(WATER to "Drinking water", PARKING to "Parking", "bicycle_parking" to "Bicycle parking",
         "toilets" to "Public toilets", "shelter" to "Shelter", "bench" to "Bench", "viewpoint" to "Viewpoint",
         "picnic_site" to "Picnic site", "bicycle_repair_station" to "Bicycle repair station",
-        "charging_station" to "EV charging stations", "fuel" to "Fuel stations", "pharmacy" to "Pharmacies")
+        "charging_station" to "EV charging stations", "fuel" to "Fuel stations", "pharmacy" to "Pharmacies",
+        "rest_area" to "Rest area")
     private val aliases = mapOf(
         WATER to listOf("drinking water", "water fountain", "water fountains", "water refill", "pitko", "pitka", "pitnou vodu", "pitna voda", "fontanka na piti"),
         PARKING to listOf("parking", "car park", "parking lot", "parking lots", "parkoviste", "parkovani"),
@@ -28,6 +29,8 @@ object OutdoorData {
         "picnic_site" to listOf("picnic site", "picnic sites", "piknik", "piknikova mista"),
         "bicycle_repair_station" to listOf("bicycle repair station", "bike repair", "servis kol"),
         "charging_station" to listOf("ev charging", "ev charging station", "ev charging stations", "dobijeci stanice"),
+        "rest_area" to listOf("rest area", "rest areas", "rest stop", "rest stops", "highway rest area", "motorway services",
+            "odpocivadlo", "odpocivadla", "odpocivka", "odpocivky", "odpocinkova zona"),
         "fuel" to listOf("fuel", "fuel station", "fuel stations", "petrol station", "petrol stations", "gas station", "gas stations",
             "cerpaci stanice", "cerpaci", "benzinka", "benzinky", "benzin", "nafta", "palivo", "tankovani", "tankstelle"),
         "pharmacy" to listOf("pharmacy", "pharmacies", "lekarna", "lekarny"),
@@ -62,6 +65,7 @@ object OutdoorData {
                 nwr["shop"~"^(supermarket|convenience|bakery|bicycle)$"]($b);
                 nwr["tourism"~"^(viewpoint|information|picnic_site)$"]($b);"""
             "viewpoint", "picnic_site" -> """nwr["tourism"="$kind"]($b);"""
+            "rest_area" -> """nwr["highway"~"^(rest_area|services)$"]($b);"""
             in amenities -> """nwr["amenity"="$kind"]($b);"""
             else -> return@withContext emptyList()
         }
@@ -90,6 +94,7 @@ object OutdoorData {
         if (tags["access"] in setOf("private", "no")) return@mapNotNull null
         val type = if (tags["drinking_water"] == "yes" &&
             (tags["amenity"] == "fountain" || tags["man_made"] in listOf("water_tap", "water_well") || tags["natural"] == "spring")) WATER
+        else if (tags["highway"] in listOf("rest_area", "services")) "rest_area"
         else (tags["amenity"] ?: tags["shop"] ?: tags["tourism"]) as? String ?: return@mapNotNull null
         val location = point(row["center"].asMap() ?: row) ?: return@mapNotNull null
         val id = row["id"].long() ?: return@mapNotNull null

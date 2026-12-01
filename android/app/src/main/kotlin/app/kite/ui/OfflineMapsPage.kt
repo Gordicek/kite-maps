@@ -55,10 +55,14 @@ internal fun OfflineMapsPage(model: AppModel) {
     val context = LocalContext.current
     fun size(bytes: Long) = android.text.format.Formatter.formatShortFileSize(context, bytes)
 
+    val cardShape = RoundedCornerShape(20.dp)
+    val cardBorder = if (LocalDark.current && AppSettings.amoledDark) {
+        androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    } else null
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 122.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item("viewport") {
-            Surface(color = interfaceSurface, shape = RoundedCornerShape(24.dp)) {
+            Surface(color = interfaceSurface, shape = cardShape, border = cardBorder) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(kt("Take the map with you", "Mapa na cesty"), fontSize = KType.headline, fontWeight = FontWeight.Bold)
                     Text(kt("Save streets and map labels to view without a connection.", "Uložte si ulice a popisky mapy pro zobrazení bez připojení."),
@@ -72,34 +76,34 @@ internal fun OfflineMapsPage(model: AppModel) {
             }
         }
         if (RouteOfflineStore.enabled || RouteOfflineStore.packs.isNotEmpty()) item("route-maps") {
-            Surface(color = interfaceSurface, shape = RoundedCornerShape(24.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(kt("Mapbox maps along routes", "Mapbox mapy podél tras"), fontWeight = FontWeight.Bold)
+            Surface(color = interfaceSurface, shape = cardShape, border = cardBorder) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(kt("Mapbox maps along routes", "Mapbox mapy podél tras"), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                     if (RouteOfflineStore.enabled) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(kt("Download when a drive starts", "Stahovat při startu jízdy"),
-                                Modifier.weight(1f), color = primaryText)
-                            Switch(AppSettings.downloadMapOnDriveStart, { AppSettings.downloadMapOnDriveStart = it })
-                        }
-                        Text(kt("Automatic downloads use an unmetered connection.", "Automatické stahování používá neměřené připojení."),
-                            color = secondaryText, fontSize = KType.caption)
+                        ToggleRow(
+                            kt("Download when a drive starts", "Stahovat při startu jízdy"),
+                            Icons.Filled.Download,
+                            0x315E91,
+                            AppSettings.downloadMapOnDriveStart,
+                            detail = kt("Automatic downloads use an unmetered connection.", "Automatické stahování používá neměřené připojení."),
+                        ) { AppSettings.downloadMapOnDriveStart = it }
                     }
                     RouteOfflineStore.progress?.let { active ->
-                        Text(active.name, fontWeight = FontWeight.SemiBold)
+                        Text(active.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
                         val fraction = active.fraction
-                        if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                        TextButton(RouteOfflineStore::cancel) { Text(kt("Cancel download", "Zrušit stahování")) }
+                        if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                        else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                        TextButton(RouteOfflineStore::cancel, modifier = Modifier.padding(horizontal = 8.dp)) { Text(kt("Cancel download", "Zrušit stahování")) }
                     }
                     for (pack in RouteOfflineStore.packs.values.sortedBy { it.name }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(pack.name + " · " + size(pack.bytes), Modifier.weight(1f), color = primaryText)
                             TextButton({ RouteOfflineStore.remove(pack) }) { Text(kt("Remove", "Odebrat")) }
                         }
                     }
                     if (RouteOfflineStore.notice != null) {
                         Text(kt("The map download could not be completed.", "Stažení mapy se nepodařilo dokončit."),
-                            color = MaterialTheme.colorScheme.error)
+                            color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
                     }
                 }
             }
@@ -123,7 +127,7 @@ internal fun OfflineMapsPage(model: AppModel) {
                 area.active -> kt("Downloading", "Stahuje se")
                 else -> kt("Paused", "Pozastaveno")
             }
-            Surface(color = interfaceSurface, shape = RoundedCornerShape(20.dp)) {
+            Surface(color = interfaceSurface, shape = RoundedCornerShape(20.dp), border = cardBorder) {
                 Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     val name = catalogue.firstOrNull { it.id == area.regionId }?.displayName ?: area.name
                     Text(name, fontWeight = FontWeight.Bold)
@@ -169,7 +173,7 @@ internal fun OfflineMapsPage(model: AppModel) {
                 if (row.branch && query.isBlank()) opened = ArrayList(if (expanded) opened - region.id else opened + region.id)
                 else if (saved == null && region.parent != null) selected = region
             }
-            Surface(color = interfaceSurface, shape = RoundedCornerShape(16.dp), modifier = Modifier.padding(start = (row.depth * 14).dp)) {
+            Surface(color = interfaceSurface, shape = RoundedCornerShape(16.dp), border = cardBorder, modifier = Modifier.padding(start = (row.depth * 14).dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).tap { choose() }.padding(start = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     Icon(if (expanded) Icons.Filled.ExpandLess else if (row.branch) Icons.Filled.ExpandMore else Icons.Filled.Map,

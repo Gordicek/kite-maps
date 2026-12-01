@@ -1410,12 +1410,10 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         val pano = KiteMap.STREET_VIEW
         st.addLayer(FillLayer("$pano-cone", pano).slot("top")
             .fillColor(0xFF0EA5A4.toInt()).fillOpacity(0.35).fillOutlineColor(0xFF15807C.toInt()).fillEmissiveStrength(1.0))
-        for ((role, radius) in listOf("link" to 5.0, "position" to 8.0)) {
-            st.addLayer(CircleLayer("$pano-$role", pano).slot("top").circleRadius(radius)
-                .filter(Expression.fromRaw("""["==",["get","role"],"$role"]"""))
-                .circleColor(0xFF127A79.toInt()).circleStrokeColor(Color.WHITE).circleStrokeWidth(2.0)
-                .circlePitchAlignment(CirclePitchAlignment.VIEWPORT).circleEmissiveStrength(1.0))
-        }
+        st.addLayer(CircleLayer("$pano-position", pano).slot("top").circleRadius(8.0)
+            .filter(Expression.fromRaw("""["==",["get","role"],"position"]"""))
+            .circleColor(0xFF127A79.toInt()).circleStrokeColor(Color.WHITE).circleStrokeWidth(2.0)
+            .circlePitchAlignment(CirclePitchAlignment.VIEWPORT).circleEmissiveStrength(1.0))
         val selected = "vela-selected"
         st.addLayer(SymbolLayer("kite-vela-selected", selected).slot("top").iconImage(Expression.get("icon"))
             .iconAnchor(Expression.fromRaw("""["coalesce",["get","anchor"],"center"]"""))

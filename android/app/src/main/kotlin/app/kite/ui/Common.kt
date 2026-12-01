@@ -88,6 +88,7 @@ fun BottomSheet(
     stablePeekContent: Boolean = false,
     acceptsInput: Boolean = true,
     onHeaderHeight: ((Dp) -> Unit)? = null,
+    floatingAbove: (@Composable () -> Unit)? = null,
     header: @Composable ColumnScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -194,40 +195,59 @@ fun BottomSheet(
             .padding(horizontal = edgePad)
             .padding(bottom = edgePad)
             .fillMaxWidth()
-            .then(if (stablePeekContent) chrome else Modifier)
             .layout { child, constraints ->
                 val animatedHeight = (if (dragging) target.coerceIn(low, top) else animated.value.coerceIn(0f, containerHeight.toPx()))
                     .roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
                 val settlingToPeek = stablePeekContent && !dragging && effectiveDetent == SheetDetent.PEEK &&
                     animatedHeight > lowestVisible.roundToInt()
-                val contentHeight = if (settlingToPeek) maxOf(animatedHeight, height(SheetDetent.HALF).roundToInt())
+                val baseHeight = if (settlingToPeek) maxOf(animatedHeight, height(SheetDetent.HALF).roundToInt())
                     .coerceAtMost(constraints.maxHeight) else animatedHeight
-                val placeable = child.measure(constraints.copy(minHeight = contentHeight, maxHeight = contentHeight))
-                layout(placeable.width, animatedHeight) { placeable.placeRelative(0, 0) }
+                val placeable = child.measure(constraints.copy(minHeight = baseHeight, maxHeight = constraints.maxHeight))
+                layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
             }
-            .then(if (stablePeekContent) Modifier else chrome)
-            .nestedScroll(connection)
+            .nestedScroll(connection),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            Modifier.fillMaxWidth()
-                .then(if (acceptsInput) Modifier.draggable(rememberDraggableState { delta ->
-                    dragging = true
-                    val anchor = height(effectiveDetent)
-                    drag = (drag + delta).coerceIn(anchor - top, anchor - low)
-                }, Orientation.Vertical,
-                    onDragStarted = { dragging = true }, onDragStopped = { v -> settle(v) })
-                .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {
-                    if (detent == SheetDetent.PEEK) onDetent(SheetDetent.HALF)
-                } else Modifier),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(Modifier.padding(top = 8.dp, bottom = 6.dp).size(36.dp, 4.dp).clip(CircleShape).background(secondaryText.copy(alpha = 0.45f)))
-            val measureHeader = if (onHeaderHeight == null) Modifier else Modifier
-                .wrapContentHeight(Alignment.Top, unbounded = true)
-                .onSizeChanged { onHeaderHeight(with(density) { it.height.toDp() } + 18.dp) }
-            Column(Modifier.fillMaxWidth().then(measureHeader)) { header() }
+        if (floatingAbove != null) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) { floatingAbove() }
         }
-        Column(Modifier.fillMaxWidth().weight(1f)) { content() }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .then(if (stablePeekContent) chrome else Modifier)
+                .layout { child, constraints ->
+                    val animatedHeight = (if (dragging) target.coerceIn(low, top) else animated.value.coerceIn(0f, containerHeight.toPx()))
+                        .roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
+                    val settlingToPeek = stablePeekContent && !dragging && effectiveDetent == SheetDetent.PEEK &&
+                        animatedHeight > lowestVisible.roundToInt()
+                    val contentHeight = if (settlingToPeek) maxOf(animatedHeight, height(SheetDetent.HALF).roundToInt())
+                        .coerceAtMost(constraints.maxHeight) else animatedHeight
+                    val placeable = child.measure(constraints.copy(minHeight = contentHeight, maxHeight = contentHeight))
+                    layout(placeable.width, animatedHeight) { placeable.placeRelative(0, 0) }
+                }
+                .then(if (stablePeekContent) Modifier else chrome),
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .then(if (acceptsInput) Modifier.draggable(rememberDraggableState { delta ->
+                        dragging = true
+                        val anchor = height(effectiveDetent)
+                        drag = (drag + delta).coerceIn(anchor - top, anchor - low)
+                    }, Orientation.Vertical,
+                        onDragStarted = { dragging = true }, onDragStopped = { v -> settle(v) })
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {
+                        if (detent == SheetDetent.PEEK) onDetent(SheetDetent.HALF)
+                    } else Modifier),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.padding(top = 8.dp, bottom = 6.dp).size(36.dp, 4.dp).clip(CircleShape).background(secondaryText.copy(alpha = 0.45f)))
+                val measureHeader = if (onHeaderHeight == null) Modifier else Modifier
+                    .wrapContentHeight(Alignment.Top, unbounded = true)
+                    .onSizeChanged { onHeaderHeight(with(density) { it.height.toDp() } + 18.dp) }
+                Column(Modifier.fillMaxWidth().then(measureHeader)) { header() }
+            }
+            Column(Modifier.fillMaxWidth().weight(1f)) { content() }
+        }
     }
 }
 
@@ -590,7 +610,10 @@ fun FullScreenDialog(onDismiss: () -> Unit, dismissOnBack: Boolean = true, conte
                 w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                 w.setBackgroundDrawableResource(android.R.color.transparent)
                 w.setDimAmount(0f)
-                if (android.os.Build.VERSION.SDK_INT >= 28) w.attributes = w.attributes.apply {
+                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
+                if (android.os.Build.VERSION.SDK_INT >= 30) w.attributes = w.attributes.apply {
+                    layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else if (android.os.Build.VERSION.SDK_INT >= 28) w.attributes = w.attributes.apply {
                     layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
             }

@@ -103,9 +103,7 @@ object PlaceSearch {
                 var places = GoogleClient.shared.search(q, center, spanMeters)
                 if (places.isNotEmpty()) {
                     val top = places.first()
-                    val exactGeoOrSingle = CityBoundaryLookup.isGeographicCandidate(top) &&
-                        (places.size == 1 || Place.fold(top.name.substringBefore(",")) == Place.fold(q))
-                    if (exactGeoOrSingle) return Result(places)
+                    if (places.size == 1 && CityBoundaryLookup.isGeographicCandidate(top)) return Result(places)
                     places = nearFirst(places, center)
                     if (!needsNearbyFallback(places, center)) return Result(places)
                     return Result(withNearbyFallback(places, photonOrNothing(q, center), center))
@@ -160,9 +158,12 @@ object PlaceSearch {
         val nearbyRadius = ((spanMeters ?: 20_000.0) * 0.6).coerceIn(12_000.0, 40_000.0)
         val nearby = ranked.filter { it.location.distanceTo(center) <= nearbyRadius }
         if (exactGeo != null && exactGeo.location.distanceTo(center) > nearbyRadius) {
-            // An exact city/state/country search (e.g. "Praha", "Německo") must not be hijacked by a local café.
-            val localExact = nearby.any { Place.fold(it.name.substringBefore(",")) == foldedQuery }
-            if (!localExact) return listOf(exactGeo)
+            // Only prefer a distant city/village if there is no strong local venue matching the query terms.
+            val localStrong = nearby.any { p ->
+                val nw = SuggestParser.words(p.name)
+                terms.isNotEmpty() && terms.all { t -> nw.any { it == t || (t.length >= 3 && it.startsWith(t)) } }
+            }
+            if (!localStrong) return listOf(exactGeo)
         }
         if (nearby.isNotEmpty()) return nearby
 

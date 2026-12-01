@@ -305,7 +305,24 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                 val placeHalf = (targetCardDp / full.value.coerceAtLeast(1f)).coerceIn(0.36f, 0.56f)
                                 BottomSheet(detent, { if (active) model.detent = it }, full, placePeekHeight, opaque = true,
                                     halfFraction = placeHalf,
-                                    dismissOnDragFromExpanded = false, detentAnimationMillis = MAP_CARD_MOTION_MS, stablePeekContent = true, acceptsInput = active, onDismiss = { if (active) model.closePlace() }, header = {
+                                    dismissOnDragFromExpanded = false, detentAnimationMillis = MAP_CARD_MOTION_MS, stablePeekContent = true, acceptsInput = active, onDismiss = { if (active) model.closePlace() },
+                                    floatingAbove = if (active && model.placeIndoorPlan?.first == shown.id && detent != SheetDetent.FULL) {
+                                        {
+                                            Row(
+                                                Modifier
+                                                    .clip(CircleShape)
+                                                    .glass(CircleShape, solid = true)
+                                                    .tap { model.openIndoor(shown) }
+                                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Icon(Icons.Filled.Apartment, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                                                Text(kt("Indoor floors", "Patra uvnitř"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                                            }
+                                        }
+                                    } else null,
+                                    header = {
                                         Crossfade(peekContent, animationSpec = tween(MAP_CARD_HEADER_MOTION_MS, easing = FastOutSlowInEasing), label = "Place heading") { minimized ->
                                             if (minimized) PlacePeek(model, shown) else PlaceHeader(model, shown)
                                         }
@@ -568,7 +585,7 @@ private fun SearchBar(
     val voice = rememberDictation({ finish(); model.search(it) }) {
         model.notice = kt("Voice input is unavailable on this phone.", "Hlasové zadávání není v tomto telefonu dostupné.")
     }
-    Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(54.dp).glass(CircleShape, AppSettings.solidMapSearch).padding(start = 12.dp, end = 4.dp),
+    Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(54.dp).glass(CircleShape, solid = true).padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         if (editing || model.results.isNotEmpty() || model.selected != null) {
             Box(Modifier.size(44.dp).clip(CircleShape).tap(onBack), contentAlignment = Alignment.Center) {

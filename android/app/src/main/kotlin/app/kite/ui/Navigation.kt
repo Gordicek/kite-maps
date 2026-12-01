@@ -479,8 +479,8 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
         }
         TripSheet("Your trip", "Done", { showSteps = false }) {
             LazyColumn(
-                Modifier.fillMaxSize().navigationBarsPadding(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 56.dp),
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(key = "actions-row-1") {

@@ -189,7 +189,41 @@ internal fun PlaceResultSummary(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(place.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = primaryText,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            PlaceMetaLine(place, showStars = false, here = here, showDistance = mapNumber == null)
+            place.rating?.let { rating ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        color = Vela.star.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(7.dp),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Star, null, tint = Vela.star, modifier = Modifier.size(14.dp))
+                            Text(
+                                String.format(java.util.Locale.US, "%.1f", rating),
+                                fontSize = KType.caption,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = primaryText,
+                            )
+                        }
+                    }
+                    place.reviewCount?.let { count ->
+                        Text(
+                            "${Fmt.count(count)} ${kt("reviews", "hodnocení")}",
+                            fontSize = KType.caption,
+                            fontWeight = FontWeight.SemiBold,
+                            color = primaryText.copy(alpha = 0.85f),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            PlaceMetaLine(place, showStars = false, here = here, showDistance = mapNumber == null, showRating = false)
             place.address?.let {
                 Text(it, fontSize = KType.footnote, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
