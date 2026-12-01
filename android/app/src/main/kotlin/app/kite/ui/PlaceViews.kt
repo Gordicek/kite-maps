@@ -59,6 +59,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
+private val LH_PHOTO_REGEX = Regex("^https://lh\\d+\\.")
+private val PHOTO_SIZE_REGEX = Regex("=w\\d+-h\\d+")
+
 @Composable
 private fun PlaceCardTitle(name: String, lines: Int) {
     Text(name, fontSize = 25.sp, lineHeight = 29.sp, fontWeight = FontWeight.ExtraBold,
@@ -311,8 +314,10 @@ fun PlaceBody(model: AppModel, place: Place) {
         else -> place.photoUrls + mediaPlace.photoUrls
     }
     val reviewPhotos = reviews.orEmpty().flatMap { it.photos }
-    val photos = (basePhotos + reviewPhotos).distinctBy {
-        it.substringBefore('?').replace(Regex("^https://lh\\d+\\."), "https://lh3.").substringBefore('=')
+    val photos = remember(basePhotos, reviewPhotos) {
+        (basePhotos + reviewPhotos).distinctBy {
+            it.substringBefore('?').replace(LH_PHOTO_REGEX, "https://lh3.").substringBefore('=')
+        }
     }
     LaunchedEffect(place.id) {
         val from = model.userLatLng ?: return@LaunchedEffect
@@ -914,6 +919,8 @@ fun PlacePhotoGallery(all: List<String>, place: Place, model: AppModel) {
         ?: if (p.location.distanceTo(place.location) > 2) Geo.bearing(p.location, place.location) else p.heading
     if (!AppSettings.noGoogle) {
         LaunchedEffect(place.id, place.location, place.streetViewHint) {
+            val focusDelay = model.placeFocusDelay()
+            if (focusDelay > 0L) delay(focusDelay)
             val hint = place.streetViewHint
             val resolved = withContext(Dispatchers.IO) {
                 hint?.let { StreetView.byId(it.id) } ?: StreetView.find(place.location)
@@ -1050,7 +1057,7 @@ fun isGooglePhoto(u: String): Boolean {
 }
 
 /** Google photo links carry their size ("=w408-h306-k-no"): ask for a bigger one. */
-fun largePhoto(u: String): String = u.replace(Regex("=w\\d+-h\\d+"), "=w1600-h1200")
+fun largePhoto(u: String): String = u.replace(PHOTO_SIZE_REGEX, "=w1600-h1200")
 
 /** Photos full screen, swiped through. */
 @Composable

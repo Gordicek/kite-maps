@@ -1098,28 +1098,49 @@ private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int,
     val trips = state.trips
     if (trips != null && (state.transitEarlier != null || state.transitLater != null)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton({ model.moveTransitPage(earlier = true) }, enabled = state.transitEarlier != null) {
+            TextButton({ model.moveTransitPage(earlier = true) }, enabled = !state.transitPaging && state.transitEarlier != null) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(kt("Earlier", "Dřívější spoje"))
             }
-            TextButton({ model.moveTransitPage(earlier = false) }, enabled = state.transitLater != null) {
+            TextButton({ model.moveTransitPage(earlier = false) }, enabled = !state.transitPaging && state.transitLater != null) {
                 Text(kt("Later", "Pozdější spoje"))
                 Spacer(Modifier.width(6.dp))
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp))
             }
         }
+        if (state.transitPaging) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(CircleShape))
+        }
     }
     when {
         !trips.isNullOrEmpty() -> {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                trips.forEachIndexed { index, trip ->
-                    val picked = trip.id == state.pickedTrip?.id
-                    TripRow(if (picked) model.latestTransit(trip) ?: trip else trip, picked,
-                        if (picked) model.transitLive else emptyMap()) { openTrip(index, trip.id) }
+            // Single shared 15-second ticker for all trip cards (zero per-row coroutines).
+            var sharedNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    sharedNow = System.currentTimeMillis()
+                    kotlinx.coroutines.delay(15_000L)
                 }
             }
-            Text(localizeLabel("Timetables from Transitous"), fontSize = KType.caption, color = secondaryText, modifier = Modifier.padding(top = 4.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                trips.forEachIndexed { index, trip ->
+                    key(trip.id) {
+                        val picked = trip.id == state.pickedTrip?.id
+                        TripRow(
+                            if (picked) model.latestTransit(trip) ?: trip else trip,
+                            picked,
+                            if (picked) model.transitLive else emptyMap(),
+                            sharedNow,
+                        ) { openTrip(index, trip.id) }
+                    }
+                }
+            }
+            Text(
+                if (state.transitSource == "google") kt("Timetables from Google Maps", "Jízdní řády z Map Google")
+                else localizeLabel("Timetables from Transitous"),
+                fontSize = KType.caption, color = secondaryText, modifier = Modifier.padding(top = 4.dp),
+            )
         }
         trips == null -> Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Text(localizeLabel("Finding transit…"), color = secondaryText)
@@ -1139,13 +1160,17 @@ private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int,
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String, TransitLive>, open: () -> Unit) {
+private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String, TransitLive>, sharedNow: Long, open: () -> Unit) {
     val departure = trip.depart
-    val date = departure?.let(::Date)
-    val today = java.time.LocalDate.now()
-    val departureDate = departure?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
+    val otherDayLabel = remember(departure) {
+        if (departure == null) null else {
+            val today = java.time.LocalDate.now()
+            val departureDate = java.time.Instant.ofEpochMilli(departure).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            if (departureDate != today) java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(Date(departure)) else null
+        }
+    }
     val live = liveUpdates[trip.rides.firstOrNull()?.tripId]
-    val shape = RoundedCornerShape(18.dp)
+    val shape = remember { RoundedCornerShape(18.dp) }
     Column(Modifier.fillMaxWidth().clip(shape).background(interfaceGround)
         .border(1.dp, if (picked) interfaceAccent else secondaryText.copy(alpha = 0.25f), shape)
         .tap(open).padding(start = 12.dp, end = 5.dp, top = 2.dp, bottom = 11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1159,12 +1184,11 @@ private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String,
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, kt("Trip details", "Detail spojení"), tint = primaryText)
             }
         }
-        if (departureDate != null && departureDate != today && date != null) {
-            Text(java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(date),
-                fontSize = KType.caption, color = secondaryText)
+        if (otherDayLabel != null) {
+            Text(otherDayLabel, fontSize = KType.caption, color = secondaryText)
         }
         TransitTimeBar(trip, liveUpdates)
-        LeaveCountdownPill(trip, liveUpdates, compact = true)
+        LeaveCountdownPill(trip, liveUpdates, compact = true, nowOverride = sharedNow)
         // The labels wrap independently of the timeline so even a short connecting leg keeps its name.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             trip.legs.forEachIndexed { i, leg ->

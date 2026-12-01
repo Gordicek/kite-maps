@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -38,15 +39,22 @@ internal fun LeaveCountdownPill(
     trip: TransitTrip,
     live: Map<String, TransitLive>,
     compact: Boolean = false,
+    nowOverride: Long? = null,
 ) {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(trip.id) {
-        while (true) {
-            now = System.currentTimeMillis()
-            kotlinx.coroutines.delay(15_000L)
+    var localNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    if (nowOverride == null) {
+        LaunchedEffect(trip.id) {
+            while (true) {
+                localNow = System.currentTimeMillis()
+                kotlinx.coroutines.delay(15_000L)
+            }
         }
     }
-    val countdown = trip.leaveCountdown(now, live, AppSettings.learnedWalkingPace) ?: return
+    val now = nowOverride ?: localNow
+    val pace = AppSettings.learnedWalkingPace
+    val countdown = remember(trip.id, live, pace, now / 15_000L) {
+        trip.leaveCountdown(now, live, pace)
+    } ?: return
     val urgent = countdown.secondsUntilLeave <= 90L
     val mins = kotlin.math.ceil(countdown.secondsUntilLeave.coerceAtLeast(0L) / 60.0).toInt()
     val label = when {
@@ -200,8 +208,13 @@ private fun PlannerLegRow(leg: TransitLeg, live: TransitLive?, select: () -> Uni
     val exit = live?.exit ?: leg.calls.lastOrNull()
     val tint = if (leg.isWalk) interfaceAccentText else plannerLineColor(leg)
     Surface(onClick = select, shape = RoundedCornerShape(18.dp), color = interfaceGround) {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.fillMaxHeight().width(4.dp).background(tint))
+        Row(
+            Modifier.fillMaxWidth().drawBehind {
+                drawRect(tint, size = androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height))
+            },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Spacer(Modifier.width(4.dp))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (leg.isWalk) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,16 +222,30 @@ private fun PlannerLegRow(leg: TransitLeg, live: TransitLive?, select: () -> Uni
                         Text(kt("Walk", "Pěšky") + " · ${Fmt.duration(leg.durationSeconds)} · ${Fmt.distance(leg.distanceMeters)}",
                             color = primaryText, fontWeight = FontWeight.SemiBold, fontSize = KType.subheadline)
                     }
-                    Text(leg.toName, color = secondaryText, fontSize = KType.caption, maxLines = 2,
+                    val walkDest = leg.toName.takeUnless { it.isBlank() || it == "END" } ?: kt("Destination", "Cíl")
+                    Text(walkDest, color = secondaryText, fontSize = KType.caption, maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LineChip(leg)
-                        Text(leg.operator?.name ?: leg.headsign.orEmpty(), color = secondaryText, fontSize = KType.caption,
+                        val subtitle = listOfNotNull(
+                            leg.headsign?.takeIf(String::isNotBlank)?.let { kt("Towards $it", "Směr $it") },
+                            leg.operator?.name?.takeIf(String::isNotBlank),
+                        ).joinToString(" · ")
+                        Text(subtitle, color = secondaryText, fontSize = KType.caption,
                             overflow = TextOverflow.Ellipsis, maxLines = 2)
                     }
                     JourneyEndpoint(leg.fromName, board?.departure ?: leg.depart, board?.platform,
                         board?.scheduledDeparture ?: leg.scheduledDeparture, board?.departureDelay ?: leg.delayMinutes)
+                    val stopSummary = buildList {
+                        add(Fmt.duration(leg.durationSeconds))
+                        if (leg.stops > 0) add(when (leg.stops) {
+                            1 -> kt("1 stop", "1 zastávka")
+                            in 2..4 -> kt("${leg.stops} stops", "${leg.stops} zastávky")
+                            else -> kt("${leg.stops} stops", "${leg.stops} zastávek")
+                        })
+                    }.joinToString(" · ")
+                    Text(stopSummary, color = secondaryText, fontSize = KType.caption, modifier = Modifier.padding(start = 53.dp))
                     JourneyEndpoint(leg.toName, exit?.arrival ?: leg.arrive, exit?.platform,
                         exit?.scheduledArrival ?: leg.scheduledArrival, exit?.arrivalDelay)
                     PlannerLegStatus(leg, live)
@@ -306,42 +333,59 @@ private fun TransitPlannerLeg(model: AppModel, trip: TransitTrip, index: Int, le
                     }
                 }
             } else {
-                itemsIndexed(leg.calls) { stopIndex, scheduled ->
+                itemsIndexed(leg.calls, key = { i, c -> "${c.stopId ?: c.name}:$i" }) { stopIndex, scheduled ->
                     val call = live?.matchCall(scheduled) ?: scheduled
                     val first = stopIndex == 0
                     val last = stopIndex == leg.calls.lastIndex
-                    val selected = selectedStop == scheduled.at
+                    val validAt = scheduled.at.takeIf { it.lat != 0.0 || it.lng != 0.0 }
+                    val selected = validAt != null && selectedStop == validAt
                     val time = if (last) call.arrival ?: call.departure else call.departure ?: call.arrival
                     val delay = if (last) call.arrivalDelay else call.departureDelay
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp)).background(if (selected) interfaceChip else interfaceGround)
-                        .clickable { model.previewTransitStep(leg, scheduled.at, plannerLegIndex = index) }
-                        .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.width(52.dp)) {
-                            Text(tripTime(time), color = primaryText, fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold)
-                            if (delay != null && delay != 0) Text(transitDelay(delay), color = if (delay > 0) Vela.closed else interfaceAccentText,
-                                fontSize = KType.caption2)
-                        }
-                        Canvas(Modifier.width(20.dp).fillMaxHeight()) {
-                            val x = size.width / 2f
-                            val y = size.height / 2f
-                            drawLine(tint.copy(alpha = 0.62f), Offset(x, if (first) y else 0f),
-                                Offset(x, if (last) y else size.height), strokeWidth = 2.dp.toPx())
-                            drawCircle(tint, radius = (if (selected || first || last) 5.dp else 3.5.dp).toPx(), center = Offset(x, y))
-                        }
-                        Column(Modifier.weight(1f).padding(start = 6.dp, top = 6.dp, bottom = 6.dp)) {
-                            Text(call.name, color = primaryText, fontWeight = if (first || last) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = KType.subheadline)
-                            val label = when {
-                                call.cancelled -> kt("Stop skipped", "Zastávka vynechána")
-                                first -> kt("Board", "Nástup")
-                                last -> kt("Get off", "Výstup")
-                                else -> ""
+                    val showMissingMiddle = first && leg.calls.size == 2 && leg.stops > 1
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp)).background(if (selected) interfaceChip else interfaceGround)
+                                .clickable { model.previewTransitStep(leg, validAt, plannerLegIndex = index) }
+                                .drawBehind {
+                                    val x = (10.dp + 52.dp + 10.dp).toPx()
+                                    val y = size.height / 2f
+                                    drawLine(tint.copy(alpha = 0.62f), Offset(x, if (first) y else 0f),
+                                        Offset(x, if (last) y else size.height), strokeWidth = 2.dp.toPx())
+                                    drawCircle(tint, radius = (if (selected || first || last) 5.dp else 3.5.dp).toPx(), center = Offset(x, y))
+                                }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.width(52.dp)) {
+                                Text(tripTime(time), color = primaryText, fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold)
+                                if (delay != null && delay != 0) Text(transitDelay(delay), color = if (delay > 0) Vela.closed else interfaceAccentText,
+                                    fontSize = KType.caption2)
                             }
-                            val platform = call.platform?.takeIf(String::isNotBlank)?.let { kt("Platform $it", "Nástupiště $it") }
-                            val secondary = listOfNotNull(label.takeIf(String::isNotEmpty), platform).joinToString(" · ")
-                            if (secondary.isNotEmpty()) Text(secondary, color = if (call.cancelled) Vela.closed else secondaryText,
-                                fontSize = KType.caption)
+                            Spacer(Modifier.width(20.dp))
+                            Column(Modifier.weight(1f).padding(start = 6.dp, top = 6.dp, bottom = 6.dp)) {
+                                Text(call.name, color = primaryText, fontWeight = if (first || last) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = KType.subheadline)
+                                val label = when {
+                                    call.cancelled -> kt("Stop skipped", "Zastávka vynechána")
+                                    first -> kt("Board", "Nástup")
+                                    last -> kt("Get off", "Výstup")
+                                    else -> ""
+                                }
+                                val platform = call.platform?.takeIf(String::isNotBlank)?.let { kt("Platform $it", "Nástupiště $it") }
+                                val secondary = listOfNotNull(label.takeIf(String::isNotEmpty), platform).joinToString(" · ")
+                                if (secondary.isNotEmpty()) Text(secondary, color = if (call.cancelled) Vela.closed else secondaryText,
+                                    fontSize = KType.caption)
+                            }
+                        }
+                        if (showMissingMiddle) {
+                            Text(
+                                kt("${leg.stops - 1} intermediate stops · ${Fmt.duration(leg.durationSeconds)}",
+                                    "${leg.stops - 1} mezizastávek · ${Fmt.duration(leg.durationSeconds)}"),
+                                color = secondaryText,
+                                fontSize = KType.caption,
+                                modifier = Modifier.padding(start = 88.dp, top = 2.dp, bottom = 2.dp),
+                            )
                         }
                     }
                 }

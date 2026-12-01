@@ -118,15 +118,40 @@ class BigUpdateFeatureTests {
     }
 
     @Test
-    fun googleTransitUrlUsesTransitModeAndCoordinates() {
+    fun googleTransitUrlAndCursorsSupportOptionsTimezoneAndPaging() {
         val url = GoogleTransitParser.buildTransitUrl(
             origin = LatLng(35.8997, 14.5146),
             destination = LatLng(35.8575, 14.4775),
+            timeMillis = 1_764_500_000_000L,
+            arriveBy = false,
+            options = TransitOptions(direct = true, modes = setOf(TransitModeFilter.BUS)),
+            tzOffsetSeconds = 10_800,
         )
         assertTrue(url.contains("!3e3"))
+        assertTrue(url.contains("!4e2"))
+        assertTrue(url.contains("!5e0"))
+        assertTrue(url.contains("!6e0"))
         assertTrue(url.contains("35.8997"))
-        assertTrue(url.contains("14.5146"))
         assertTrue(url.contains("google.com/maps/dir/"))
+
+        val t1 = TransitTrip(depart = 1_764_500_000_000L, arrive = 1_764_501_800_000L, durationSeconds = 1800.0, transfers = 0, legs = emptyList(), id = "a")
+        val t2 = TransitTrip(depart = 1_764_503_600_000L, arrive = 1_764_505_400_000L, durationSeconds = 1800.0, transfers = 0, legs = emptyList(), id = "b")
+        val earlierRaw = GoogleTransitParser.buildEarlierCursor(listOf(t1, t2), fallbackAnchorMs = 1_764_500_000_000L, tzOffsetSeconds = 3600)
+        val laterRaw = GoogleTransitParser.buildLaterCursor(listOf(t1, t2), fallbackAnchorMs = 1_764_500_000_000L, tzOffsetSeconds = 3600)
+        assertNotNull(earlierRaw)
+        assertNotNull(laterRaw)
+
+        val earlier = GoogleTransitParser.parseCursor(earlierRaw)
+        val later = GoogleTransitParser.parseCursor(laterRaw)
+        assertNotNull(earlier)
+        assertNotNull(later)
+        assertTrue(earlier!!.earlier)
+        assertTrue(earlier.arriveBy)
+        assertEquals(1_764_501_800_000L - 60_000L, earlier.timeMillis)
+        assertEquals(3600L, earlier.tzOffsetSeconds)
+        assertTrue(!later!!.earlier)
+        assertTrue(!later.arriveBy)
+        assertEquals(1_764_503_600_000L + 60_000L, later.timeMillis)
     }
 
     @Test
@@ -136,11 +161,30 @@ class BigUpdateFeatureTests {
         assertNotNull(ono)
         assertEquals(listOf("N95 35,90 Kč", "Nafta 40,50 Kč"), ono!!.labels)
 
-        val avgJson = """[{"kod":"benzin-cz","data":[{"den":"2026-11-29","mena":"CZK","hodnota":37.33}]},{"kod":"motorova-nafta","data":[{"den":"2026-11-29","mena":"CZK","hodnota":41.85}]}]"""
-        val avg = FuelPrices.parseCzechAverageJson(avgJson, 1_700_000_000L)
-        assertNotNull(avg)
-        assertTrue(avg!!.isRegionalAverage)
-        assertEquals(listOf("Ø ČR N95 37,33 Kč", "Nafta 41,85 Kč"), avg.labels)
+        val nowSec = java.time.LocalDate.of(2026, 12, 1)
+            .atStartOfDay(java.time.ZoneId.of("Europe/Prague")).toEpochSecond()
+        val n95Html = """<script>var data = [{"id":101,"x":50.0800,"y":14.4200,"cena":39.4,"nazev":"Benzina ORLEN","z_dne":"30.11.2026"},{"id":102,"x":50.0804,"y":14.4200,"cena":40.9,"nazev":"Shell Praha","z_dne":"29.11.2026"},{"id":103,"x":50.0900,"y":14.4300,"cena":35.5,"nazev":"Old Stale","z_dne":"01.01.2025"}];</script>"""
+        val dieselHtml = """<script>var data = [{"id":101,"x":50.0800,"y":14.4200,"cena":41.9,"nazev":"Benzina ORLEN","z_dne":"30.11.2026"}];</script>"""
+        val stations = FuelPrices.parseCeskyBenzinStations(n95Html, dieselHtml, nowSec)
+        assertEquals(2, stations.size)
+
+        val orlenPlace = Place(id = "p1", name = "ORLEN Benzina", location = LatLng(50.0801, 14.4201), source = "google", category = "Čerpací stanice")
+        val orlenQuote = FuelPrices.matchCzechStation(orlenPlace, stations)
+        assertNotNull(orlenQuote)
+        assertEquals(listOf("N95 39,40 Kč", "Nafta 41,90 Kč"), orlenQuote!!.labels)
+
+        val shellPlace = Place(id = "p2", name = "Shell", location = LatLng(50.0804, 14.4201), source = "google", category = "Čerpací stanice")
+        val shellQuote = FuelPrices.matchCzechStation(shellPlace, stations)
+        assertNotNull(shellQuote)
+        assertEquals(listOf("N95 40,90 Kč"), shellQuote!!.labels)
+
+        // Different major brand across the street (OMV next to Shell/ORLEN) must NOT borrow their price.
+        val omvPlace = Place(id = "p3", name = "OMV", location = LatLng(50.0802, 14.4200), source = "google", category = "Čerpací stanice")
+        assertNull(FuelPrices.matchCzechStation(omvPlace, stations))
+
+        // Far away station with no data returns null (no fake national average).
+        val farPlace = Place(id = "p4", name = "EuroOil", location = LatLng(49.2000, 16.6000), source = "google", category = "Čerpací stanice")
+        assertNull(FuelPrices.matchCzechStation(farPlace, stations))
 
         val ev = Place(id = "ev1", name = "Tesla Supercharger", location = LatLng(50.0, 14.4), source = "google", category = "EV charging station")
         val petrol = Place(id = "f1", name = "Tank ONO", location = LatLng(50.0, 14.4), source = "google", category = "Čerpací stanice")

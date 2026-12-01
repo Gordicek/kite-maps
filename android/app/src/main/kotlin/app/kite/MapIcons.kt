@@ -563,10 +563,13 @@ object MapIcons {
         }
     }
 
+    private val badgeTypeface by lazy { Typeface.create("sans-serif-rounded", Typeface.BOLD) }
+    private val calloutTypeface by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+
     fun badgeWidth(label: String): Float = badgeText(Color.WHITE, false).measureText(label) + 24f
 
     private fun badgeText(color: Int, numbered: Boolean) = paint(color).apply {
-        typeface = Typeface.create("sans-serif-rounded", Typeface.BOLD)
+        typeface = badgeTypeface
         textAlign = Paint.Align.CENTER
         textSize = if (numbered) 15f else 17f
     }
@@ -601,22 +604,25 @@ object MapIcons {
             color = ink
             textSize = 13f
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = calloutTypeface
         }
         val label = android.text.TextUtils.ellipsize(name, text, 156f, android.text.TextUtils.TruncateAt.END).toString()
         val width = text.measureText(label) + 22f
         return image(width, 34f) { canvas ->
             val middle = width / 2
-            val callout = Path().apply { addRoundRect(RectF(1.5f, 1f, width - 1.5f, 26f), 8f, 8f, Path.Direction.CW) }
+            val box = RectF(1.5f, 1f, width - 1.5f, 26f)
             val pointer = Path().apply {
                 moveTo(middle - 5f, 25f)
                 lineTo(middle + 5f, 25f)
                 lineTo(middle, 33.2f)
                 close()
             }
-            callout.op(pointer, Path.Op.UNION)
-            canvas.drawPath(callout, paint(fill))
-            canvas.drawPath(callout, paint(border, Paint.Style.STROKE, 1.25f))
+            val fillPaint = paint(fill)
+            val borderPaint = paint(border, Paint.Style.STROKE, 1.25f)
+            canvas.drawRoundRect(box, 8f, 8f, borderPaint)
+            canvas.drawPath(pointer, borderPaint)
+            canvas.drawRoundRect(box, 8f, 8f, fillPaint)
+            canvas.drawPath(pointer, fillPaint)
             canvas.drawText(label, middle, 13.5f - (text.ascent() + text.descent()) / 2f, text)
         }
     }

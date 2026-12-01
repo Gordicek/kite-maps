@@ -173,17 +173,19 @@ fun BottomSheet(
     }
 
     val floating = !edgeToEdge && detent != SheetDetent.FULL
-    val reduced = AppSettings.reducedMotion
-    val edgePad by animateDpAsState(if (floating) 8.dp else 0.dp,
-        if (reduced) snap() else tween(MAP_CARD_MOTION_MS), label = "sheetPad")
-    val corner by animateDpAsState(if (floating) 34.dp else 28.dp,
-        if (reduced) snap() else tween(MAP_CARD_MOTION_MS), label = "sheetCorner")
-    val elevation by animateDpAsState(if (floating) 5.dp else 0.dp,
-        if (reduced) snap() else tween(MAP_CARD_MOTION_MS), label = "sheetElevation")
-    val shape = if (edgeToEdge) RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        else RoundedCornerShape(corner)
-    val chrome = Modifier.shadow(elevation, shape)
-        .clip(shape).background(interfaceSheet.copy(alpha = if (opaque) 1f else 0.97f))
+    val edgePad = if (floating) 8.dp else 0.dp
+    val shape = remember(edgeToEdge, floating) {
+        if (edgeToEdge) RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        else RoundedCornerShape(if (floating) 30.dp else 26.dp)
+    }
+    val elevation = if (floating) 5.dp else 0.dp
+    val chrome = Modifier
+        .graphicsLayer {
+            shadowElevation = elevation.toPx()
+            this.shape = shape
+            clip = true
+        }
+        .background(interfaceSheet.copy(alpha = if (opaque) 1f else 0.97f))
         .border(0.75.dp, Color.White.copy(alpha = if (dark) 0.12f else 0.5f), shape)
     Column(
         Modifier

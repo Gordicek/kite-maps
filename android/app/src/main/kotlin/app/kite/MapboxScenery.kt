@@ -729,30 +729,42 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             }
             return
         }
-        val key = nav.route.id to (p.alongMeters / 65).toInt()
+        val key = nav.route.id to (p.alongMeters / 90).toInt()
         val now = android.os.SystemClock.elapsedRealtime()
-        if (key == streetRequestKey || now - streetRequestAt < 1300) return
+        if (key == streetRequestKey || now - streetRequestAt < 2500) return
         streetRequestAt = now
         streetRequestKey = key
         val line = nav.route.polyline
-        v.mapboxMap.queryRenderedFeatures(RenderedQueryGeometry(ScreenBox(ScreenCoordinate(0.0, 0.0),
-            ScreenCoordinate(v.width.toDouble(), v.height.toDouble()))),
+        val w = v.width.toDouble()
+        val h = v.height.toDouble()
+        if (w <= 0.0 || h <= 0.0) return
+        // Sample the forward road corridor rather than the full screen to keep native feature queries light.
+        v.mapboxMap.queryRenderedFeatures(RenderedQueryGeometry(ScreenBox(ScreenCoordinate(w * 0.15, h * 0.15),
+            ScreenCoordinate(w * 0.85, h * 0.80))),
             RenderedQueryOptions(listOf(NAMED_ROADS), null)) { result ->
             if (model.nav !== nav || !nav.following || streetRequestKey != key) return@queryRenderedFeatures
-            val ways = result.value.orEmpty().asSequence().take(180).mapNotNull { item ->
-                val feature = item.queriedFeature.feature
-                val path = (feature.geometry() as? LineString)?.coordinates()?.map { it.kite() } ?: return@mapNotNull null
-                val name = feature.getStringProperty("name")?.trim()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-                if (path.size >= 2) name to path else null
-            }.distinct().toList()
-            if (ways.isEmpty()) {
+            val raw = result.value.orEmpty()
+            if (raw.isEmpty()) {
                 // Initial tiles may still be loading at the position of the camera.
                 streetRequestKey = null
                 return@queryRenderedFeatures
             }
             model.scope.launch {
-                val (road, labels) = withContext(Dispatchers.Default) { NavigationStreetLabels.find(line, p.alongMeters, ways) }
+                val computed = withContext(Dispatchers.Default) {
+                    val ways = raw.asSequence().take(120).mapNotNull { item ->
+                        val feature = item.queriedFeature.feature
+                        val path = (feature.geometry() as? LineString)?.coordinates()?.map { it.kite() } ?: return@mapNotNull null
+                        val name = feature.getStringProperty("name")?.trim()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                        if (path.size >= 2) name to path else null
+                    }.distinct().toList()
+                    if (ways.isEmpty()) null else NavigationStreetLabels.find(line, p.alongMeters, ways)
+                }
                 if (model.nav !== nav || !nav.following || streetRequestKey != key) return@launch
+                if (computed == null) {
+                    streetRequestKey = null
+                    return@launch
+                }
+                val (road, labels) = computed
                 nav.nearbyRoadName = road
                 if (streetLabels != labels) {
                     streetLabels = labels
@@ -1037,7 +1049,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         }
         val paletteChanged = previous?.palette != look.palette
         if (themeChanged || paletteChanged || previous.satellite != look.satellite || previous.indoor != look.indoor ||
-            previous.trees != look.trees || previous.buildings != look.buildings || previous.guiding != look.guiding) {
+            previous.trees != look.trees || previous.buildings != look.buildings) {
             if (!look.satellite) {
                 val config = StandardBasemap.config(look.dark, look.palette, look.buildings, look.trees, look.indoor)
                     .mapValuesTo(HashMap()) { (_, value) -> if (value is Boolean) Value.valueOf(value) else Value.valueOf(value.toString()) }

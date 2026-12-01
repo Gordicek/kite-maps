@@ -43,6 +43,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -310,7 +311,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                             val look = AppSettings.driveLook
                             buttonNote = localizeLabel(look.title) to localizeLabel(look.detail)
                         }
-                        MapControlId.COMPASS -> CompassButton(model.mapHeading, model.guidanceCompass, onClick = model::toggleDriveCompass)
+                        MapControlId.COMPASS -> CompassButton({ model.mapHeading }, model.guidanceCompass, onClick = model::toggleDriveCompass)
                         MapControlId.VOICE -> {
                             val icon = when (nav.voiceMode) {
                                 VoiceMode.ALL -> Icons.AutoMirrored.Filled.VolumeUp
@@ -465,7 +466,12 @@ fun TripSheet(title: String, button: String, close: () -> Unit, content: @Compos
             }
         }
     }
-    FullScreenDialog(::dismissAnimated, dismissOnBack = false) {
+    fun dismissNow() {
+        if (closing) return
+        closing = true
+        close()
+    }
+    FullScreenDialog(::dismissNow, dismissOnBack = false) {
         androidx.activity.compose.PredictiveBackHandler(enabled = !closing) { events ->
             try {
                 events.collect { event ->
@@ -474,37 +480,42 @@ fun TripSheet(title: String, button: String, close: () -> Unit, content: @Compos
                 dismissAnimated()
             } catch (_: kotlinx.coroutines.CancellationException) {
                 scope.launch {
-                    progress.animateTo(0f, androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                    progress.animateTo(0f, androidx.compose.animation.core.tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                 }
             }
         }
-        val p = progress.value.coerceIn(0f, 1f)
-        val scale = 1f - 0.18f * p
-        val corner = (28f * p).dp
-        val alpha = (1f - (p * 1.15f - 0.15f).coerceIn(0f, 1f))
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f * (1f - p)))) {
+        val sheetShape = remember { RoundedCornerShape(24.dp) }
+        Box(Modifier.fillMaxSize().drawBehind {
+            val p = progress.value.coerceIn(0f, 1f)
+            drawRect(Color.Black, alpha = 0.28f * (1f - p))
+        }) {
             Column(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        val p = progress.value.coerceIn(0f, 1f)
+                        val scale = 1f - 0.16f * p
                         scaleX = scale
                         scaleY = scale
-                        this.alpha = alpha
+                        alpha = (1f - (p * 1.15f - 0.15f).coerceIn(0f, 1f))
+                        if (p > 0.01f) {
+                            shape = sheetShape
+                            clip = true
+                        }
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
                     }
-                    .clip(RoundedCornerShape(corner))
                     .background(interfaceGround)
                     .systemBarsPadding(),
             ) {
                 Box(Modifier.fillMaxWidth().height(56.dp)) {
-                    IconButton(::dismissAnimated, Modifier.align(Alignment.CenterStart).padding(start = 4.dp)) {
+                    IconButton(::dismissNow, Modifier.align(Alignment.CenterStart).padding(start = 4.dp)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"), tint = interfaceAccentText)
                     }
                     Text(localizeLabel(title), fontSize = KType.headline, fontWeight = FontWeight.SemiBold, color = primaryText,
                         modifier = Modifier.align(Alignment.Center).padding(horizontal = 64.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(localizeLabel(button), fontSize = KType.body, fontWeight = FontWeight.SemiBold, color = interfaceAccentText,
                         modifier = Modifier.align(Alignment.CenterEnd)
-                            .padding(end = 8.dp).clip(RoundedCornerShape(10.dp)).tap(::dismissAnimated).padding(horizontal = 10.dp, vertical = 8.dp))
+                            .padding(end = 8.dp).clip(RoundedCornerShape(10.dp)).tap(::dismissNow).padding(horizontal = 10.dp, vertical = 8.dp))
                 }
                 Column(Modifier.weight(1f).fillMaxWidth(), content = content)
             }
@@ -855,12 +866,12 @@ private fun GuidanceSpeedBadge(nav: Navigator) {
     val moving = nav.speedMps > 1 && !nav.paused && (!nav.gpsLost || nav.estimating)
     LaunchedEffect(nav, moving) {
         if (moving) while (true) {
+            delay(750)
             clock = android.os.SystemClock.elapsedRealtime()
-            delay(200)
         }
     }
-    val (limit, next) = nav.displayedSpeedSigns(clock)
-    SpeedBadge(nav.speedMps, limit, next, reliable = !nav.gpsLost || nav.estimating)
+    val signs by remember(nav) { derivedStateOf { nav.displayedSpeedSigns(clock) } }
+    SpeedBadge(nav.speedMps, signs.first, signs.second, reliable = !nav.gpsLost || nav.estimating)
 }
 
 @Composable

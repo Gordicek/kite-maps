@@ -442,11 +442,45 @@ object Fmt {
     /** "4 min" on foot, from metres in a straight line (a little slower than walking pace for the corners). */
     fun walkMinutes(meters: Double): String = "${maxOf(1, Math.round(meters / 70).toInt())} min"
 
+    @Volatile private var cached24Hour: Boolean? = null
+    @Volatile private var cachedFormatterKey: String = ""
+    @Volatile private var cachedTimeFormatter: java.time.format.DateTimeFormatter? = null
+    @Volatile private var cachedCountLocale: java.util.Locale? = null
+    @Volatile private var cachedCountFormat: java.text.NumberFormat? = null
+
+    fun refreshTimeFormat() {
+        cached24Hour = runCatching { android.text.format.DateFormat.is24HourFormat(KiteApp.app) }.getOrDefault(true)
+    }
+
     fun arrival(s: Double): String = time(Date(System.currentTimeMillis() + (s * 1000).toLong()))
 
-    fun time(d: Date): String = android.text.format.DateFormat.getTimeFormat(KiteApp.app).format(d)
+    fun time(d: Date): String {
+        val is24 = cached24Hour ?: run {
+            val detected = runCatching { android.text.format.DateFormat.is24HourFormat(KiteApp.app) }.getOrDefault(true)
+            cached24Hour = detected
+            detected
+        }
+        val locale = java.util.Locale.getDefault()
+        val zone = java.time.ZoneId.systemDefault()
+        val key = "$is24|${locale.toLanguageTag()}|${zone.id}"
+        var fmt = cachedTimeFormatter
+        if (fmt == null || cachedFormatterKey != key) {
+            fmt = java.time.format.DateTimeFormatter.ofPattern(if (is24) "H:mm" else "h:mm a", locale).withZone(zone)
+            cachedFormatterKey = key
+            cachedTimeFormatter = fmt
+        }
+        return fmt.format(d.toInstant())
+    }
 
-    fun count(n: Int): String = java.text.NumberFormat.getIntegerInstance().format(n)
+    fun count(n: Int): String {
+        val locale = java.util.Locale.getDefault()
+        val nf = if (cachedCountLocale == locale && cachedCountFormat != null) cachedCountFormat!!
+        else java.text.NumberFormat.getIntegerInstance(locale).also {
+            cachedCountLocale = locale
+            cachedCountFormat = it
+        }
+        return synchronized(nf) { nf.format(n) }
+    }
 }
 
 @Composable

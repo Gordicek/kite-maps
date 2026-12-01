@@ -318,9 +318,12 @@ class NavGlide : Choreographer.FrameCallback {
 
     private fun publishPuck(marker: Feature?) {
         publishedPuck = marker
-        val source = map?.style?.getSource(PUCK) as? GeoJsonSource
-        if (marker == null) source?.setGeoJson(org.maplibre.geojson.FeatureCollection.fromFeatures(emptyList()))
-        else source?.setGeoJson(marker)
+        // Skip 60 fps GeoJSON uploads to hidden MapLibre whenever Mapbox Standard is rendering.
+        if (cameraOutput == null) {
+            val source = map?.style?.getSource(PUCK) as? GeoJsonSource
+            if (marker == null) source?.setGeoJson(org.maplibre.geojson.FeatureCollection.fromFeatures(emptyList()))
+            else source?.setGeoJson(marker)
+        }
         onMapPuck?.invoke(marker)
     }
 

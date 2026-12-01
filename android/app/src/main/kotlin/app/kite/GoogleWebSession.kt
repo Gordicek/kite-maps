@@ -250,8 +250,10 @@ internal object GoogleWebSession {
         timeMillis: Long?,
         arriveBy: Boolean,
         lang: String = "en",
-    ): List<TransitTrip> = transitMutex.withLock {
-        val targetUrl = GoogleTransitParser.buildTransitUrl(origin, destination, timeMillis, arriveBy, lang)
+        options: app.kite.core.TransitOptions = app.kite.core.TransitOptions(),
+        tzOffsetSeconds: Long? = null,
+    ): GoogleTransitParser.GoogleTransitResult = transitMutex.withLock {
+        val targetUrl = GoogleTransitParser.buildTransitUrl(origin, destination, timeMillis, arriveBy, lang, options, tzOffsetSeconds)
         val view = withContext(Dispatchers.Main) {
             ensureTransitView(context).also { it.onResume() }
         }
@@ -292,8 +294,11 @@ internal object GoogleWebSession {
                   setTimeout(attempt, 1800);
                 })();
             """.trimIndent()
+            var injected = false
             withContext(Dispatchers.Main) {
                 view.stopLoading()
+                // Clear any previous page's APP_INITIALIZATION_STATE so a residual event never reads stale trips.
+                runCatching { view.evaluateJavascript("try{window.APP_INITIALIZATION_STATE=null;}catch(e){}", null) }
                 transitOnError = { deferred.complete("") }
                 transitOnPageFinished = { v, loadedUrl ->
                     val u = loadedUrl.orEmpty()
@@ -302,20 +307,21 @@ internal object GoogleWebSession {
                             "(function(){var b=document.querySelector('form button[type=\"submit\"],button[aria-label*=\"Accept\"],button[aria-label*=\"Přijmout\"]');if(b)b.click();})();",
                             null,
                         )
-                    } else if (u.contains("/maps/dir/") && pending.containsKey(id)) {
+                    } else if (!injected && u.contains("/maps/dir/") && pending.containsKey(id)) {
+                        injected = true
                         v.evaluateJavascript(extractJs, null)
                     }
                 }
                 view.loadUrl(targetUrl)
             }
             val payload = withTimeoutOrNull(20_000L) { deferred.await() }.orEmpty()
-            if (payload.isBlank()) emptyList()
+            if (payload.isBlank()) GoogleTransitParser.GoogleTransitResult(emptyList(), tzOffsetSeconds)
             else withContext(Dispatchers.Default) {
-                GoogleTransitParser.parse(payload, origin, destination)
+                GoogleTransitParser.parseWithMeta(payload, origin, destination)
             }
         } finally {
             pending.remove(id)
-            withContext(Dispatchers.Main) {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
                 transitOnPageFinished = null
                 transitOnError = null
                 runCatching {

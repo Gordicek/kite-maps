@@ -144,11 +144,16 @@ class MainActivity : ComponentActivity() {
         DriveService.surface(visible = true, pip = isInPictureInPictureMode)
     }
 
+    internal fun setCompassActive(active: Boolean) {
+        if (active) compass.start() else compass.stop()
+    }
+
     override fun onResume() {
         super.onResume()
+        Fmt.refreshTimeFormat()
         LocationService.visible = true
         LocationService.refreshPermission()
-        compass.start()
+        if (model.currentCompass) compass.start()
     }
 
     /** Out of sight and not driving: GPS off to save the battery (back on at onResume). */
@@ -310,8 +315,10 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     LaunchedEffect(look) { scenery.setLook(look) }
     val classicToken = mapboxToken.takeUnless { standardToken != null }
     val classicSatellite = satellite && usableStandardToken == null
-    LaunchedEffect(mapDark, baseMapDark, classicSatellite, classicToken, look.palette) {
-        kiteMap.applyBasemap(mapDark, classicSatellite, classicToken, look.palette, basemapDark = baseMapDark)
+    val classicStandby = usableStandardToken != null
+    LaunchedEffect(model.currentCompass) { activity.setCompassActive(model.currentCompass) }
+    LaunchedEffect(mapDark, baseMapDark, classicSatellite, classicToken, classicStandby, look.palette) {
+        kiteMap.applyBasemap(mapDark, classicSatellite, classicToken, look.palette, basemapDark = baseMapDark, standby = classicStandby)
     }
     LaunchedEffect(s.markerTheme) { kiteMap.refreshMarkerTheme(); scenery.refreshMarkerTheme() }
     LaunchedEffect(s.googleIconPercent, s.osmIconPercent, s.resultIconPercent, s.wazeMapPercent) {
@@ -713,8 +720,8 @@ private fun MapLayersOverlay(model: AppModel, kiteMap: KiteMap, scenery: MapboxS
     fun close() {
         if (!model.showLayers) return
         model.showLayers = false
-        kiteMap.queueViewportRefresh(delayMillis = 170)
-        scope.launch { delay(170); scenery.refreshLamps() }
+        kiteMap.queueViewportRefresh(delayMillis = 250)
+        scope.launch { delay(260); scenery.refreshLamps() }
     }
     androidx.activity.compose.BackHandler(enabled = open, onBack = ::close)
     AnimatedVisibility(visible = open, enter = EnterTransition.None, exit = ExitTransition.None) {

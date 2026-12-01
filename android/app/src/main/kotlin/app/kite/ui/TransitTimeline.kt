@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,22 +28,27 @@ internal fun TransitTimeBar(trip: TransitTrip, live: Map<String, TransitLive>) {
     if (trip.legs.isEmpty()) return
     val waitColor = secondaryText.copy(alpha = 0.22f)
     val walkColor = secondaryText.copy(alpha = 0.72f)
-    val colors = trip.legs.map { if (it.isWalk) walkColor else Color(0xFF000000 or it.mapColor) }
-    val durations = trip.legs.mapIndexed { i, leg ->
-        val status = live[leg.tripId]
-        val departure = status?.board?.departure ?: leg.depart
-        val arrival = status?.exit?.arrival ?: leg.arrive
-        val duration = if (departure != null && arrival != null && arrival > departure)
-            (arrival - departure) / 1000.0 else leg.durationSeconds
-        val wait = trip.boardingWait(i, live)?.seconds ?: 0.0
-        wait to duration.coerceAtLeast(1.0)
+    val barData = remember(trip.id, trip.legs.size, live, walkColor) {
+        val colors = trip.legs.map { if (it.isWalk) walkColor else Color(0xFF000000 or it.mapColor) }
+        val durations = trip.legs.mapIndexed { i, leg ->
+            val status = live[leg.tripId]
+            val departure = status?.board?.departure ?: leg.depart
+            val arrival = status?.exit?.arrival ?: leg.arrive
+            val duration = if (departure != null && arrival != null && arrival > departure)
+                (arrival - departure) / 1000.0 else leg.durationSeconds
+            val wait = trip.boardingWait(i, live)?.seconds ?: 0.0
+            wait to duration.coerceAtLeast(1.0)
+        }
+        val total = durations.sumOf { it.first + it.second }.coerceAtLeast(1.0)
+        val description = trip.legs.zip(durations).joinToString(", ") { (leg, time) ->
+            val movement = if (leg.isWalk) kt("Walk", "Pěšky") else leg.line.ifBlank { leg.vehicle.name.lowercase() }
+            val wait = if (time.first >= 60) kt("Wait ${Fmt.duration(time.first)}, ", "Čekání ${Fmt.duration(time.first)}, ") else ""
+            "$wait$movement ${Fmt.duration(time.second)}"
+        }
+        Triple(colors, durations, total to description)
     }
-    val total = durations.sumOf { it.first + it.second }.coerceAtLeast(1.0)
-    val description = trip.legs.zip(durations).joinToString(", ") { (leg, time) ->
-        val movement = if (leg.isWalk) kt("Walk", "Pěšky") else leg.line.ifBlank { leg.vehicle.name.lowercase() }
-        val wait = if (time.first >= 60) kt("Wait ${Fmt.duration(time.first)}, ", "Čekání ${Fmt.duration(time.first)}, ") else ""
-        "$wait$movement ${Fmt.duration(time.second)}"
-    }
+    val (colors, durations, meta) = barData
+    val (total, description) = meta
     Canvas(Modifier.fillMaxWidth().height(13.dp).clip(RoundedCornerShape(6.dp))
         .semantics { contentDescription = description }.background(waitColor)) {
         var offset = 0.0
@@ -59,7 +65,11 @@ internal fun TransitTimeBar(trip: TransitTrip, live: Map<String, TransitLive>) {
 
 @Composable
 internal fun TransitTransferNotes(trip: TransitTrip, live: Map<String, TransitLive>, fromLeg: Int = 0) {
-    for (risk in trip.transferWarnings(live, AppSettings.learnedWalkingPace).filter { it.afterLeg >= fromLeg }.take(2)) {
+    val pace = AppSettings.learnedWalkingPace
+    val risks = remember(trip.id, live, pace, fromLeg) {
+        trip.transferWarnings(live, pace).filter { it.afterLeg >= fromLeg }.take(2)
+    }
+    for (risk in risks) {
         val color = if (risk.kind == TransferTiming.Kind.TIGHT) {
             if (LocalDark.current) Color(0xFFFFCE85) else Color(0xFF82500F)
         } else if (LocalDark.current) Vela.closedDark else Vela.closed

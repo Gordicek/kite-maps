@@ -86,14 +86,18 @@ internal object NavigationDrawing {
         return .2126 * r + .7152 * g + .0722 * b
     }
 
+    private val nightTransitCache = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+
     /** Lift the same operator color only as much as needed to read against dark map surfaces. */
     fun nightTransit(color: Long): Long {
         val source = color and 0xFFFFFF
-        val minimum = (luminance(0x1B2635L) + 0.05) * 4.5 - 0.05
-        if (luminance(source) >= minimum) return source
-        val rgb = channels(source)
-        return (1..20).asSequence().map { step ->
-            rgb.fold(0L) { acc, value -> (acc shl 8) or (value + (255 - value) * step / 20).toLong() }
-        }.first { luminance(it) >= minimum }
+        return nightTransitCache.computeIfAbsent(source) { key ->
+            val minimum = (luminance(0x1B2635L) + 0.05) * 4.5 - 0.05
+            if (luminance(key) >= minimum) return@computeIfAbsent key
+            val rgb = channels(key)
+            (1..20).asSequence().map { step ->
+                rgb.fold(0L) { acc, value -> (acc shl 8) or (value + (255 - value) * step / 20).toLong() }
+            }.first { luminance(it) >= minimum }
+        }
     }
 }

@@ -112,6 +112,8 @@ data class DirectionsState(
     val transitEarlier: String? = null,
     val transitLater: String? = null,
     val transitQueryEndpoints: Pair<LatLng, LatLng>? = null,
+    val transitSource: String? = null,
+    val transitPaging: Boolean = false,
     val engineOverride: RouteEngine? = null,
 ) {
     fun orderedPlaces(): List<Place?> =
@@ -303,6 +305,9 @@ class AppModel {
     private var tripSavedAt = 0L
     /** Bumped when the map should redraw overlays that don't come from a state value. */
     var mapTick by mutableIntStateOf(0)
+    /** Bumped when async OSRM road/walk shaping updates a Google Transit trip's geometry. */
+    var transitShapeVersion by mutableIntStateOf(0)
+    private var transitShapeJob: Job? = null
     /** Which way the map faces, for the compass button. */
     var mapHeading by mutableStateOf(0.0)
     /**
@@ -1479,7 +1484,11 @@ class AppModel {
         }
     }
 
-    fun selectTrip(i: Int) { edit { it.copy(trip = i) }; frameRoute() }
+    fun selectTrip(i: Int) {
+        edit { it.copy(trip = i) }
+        frameRoute()
+        directions?.takeIf { it.transitSource == "google" }?.pickedTrip?.let(::shapeGoogleTransitTrip)
+    }
 
     fun selectRoute(i: Int) {
         plannedStep = null
@@ -1490,8 +1499,10 @@ class AppModel {
     fun reloadRoutes() {
         if (directions == null) return
         resetPlanRequests()
+        transitShapeJob?.cancel()
         edit { it.copy(routes = emptyMap(), loading = emptySet(), errors = emptyMap(), selected = 0, readyToStartRouteId = null,
-            trips = null, tripsError = null, trip = 0, walkingEntrance = null, avoid = emptyList(), avoidNames = emptyList(), beforeAvoid = null) }
+            trips = null, tripsError = null, trip = 0, transitEarlier = null, transitLater = null, transitQueryEndpoints = null,
+            transitSource = null, transitPaging = false, walkingEntrance = null, avoid = emptyList(), avoidNames = emptyList(), beforeAvoid = null) }
         loadPlan()
     }
 
@@ -1807,15 +1818,67 @@ class AppModel {
         transitPlanJob?.cancel()
         val (from, to) = (if (cursor != null) d.transitQueryEndpoints else planEndpoints()) ?: return
         if (d.stops.isNotEmpty()) {
-            edit { it.copy(trips = emptyList(), transitEarlier = null, transitLater = null,
+            edit { it.copy(trips = emptyList(), transitEarlier = null, transitLater = null, transitPaging = false,
                 tripsError = "Public transport can't go via stops. Remove the stops to see trains and buses.") }
             return
         }
+        val googleCursor = GoogleTransitParser.parseCursor(cursor)
+        val existingTrips = if (googleCursor != null) d.trips.orEmpty() else emptyList()
         transitLoadedAt = System.currentTimeMillis()
-        edit { it.copy(trips = null, tripsError = null, trip = 0, recommendedWalk = null, transitEarlier = null, transitLater = null) }
+        if (googleCursor != null) {
+            // Keep existing trips visible while fetching Earlier/Later Google Transit pages.
+            edit { it.copy(transitPaging = true, tripsError = null) }
+        } else {
+            edit { it.copy(trips = null, tripsError = null, trip = 0, recommendedWalk = null,
+                transitEarlier = null, transitLater = null, transitSource = null, transitPaging = false) }
+        }
         transitPlanJob = scope.launch {
             try {
                 val compareAt = d.transitTime ?: System.currentTimeMillis()
+                val lang = if (PlaceContentLanguage.czech) "cs" else "en"
+                if (googleCursor != null) {
+                    val existingKeys = existingTrips.mapTo(HashSet(), GoogleTransitParser::dedupKey)
+                    var res = runCatching {
+                        GoogleWebSession.planTransit(KiteApp.app, from, to, googleCursor.timeMillis, googleCursor.arriveBy, lang, d.transitOptions, googleCursor.tzOffsetSeconds)
+                    }.getOrNull()
+                    ensureActive()
+                    var tz = res?.tzOffsetSeconds ?: googleCursor.tzOffsetSeconds
+                    var fresh = res?.trips.orEmpty().distinctBy(GoogleTransitParser::dedupKey)
+                        .filter { GoogleTransitParser.dedupKey(it) !in existingKeys }
+                    // On infrequent headways (e.g. Malta 45–60 min buses), retry once with a wider shift.
+                    if (fresh.isEmpty()) {
+                        val widerMs = if (googleCursor.earlier) googleCursor.timeMillis - 60 * 60_000L else googleCursor.timeMillis + 45 * 60_000L
+                        res = runCatching {
+                            GoogleWebSession.planTransit(KiteApp.app, from, to, widerMs, googleCursor.arriveBy, lang, d.transitOptions, tz)
+                        }.getOrNull()
+                        ensureActive()
+                        tz = res?.tzOffsetSeconds ?: tz
+                        fresh = res?.trips.orEmpty().distinctBy(GoogleTransitParser::dedupKey)
+                            .filter { GoogleTransitParser.dedupKey(it) !in existingKeys }
+                    }
+                    val combined = if (fresh.isNotEmpty()) {
+                        (if (googleCursor.earlier) fresh + existingTrips else existingTrips + fresh)
+                            .distinctBy(GoogleTransitParser::dedupKey)
+                            .sortedBy { it.depart ?: Long.MAX_VALUE }
+                    } else existingTrips
+                    val newPick = if (fresh.isNotEmpty()) {
+                        combined.indexOfFirst { it.id == fresh.first().id }.coerceAtLeast(0)
+                    } else directions?.trip ?: 0
+                    val anchor = googleCursor.timeMillis
+                    val nextEarlier = if (fresh.isEmpty() && googleCursor.earlier) {
+                        GoogleTransitParser.encodeCursor(true, anchor - 90 * 60_000L, true, tz)
+                    } else GoogleTransitParser.buildEarlierCursor(combined, anchor, tz)
+                    val nextLater = if (fresh.isEmpty() && !googleCursor.earlier) {
+                        GoogleTransitParser.encodeCursor(false, anchor + 90 * 60_000L, false, tz)
+                    } else GoogleTransitParser.buildLaterCursor(combined, anchor, tz)
+                    edit { it.copy(trips = combined, trip = newPick, transitEarlier = nextEarlier, transitLater = nextLater,
+                        transitQueryEndpoints = from to to, transitSource = "google", transitPaging = false, tripsError = null) }
+                    if (directions?.transit == true) {
+                        frameRoute()
+                        directions?.pickedTrip?.let(::shapeGoogleTransitTrip)
+                    }
+                    return@launch
+                }
                 coroutineScope {
                     val walk = async {
                         d.routes[TravelMode.WALK]?.firstOrNull()
@@ -1834,18 +1897,35 @@ class AppModel {
                     }.getOrNull()
                     ensureActive()
                     var trips = page?.trips.orEmpty()
+                    var earlierCursor = page?.earlier
+                    var laterCursor = page?.later
+                    var source = if (trips.isNotEmpty()) "transitous" else null
                     // Global fallback (Malta, Istanbul, etc.): where Transitous has no coverage, query Google Maps transit.
                     if (trips.isEmpty() && cursor == null && !settings.noGoogle) {
-                        trips = runCatching {
-                            GoogleWebSession.planTransit(KiteApp.app, from, to, d.transitTime, d.arriveBy)
-                        }.getOrDefault(emptyList())
+                        val gRes = runCatching {
+                            GoogleWebSession.planTransit(KiteApp.app, from, to, d.transitTime, d.arriveBy, lang, d.transitOptions)
+                        }.getOrNull()
                         ensureActive()
+                        val gTrips = gRes?.trips.orEmpty().distinctBy(GoogleTransitParser::dedupKey)
+                        if (gTrips.isNotEmpty()) {
+                            trips = gTrips
+                            source = "google"
+                            earlierCursor = GoogleTransitParser.buildEarlierCursor(gTrips, compareAt, gRes?.tzOffsetSeconds)
+                            laterCursor = GoogleTransitParser.buildLaterCursor(gTrips, compareAt, gRes?.tzOffsetSeconds)
+                        } else {
+                            earlierCursor = null
+                            laterCursor = null
+                        }
                     }
                     val preferred = trips.indexOfFirst { it.savedLineKeys() == d.preferredTransitLines }.coerceAtLeast(0)
                     edit { it.copy(trips = trips, trip = preferred,
-                        transitEarlier = page?.earlier, transitLater = page?.later, transitQueryEndpoints = from to to,
+                        transitEarlier = earlierCursor, transitLater = laterCursor, transitQueryEndpoints = from to to,
+                        transitSource = source, transitPaging = false,
                         tripsError = if (trips.isEmpty()) kt("No transit trips found here.", "Pro tuto trasu se nenašlo spojení.") else null) }
-                    if (directions?.transit == true) frameRoute()
+                    if (directions?.transit == true) {
+                        frameRoute()
+                        if (source == "google") directions?.pickedTrip?.let(::shapeGoogleTransitTrip)
+                    }
                     val walking = walk.await()?.takeIf {
                         cursor == null && !d.transitOptions.wheelchair && it.polyline.size >= 2 && Transitous.walkIsFaster(it.durationSeconds, trips, compareAt, d.arriveBy)
                     }
@@ -1855,7 +1935,61 @@ class AppModel {
                 throw e
             } catch (_: Exception) {
                 ensureActive()
-                edit { it.copy(trips = emptyList(), tripsError = Connectivity.explain("Couldn't reach the transit planner.")) }
+                if (existingTrips.isNotEmpty()) {
+                    edit { it.copy(transitPaging = false) }
+                } else {
+                    edit { it.copy(trips = emptyList(), transitPaging = false, tripsError = Connectivity.explain("Couldn't reach the transit planner.")) }
+                }
+            }
+        }
+    }
+
+    /** Asynchronously snaps Google Transit bus & walk legs onto real roads/footpaths via OSRM so they don't cut across water/blocks. */
+    private fun shapeGoogleTransitTrip(trip: TransitTrip) {
+        transitShapeJob?.cancel()
+        transitShapeJob = scope.launch(Dispatchers.IO) {
+            var changed = false
+            var budget = 5
+            for (leg in trip.legs) {
+                if (budget <= 0) break
+                ensureActive()
+                if (leg.isWalk && leg.path.size >= 2) {
+                    val start = leg.path.first()
+                    val end = leg.path.last()
+                    val straight = start.distanceTo(end)
+                    if (straight in 30.0..5_000.0 && leg.path.size <= 6) {
+                        budget--
+                        val walkRoute = runCatching { OSRM.route(start, end, TravelMode.WALK).firstOrNull() }.getOrNull()
+                        if (walkRoute != null && walkRoute.polyline.size >= 2 && Geo.length(walkRoute.polyline) <= straight * 2.5 + 250.0) {
+                            leg.path = walkRoute.polyline
+                            if (leg.walkSteps.isEmpty() && walkRoute.maneuvers.isNotEmpty()) leg.walkSteps = walkRoute.maneuvers
+                            changed = true
+                        }
+                    }
+                } else if (!leg.isWalk && leg.vehicle == TransitLeg.Vehicle.BUS) {
+                    val stopCoords = leg.calls.map { it.at }.filter { it.isWebMercatorCoordinate() && (it.lat != 0.0 || it.lng != 0.0) }
+                    if (stopCoords.size >= 2 && leg.path.size <= stopCoords.size + 1) {
+                        budget--
+                        val sampled = if (stopCoords.size <= 18) stopCoords else {
+                            val step = (stopCoords.size - 1).toDouble() / 17.0
+                            (0..17).map { stopCoords[(it * step).toInt().coerceIn(0, stopCoords.lastIndex)] }
+                        }
+                        val chainLen = Geo.length(sampled)
+                        val road = runCatching {
+                            OSRM.route(sampled.first(), sampled.last(), TravelMode.DRIVE, via = sampled.drop(1).dropLast(1)).firstOrNull()
+                        }.getOrNull()
+                        if (road != null && road.polyline.size >= 2 && Geo.length(road.polyline) <= chainLen * 1.85 + 350.0) {
+                            leg.path = road.polyline
+                            changed = true
+                        }
+                    }
+                }
+            }
+            if (changed) {
+                withContext(Dispatchers.Main) {
+                    transitShapeVersion++
+                    mapTick++
+                }
             }
         }
     }
@@ -2163,14 +2297,18 @@ class AppModel {
             }
         }
         resumeOffer = null
-        // Take control from the route overview immediately, before the first matching pass.
-        followCamera(n, fix)
+        // Match first fix and take control smoothly with one camera update instead of two back-to-back.
         n.handle(fix)
         followCamera(n, fix)
         rememberTrip(n)
         location.setNavigating(true)
-        DriveService.start(KiteApp.app)
-        driveNote(n)
+        scope.launch {
+            delay(220)
+            if (nav === n) {
+                DriveService.start(KiteApp.app)
+                driveNote(n)
+            }
+        }
         if (route.mode == TravelMode.DRIVE && settings.downloadMapOnDriveStart) {
             scope.launch {
                 delay(1_200)

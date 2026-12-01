@@ -36,7 +36,13 @@ class KiteMapSurface(
         val running = activityStarted && (!useStandard || cruiseNeedsClassic)
         if (classicRunning == running) return
         classicRunning = running
-        if (running) classic.onStart() else classic.onStop()
+        if (running) {
+            classic.onStart()
+            classic.onResume()
+        } else {
+            classic.onPause()
+            classic.onStop()
+        }
     }
 
     private fun resolveTargetFps(mode: MapFrameRate): Int {

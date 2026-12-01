@@ -76,9 +76,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         internal const val ARROW_FILL = """["to-color",["coalesce",["get","fill"],"#FFFFFF"]]"""
         internal const val ARROW_EDGE = """["to-color",["coalesce",["get","edge"],"#0F766E"]]"""
         const val TRANSIT_STOPS_ZOOM = 12.5
+        private const val STANDBY_STYLE_JSON = """{"version":8,"sources":{},"layers":[]}"""
         const val RIDE_STOPS = "kite-ride-stops"
-        const val TRANSIT_STOP_RADIUS = """["case",["==",["get","selected"],true],10,5.5]"""
-        const val TRANSIT_STOP_STROKE = """["case",["==",["get","selected"],true],3.5,2]"""
+        const val TRANSIT_STOP_RADIUS = """["case",["==",["get","selected"],true],10,["==",["get","endpoint"],true],5.5,3.2]"""
+        const val TRANSIT_STOP_STROKE = """["case",["==",["get","selected"],true],3.5,["==",["get","endpoint"],true],2,1.5]"""
         const val TRANSIT_VEHICLES = "kite-transit-vehicles"
         private val STOCK_POI = listOf("poi_r1", "poi_r7", "poi_r20", "poi_transit", "airport")
         private fun c(hex: Long, a: Float = 1f) = Color.argb((a * 255).toInt(), ((hex shr 16) and 0xFF).toInt(), ((hex shr 8) and 0xFF).toInt(), (hex and 0xFF).toInt())
@@ -115,11 +116,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         } else {
             native.followCamera(camera, synchronize)
             val time = android.os.SystemClock.elapsedRealtime()
-            if (synchronize || time - lastClassicCamera >= 3_500L) {
+            if (synchronize || time - lastClassicCamera >= 8_000L) {
                 lastClassicCamera = time
                 syncFromScenery(camera, force = synchronize)
                 queueViewportRefresh()
-                native.refreshLamps()
+                if (dark) native.refreshLamps()
             }
         }
         noteVisibleHeading(camera.bearing)
@@ -473,7 +474,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     loadBasemap(m, Basemap(STYLE_URL))
                 }
             }
-            val initial = selectedStyle ?: Basemap(STYLE_URL)
+            val startStandby = AppSettings.standardMap && AppSettings.welcomed && AppSettings.activeMapboxToken != null
+            val initial = selectedStyle ?: if (startStandby) Basemap("standby", json = STANDBY_STYLE_JSON) else Basemap(STYLE_URL)
             selectedStyle = initial
             loadBasemap(m, initial)
             m.addOnMapClickListener { tapped(m, it) }
@@ -596,13 +598,21 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     // Style
 
-    fun applyBasemap(dark: Boolean, satellite: Boolean, token: String?, palette: MapPalette, basemapDark: Boolean = dark) {
+    fun applyBasemap(
+        dark: Boolean,
+        satellite: Boolean,
+        token: String?,
+        palette: MapPalette,
+        basemapDark: Boolean = dark,
+        standby: Boolean = false,
+    ) {
         val lightingChanged = this.dark != dark
         val appearanceChanged = this.dark != dark || mapPalette != palette
         this.dark = dark
         mapPalette = palette
         val id = if (basemapDark) "dark-v11" else "streets-v12"
         val wanted = when {
+            standby -> Basemap("standby", json = STANDBY_STYLE_JSON)
             satellite -> Basemap("satellite", json = SatelliteStyle.json(mapbox = false))
             token == null -> Basemap(STYLE_URL)
             else -> Basemap("mapbox://styles/mapbox/$id", token)
@@ -611,9 +621,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             selectedStyle = wanted
             map?.let { loadBasemap(it, wanted) }
         } else if (appearanceChanged) {
-            if (lightingChanged) map?.style?.transition =
+            if (lightingChanged && !standby) map?.style?.transition =
                 TransitionOptions(if (AppSettings.reducedMotion) 0L else 170L, 0L)
-            repaint()
+            if (!standby) repaint()
             render()
         }
     }
@@ -622,6 +632,16 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val pending = basemap.copy()
         loadingStyle = pending
         styleReady = false
+        if (basemap.url == "standby") {
+            // Keep model.map initialized & alive without downloading OpenFreeMap tiles or rasterizing ~120 icons.
+            m.setStyle(Style.Builder().fromJson(basemap.json ?: STANDBY_STYLE_JSON)) {
+                if (map !== m || loadingStyle !== pending) return@setStyle
+                loadingStyle = null
+                showingMapbox = false
+                styleReady = false
+            }
+            return
+        }
         if (basemap.token != null) MapLibre.getInstance(context, basemap.token, WellKnownTileServer.Mapbox)
         val builder = Style.Builder().apply {
             if (basemap.json == null) fromUri(basemap.url) else fromJson(basemap.json)
@@ -898,6 +918,21 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     private var cachedSuppressSource: List<Place>? = null
     private var cachedSuppressNames: Set<String> = emptySet()
+    private var prebuiltGoogleSource: List<Place>? = null
+    private var prebuiltGoogleFeatures: List<Feature> = emptyList()
+    private var googleStreamSettled = true
+
+    private fun buildAmbientFeatures(places: List<Place>): List<Feature> = places.map { place ->
+        val icon = when {
+            place.source == "transitous" -> "osm-transit"
+            OutdoorData.kind(place.category.orEmpty()) == OutdoorData.WATER -> "osm-drinking_water"
+            OutdoorData.kind(place.category.orEmpty()) == "bicycle_parking" -> "osm-bicycle_parking"
+            else -> MapIcons.ambientName(place)
+        }
+        point(place.location, mapOf("id" to place.id, "icon" to icon, "name" to place.name,
+            "color" to MapIcons.categoryTint(place), "category_en" to place.category, "reviewed" to AmbientPlaces.reviewed(place),
+            "priority" to AmbientPlaces.sortKey(place)))
+    }
 
     private fun showGooglePlaces(style: Style?) {
         val s = model.settings
@@ -914,8 +949,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val groups = OpenMapStyle.visibleGroups(model)
         val searchActive = model.searching || model.results.isNotEmpty()
         val googleLayer = driving || browsing && s.googleMapPlaces && !searchActive
+        // Defer OSM suppression filter updates until POI streaming settles so Mapbox doesn't re-filter OSM tiles 4x mid-pan.
         val suppress = if (googleLayer && groups.isNotEmpty()) {
-            if (cachedSuppressSource === googleVisible) cachedSuppressNames
+            if (!googleStreamSettled && hiddenOsmNames.isNotEmpty()) hiddenOsmNames
+            else if (cachedSuppressSource === googleVisible) cachedSuppressNames
             else AmbientPlaces.osmSuppressionNames(googleVisible).also {
                 cachedSuppressSource = googleVisible
                 cachedSuppressNames = it
@@ -938,25 +975,15 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             scenery?.showAmbientPlaces(googleLayer)
             scenery?.applyOutdoorLayers(suppress)
         }
-        fun features(places: List<Place>) = places.map { place ->
-            val icon = when {
-                place.source == "transitous" -> "osm-transit"
-                OutdoorData.kind(place.category.orEmpty()) == OutdoorData.WATER -> "osm-drinking_water"
-                OutdoorData.kind(place.category.orEmpty()) == "bicycle_parking" -> "osm-bicycle_parking"
-                else -> MapIcons.ambientName(place)
-            }
-            point(place.location, mapOf("id" to place.id, "icon" to icon, "name" to place.name,
-                "color" to MapIcons.categoryTint(place), "category_en" to place.category, "reviewed" to AmbientPlaces.reviewed(place),
-                "priority" to AmbientPlaces.sortKey(place)))
-        }
-        if (shownGooglePlaces != googleVisible) {
+        if (shownGooglePlaces !== googleVisible) {
             shownGooglePlaces = googleVisible
-            setShape(style, "kite-google-places", features(googleVisible))
+            val feats = if (prebuiltGoogleSource === googleVisible) prebuiltGoogleFeatures else buildAmbientFeatures(googleVisible)
+            setShape(style, "kite-google-places", feats)
         }
         val stops = if (!model.isGuiding && s.transitLines) transitStops else emptyList()
-        if (shownTransitStops != stops) {
+        if (shownTransitStops !== stops) {
             shownTransitStops = stops
-            setShape(style, TRANSIT_STOPS, features(stops))
+            setShape(style, TRANSIT_STOPS, buildAmbientFeatures(stops))
         }
     }
 
@@ -1074,9 +1101,22 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val cached = googlePlacesCache[key]
         val old = googlePlaces.takeIf { previous?.let(::compatible) == true }.orEmpty()
         googlePlacesJob = scope.launch {
-            suspend fun publish(retained: List<Place>, fresh: List<Place>): List<Place> {
-                val visible = withContext(Dispatchers.Default) { AmbientPlaces.merge(retained, fresh, center, radius, 260) }
-                if (googleArea == request && googlePlaces != visible) {
+            suspend fun publish(retained: List<Place>, fresh: List<Place>, settled: Boolean): List<Place> {
+                val built = withContext(Dispatchers.Default) {
+                    val visible = AmbientPlaces.merge(retained, fresh, center, radius, 260)
+                    val feats = buildAmbientFeatures(visible)
+                    val names = if (settled) AmbientPlaces.osmSuppressionNames(visible) else null
+                    Triple(visible, feats, names)
+                }
+                val (visible, feats, names) = built
+                if (googleArea == request && (googlePlaces !== visible || settled && !googleStreamSettled)) {
+                    googleStreamSettled = settled
+                    prebuiltGoogleSource = visible
+                    prebuiltGoogleFeatures = feats
+                    if (names != null) {
+                        cachedSuppressSource = visible
+                        cachedSuppressNames = names
+                    }
                     googlePlaces = visible
                     // Native GeoJSON is queued during a gesture and becomes visible on idle.
                     if (viewportMoving) queueViewportRefresh() else render()
@@ -1084,7 +1124,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 return visible
             }
             if (cached != null && cached.expiresAt > time) {
-                publish(old, cached.places)
+                publish(old, cached.places, settled = true)
                 if (googleArea == request) googleRetryAt = cached.expiresAt
                 return@launch
             }
@@ -1092,7 +1132,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             val diskHit = if (!driving) withContext(Dispatchers.IO) {
                 AmbientPlacesCache.lookup(context, center, zoomBucket, maxDistanceMeters = maxOf(distance * 1.6, span * 0.45))
             } else null
-            var shown = publish(old, diskHit?.places ?: cached?.places.orEmpty())
+            var shown = publish(old, diskHit?.places ?: cached?.places.orEmpty(), settled = diskHit?.fresh == true)
             if (diskHit != null && diskHit.fresh) {
                 if (googleArea == request) {
                     googleRetryAt = now() + 240_000
@@ -1124,8 +1164,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 val finished = batch == terms.lastIndex
                 val at = now()
                 val allowInstant = lastPublish == 0L && found.isNotEmpty()
-                if (!finished && !allowInstant && (found.isEmpty() || at - lastPublish < 220)) return@repeat
-                shown = publish(shown, found)
+                if (!finished && !allowInstant && (found.isEmpty() || at - lastPublish < 260)) return@repeat
+                shown = publish(shown, found, settled = finished)
                 lastPublish = at
             }
             // Vela-style cold-start heal: if Google returned a "slim" response stripping review counts, retry "places" once.
@@ -1142,7 +1182,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 }
                 if (healed.isNotEmpty() && googleArea == request) {
                     found += healed
-                    shown = publish(shown, found)
+                    shown = publish(shown, found, settled = true)
                 }
             }
             if (googleArea != request) return@launch
@@ -1619,20 +1659,29 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         setShape(style, "vela-road-name", if (name != null && line.size >= 2) listOf(polyline(line, mapOf("label" to name))) else emptyList())
     }
 
+    private var lastMineRef: List<Any?>? = null
+
     private fun renderMine(style: Style?) {
         val s = model.settings
         val hidden = model.isGuiding || model.directions != null
+        val selected = model.selected
+        val fastRef = listOf(hidden, s.home, s.work, s.parking, s.saved, s.placeFolders, selected?.id)
+        if (lastMineRef == fastRef) return
+        lastMineRef = fastRef
         val items = mutableListOf<Triple<Place, String, String>>()
+        val seenIds = HashSet<String>()
         if (!hidden) {
-            s.home?.let { items.add(Triple(it, "mine-home", "Home")) }
-            s.work?.let { items.add(Triple(it, "mine-work", "Work")) }
-            s.parking?.let { items.add(Triple(it, "mine-parking", "Parked car")) }
+            s.home?.let { if (seenIds.add(it.id)) items.add(Triple(it, "mine-home", "Home")) }
+            s.work?.let { if (seenIds.add(it.id)) items.add(Triple(it, "mine-work", "Work")) }
+            s.parking?.let { if (seenIds.add(it.id)) items.add(Triple(it, "mine-parking", "Parked car")) }
             val folders = s.placeFolders
             val validColors = PlaceFolder.palette.toSet()
+            val folderByPlace = HashMap<String, MutableList<PlaceFolder>>()
+            for (f in folders) for (pid in f.members) folderByPlace.getOrPut(pid) { mutableListOf() }.add(f)
             for (p in s.saved.take(200)) {
-                if (items.any { it.first.id == p.id }) continue
-                val memberOf = folders.filter { p.id in it.members }
-                val icon = if (memberOf.isEmpty()) {
+                if (!seenIds.add(p.id)) continue
+                val memberOf = folderByPlace[p.id]
+                val icon = if (memberOf.isNullOrEmpty()) {
                     "mine-saved"
                 } else {
                     val visibleFolder = memberOf.firstOrNull { it.showOnMap } ?: continue
@@ -1641,8 +1690,6 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 items.add(Triple(p, icon, p.name))
             }
         }
-        val selected = model.selected
-        // The label too, so a renamed place shows its new name.
         val key = items.joinToString(",") { it.first.id + it.second + it.third } + "|" + (selected?.id ?: "")
         if (key == lastMineKey) return
         lastMineKey = key
@@ -2164,18 +2211,20 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 else -> listOfNotNull(session.leg?.takeUnless { it.isWalk })
             }
             val pins = rideLegs.flatMap { leg ->
-                val calls = if (transitPreview != null || model.departurePreview?.id == trip?.id) leg.calls
-                    else if (overview || session == null) listOfNotNull(leg.calls.firstOrNull(), leg.calls.lastOrNull()) else leg.calls
-                calls.map { it to leg }
-            }.filter { it.first.at.isWebMercatorCoordinate() }.distinctBy { it.first.at }
-            setShape(style, RIDE_STOPS, pins.map { (stop, leg) ->
+                leg.calls.mapIndexed { idx, call ->
+                    val endpoint = idx == 0 || idx == leg.calls.lastIndex
+                    Triple(call, leg, endpoint)
+                }
+            }.filter { (stop, _, _) -> stop.at.isWebMercatorCoordinate() && (stop.at.lat != 0.0 || stop.at.lng != 0.0) }
+                .distinctBy { it.first.at }
+            setShape(style, RIDE_STOPS, pins.map { (stop, leg, endpoint) ->
                 val tint = leg.mapColor
                 point(stop.at, mapOf("name" to stop.name, "stopId" to stop.stopId, "mode" to leg.mode, "color" to hex(tint),
-                    "colorNight" to hex(NavigationDrawing.nightTransit(tint)), "selected" to (stop.at == transitPreview?.stop)))
+                    "colorNight" to hex(NavigationDrawing.nightTransit(tint)), "endpoint" to endpoint, "selected" to (stop.at == transitPreview?.stop)))
             })
         }
         val traffic = n?.roadTraffic ?: main?.trafficSpans.orEmpty().takeIf { AppSettings.mapTraffic }.orEmpty()
-        val context = "${trip?.id}|${session?.legIndex}|$overview|${main?.id}|${alts.joinToString { it.id }}"
+        val context = "${trip?.id}|${model.transitShapeVersion}|${session?.legIndex}|$overview|${main?.id}|${alts.joinToString { it.id }}"
         val follows = n?.following == true
         val highlight = model.pathSectionHighlight.takeIf { main != null && it?.first == main.id }
         if (visiblePathSection != highlight || routeContext.isEmpty()) {

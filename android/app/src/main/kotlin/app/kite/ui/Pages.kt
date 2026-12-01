@@ -492,8 +492,10 @@ fun SettingsPage(model: AppModel) {
     val pageState = remember { SeekableTransitionState(currentPage) }
     val pageTransition = rememberTransition(pageState, label = "Settings navigation")
     val scope = rememberCoroutineScope()
+    var predictiveBack by remember { mutableStateOf(false) }
     fun open(destination: SettingsScreen, focus: String? = null) {
         goingBack = false
+        predictiveBack = false
         swipeDirection = 0
         predictiveProgress = 0f
         if (destination != screen) trail = ArrayList(trail + screen.name)
@@ -504,8 +506,9 @@ fun SettingsPage(model: AppModel) {
         controlsInitialMode = mode
         open(SettingsScreen.CONTROLS)
     }
-    fun back() {
+    fun back(fromGesture: Boolean = false) {
         goingBack = true
+        predictiveBack = fromGesture
         predictiveProgress = 0f
         screen = previous
         trail = ArrayList(trail.dropLast(1))
@@ -520,6 +523,7 @@ fun SettingsPage(model: AppModel) {
     LaunchedEffect(currentPage) { pageState.animateTo(currentPage) }
     PredictiveBackHandler(enabled = screen != SettingsScreen.MENU) { events ->
         goingBack = true
+        predictiveBack = true
         swipeDirection = 0
         val destination = SettingsPageMotion(previous, depth - 1)
         try {
@@ -531,8 +535,9 @@ fun SettingsPage(model: AppModel) {
                 predictiveProgress = p
                 pageState.seekTo(p, destination)
             }
-            back()
+            back(fromGesture = true)
         } catch (_: CancellationException) {
+            predictiveBack = false
             predictiveProgress = 0f
             scope.launch { pageState.animateTo(currentPage) }
         }
@@ -546,40 +551,35 @@ fun SettingsPage(model: AppModel) {
     val reduced = AppSettings.reducedMotion
     Box(Modifier.fillMaxSize().background(interfaceGround)) {
         pageTransition.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = {
-            if (reduced) {
-                (fadeIn(tween(90)) togetherWith fadeOut(tween(90))).using(SizeTransform(clip = false))
+            if (reduced || (goingBack && !predictiveBack)) {
+                // Tapping the Back arrow uses a crisp, instant fade (no Android shrink/predictive animation).
+                (fadeIn(tween(95)) togetherWith fadeOut(tween(80))).using(SizeTransform(clip = false))
                     .apply { targetContentZIndex = targetState.depth.toFloat() }
-            } else if (goingBack) {
+            } else if (goingBack && predictiveBack) {
                 val shift = swipeDirection
                 val emphasized = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
-                // Material 3 back navigation: exiting window shrinks cleanly toward the center while the previous screen reveals underneath.
-                val enter = scaleIn(tween(260, easing = emphasized), initialScale = 0.96f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center) +
-                    fadeIn(tween(180))
-                val exit = scaleOut(tween(260, easing = emphasized), targetScale = 0.80f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center) +
-                    slideOutHorizontally(tween(260, easing = emphasized)) { if (shift == 0) 0 else it / 26 * shift } +
-                    fadeOut(tween(150, delayMillis = 100))
+                val enter = scaleIn(tween(220, easing = emphasized), initialScale = 0.96f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center) +
+                    fadeIn(tween(150))
+                val exit = scaleOut(tween(220, easing = emphasized), targetScale = 0.84f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center) +
+                    slideOutHorizontally(tween(220, easing = emphasized)) { if (shift == 0) 0 else it / 26 * shift } +
+                    fadeOut(tween(130, delayMillis = 80))
                 (enter togetherWith exit).using(SizeTransform(clip = false))
                     .apply { targetContentZIndex = targetState.depth.toFloat() }
             } else {
-                val emphasized = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
-                val enter = scaleIn(tween(250, easing = emphasized), initialScale = 0.94f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center) +
-                    fadeIn(tween(190))
-                val exit = scaleOut(tween(240, easing = emphasized), targetScale = 0.97f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center) +
-                    fadeOut(tween(160))
-                (enter togetherWith exit).using(SizeTransform(clip = false))
+                // Fast, zero-jank forward transition.
+                (fadeIn(tween(130)) togetherWith fadeOut(tween(100))).using(SizeTransform(clip = false))
                     .apply { targetContentZIndex = targetState.depth.toFloat() }
             }
         }) { page ->
             val sc = page.screen
-            val isExitingBack = goingBack && page != pageTransition.targetState
-            val cornerTarget = if (!reduced && (isExitingBack || (predictiveProgress > 0.01f && sc == screen))) 28.dp else 0.dp
-            val corner by androidx.compose.animation.core.animateDpAsState(cornerTarget, tween(160), label = "settingsCorner")
-            val shape = RoundedCornerShape(corner)
+            val showGestureRadius = !reduced && predictiveBack && (page != pageTransition.targetState || predictiveProgress > 0.01f)
+            val gestureModifier = if (showGestureRadius) {
+                Modifier.clip(RoundedCornerShape(24.dp))
+            } else Modifier
             Column(
                 Modifier
                     .fillMaxSize()
-                    .then(if (corner > 0.dp) Modifier.shadow(10.dp, shape) else Modifier)
-                    .clip(shape)
+                    .then(gestureModifier)
                     .background(interfaceGround)
                     .statusBarsPadding(),
             ) {
@@ -591,7 +591,7 @@ fun SettingsPage(model: AppModel) {
                         IconButton({
                             if (sc == screen) {
                                 swipeDirection = 0
-                                back()
+                                back(fromGesture = false)
                             }
                         }, Modifier.align(Alignment.CenterStart).padding(start = 4.dp)) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"), tint = interfaceAccentText)

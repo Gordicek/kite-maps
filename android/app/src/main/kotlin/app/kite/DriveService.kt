@@ -144,9 +144,11 @@ class DriveService : Service() {
                           routeProgress: (() -> LiveTripProgress?)? = null) {
             if (!running) return
             val now = android.os.SystemClock.elapsedRealtime()
+            val minInterval = if (mapVisible && !pipVisible) 12_000L else 2_000L
             if (nextTurn == maneuver && (critical == null) == (chip == null) &&
-                title.substringAfter(" · ") == this.title.substringAfter(" · ") && now - shownAt < 2_000) return
-            val progress = routeProgress?.invoke()
+                title.substringAfter(" · ") == this.title.substringAfter(" · ") && now - shownAt < minInterval) return
+            val needFullProgress = (!mapVisible && !pipVisible && Build.VERSION.SDK_INT >= 36) || trip == null
+            val progress = if (needFullProgress) routeProgress?.invoke() else trip
             if (title == this.title && text == this.text && chip == critical && progress == trip && nextTurn == maneuver) return
             this.title = title
             this.text = text
