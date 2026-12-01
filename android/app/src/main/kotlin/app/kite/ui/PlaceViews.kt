@@ -107,6 +107,46 @@ fun PlaceHeader(model: AppModel, place: Place) {
                     model.detent = SheetDetent.FULL
                 }) { PlaceMetaLine(place, showStars = false, here = model.userLatLng) }
                 StatusText(place)
+                val headerIsFuel = remember(place.id, place.category, place.name, place.fuelStation) { FuelPrices.isStation(place) }
+                var headerFuel by remember(place.id) { mutableStateOf(model.searchFuelQuotes[place.id]) }
+                LaunchedEffect(place.id, headerIsFuel) {
+                    if (!headerIsFuel || !place.fuelPrice.isNullOrBlank()) return@LaunchedEffect
+                    val fetched = withContext(Dispatchers.IO) {
+                        runCatching { FuelPrices.quotes(listOf(place), forceRefresh = true)[place.id] }.getOrNull()
+                    }
+                    if (fetched != null) headerFuel = fetched
+                }
+                val headerFuelText = remember(place.fuelPrice, headerFuel, model.searchFuelQuotes[place.id]) {
+                    val q = headerFuel ?: model.searchFuelQuotes[place.id]
+                    when {
+                        q != null && q.labels.isNotEmpty() -> {
+                            val date = if (q.updatedSeconds > 0L) {
+                                runCatching {
+                                    val d = java.time.Instant.ofEpochSecond(q.updatedSeconds)
+                                        .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                                    " (${d.dayOfMonth}.${d.monthValue}.)"
+                                }.getOrDefault("")
+                            } else ""
+                            q.labels.joinToString(" · ") + date
+                        }
+                        !place.fuelPrice.isNullOrBlank() -> place.fuelPrice
+                        else -> null
+                    }
+                }
+                if (headerIsFuel && headerFuelText != null) {
+                    Row(
+                        Modifier
+                            .padding(top = 3.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(interfaceAccent.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.LocalGasStation, null, tint = interfaceAccentText, modifier = Modifier.size(14.dp))
+                        Text(headerFuelText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = interfaceAccentText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
             val saved = AppSettings.isSaved(place)
             CircleIconButton(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
@@ -429,26 +469,9 @@ fun PlaceBody(model: AppModel, place: Place) {
             "About" -> PlaceAbout(place)
             else -> {
                 val showReviews = canReview || allowsGoogle && !mediaPlace.featuredReview.isNullOrBlank()
-                PlaceOverview(model, place)
+                PlaceOverview(model, mediaPlace)
                 if (allowsGoogle) {
                     PopularTimesCard(mediaPlace.popularTimes.ifEmpty { extraPopularTimes })
-                    if (waitForPopularTimes && loadingPopularTimes && mediaPlace.popularTimes.isEmpty() && extraPopularTimes.isEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
-                            Text(kt("Looking for popular times", "Zjišťuji obvyklou návštěvnost"),
-                                color = secondaryText, fontSize = KType.caption)
-                        }
-                    } else if (waitForPopularTimes && checkedPopularTimes && !loadingPopularTimes &&
-                        mediaPlace.popularTimes.isEmpty() && extraPopularTimes.isEmpty()) {
-                        val publicListing = mediaId?.let(GooglePlaceMedia::cid)?.let { "https://www.google.com/maps?cid=$it" }
-                        if (publicListing != null) Column {
-                            Text(kt("Popular times unavailable", "Obvyklá návštěvnost není dostupná"),
-                                color = secondaryText, fontSize = KType.caption)
-                            TextButton({ context.open(publicListing) }) {
-                                Text(kt("Open in Google Maps", "Otevřít v Mapách Google"))
-                            }
-                        }
-                    }
                 }
                 IndoorPlaceActions(model, place, station = TransitMapStop.isStop(place))
                 if (showReviews && (reviews.orEmpty().isNotEmpty() || !mediaPlace.featuredReview.isNullOrBlank())) {
@@ -708,13 +731,13 @@ private fun PlaceActions(model: AppModel, place: Place, driveSeconds: Double?) {
 private fun PlaceOverview(model: AppModel, place: Place) {
     val ctx = LocalContext.current
     var hoursOpen by remember(place.id) { mutableStateOf(false) }
-    val isFuelStation = remember(place.id, place.category, place.name) {
+    val isFuelStation = remember(place.id, place.category, place.name, place.fuelStation) {
         FuelPrices.isStation(place)
     }
     var liveFuel by remember(place.id) { mutableStateOf(model.searchFuelQuotes[place.id]) }
     LaunchedEffect(place.id, isFuelStation) {
-        if (!isFuelStation || liveFuel != null || !place.fuelPrice.isNullOrBlank()) return@LaunchedEffect
-        val fetched = withContext(Dispatchers.IO) { runCatching { FuelPrices.quotes(listOf(place))[place.id] }.getOrNull() }
+        if (!isFuelStation || !place.fuelPrice.isNullOrBlank()) return@LaunchedEffect
+        val fetched = withContext(Dispatchers.IO) { runCatching { FuelPrices.quotes(listOf(place), forceRefresh = true)[place.id] }.getOrNull() }
         if (fetched != null) liveFuel = fetched
     }
     val fuelText = remember(place.fuelPrice, liveFuel, model.searchFuelQuotes[place.id]) {

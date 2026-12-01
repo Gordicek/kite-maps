@@ -348,21 +348,51 @@ object MapIcons {
         })
     }
 
-    /** The head of the turn arrow drawn on the road: big and white with a teal edge, pointing up. */
+    /** The head of the turn arrow drawn on the road in 5 sleek styles, pointing up. */
     fun turnHead(style: RouteArrowStyle = RouteArrowStyle.OUTLINED) = image(64f, 60f) { cv ->
-        val p = Path().apply {
-            when (style) {
-                RouteArrowStyle.OUTLINED -> { moveTo(32f, 8f); lineTo(55f, 45f); lineTo(9f, 45f); close() }
-                RouteArrowStyle.SOLID -> { moveTo(32f, 7f); lineTo(56f, 47f); lineTo(32f, 35f); lineTo(8f, 47f); close() }
-                RouteArrowStyle.OPEN -> { moveTo(11f, 40f); lineTo(32f, 15f); lineTo(53f, 40f) }
+        val edgeColor = Color.parseColor(style.edge)
+        val fillColor = Color.parseColor(style.fill)
+        when (style) {
+            RouteArrowStyle.OUTLINED -> {
+                val p = Path().apply { moveTo(32f, 8f); lineTo(55f, 45f); lineTo(9f, 45f); close() }
+                cv.drawPath(p, paint(edgeColor, Paint.Style.STROKE, 8f).apply { strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND })
+                cv.drawPath(p, paint(fillColor))
+            }
+            RouteArrowStyle.SOLID -> {
+                val p = Path().apply { moveTo(32f, 6f); lineTo(55f, 48f); lineTo(32f, 36f); lineTo(9f, 48f); close() }
+                cv.drawPath(p, paint(edgeColor, Paint.Style.STROKE, 7.5f).apply { strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND })
+                cv.drawPath(p, paint(fillColor))
+            }
+            RouteArrowStyle.OPEN -> {
+                // Sleek twin nested chevrons — sharp, readable, and modern.
+                val top = Path().apply { moveTo(14f, 31f); lineTo(32f, 11f); lineTo(50f, 31f) }
+                val bot = Path().apply { moveTo(18f, 46f); lineTo(32f, 30f); lineTo(46f, 46f) }
+                val outer = paint(edgeColor, Paint.Style.STROKE, 11f).apply { strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
+                val inner = paint(fillColor, Paint.Style.STROKE, 5.8f).apply { strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
+                cv.drawPath(top, outer); cv.drawPath(bot, outer)
+                cv.drawPath(top, inner); cv.drawPath(bot, inner)
+            }
+            RouteArrowStyle.NEON -> {
+                val p = Path().apply { moveTo(32f, 6f); lineTo(56f, 46f); lineTo(32f, 38f); lineTo(8f, 46f); close() }
+                cv.drawPath(p, paint(edgeColor, Paint.Style.STROKE, 11f).apply { strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND })
+                cv.drawPath(p, paint(fillColor))
+                val core = Path().apply { moveTo(32f, 15f); lineTo(44f, 37f); lineTo(32f, 33f); lineTo(20f, 37f); close() }
+                cv.drawPath(core, paint(Color.WHITE))
+            }
+            RouteArrowStyle.MINIMAL -> {
+                val p = Path().apply {
+                    moveTo(32f, 9f)
+                    quadTo(34.5f, 9f, 52f, 40f)
+                    quadTo(53.5f, 43.5f, 49f, 44.5f)
+                    quadTo(32f, 40.5f, 15f, 44.5f)
+                    quadTo(10.5f, 43.5f, 12f, 40f)
+                    quadTo(29.5f, 9f, 32f, 9f)
+                    close()
+                }
+                cv.drawPath(p, paint(edgeColor, Paint.Style.STROKE, 7.5f).apply { strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND })
+                cv.drawPath(p, paint(fillColor))
             }
         }
-        val outline = paint(Color.parseColor(style.edge), Paint.Style.STROKE, if (style == RouteArrowStyle.OPEN) 14f else 8f)
-            .apply { strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
-        cv.drawPath(p, outline)
-        val ink = Color.parseColor(style.fill)
-        cv.drawPath(p, if (style == RouteArrowStyle.OPEN) paint(ink, Paint.Style.STROKE, 8f)
-            .apply { strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND } else paint(ink))
     }
 
     fun speedCamera() = badge(c(0xEF6C00)) { cv, amber ->

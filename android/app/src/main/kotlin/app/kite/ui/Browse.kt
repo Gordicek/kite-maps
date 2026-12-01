@@ -99,24 +99,20 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val full = maxHeight
         val placePeekHeight = minOf(118.dp, full * 0.32f)
-        var placeSheetPixels by remember { mutableIntStateOf(0) }
-        val followPeek = model.selected != null && model.detent == SheetDetent.PEEK
-        val locateAlpha = animateFloatAsState(if (idle || followPeek) 1f else 0f,
-            tween(165), label = "Map location control")
-        val density = LocalDensity.current
-
         val reducedMotion = s.reducedMotion
+        val controlsAlpha by animateFloatAsState(
+            targetValue = if (idle) 1f else 0f,
+            animationSpec = tween(if (reducedMotion) 0 else 135, easing = FastOutSlowInEasing),
+            label = "Map controls visibility",
+        )
         val risk = model.areaRisk
         val showRisk = s.wazeOn && s.wazePolice && s.policeRisk && risk != null && PoliceRisk.level(risk) != PoliceRisk.Level.LOW
-        val showControls = !hasSheet || model.detent != SheetDetent.FULL
-        val bottomClearance = if (followPeek) with(density) {
-            placeSheetPixels.coerceAtLeast(placePeekHeight.roundToPx()).toDp() + 12.dp
-        } else 86.dp
+        val bottomClearance = 86.dp
         val topClearance = if (model.resumeOffer != null) 256.dp else 156.dp
 
         var showVehicleSheet by remember { mutableStateOf(false) }
 
-        if (showControls) {
+        if (idle || controlsAlpha > 0.01f) {
             val effectiveLayout = if (s.parking != null && MapControlId.PARKING !in s.browseControlsLayout) {
                 s.browseControlsLayout.withAdded(MapControlId.PARKING, MapControlMode.BROWSE)
             } else s.browseControlsLayout
@@ -133,16 +129,17 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 add(MapControlId.SATELLITE)
                 add(MapControlId.NIGHT_MAP)
                 if (!s.noGoogle) add(MapControlId.STREET_VIEW)
-                if (idle) add(MapControlId.DEPARTURES)
+                add(MapControlId.DEPARTURES)
                 if (s.parkingButton || s.parking != null || MapControlId.PARKING in s.browseControlsLayout) add(MapControlId.PARKING)
                 if (showRisk) add(MapControlId.POLICE_RISK)
-                if (idle || followPeek) add(MapControlId.MY_LOCATION)
+                add(MapControlId.MY_LOCATION)
             }
             FloatingMapControlsLayer(
                 layout = effectiveLayout,
                 visibleIds = visibleBrowseIds,
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = controlsAlpha }
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(top = topClearance, bottom = bottomClearance, start = 16.dp, end = 16.dp),
@@ -213,9 +210,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                             s.mapStyleMode = if (isDarkNow) MapStyleMode.LIGHT else MapStyleMode.DARK
                         }
                     }
-                    MapControlId.MY_LOCATION -> Box(Modifier.graphicsLayer { alpha = locateAlpha.value }) {
-                        LocateButton(model, enabled = idle || followPeek)
-                    }
+                    MapControlId.MY_LOCATION -> LocateButton(model, enabled = idle)
                     else -> Unit
                 }
             }
@@ -290,12 +285,10 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                 if (peekContent) delay(MAP_CARD_HEADER_MOTION_MS.toLong())
                                 showBody = !peekContent
                             }
-                            Box(Modifier.onSizeChanged {
-                                if (active && detent == SheetDetent.PEEK && kotlin.math.abs(placeSheetPixels - it.height) > 8) {
-                                    placeSheetPixels = it.height
-                                }
-                            }) {
+                            Box {
+                                val placeHalf = (478f / full.value.coerceAtLeast(1f)).coerceIn(0.53f, 0.64f)
                                 BottomSheet(detent, { if (active) model.detent = it }, full, placePeekHeight, opaque = true,
+                                    halfFraction = placeHalf,
                                     dismissOnDragFromExpanded = false, detentAnimationMillis = MAP_CARD_MOTION_MS, stablePeekContent = true, acceptsInput = active, onDismiss = { if (active) model.closePlace() }, header = {
                                         Crossfade(peekContent, animationSpec = tween(MAP_CARD_HEADER_MOTION_MS, easing = FastOutSlowInEasing), label = "Place heading") { minimized ->
                                             if (minimized) PlacePeek(model, shown) else PlaceHeader(model, shown)
@@ -332,17 +325,13 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
             LaunchedEffect(idle, s.quickCommuteChips, s.home?.id, s.work?.id, s.defaultMode, commuteBucket) {
                 if (idle && s.quickCommuteChips) model.refreshCommuteEtas()
             }
-            val placesColors = AssistChipDefaults.assistChipColors(
-                containerColor = lerp(interfaceSurface, interfaceAccent, 0.16f),
-                labelColor = interfaceAccentText,
-                leadingIconContentColor = interfaceAccentText,
-                trailingIconContentColor = interfaceAccentText,
-            )
             val commuteColors = AssistChipDefaults.assistChipColors(
                 containerColor = interfaceSurface.copy(alpha = 0.96f),
                 labelColor = primaryText,
                 leadingIconContentColor = interfaceAccentText,
+                trailingIconContentColor = secondaryText,
             )
+            val placesColors = commuteColors
             @Composable
             fun CommuteChips() {
                 if (!s.quickCommuteChips) return

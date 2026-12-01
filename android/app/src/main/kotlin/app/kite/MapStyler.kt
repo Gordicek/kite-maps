@@ -20,53 +20,98 @@ object MapStyler {
     private fun c(hex: Long) = (0xFF000000 or hex).toInt()
 
     // Night: near-black land with quiet roads, so the teal route and the warnings are what you see.
-    // Motorways a soft blue and A roads a soft green, like British road signs; smaller roads grey.
+    // Clean slate/amber hierarchy with crisp casings (no murky green stripes).
     val dark = Palette(
-        land = c(0x12161D), water = c(0x15273B), park = c(0x15291F), pitch = c(0x15291F), landuse = c(0x161B23), landuseOpacity = 0.5f,
-        building = c(0x1A2029), buildingOutline = c(0x202733),
-        minor = c(0x29313D), major = c(0x2F4C3D), motorway = c(0x34507C), service = c(0x1F2630), path = c(0x1C222B),
-        casing = c(0x12161D), motorwayCasing = c(0x12161D), rail = c(0x252C37), airport = c(0x161B23), runway = c(0x29313D),
-        label = c(0xAEB7C4), halo = c(0x12161D), roadLabel = c(0xD5DBE5), roadHalo = c(0x12161D), border = c(0x5F6977),
+        land = c(0x131922), water = c(0x142A3E), park = c(0x182D26), pitch = c(0x182D26), landuse = c(0x161D27), landuseOpacity = 0.45f,
+        building = c(0x1D2532), buildingOutline = c(0x273142),
+        minor = c(0x2B3544), major = c(0x47556B), motorway = c(0x637694), service = c(0x212936), path = c(0x1E2530),
+        casing = c(0x0D1219), motorwayCasing = c(0x0B1017), rail = c(0x28303D), airport = c(0x171E28), runway = c(0x2C3542),
+        label = c(0xC5CEDB), halo = c(0x101620), roadLabel = c(0xE1E7F0), roadHalo = c(0x101620), border = c(0x5F6977),
     )
 
-    // Day: white streets, with motorways and A roads tinted blue and green like the road signs.
+    // Day: clean Classic-inspired warm ground, crisp white streets, soft golden primaries and motorways.
     val light = Palette(
-        land = c(0xF2F1EE), water = c(0x90DAEE), park = c(0xCFECCD), pitch = c(0xD3F8E2), landuse = c(0xF2F1EE), landuseOpacity = 1f,
-        building = c(0xDDE1E7), buildingOutline = c(0xC4C9D1),
-        minor = c(0xFFFFFF), major = c(0xD3EDCF), motorway = c(0xA9C5EE), service = c(0xFFFFFF), path = c(0xDCDFE4),
-        casing = c(0xDADDE2), motorwayCasing = c(0x86A9DD), rail = c(0xC4C9D1), airport = c(0xE6E8EC), runway = c(0xD0D4DA),
-        label = null, halo = null, roadLabel = c(0x5F6368), roadHalo = c(0xFFFFFF), border = c(0x9AA0A6),
+        land = c(0xF0EEE7), water = c(0x9FD0E2), park = c(0xC4DBB8), pitch = c(0xCAE1BE), landuse = c(0xEDEAE2), landuseOpacity = 0.85f,
+        building = c(0xDDD7CF), buildingOutline = c(0xC7C1B8),
+        minor = c(0xFFFFFF), major = c(0xF6DEC0), motorway = c(0xEFC581), service = c(0xFAFAF8), path = c(0xDCDAD4),
+        casing = c(0xD3CFC8), motorwayCasing = c(0xC99C57), rail = c(0xC2C6CC), airport = c(0xE5E3DD), runway = c(0xD0CEC8),
+        label = null, halo = null, roadLabel = c(0x4E535A), roadHalo = c(0xFFFFFF), border = c(0x9AA0A6),
     )
+
+    private fun scaleHex(hex: String, factor: Double, floorHex: String): String {
+        val src = hex.removePrefix("#").toInt(16)
+        val floor = floorHex.removePrefix("#").toInt(16)
+        val value = listOf(16, 8, 0).fold(0) { acc, shift ->
+            val s = (src shr shift) and 255
+            val f = (floor shr shift) and 255
+            val c = (f + s * factor + 0.5).toInt().coerceIn(0, 255)
+            acc or (c shl shift)
+        }
+        return "#" + value.toString(16).padStart(6, '0').uppercase(java.util.Locale.ROOT)
+    }
 
     fun apply(style: Style, isDark: Boolean, colors: MapPalette) = apply(style.layers, isDark, colors)
 
     internal fun apply(layers: List<Layer>, isDark: Boolean, colors: MapPalette) {
         val standard = if (isDark) dark else light
-        val baseline = MapPalette.default(isDark)
-        val baseFields = MapColor.entries.filter { it != MapColor.ROUTE }
-        val p = if (baseFields.all { colors[it].equals(baseline[it], true) }) standard else {
-            fun hex(field: MapColor): String {
-                if (colors.horizon && isDark) return colors.previewColor(field, true)
-                return colors[field]
+        // Always derive OSM colors from the selected MapPalette so switching themes/colors visibly
+        // restyles OpenFreeMap (even on Classic or night Horizon palettes, preserving each theme's hue).
+        fun hex(field: MapColor): String {
+            if (colors.horizon && isDark) {
+                return when (field) {
+                    MapColor.LAND -> scaleHex(colors[MapColor.LAND], 0.16, "#06080C")
+                    MapColor.BUILDINGS -> scaleHex(colors[MapColor.LAND], 0.24, "#0C1018")
+                    MapColor.STREETS -> scaleHex(colors[MapColor.STREETS], 0.72, "#0B0E14")
+                    MapColor.HIGHWAYS -> scaleHex(colors[MapColor.HIGHWAYS], 0.86, "#10141C")
+                    else -> colors[field]
+                }
             }
-            fun color(field: MapColor) = android.graphics.Color.parseColor(hex(field))
-            val land = color(MapColor.LAND)
-            val street = color(MapColor.STREETS)
-            val parks = color(MapColor.PARKS)
-            val buildings = color(MapColor.BUILDINGS)
-            val highway = color(MapColor.HIGHWAYS)
-            fun mixed(a: MapColor, b: MapColor, fraction: Double) =
-                android.graphics.Color.parseColor(mixMapColor(hex(a), hex(b), fraction))
-            val streetCasing = mixed(MapColor.STREETS, MapColor.LAND, if (isDark) 0.76 else 0.85)
-            val label = if (isDark) c(0xEEF3FA) else c(0x303747)
-            val halo = if (isDark) c(0x121A25) else c(0xFFFFFF)
-            Palette(land, color(MapColor.WATER), parks, parks, land, standard.landuseOpacity,
-                buildings, mixed(MapColor.BUILDINGS, MapColor.LAND, 0.46),
-                street, mixed(MapColor.STREETS, MapColor.HIGHWAYS, 0.44), highway,
-                mixed(MapColor.STREETS, MapColor.LAND, 0.28), mixed(MapColor.STREETS, MapColor.PARKS, 0.43),
-                streetCasing, mixed(MapColor.HIGHWAYS, MapColor.LAND, 0.70), mixed(MapColor.STREETS, MapColor.LAND, 0.37), land, street,
-                label, halo, label, halo, standard.border)
+            return colors[field]
         }
+        fun color(field: MapColor) = android.graphics.Color.parseColor(hex(field))
+        fun mixedHex(a: String, b: String, fraction: Double) =
+            android.graphics.Color.parseColor(mixMapColor(a, b, fraction))
+        fun mixed(a: MapColor, b: MapColor, fraction: Double) =
+            mixedHex(hex(a), hex(b), fraction)
+
+        val landHex = hex(MapColor.LAND)
+        val streetHex = hex(MapColor.STREETS)
+        val highwayHex = hex(MapColor.HIGHWAYS)
+        val land = color(MapColor.LAND)
+        val street = color(MapColor.STREETS)
+        val parks = color(MapColor.PARKS)
+        val buildings = color(MapColor.BUILDINGS)
+        val highway = color(MapColor.HIGHWAYS)
+        val major = mixedHex(streetHex, highwayHex, if (isDark) 0.52 else 0.46)
+        val streetCasing = mixedHex(landHex, if (isDark) "#04060A" else "#9AA3B0", if (isDark) 0.52 else 0.36)
+        val motorwayCasing = mixedHex(highwayHex, if (isDark) "#04060A" else "#6E5A3E", if (isDark) 0.55 else 0.32)
+        val label = if (isDark) c(0xDCE4F0) else c(0x363D4A)
+        val halo = mixedHex(landHex, if (isDark) "#070B12" else "#FFFFFF", if (isDark) 0.50 else 0.82)
+        val p = Palette(
+            land = land,
+            water = color(MapColor.WATER),
+            park = parks,
+            pitch = mixed(MapColor.PARKS, MapColor.LAND, 0.14),
+            landuse = mixedHex(landHex, hex(MapColor.BUILDINGS), if (isDark) 0.16 else 0.12),
+            landuseOpacity = standard.landuseOpacity,
+            building = buildings,
+            buildingOutline = mixed(MapColor.BUILDINGS, MapColor.LAND, if (isDark) 0.38 else 0.44),
+            minor = street,
+            major = major,
+            motorway = highway,
+            service = mixed(MapColor.STREETS, MapColor.LAND, if (isDark) 0.24 else 0.12),
+            path = mixed(MapColor.STREETS, MapColor.PARKS, if (isDark) 0.36 else 0.32),
+            casing = streetCasing,
+            motorwayCasing = motorwayCasing,
+            rail = mixed(MapColor.STREETS, MapColor.LAND, 0.40),
+            airport = mixedHex(landHex, hex(MapColor.BUILDINGS), 0.25),
+            runway = mixed(MapColor.STREETS, MapColor.LAND, 0.30),
+            label = if (isDark) label else null,
+            halo = if (isDark) halo else null,
+            roadLabel = label,
+            roadHalo = halo,
+            border = standard.border,
+        )
         for (layer in layers) {
             val id = layer.id
             if (id.startsWith("vela") || id.startsWith("hr-heat")) continue
@@ -94,12 +139,12 @@ object MapStyler {
                         id.startsWith("boundary") -> layer.setProperties(lineColor(p.border))
                         id.contains("rail") -> layer.setProperties(lineColor(p.rail))
                         !(id.startsWith("road_") || id.startsWith("bridge_") || id.startsWith("tunnel_")) -> {}
-                        id.contains("casing") -> layer.setProperties(lineColor(if (id.contains("motorway")) p.motorwayCasing else p.casing))
-                        id.contains("motorway") -> layer.setProperties(lineColor(p.motorway))
-                        id.contains("trunk_primary") -> layer.setProperties(lineColor(p.major))
-                        id.contains("service_track") -> layer.setProperties(lineColor(p.service))
-                        id.contains("path_pedestrian") -> layer.setProperties(lineColor(p.path))
-                        else -> layer.setProperties(lineColor(p.minor))
+                        id.contains("casing") -> layer.setProperties(lineColor(if (id.contains("motorway")) p.motorwayCasing else p.casing), lineBlur(0f))
+                        id.contains("motorway") -> layer.setProperties(lineColor(p.motorway), lineBlur(0f))
+                        id.contains("trunk_primary") -> layer.setProperties(lineColor(p.major), lineBlur(0f))
+                        id.contains("service_track") -> layer.setProperties(lineColor(p.service), lineBlur(0f))
+                        id.contains("path_pedestrian") -> layer.setProperties(lineColor(p.path), lineBlur(0f))
+                        else -> layer.setProperties(lineColor(p.minor), lineBlur(0f))
                     }
                 }
                 is SymbolLayer -> {

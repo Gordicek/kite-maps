@@ -50,7 +50,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         const val PROFILE_PROBE = "kite-profile-probe"
         const val STREET_VIEW = "kite-street-view"
         const val SV_COVERAGE = "kite-sv-coverage"
-        const val SV_COVERAGE_URL = "https://maps.googleapis.com/maps/vt?pb=!1m5!1m4!1i{z}!2i{x}!3i{y}!4i256!2m8!1e2!2ssvv!4m2!1scb_client!2sapiv3!4m2!1scc!2s*211m3*211e3*212b1*213e2*211m3*211e2*212b1*213e2!3m3!3sUS!12m1!1e68!4e0"
+        const val SV_COVERAGE_URL = "https://mts1.google.com/vt?lyrs=svv&style=40,18&x={x}&y={y}&z={z}"
         const val CURRENT_POSITION = "kite-location"
         internal const val POSITION_OPACITY = """["case",["==",["get","cached"],true],0.58,1.0]"""
         const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
@@ -470,6 +470,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             m.uiSettings.isLogoEnabled = false
             m.uiSettings.setAttributionMargins(24, 0, 0, 24)
             m.uiSettings.isAttributionEnabled = true
+            m.prefetchesTiles = true
+            m.prefetchZoomDelta = 2
             if (model.mapNavigator?.following == true) {
                 model.glide.replayPuck()
                 model.glide.restoreFollowingCamera()
@@ -556,7 +558,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             m.addOnCameraMoveListener {
                 if (!syncingClassic) {
                     noteHeading(m)
-                    if (model.mapNavigator?.following != true || scenery?.ready != true) scenery?.syncFromKite(m.cameraPosition)
+                    if (scenery?.ready == true && model.mapNavigator?.following != true) scenery?.syncFromKite(m.cameraPosition)
                 }
             }
             WazeHistory.onChange = storeChanged
@@ -751,8 +753,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val onMap = model.mapNavigator == null && model.cruise == null && model.streetView == null
         val at = LocationService.mapStartPosition()
         val cached = fix == null && at != null
-        val heading = model.phoneHeading.takeIf { model.currentCompass && fix != null }
-        val coneAt = if (heading == null || at == null) null else model.glide.visualPosition ?: at
+        val heading = model.phoneHeading?.let { kotlin.math.round(it).toDouble() }
+            .takeIf { (onMap || model.currentCompass) && at != null }
+        val coneAt = if (heading == null || at == null) null else if (onMap) at else model.glide.visualPosition ?: at
         val key = PositionDrawing(if (onMap) at else coneAt, heading, onMap, cached)
         if (key == positionKey) return
         positionKey = key
@@ -968,7 +971,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 cachedSuppressNames = it
             }
         } else emptySet()
-        val config = listOf(groups, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, native, googleLayer, suppress)
+        val svOn = (s.streetViewCoverage || model.streetView != null) && !s.noGoogle && s.welcomed
+        val config = listOf(groups, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, svOn, native, googleLayer, suppress)
         if (layerOptions != config) {
             layerOptions = config
             hiddenOsmNames = suppress
@@ -1288,12 +1292,18 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val svLayer = RasterLayer(SV_COVERAGE, SV_COVERAGE).withProperties(rasterOpacity(0.88f), visibility(Property.NONE))
         firstSymbolLayer(style)?.let { style.addLayerBelow(svLayer, it) } ?: style.addLayer(svLayer)
 
-        // Google's live traffic tiles, the same keyless overlay Vela draws.
+        // Google's live traffic tiles: kept crisp and subtle below street labels so OSM roads stay sharp.
         val trafficURL = "https://www.google.com/maps/vt/pb=!1m4!1m3!1i{z}!2i{x}!3i{y}!2m9!1e2!2straffic!3i999999" +
             "!4m2!1sincidents!2s1!4m2!1sincidents_text!2s1!3m8!2sen!3sus!5e1105!12m4!1e68!2m2!1sset!2sRoadmap!4e0!5m1!1e0"
-        style.addSource(RasterSource("vela-traffic", TileSet("tiles", trafficURL).apply { maxZoom = 16f }, 256))
-        val trafficLayer = RasterLayer("vela-traffic", "vela-traffic").withProperties(rasterOpacity(0.88f), rasterFadeDuration(380f), visibility(Property.NONE))
-        (style.getLayer("building-3d") ?: style.getLayer("building"))?.let { style.addLayerAbove(trafficLayer, it.id) } ?: style.addLayer(trafficLayer)
+        style.addSource(RasterSource("vela-traffic", TileSet("tiles", trafficURL).apply { minZoom = 10.5f; maxZoom = 16f }, 256))
+        val trafficLayer = RasterLayer("vela-traffic", "vela-traffic").withProperties(
+            rasterOpacity(if (dark) 0.54f else 0.58f),
+            rasterFadeDuration(240f),
+            visibility(Property.NONE),
+        ).apply { minZoom = 10.5f }
+        firstSymbolLayer(style)?.let { style.addLayerBelow(trafficLayer, it) }
+            ?: (style.getLayer("building-3d") ?: style.getLayer("building"))?.let { style.addLayerAbove(trafficLayer, it.id) }
+            ?: style.addLayer(trafficLayer)
 
         val labels = if (showingMapbox) null else firstSymbolLayer(style)
         fun insert(l: Layer) { if (labels != null) style.addLayerBelow(l, labels) else style.addLayer(l) }

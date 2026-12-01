@@ -153,7 +153,7 @@ class MainActivity : ComponentActivity() {
         Fmt.refreshTimeFormat()
         LocationService.visible = true
         LocationService.refreshPermission()
-        if (model.currentCompass) compass.start()
+        if (model.compassSensorActive) compass.start()
     }
 
     /** Out of sight and not driving: GPS off to save the battery (back on at onResume). */
@@ -231,8 +231,10 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         scenery.setStreetChrome(badges)
     }
     LaunchedEffect(s.rainRadar) {
-        if (s.rainRadar) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { RadarState.update() }
-        else {
+        if (s.rainRadar) {
+            RadarState.forecastRequested = true
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { RadarState.update() }
+        } else {
             RadarState.playing = false
             RadarState.displayed = null
         }
@@ -323,7 +325,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     val classicToken = mapboxToken.takeUnless { standardToken != null }
     val classicSatellite = satellite && usableStandardToken == null
     val classicStandby = usableStandardToken != null
-    LaunchedEffect(model.currentCompass) { activity.setCompassActive(model.currentCompass) }
+    LaunchedEffect(model.compassSensorActive) { activity.setCompassActive(model.compassSensorActive) }
     LaunchedEffect(mapDark, baseMapDark, classicSatellite, classicToken, classicStandby, look.palette) {
         kiteMap.applyBasemap(mapDark, classicSatellite, classicToken, look.palette, basemapDark = baseMapDark, standby = classicStandby)
     }
@@ -334,6 +336,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     }
     LaunchedEffect(s.googleMapPlaces, s.openMapPlaces, s.openPlaceGroups, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, s.transitLines, s.streetViewCoverage, model.streetView != null, s.noGoogle, model.tab, model.mapNavigator != null, model.transitGuidance != null, model.directions != null, model.cruise != null, model.searching, model.results.isEmpty()) {
         kiteMap.refreshGooglePlaces()
+        scenery.applyOutdoorLayers()
         scenery.showTransit(s.transitLines && model.nav == null && model.transitGuidance == null)
         kiteMap.refreshPosition()
     }
@@ -519,6 +522,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         val reducedMotion = s.reducedMotion
         val stage: ScreenStage = when {
             inPip -> ScreenStage.Pip
+            model.controlsEditorMode != null -> ScreenStage.ControlsEditor(requireNotNull(model.controlsEditorMode))
             model.offlineSelecting -> ScreenStage.OfflineSelect
             panorama != null -> ScreenStage.StreetView(panorama)
             model.indoorView != null -> ScreenStage.Indoor(requireNotNull(model.indoorView))
@@ -561,6 +565,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             ) { current ->
                 when (current) {
                     ScreenStage.Pip -> NavigationPictureInPicture(model, showingMapbox)
+                    is ScreenStage.ControlsEditor -> MapControlsEditorScreen(current.initialMode) { model.controlsEditorMode = null }
                     ScreenStage.OfflineSelect -> OfflineViewportPicker(model) { x, y -> scenery.pointAt(x, y) ?: kiteMap.pointAt(x, y) }
                     is ScreenStage.StreetView -> StreetViewScreen(model, current.panorama, mapPane, showingMapbox)
                     is ScreenStage.Indoor -> IndoorFloorOverlay(model, current.view)
@@ -600,7 +605,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             label = "nav place card",
         ) { place -> place?.let { NavigationPlaceCard(model, it) } }
 
-        val showMapHud = !inPip && model.tab == AppTab.MAP && panorama == null && model.indoorView == null
+        val showMapHud = !inPip && model.tab == AppTab.MAP && panorama == null && model.indoorView == null && model.controlsEditorMode == null
         AnimatedVisibility(
             visible = showMapHud && s.mapSmoothnessMeter,
             modifier = Modifier.align(Alignment.TopEnd)
@@ -702,6 +707,7 @@ private sealed interface ScreenStage {
     val isDockTab: Boolean get() = false
 
     data object Pip : ScreenStage { override val key = "pip" }
+    data class ControlsEditor(val initialMode: MapControlMode) : ScreenStage { override val key = "controlsEditor" }
     data object OfflineSelect : ScreenStage { override val key = "offline" }
     data class StreetView(val panorama: StreetViewRequest) : ScreenStage { override val key = "streetView" }
     data class Indoor(val view: AppModel.IndoorView) : ScreenStage { override val key = "indoor" }

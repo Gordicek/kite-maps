@@ -183,7 +183,7 @@ fun LayersSheet(
                         item("places") {
                             val placeModes = if (s.noGoogle) listOf(MapPlacesSource.OPENSTREETMAP, MapPlacesSource.OFF) else MapPlacesSource.entries
                             LayerSection(kt("Places on the map", "Místa na mapě")) {
-                                Segmented(placeModes, s.mapPlacesSource, { it.label }) { mode ->
+                                PlacesSourceOptions(s.mapPlacesSource, placeModes) { mode ->
                                     val showGoogle = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.GOOGLE
                                     val showOsm = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.OPENSTREETMAP
                                     LayerPreset.set(MapLayer.GOOGLE_PLACES, showGoogle, editing)
@@ -357,6 +357,32 @@ private fun BasemapPreview(satellite: Boolean, modifier: Modifier) {
             drawLine(road.copy(alpha = .55f), point(0f, .49f), point(.90f, .84f), 1.dp.toPx())
         }
     })
+}
+
+@Composable
+private fun PlacesSourceOptions(selected: MapPlacesSource, modes: List<MapPlacesSource>, choose: (MapPlacesSource) -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(Modifier.fillMaxWidth().clip(shape).background(interfaceGround).selectableGroup().padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        modes.forEach { mode ->
+            val (icon, label) = when (mode) {
+                MapPlacesSource.BOTH -> Icons.Filled.Layers to kt("Both", "Obě")
+                MapPlacesSource.GOOGLE -> Icons.Filled.Place to "Google"
+                MapPlacesSource.OPENSTREETMAP -> Icons.Filled.Map to "OSM"
+                MapPlacesSource.OFF -> Icons.Filled.VisibilityOff to kt("Off", "Vypnuto")
+            }
+            val on = mode == selected
+            val tint = if (on) interfaceAccentText else secondaryText
+            Column(Modifier.weight(1f).heightIn(min = 54.dp).clip(RoundedCornerShape(12.dp))
+                .background(if (on) interfaceSurface else Color.Transparent)
+                .selectable(on, role = Role.RadioButton) { choose(mode) }.padding(vertical = 7.dp, horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Icon(icon, null, tint = tint, modifier = Modifier.size(19.dp))
+                Text(label, fontSize = KType.caption, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                    color = if (on) primaryText else secondaryText, textAlign = TextAlign.Center, maxLines = 1)
+            }
+        }
+    }
 }
 
 @Composable

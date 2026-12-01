@@ -55,13 +55,20 @@ object FuelPrices {
             "supercharger" in name || "ionity" in name || "wallbox" in name || "dobijeci" in name || "nabijeci" in name
     }
 
+    private val browserHeaders = mapOf(
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+        "Accept-Language" to "cs-CZ,cs;q=0.9,en;q=0.8",
+    )
+
     fun isStation(place: Place): Boolean {
         if (isEvCharger(place)) return false
         if (place.fuelStation) return true
         val cat = Place.fold(place.category.orEmpty())
         if (OutdoorData.kind(cat) == "fuel") return true
-        return listOf("gas station", "petrol", "fuel station", "cerpaci", "benzin", "tankstelle", "station-service")
-            .any { cat.contains(it) }
+        if (listOf("gas station", "petrol", "fuel station", "cerpaci", "benzin", "tankstelle", "station-service", "pumpa")
+            .any { cat.contains(it) }) return true
+        // Recognize major Czech fuel brands even when Google tags a station as convenience store / rest stop.
+        return nearCzechia(place.location) && brandToken(place.name).isNotEmpty()
     }
 
     private fun nearBritain(p: LatLng) = p.lat in 49.7..61.0 && p.lng in -8.3..2.0
@@ -100,7 +107,7 @@ object FuelPrices {
      * - Austria: official E-Control Spritpreisrechner API.
      * - Great Britain: GB open fuel CSV feed.
      */
-    suspend fun quotes(places: List<Place>): Map<String, Quote> {
+    suspend fun quotes(places: List<Place>, forceRefresh: Boolean = false): Map<String, Quote> {
         val candidates = places.filter { it.fuelPrice == null && isStation(it) && !isEvCharger(it) }
         if (candidates.isEmpty()) return emptyMap()
         return withContext(Dispatchers.IO) {
@@ -110,7 +117,7 @@ object FuelPrices {
             val at = candidates.filter { nearAustria(it.location) && !nearCzechia(it.location) }
             coroutineScope {
                 val gbTask = async { if (gb.isNotEmpty()) fetchGbQuotes(gb) else emptyMap() }
-                val czTask = async { if (cz.isNotEmpty()) fetchCzechQuotes(cz) else emptyMap() }
+                val czTask = async { if (cz.isNotEmpty()) fetchCzechQuotes(cz, forceRefresh) else emptyMap() }
                 val atTask = async { if (at.isNotEmpty()) fetchAustriaQuotes(at) else emptyMap() }
                 out.putAll(gbTask.await())
                 out.putAll(czTask.await())
@@ -224,10 +231,10 @@ object FuelPrices {
         val point = place.location
         val targetBrand = brandToken(place.name)
         val nearby = list.mapNotNull { st ->
-            if (kotlin.math.abs(point.lat - st.position.lat) > 0.0022 ||
-                kotlin.math.abs(point.lng - st.position.lng) > 0.0035) return@mapNotNull null
+            if (kotlin.math.abs(point.lat - st.position.lat) > 0.0036 ||
+                kotlin.math.abs(point.lng - st.position.lng) > 0.0055) return@mapNotNull null
             val dist = point.distanceTo(st.position)
-            if (dist > 160.0) return@mapNotNull null
+            if (dist > 320.0) return@mapNotNull null
             val stBrand = brandToken(st.name)
             // Never attribute a different major brand's price across the street.
             if (targetBrand.isNotEmpty() && stBrand.isNotEmpty() && targetBrand != stBrand) return@mapNotNull null
@@ -235,10 +242,11 @@ object FuelPrices {
             Triple(st, dist, brandMatch)
         }
         if (nearby.isEmpty()) return null
-        // Prefer exact brand match within 160 m; otherwise accept closest station within 95 m if unambiguous.
+        // Prefer exact brand match within 320 m (covers highway rest areas & retail parks);
+        // otherwise accept closest station within 140 m if unambiguous.
         val brandMatched = nearby.filter { it.third }.minByOrNull { it.second }
         if (brandMatched != null) return brandMatched.first.quote
-        val byDist = nearby.filter { it.second <= 95.0 }.sortedBy { it.second }
+        val byDist = nearby.filter { it.second <= 140.0 }.sortedBy { it.second }
         val best = byDist.firstOrNull() ?: return null
         if (byDist.getOrNull(1)?.let { it.second - best.second < 25.0 } == true) return null
         return best.first.quote
@@ -267,33 +275,43 @@ object FuelPrices {
         }
     }
 
-    private suspend fun fetchCzechQuotes(candidates: List<Place>): Map<String, Quote> {
+    private fun decodeCzHtml(body: ByteArray): String =
+        runCatching { String(body, java.nio.charset.Charset.forName("windows-1250")) }.getOrElse { body.toString(Charsets.UTF_8) }
+
+    private suspend fun fetchCzechQuotes(candidates: List<Place>, forceRefresh: Boolean = false): Map<String, Quote> {
         val now = System.currentTimeMillis() / 1000
         val hasOno = candidates.any { "ono" in Place.fold(it.name) }
+        val minTtl = if (forceRefresh) 5 * 60L else 15 * 60L
         val (stationsData, ono) = czLock.withLock {
             coroutineScope {
                 val stationsJob = async {
-                    if (now - czStationsCheckedAt >= if (czStations.isEmpty()) 10 * 60 else 2 * 60 * 60) {
+                    if (czStations.isEmpty() || now - czStationsCheckedAt >= minTtl) {
                         val n95Deferred = async {
-                            runCatching { Http.get(CESKY_BENZIN_N95).takeIf { it.ok }?.text }.getOrNull()
-                                ?: runCatching { Http.get(IPUMPUJ_N95).takeIf { it.ok }?.text }.getOrNull()
+                            runCatching { Http.get(CESKY_BENZIN_N95, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
+                                ?.takeIf { czArrayRegex.containsMatchIn(it) }
+                                ?: runCatching { Http.get(IPUMPUJ_N95, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
                         }
                         val dieselDeferred = async {
-                            runCatching { Http.get(CESKY_BENZIN_DIESEL).takeIf { it.ok }?.text }.getOrNull()
-                                ?: runCatching { Http.get(IPUMPUJ_DIESEL).takeIf { it.ok }?.text }.getOrNull()
+                            runCatching { Http.get(CESKY_BENZIN_DIESEL, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
+                                ?.takeIf { czArrayRegex.containsMatchIn(it) }
+                                ?: runCatching { Http.get(IPUMPUJ_DIESEL, browserHeaders).takeIf { it.ok }?.body?.let(::decodeCzHtml) }.getOrNull()
                         }
                         val parsed = parseCeskyBenzinStations(n95Deferred.await(), dieselDeferred.await(), now)
-                        if (parsed.isNotEmpty()) czStations = parsed
-                        czStationsCheckedAt = now
+                        if (parsed.isNotEmpty()) {
+                            czStations = parsed
+                            czStationsCheckedAt = now
+                        }
                     }
                     czStations
                 }
                 val onoJob = async {
-                    if (hasOno && (onoQuote == null && now - onoCheckedAt > 300 || now - onoCheckedAt > 3600)) {
-                        onoCheckedAt = now
+                    if (hasOno && (onoQuote == null || now - onoCheckedAt >= minTtl)) {
                         runCatching {
-                            val resp = Http.get(TANK_ONO_URL)
-                            if (resp.ok) parseTankOnoHtml(resp.text, now)?.let { onoQuote = it }
+                            val resp = Http.get(TANK_ONO_URL, browserHeaders)
+                            if (resp.ok) parseTankOnoHtml(resp.text, now)?.let {
+                                onoQuote = it
+                                onoCheckedAt = now
+                            }
                         }
                     }
                     onoQuote

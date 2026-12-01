@@ -72,6 +72,87 @@ enum class VignetteCountry(
     }
 }
 
+/** Searchable global/European country entry for user-selected highway vignettes & toll passes. */
+data class CountryTollEntry(
+    val code: String,
+    val flag: String,
+    val en: String,
+    val cs: String,
+    val requiresCarToll: Boolean = true,
+    val motorcycleFree: Boolean = false,
+)
+
+object CountryTollCatalog {
+    val featured: List<CountryTollEntry> = VignetteCountry.tollCountries.map {
+        CountryTollEntry(it.code, it.flag, it.en, it.cs, it.requiresCarToll, it.motorcycleFree)
+    }
+
+    private val extras: List<CountryTollEntry> = listOf(
+        CountryTollEntry("DE", "🇩🇪", "Germany", "Německo", requiresCarToll = false, motorcycleFree = true),
+        CountryTollEntry("BG", "🇧🇬", "Bulgaria", "Bulharsko"),
+        CountryTollEntry("RO", "🇷🇴", "Romania", "Rumunsko"),
+        CountryTollEntry("RS", "🇷🇸", "Serbia", "Srbsko"),
+        CountryTollEntry("GR", "🇬🇷", "Greece", "Řecko"),
+        CountryTollEntry("ES", "🇪🇸", "Spain", "Španělsko"),
+        CountryTollEntry("PT", "🇵🇹", "Portugal", "Portugalsko"),
+        CountryTollEntry("NO", "🇳🇴", "Norway", "Norsko"),
+        CountryTollEntry("SE", "🇸🇪", "Sweden", "Švédsko"),
+        CountryTollEntry("DK", "🇩🇰", "Denmark", "Dánsko"),
+        CountryTollEntry("BA", "🇧🇦", "Bosnia and Herzegovina", "Bosna a Hercegovina"),
+        CountryTollEntry("ME", "🇲🇪", "Montenegro", "Černá Hora"),
+        CountryTollEntry("AL", "🇦🇱", "Albania", "Albánie"),
+        CountryTollEntry("MK", "🇲🇰", "North Macedonia", "Severní Makedonie"),
+        CountryTollEntry("TR", "🇹🇷", "Turkey", "Turecko"),
+        CountryTollEntry("GB", "🇬🇧", "United Kingdom", "Velká Británie"),
+        CountryTollEntry("IE", "🇮🇪", "Ireland", "Irsko"),
+        CountryTollEntry("BE", "🇧🇪", "Belgium", "Belgie", requiresCarToll = false),
+        CountryTollEntry("NL", "🇳🇱", "Netherlands", "Nizozemsko", requiresCarToll = false),
+        CountryTollEntry("LU", "🇱🇺", "Luxembourg", "Lucembursko", requiresCarToll = false),
+        CountryTollEntry("MD", "🇲🇩", "Moldova", "Moldavsko"),
+        CountryTollEntry("LT", "🇱🇹", "Lithuania", "Litva"),
+        CountryTollEntry("LV", "🇱🇻", "Latvia", "Lotyšsko"),
+        CountryTollEntry("EE", "🇪🇪", "Estonia", "Estonsko", requiresCarToll = false),
+        CountryTollEntry("FI", "🇫🇮", "Finland", "Finsko", requiresCarToll = false),
+        CountryTollEntry("UA", "🇺🇦", "Ukraine", "Ukrajina", requiresCarToll = false),
+        CountryTollEntry("MT", "🇲🇹", "Malta", "Malta", requiresCarToll = false),
+        CountryTollEntry("CY", "🇨🇾", "Cyprus", "Kypr", requiresCarToll = false),
+        CountryTollEntry("IS", "🇮🇸", "Iceland", "Island"),
+        CountryTollEntry("BY", "🇧🇾", "Belarus", "Bělorusko"),
+        CountryTollEntry("US", "🇺🇸", "United States", "USA"),
+        CountryTollEntry("CA", "🇨🇦", "Canada", "Kanada"),
+        CountryTollEntry("JP", "🇯🇵", "Japan", "Japonsko"),
+        CountryTollEntry("AU", "🇦🇺", "Australia", "Austrálie"),
+    )
+
+    val all: List<CountryTollEntry> = featured + extras
+
+    private val mapByCode: Map<String, CountryTollEntry> = all.associateBy { it.code }
+
+    fun byCode(code: String): CountryTollEntry? = mapByCode[code.uppercase()]
+
+    private fun normalize(text: String): String =
+        java.text.Normalizer.normalize(text.trim().lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+
+    fun search(query: String, excludeCodes: Set<String> = emptySet()): List<CountryTollEntry> {
+        val needle = normalize(query)
+        if (needle.isEmpty()) return emptyList()
+        return all.filter { entry ->
+            entry.code !in excludeCodes && (
+                normalize(entry.cs).contains(needle) ||
+                    normalize(entry.en).contains(needle) ||
+                    entry.code.lowercase() == needle
+                )
+        }.sortedByDescending { entry ->
+            when {
+                entry.code.lowercase() == needle -> 3
+                normalize(entry.cs).startsWith(needle) || normalize(entry.en).startsWith(needle) -> 2
+                else -> 1
+            }
+        }
+    }
+}
+
 object VehicleProfiles {
     data class EffectiveRouting(
         val avoidHighways: Boolean,

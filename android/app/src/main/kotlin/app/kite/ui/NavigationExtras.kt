@@ -1,5 +1,6 @@
 package app.kite.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -15,8 +16,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -79,9 +82,9 @@ private fun RadarPlayback() {
     if (frames.size > 1) Slider((scrub ?: RadarState.index).coerceIn(frames.indices).toFloat(),
         onValueChange = {
             RadarState.playing = false
-            scrub = it.roundToInt()
             val index = it.roundToInt().coerceIn(frames.indices)
-            if (frames[index].forecast) RadarState.index = index
+            scrub = index
+            RadarState.index = index
         },
         onValueChangeFinished = {
             scrub?.let { RadarState.index = it.coerceIn(frames.indices) }
@@ -93,7 +96,9 @@ private fun RadarPlayback() {
             scrub = null
             RadarState.playing = false
             RadarState.firstForecast()
-        }) { Text(kt("Forecast on map · Czechia", "Předpověď na mapě · Česko")) }
+        }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+            Text(kt("Forecast on map · Czechia", "Předpověď na mapě · Česko"), fontSize = KType.caption)
+        }
     } else if (RadarState.forecastLoaded) {
         Text(kt("Radar forecast for Czechia is temporarily unavailable.", "Radarová předpověď pro Česko teď není dostupná."),
             fontSize = KType.caption2, color = secondaryText)
@@ -138,9 +143,13 @@ private fun RadarAttribution() {
     }
 }
 
+private enum class RadarHudState { MINIMIZED, COMPACT, EXPANDED }
+
 @Composable
 internal fun RadarCaption(modifier: Modifier, overview: (() -> Unit)? = null) {
-    var expanded by remember { mutableStateOf(false) }
+    var hudState by remember { mutableStateOf(RadarHudState.COMPACT) }
+    val s = AppSettings
+    val frames = RadarState.frames
     val frame = RadarState.displayed ?: RadarState.current
     val time = frame?.let { Fmt.time(Date(it.timestamp)) }
     val title = when {
@@ -150,22 +159,90 @@ internal fun RadarCaption(modifier: Modifier, overview: (() -> Unit)? = null) {
         time != null -> kt("Radar", "Radar") + " · $time"
         else -> kt("Loading radar…", "Načítám radar…")
     }
-    Surface(modifier.widthIn(max = if (expanded) 312.dp else 276.dp), shape = RoundedCornerShape(18.dp), color = interfaceSurface, shadowElevation = 4.dp) {
-        Column(Modifier.padding(horizontal = 10.dp, vertical = if (expanded) 4.dp else 0.dp)) {
-            TextButton({ expanded = !expanded }, contentPadding = PaddingValues(horizontal = 0.dp)) {
-                Icon(Icons.Filled.WaterDrop, null, Modifier.size(16.dp), tint = interfaceAccentText)
-                Spacer(Modifier.width(6.dp))
-                Text(title, color = primaryText, fontSize = KType.caption)
-                Spacer(Modifier.width(5.dp))
-                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    kt("Radar controls", "Ovládání radaru"), Modifier.size(18.dp), tint = secondaryText)
+    if (hudState == RadarHudState.MINIMIZED) {
+        Surface(
+            modifier = modifier.clip(CircleShape).tap { hudState = RadarHudState.COMPACT },
+            shape = CircleShape,
+            color = interfaceSurface,
+            shadowElevation = 4.dp,
+        ) {
+            Row(
+                Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(Icons.Filled.WaterDrop, kt("Show radar panel", "Zobrazit panel radaru"), Modifier.size(16.dp), tint = interfaceAccentText)
+                if (time != null) {
+                    Text(time, color = primaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        return
+    }
+    val expanded = hudState == RadarHudState.EXPANDED
+    Surface(
+        modifier.widthIn(max = if (expanded) 316.dp else 296.dp).animateContentSize(),
+        shape = RoundedCornerShape(18.dp),
+        color = interfaceSurface,
+        shadowElevation = 4.dp,
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = if (expanded) 6.dp else 2.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .tap { hudState = if (expanded) RadarHudState.COMPACT else RadarHudState.EXPANDED }
+                        .padding(horizontal = 4.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Filled.WaterDrop, null, Modifier.size(16.dp), tint = interfaceAccentText)
+                    Text(title, color = primaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (!expanded && frames.size > 1) {
+                    val playing = RadarState.playing
+                    IconButton({ RadarState.playing = !playing }, Modifier.size(32.dp)) {
+                        Icon(
+                            if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            if (playing) kt("Pause radar", "Pozastavit radar") else kt("Play radar", "Přehrát radar"),
+                            Modifier.size(18.dp),
+                            tint = interfaceAccentText,
+                        )
+                    }
+                }
+                IconButton({ hudState = if (expanded) RadarHudState.COMPACT else RadarHudState.EXPANDED }, Modifier.size(32.dp)) {
+                    Icon(
+                        if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        kt("Radar controls", "Ovládání radaru"),
+                        Modifier.size(18.dp),
+                        tint = secondaryText,
+                    )
+                }
+                IconButton({ hudState = RadarHudState.MINIMIZED }, Modifier.size(32.dp)) {
+                    Icon(
+                        Icons.Filled.Close,
+                        kt("Minimize radar bar", "Srolovat lištu radaru"),
+                        Modifier.size(16.dp),
+                        tint = secondaryText,
+                    )
+                }
             }
             if (expanded) {
                 RadarPlayback()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(kt("Opacity", "Průhlednost") + " ${s.radarOpacity}%", color = secondaryText, fontSize = KType.caption2)
+                    Slider(
+                        value = s.radarOpacity.toFloat().coerceIn(10f, 90f),
+                        onValueChange = { s.radarOpacity = it.roundToInt() },
+                        valueRange = 10f..90f,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 RadarLegend()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     RadarAttribution()
-                    if (overview != null) TextButton({ overview(); expanded = false }) {
+                    if (overview != null) TextButton({ overview(); hudState = RadarHudState.COMPACT }) {
                         Text(kt("Regional view", "Přehled oblasti"), fontSize = KType.caption)
                     }
                 }

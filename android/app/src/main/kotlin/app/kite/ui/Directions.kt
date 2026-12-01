@@ -208,7 +208,7 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
                             AssistChip(onClick = { model.pathSectionHighlight = null },
                                 label = { Text("${Fmt.distance(section.from)} – ${Fmt.distance(section.to)}") },
                                 leadingIcon = { Icon(Icons.Filled.Terrain, null, Modifier.size(17.dp), tint = Color(0xFFE56C16)) },
-                                trailingIcon = { Icon(Icons.Filled.Close, "Clear section", Modifier.size(16.dp)) },
+                                trailingIcon = { Icon(Icons.Filled.Close, kt("Clear section", "Zrušit úsek"), Modifier.size(16.dp)) },
                                 colors = AssistChipDefaults.assistChipColors(containerColor = interfaceSurface))
                         }
                     }
@@ -244,7 +244,7 @@ private fun EndpointsCard(
             Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(CircleShape, solid = true).padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(model::closeDirections) { Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back")) }
-                Text("${if (state.missingOrigin) "Choose start" else points.first().waypointName()} → ${points.last().waypointName()}", color = primaryText,
+                Text("${if (state.missingOrigin) kt("Choose start", "Vyberte začátek") else points.first().waypointName()} → ${points.last().waypointName()}", color = primaryText,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).tap(onExpand))
                 IconButton(onExpand) { Icon(Icons.Filled.ExpandMore, kt("Expand route places", "Rozbalit start a cíl")) }
             }
@@ -273,7 +273,7 @@ private fun EndpointsCard(
                             Spacer(Modifier.width(4.dp))
                             Text(stringResource(R.string.add_stop_title))
                         }
-                        if (state.stops.size >= 2) TextButton({ model.optimizeStopOrder() }) {
+                        if (state.stops.size >= 2 && !state.stopsOptimized) TextButton({ model.optimizeStopOrder() }) {
                             Icon(Icons.Filled.AutoFixHigh, null, Modifier.size(17.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(kt("Optimize order", "Optimalizovat pořadí"))
@@ -281,8 +281,8 @@ private fun EndpointsCard(
                     }
                 }
                 Column {
-                    IconButton({ edit = true }) { Icon(Icons.Filled.Reorder, "Edit route", tint = primaryText) }
-                    IconButton(onCollapse) { Icon(Icons.Filled.ExpandLess, "Collapse route places", tint = primaryText) }
+                    IconButton({ edit = true }) { Icon(Icons.Filled.Reorder, kt("Edit route", "Upravit trasu"), tint = primaryText) }
+                    IconButton(onCollapse) { Icon(Icons.Filled.ExpandLess, kt("Collapse route places", "Sbalit start a cíl"), tint = primaryText) }
                 }
             }
         }
@@ -290,7 +290,7 @@ private fun EndpointsCard(
     if (edit) RouteEditor(model, state) { edit = false }
 }
 
-private fun Place?.waypointName() = this?.name ?: "Your location"
+private fun Place?.waypointName() = this?.name ?: kt("Your location", "Moje poloha")
 
 @Composable
 private fun RouteEditor(model: AppModel, state: DirectionsState, close: () -> Unit) {
@@ -484,7 +484,7 @@ private fun OriginRow(model: AppModel, state: DirectionsState) {
     Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(if (state.start == null) Icons.Filled.MyLocation else Icons.Outlined.Circle, null,
             tint = if (state.reversed) Vela.closed else Vela.tealLight, modifier = Modifier.size(18.dp))
-        Text(state.start?.name ?: if (state.missingOrigin) "Choose starting point" else "Your location",
+        Text(state.start?.name ?: if (state.missingOrigin) kt("Choose starting point", "Vyberte výchozí bod") else kt("Your location", "Moje poloha"),
             fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = if (state.missingOrigin) interfaceAccentText else primaryText, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).tap { model.pickingOrigin = true })
         if (state.start != null) {
@@ -761,9 +761,9 @@ fun TripHeader(model: AppModel) {
                         Text(localizeLabel("Finding routes…"), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = primaryText)
                     }
                     else -> Column(Modifier.heightIn(min = 52.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(d.errors[d.mode] ?: "No route found.", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = secondaryText)
-                        if (model.location.denied) PillButton("Open Settings", Icons.Filled.MyLocation, filled = true) { LocationService.openSettings(ctx) }
-                        else if (d.errors[d.mode] != null) PillButton("Try again", Icons.Filled.Refresh) { model.reloadRoutes() }
+                        Text(d.errors[d.mode] ?: kt("No route found.", "Trasa nebyla nalezena."), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = secondaryText)
+                        if (model.location.denied) PillButton(kt("Open Settings", "Otevřít nastavení"), Icons.Filled.MyLocation, filled = true) { LocationService.openSettings(ctx) }
+                        else if (d.errors[d.mode] != null) PillButton(kt("Try again", "Zkusit znovu"), Icons.Filled.Refresh) { model.reloadRoutes() }
                     }
                 }
             }
@@ -774,7 +774,7 @@ fun TripHeader(model: AppModel) {
             }
         }
         ModeTabs(model, d)
-        if (!d.transit && d.mode == TravelMode.DRIVE) {
+        if (!d.transit && d.mode == TravelMode.DRIVE && AppSettings.showVehicleProfileStrip) {
             VehicleProfileQuickStrip(model, d)
         }
     }
@@ -818,8 +818,8 @@ private fun VehicleProfileQuickStrip(model: AppModel, d: DirectionsState) {
                     )
                 }
             }
-            val ownedFlags = VignetteCountry.tollCountries
-                .filter { it.code in s.ownedVignettes }
+            val ownedFlags = s.ownedVignettes
+                .mapNotNull { CountryTollCatalog.byCode(it) }
                 .take(3)
                 .joinToString("") { it.flag }
             Row(
@@ -871,6 +871,118 @@ private fun VehicleProfileQuickStrip(model: AppModel, d: DirectionsState) {
 }
 
 @Composable
+fun VignetteCountryPicker(
+    owned: Set<String>,
+    onToggle: (String) -> Unit,
+    onAdd: (String) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val featuredCodes = remember { CountryTollCatalog.featured.mapTo(HashSet()) { it.code } }
+    val extraOwned = remember(owned) {
+        owned.filter { it !in featuredCodes }.mapNotNull { CountryTollCatalog.byCode(it) }
+    }
+    val visibleChips = remember(extraOwned) { CountryTollCatalog.featured + extraOwned }
+    val suggestions = remember(query, owned) {
+        if (query.isBlank()) emptyList() else CountryTollCatalog.search(query, excludeCodes = owned).take(6)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            visibleChips.forEach { country ->
+                val isOwned = country.code in owned
+                FilterChip(
+                    selected = isOwned,
+                    onClick = { onToggle(country.code) },
+                    label = { Text("${country.flag} ${kt(country.en, country.cs)}", fontSize = 13.sp) },
+                )
+            }
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(interfaceGround)
+                .border(1.dp, secondaryText.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Filled.Search, null, tint = secondaryText, modifier = Modifier.size(18.dp))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) {
+                    Text(
+                        kt("Search & add country (Bulgaria, Greece…)", "Hledat a přidat stát (Bulharsko, Řecko…)"),
+                        color = secondaryText,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = primaryText, fontSize = 14.sp),
+                    cursorBrush = SolidColor(interfaceAccent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (query.isNotEmpty()) {
+                Icon(
+                    Icons.Filled.Close,
+                    kt("Clear search", "Vymazat hledání"),
+                    tint = secondaryText,
+                    modifier = Modifier.size(18.dp).tap { query = "" },
+                )
+            }
+        }
+        if (query.isNotBlank()) {
+            if (suggestions.isEmpty()) {
+                Text(
+                    kt("No matching country to add", "Žádný odpovídající stát k přidání"),
+                    fontSize = 12.sp,
+                    color = secondaryText,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(interfaceGround),
+                ) {
+                    suggestions.forEachIndexed { idx, entry ->
+                        if (idx > 0) HorizontalDivider(Modifier.padding(horizontal = 10.dp), color = secondaryText.copy(alpha = 0.14f))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .tap {
+                                    onAdd(entry.code)
+                                    query = ""
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(entry.flag, fontSize = 16.sp)
+                            Text(
+                                kt(entry.en, entry.cs),
+                                color = primaryText,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(entry.code, color = secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Filled.AddCircleOutline, kt("Add country", "Přidat stát"), tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun VehicleVignetteSheet(model: AppModel, onDismiss: () -> Unit) {
     val s = AppSettings
     AlertDialog(
@@ -901,16 +1013,11 @@ fun VehicleVignetteSheet(model: AppModel, onDismiss: () -> Unit) {
                         fontSize = 12.sp,
                         color = secondaryText,
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        VignetteCountry.tollCountries.forEach { country ->
-                            val owned = country.code in s.ownedVignettes
-                            FilterChip(
-                                selected = owned,
-                                onClick = { model.toggleVignette(country.code) },
-                                label = { Text("${country.flag} ${kt(country.en, country.cs)}", fontSize = 13.sp) },
-                            )
-                        }
-                    }
+                    VignetteCountryPicker(
+                        owned = s.ownedVignettes,
+                        onToggle = { code -> model.toggleVignette(code) },
+                        onAdd = { code -> if (code !in s.ownedVignettes) model.toggleVignette(code) },
+                    )
                 }
             }
         },
@@ -1015,11 +1122,11 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                                     Column(Modifier.weight(1f)) {
                                         Text("${Fmt.duration(alt.durationSeconds)} · ${Fmt.distance(alt.distanceMeters)}", fontSize = KType.subheadline,
                                             fontWeight = FontWeight.Medium, color = primaryText)
-                                        alt.summary?.let { Text("via $it", fontSize = KType.caption, color = secondaryText) }
+                                        alt.summary?.let { Text(kt("via $it", "přes $it"), fontSize = KType.caption, color = secondaryText) }
                                     }
                                     val diff = alt.durationSeconds - r.durationSeconds
                                     // Under half a minute apart would round to "+1 min": call it the same.
-                                    Text(if (abs(diff) < 30) "Same time" else if (diff > 0) "+${Fmt.duration(diff)}" else "−${Fmt.duration(-diff)}",
+                                    Text(if (abs(diff) < 30) kt("Same time", "Stejný čas") else if (diff > 0) "+${Fmt.duration(diff)}" else "−${Fmt.duration(-diff)}",
                                         fontSize = KType.caption, color = secondaryText)
                                 }
                             }
@@ -1102,7 +1209,7 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
             d.mode in d.loading -> Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Text(localizeLabel("Finding routes…"), color = secondaryText)
             }
-            else -> Text(d.errors[d.mode] ?: "No route found.", color = secondaryText, modifier = Modifier.padding(vertical = 20.dp))
+            else -> Text(d.errors[d.mode] ?: kt("No route found.", "Trasa nebyla nalezena."), color = secondaryText, modifier = Modifier.padding(vertical = 20.dp))
         }
     }
 }

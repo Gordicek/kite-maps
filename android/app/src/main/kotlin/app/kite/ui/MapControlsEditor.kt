@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -46,15 +47,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import app.kite.*
+import app.kite.core.Lane
+import app.kite.core.LatLng
+import app.kite.core.Maneuver
+import app.kite.core.ManeuverType
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Full-screen 1:1 WYSIWYG layout studio for map controls & Road Ahead bar.
- * Runs edge-to-edge at exact phone screen size with the exact same insets, 48dp button slots,
+ * Full-screen 1:1 WYSIWYG layout studio rendered directly over the LIVE map in the main window.
+ * Uses the exact same real-world insets, SearchBar/DrivingBanner/TripBar chrome, 48dp button slots,
  * and pixel-accurate spacing as BrowseOverlay and NavigationOverlay.
  */
 @Composable
@@ -74,6 +77,8 @@ internal fun MapControlsEditorScreen(
     var activeGuideX by remember { mutableStateOf<Float?>(null) }
     var activeGuideY by remember { mutableStateOf<Float?>(null) }
     var activeSpacedFromY by remember { mutableStateOf<Float?>(null) }
+    var draggingRoadAhead by remember { mutableStateOf(false) }
+    var roadAheadPreviewY by remember { mutableFloatStateOf(s.roadAheadSideY(initialMode)) }
     var trayOpen by remember { mutableStateOf(true) }
     var liveStepY by remember { mutableFloatStateOf(MapControlsLayout.EQUAL_STEP_Y) }
 
@@ -81,6 +86,11 @@ internal fun MapControlsEditorScreen(
     val available = remember(mode) { MapControlId.forMode(mode) }
     val roadAheadOn = s.roadAheadEnabled(mode)
     val roadAheadPos = s.roadAheadPos(mode)
+    val savedRoadAheadY = s.roadAheadSideY(mode)
+
+    LaunchedEffect(mode, savedRoadAheadY) {
+        if (!draggingRoadAhead) roadAheadPreviewY = savedRoadAheadY
+    }
 
     LaunchedEffect(mode) {
         selected = null
@@ -88,7 +98,10 @@ internal fun MapControlsEditorScreen(
         activeGuideX = null
         activeGuideY = null
         activeSpacedFromY = null
+        draggingRoadAhead = false
     }
+
+    androidx.activity.compose.BackHandler(onBack = onClose)
 
     fun updateLayout(next: MapControlsLayout) {
         s.setControlsLayout(mode, next)
@@ -98,57 +111,197 @@ internal fun MapControlsEditorScreen(
         }
     }
 
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        Box(Modifier.fillMaxSize().background(interfaceSheet)) {
-            // Real full-screen map background matching active theme
-            MapAppearanceScene(mapPalette(dark), Modifier.fillMaxSize())
-            Box(
+    // Real sample maneuver for authentic live-looking DrivingBanner preview in navigation modes
+    val sampleTurn = remember(czechUi) {
+        Maneuver(
+            ManeuverType.TURN_RIGHT,
+            kt("Turn right", "Odbočte vpravo"),
+            LatLng(50.08, 14.42),
+            0.0,
+            340.0,
+            road = kt("Main St", "Václavská"),
+            lanes = listOf(Lane(listOf("left"), false), Lane(listOf("straight"), false), Lane(listOf("right"), true)),
+        )
+    }
+
+    // Transparent over the REAL LIVE KiteMapSurface underneath!
+    Box(Modifier.fillMaxSize()) {
+        // Light touch interceptor so background clicks deselect active icon without moving live map accidentally
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = if (dark) 0.14f else 0.05f))
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                ) { selected = null },
+        )
+
+        // Exact 1:1 runtime layout matching BrowseOverlay / NavigationOverlay
+        if (!mode.isNav) {
+            Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                // Authentic SearchBar chrome at exact BrowseOverlay height
+                Row(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 60.dp, start = 16.dp, end = 16.dp)
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .glass(CircleShape, s.solidMapSearch)
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(Icons.Filled.Search, null, tint = secondaryText, modifier = Modifier.size(22.dp))
+                    Text(
+                        kt("Where to?", "Kam jedete?"),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = secondaryText,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(Icons.Filled.Mic, null, tint = primaryText, modifier = Modifier.size(22.dp))
+                }
+
+                // 1:1 real-size interactive control canvas (EXACT same padding as Browse.kt)
+                EditorDragCanvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 156.dp, bottom = 86.dp, start = 16.dp, end = 16.dp),
+                    layout = layout,
+                    selected = selected,
+                    draggingId = draggingId,
+                    dragPreviewX = dragPreviewX,
+                    dragPreviewY = dragPreviewY,
+                    activeGuideX = activeGuideX,
+                    activeGuideY = activeGuideY,
+                    activeSpacedFromY = activeSpacedFromY,
+                    onStepY = { liveStepY = it },
+                    onSelect = { selected = it },
+                    onDragStart = { id, x, y ->
+                        trayOpen = false
+                        selected = id
+                        draggingId = id
+                        dragPreviewX = x
+                        dragPreviewY = y
+                    },
+                    onDragSnap = { id, rawX, rawY, step ->
+                        val snap = layout.snapPosition(id, rawX, rawY, step)
+                        dragPreviewX = snap.x
+                        dragPreviewY = snap.y
+                        activeGuideX = snap.guideX
+                        activeGuideY = snap.guideY
+                        activeSpacedFromY = snap.spacedFromY
+                    },
+                    onDragEnd = { id, step ->
+                        val moved = layout.withMoved(id, dragPreviewX, dragPreviewY, snapEdges = true, stepY = step)
+                        updateLayout(moved)
+                        draggingId = null
+                        activeGuideX = null
+                        activeGuideY = null
+                        activeSpacedFromY = null
+                    },
+                    onDragCancel = {
+                        draggingId = null
+                        activeGuideX = null
+                        activeGuideY = null
+                        activeSpacedFromY = null
+                    },
+                )
+            }
+        } else {
+            // Navigation mode (Drive / Bike / Walk) exact 1:1 Column matching NavigationOverlay!
+            Column(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (dark) 0.14f else 0.04f))
-                    .clickable(
-                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                        indication = null,
-                    ) { selected = null },
-            )
+                    .systemBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // Authentic real DrivingBanner right below the compact top mode pill
+                Box(Modifier.padding(top = 54.dp, start = 12.dp, end = 12.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    DrivingBanner(sampleTurn, 340.0, null, compact = true, preview = false, onSteps = null)
+                }
 
-            // Exact 1:1 runtime layout skeleton matching BrowseOverlay / NavigationOverlay
-            if (!mode.isNav) {
-                // Browse mode ghost chrome + 1:1 controls canvas (top=156dp, bottom=86dp, horizontal=16dp)
-                Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                    // Ghost search bar + category strip at exact BrowseOverlay height
-                    Column(
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .padding(top = 64.dp, start = 16.dp, end = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(46.dp)
-                                .clip(CircleShape)
-                                .background(interfaceSheet.copy(alpha = 0.50f)),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Text(
-                                kt("Search bar area", "Vyhledávání"),
-                                color = secondaryText.copy(alpha = 0.7f),
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(start = 18.dp),
-                            )
+                // Live Road Ahead bar preview when positioned at TOP
+                if (roadAheadOn && roadAheadPos == RoadStripPosition.TOP) {
+                    RoadAheadGhostBar(
+                        vertical = false,
+                        modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth(),
+                        onTap = {
+                            val next = RoadStripPosition.entries[(roadAheadPos.ordinal + 1) % RoadStripPosition.entries.size]
+                            s.setRoadAheadPos(mode, next)
+                        },
+                    )
+                }
+
+                // 1:1 real-size middle stage matching Navigation.kt:282
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val stripH = maxHeight.coerceAtMost(240.dp)
+                    val travelStripPx = with(density) { (maxHeight - stripH).coerceAtLeast(1.dp).toPx() }
+                    val sideY = if (draggingRoadAhead) roadAheadPreviewY else savedRoadAheadY
+
+                    // Center guide line while dragging vertical Road Ahead bar
+                    if (draggingRoadAhead && abs(sideY - 0.5f) < 0.01f) {
+                        val centerLineColor = interfaceAccent
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawLine(centerLineColor, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), strokeWidth = 3f)
                         }
                     }
 
-                    // 1:1 real-size interactive control canvas (EXACT same padding as Browse.kt:137)
+                    if (roadAheadOn && (roadAheadPos == RoadStripPosition.LEFT || roadAheadPos == RoadStripPosition.RIGHT)) {
+                        val edge = if (roadAheadPos == RoadStripPosition.LEFT) Alignment.TopStart else Alignment.TopEnd
+                        val latestTravel by rememberUpdatedState(travelStripPx)
+                        val latestSavedY by rememberUpdatedState(savedRoadAheadY)
+                        RoadAheadGhostBar(
+                            vertical = true,
+                            dragging = draggingRoadAhead,
+                            modifier = Modifier
+                                .align(edge)
+                                .padding(horizontal = 10.dp)
+                                .offset { IntOffset(0, (sideY * latestTravel).roundToInt()) }
+                                .height(stripH)
+                                .pointerInput(mode, roadAheadPos) {
+                                    var rawY = 0f
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            trayOpen = false
+                                            draggingRoadAhead = true
+                                            rawY = latestSavedY
+                                            roadAheadPreviewY = rawY
+                                        },
+                                        onDragEnd = {
+                                            s.setRoadAheadSideY(mode, roadAheadPreviewY)
+                                            draggingRoadAhead = false
+                                        },
+                                        onDragCancel = { draggingRoadAhead = false },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            rawY = (rawY + dragAmount.y / latestTravel).coerceIn(0f, 1f)
+                                            // Magnetic snap to vertical center (0.5f), top (0f), bottom (1f)
+                                            roadAheadPreviewY = when {
+                                                abs(rawY - 0.5f) <= 0.045f -> 0.5f
+                                                rawY <= 0.04f -> 0f
+                                                rawY >= 0.96f -> 1f
+                                                else -> rawY
+                                            }
+                                        },
+                                    )
+                                },
+                            onTap = {
+                                // Quick tap centers the side bar or cycles position if already centered
+                                if (abs(savedRoadAheadY - 0.5f) > 0.02f) {
+                                    s.setRoadAheadSideY(mode, 0.5f)
+                                } else {
+                                    val next = RoadStripPosition.entries[(roadAheadPos.ordinal + 1) % RoadStripPosition.entries.size]
+                                    s.setRoadAheadPos(mode, next)
+                                }
+                            },
+                        )
+                    }
+
                     EditorDragCanvas(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = 156.dp, bottom = 86.dp, start = 16.dp, end = 16.dp),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp),
                         layout = layout,
                         selected = selected,
                         draggingId = draggingId,
@@ -190,290 +343,188 @@ internal fun MapControlsEditorScreen(
                         },
                     )
                 }
-            } else {
-                // Navigation mode (Drive / Bike / Walk) exact 1:1 Column matching Navigation.kt:180-411
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .systemBarsPadding(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    // Ghost turn banner slot (leaves room for the floating studio bar cleanly)
-                    Box(
-                        Modifier
-                            .padding(top = 56.dp, start = 12.dp, end = 12.dp)
-                            .fillMaxWidth()
-                            .height(64.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(Vela.teal.copy(alpha = 0.65f)),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(Icons.Filled.TurnRight, null, tint = Color.White, modifier = Modifier.size(26.dp))
-                            Text(
-                                "${mode.title} · ${kt("Turn banner area", "Navigační panel")}",
-                                color = Color.White.copy(alpha = 0.92f),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
 
-                    // Live Road Ahead bar preview when positioned at TOP
-                    if (roadAheadOn && roadAheadPos == RoadStripPosition.TOP) {
-                        RoadAheadGhostBar(
-                            vertical = false,
-                            modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth(),
-                            onTap = {
-                                val next = RoadStripPosition.entries[(roadAheadPos.ordinal + 1) % RoadStripPosition.entries.size]
-                                s.setRoadAheadPos(mode, next)
-                            },
-                        )
-                    }
-
-                    // 1:1 real-size middle map stage matching Navigation.kt:284
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        if (roadAheadOn && (roadAheadPos == RoadStripPosition.LEFT || roadAheadPos == RoadStripPosition.RIGHT)) {
-                            val edge = if (roadAheadPos == RoadStripPosition.LEFT) Alignment.CenterStart else Alignment.CenterEnd
-                            RoadAheadGhostBar(
-                                vertical = true,
-                                modifier = Modifier
-                                    .align(edge)
-                                    .padding(horizontal = 10.dp)
-                                    .height(maxHeight.coerceAtMost(240.dp)),
-                                onTap = {
-                                    val next = RoadStripPosition.entries[(roadAheadPos.ordinal + 1) % RoadStripPosition.entries.size]
-                                    s.setRoadAheadPos(mode, next)
-                                },
-                            )
-                        }
-
-                        EditorDragCanvas(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp),
-                            layout = layout,
-                            selected = selected,
-                            draggingId = draggingId,
-                            dragPreviewX = dragPreviewX,
-                            dragPreviewY = dragPreviewY,
-                            activeGuideX = activeGuideX,
-                            activeGuideY = activeGuideY,
-                            activeSpacedFromY = activeSpacedFromY,
-                            onStepY = { liveStepY = it },
-                            onSelect = { selected = it },
-                            onDragStart = { id, x, y ->
-                                trayOpen = false
-                                selected = id
-                                draggingId = id
-                                dragPreviewX = x
-                                dragPreviewY = y
-                            },
-                            onDragSnap = { id, rawX, rawY, step ->
-                                val snap = layout.snapPosition(id, rawX, rawY, step)
-                                dragPreviewX = snap.x
-                                dragPreviewY = snap.y
-                                activeGuideX = snap.guideX
-                                activeGuideY = snap.guideY
-                                activeSpacedFromY = snap.spacedFromY
-                            },
-                            onDragEnd = { id, step ->
-                                val moved = layout.withMoved(id, dragPreviewX, dragPreviewY, snapEdges = true, stepY = step)
-                                updateLayout(moved)
-                                draggingId = null
-                                activeGuideX = null
-                                activeGuideY = null
-                                activeSpacedFromY = null
-                            },
-                            onDragCancel = {
-                                draggingId = null
-                                activeGuideX = null
-                                activeGuideY = null
-                                activeSpacedFromY = null
-                            },
-                        )
-                    }
-
-                    // Live Road Ahead bar preview when positioned at BOTTOM
-                    if (roadAheadOn && roadAheadPos == RoadStripPosition.BOTTOM) {
-                        RoadAheadGhostBar(
-                            vertical = false,
-                            modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth(),
-                            onTap = {
-                                val next = RoadStripPosition.entries[(roadAheadPos.ordinal + 1) % RoadStripPosition.entries.size]
-                                s.setRoadAheadPos(mode, next)
-                            },
-                        )
-                    }
-
-                    // Ghost TripBar at exact 64.dp height
-                    Box(
-                        Modifier
-                            .padding(horizontal = 12.dp)
-                            .padding(bottom = 4.dp)
-                            .fillMaxWidth()
-                            .height(64.dp)
-                            .clip(CircleShape)
-                            .background(interfaceSheet.copy(alpha = 0.55f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            kt("ETA & trip bar (1:1 scale)", "Spodní lišta příjezdu (1:1)"),
-                            color = secondaryText,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
+                // Live Road Ahead bar preview when positioned at BOTTOM
+                if (roadAheadOn && roadAheadPos == RoadStripPosition.BOTTOM) {
+                    RoadAheadGhostBar(
+                        vertical = false,
+                        modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth(),
+                        onTap = {
+                            val next = RoadStripPosition.entries[(roadAheadPos.ordinal + 1) % RoadStripPosition.entries.size]
+                            s.setRoadAheadPos(mode, next)
+                        },
+                    )
                 }
-            }
 
-            // Floating compact top studio toolbar (overlaps status/top chrome only, zero canvas shrinkage!)
-            Column(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+                // Authentic glass TripBar at exact 64.dp height
                 Row(
                     Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 4.dp)
                         .fillMaxWidth()
-                        .clip(CircleShape)
-                        .background(interfaceSheet.copy(alpha = 0.94f))
-                        .border(1.dp, secondaryText.copy(alpha = 0.18f), CircleShape)
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .height(64.dp)
+                        .glass(CircleShape)
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    IconButton(onClick = onClose, modifier = Modifier.size(38.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, kt("Done", "Hotovo"), tint = primaryText, modifier = Modifier.size(22.dp))
-                    }
-                    Row(
-                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MapControlMode.entries.forEach { m ->
-                            val active = m == mode
-                            Box(
-                                Modifier
-                                    .clip(CircleShape)
-                                    .background(if (active) interfaceAccent else interfaceChip)
-                                    .clickable { mode = m }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    m.title,
-                                    color = if (active) interfaceOnAccent else primaryText,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                )
-                            }
+                    Icon(Icons.Filled.Close, null, tint = if (dark) Color(0xFFFCA5A5) else Vela.closed, modifier = Modifier.size(26.dp))
+                    Text("14:35   18 min · 14 km", color = primaryText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.AutoMirrored.Filled.List, null, tint = primaryText, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+
+        // Floating compact top studio toolbar
+        Column(
+            Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .shadow(6.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(interfaceSheet.copy(alpha = 0.96f))
+                    .border(1.dp, secondaryText.copy(alpha = 0.18f), CircleShape)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(onClick = onClose, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, kt("Done", "Hotovo"), tint = primaryText, modifier = Modifier.size(22.dp))
+                }
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MapControlMode.entries.forEach { m ->
+                        val active = m == mode
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(if (active) interfaceAccent else interfaceChip)
+                                .clickable { mode = m }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                m.title,
+                                color = if (active) interfaceOnAccent else primaryText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            updateLayout(layout.withAlignedColumns(liveStepY))
-                        },
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(Icons.Filled.AutoFixHigh, kt("Align & space evenly", "Zarovnat"), tint = interfaceAccentText, modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            s.resetControlsLayout(mode)
-                            if (mode == MapControlMode.BROWSE) {
-                                s.parkingButton = true
-                                s.nearbyDeparturesButton = true
-                            }
-                            selected = null
-                        },
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(Icons.Filled.RestartAlt, kt("Reset", "Obnovit"), tint = secondaryText, modifier = Modifier.size(20.dp))
-                    }
                 }
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        updateLayout(layout.withAlignedColumns(liveStepY))
+                        if (mode.isNav) s.setRoadAheadSideY(mode, 0.5f)
+                    },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(Icons.Filled.AutoFixHigh, kt("Align & center", "Zarovnat a vycentrovat"), tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                }
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        s.resetControlsLayout(mode)
+                        if (mode == MapControlMode.BROWSE) {
+                            s.parkingButton = true
+                            s.nearbyDeparturesButton = true
+                        } else {
+                            s.setRoadAheadSideY(mode, 0.5f)
+                        }
+                        selected = null
+                    },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(Icons.Filled.RestartAlt, kt("Reset", "Obnovit"), tint = secondaryText, modifier = Modifier.size(20.dp))
+                }
+            }
 
-                // Selected button quick action pill (snap Left / Center / Right / Remove)
-                val sel = selected?.let(layout::get)
-                AnimatedVisibility(visible = sel != null && draggingId == null, enter = fadeIn(), exit = fadeOut()) {
-                    sel?.let { item ->
-                        Row(
+            // Selected button quick action pill
+            val sel = selected?.let(layout::get)
+            AnimatedVisibility(visible = sel != null && draggingId == null, enter = fadeIn(), exit = fadeOut()) {
+                sel?.let { item ->
+                    Row(
+                        Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .shadow(6.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(interfaceSheet.copy(alpha = 0.96f))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(item.id.label, color = primaryText, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        QuickSideChip(kt("L", "L"), item.x < 0.34f) {
+                            updateLayout(layout.withMoved(item.id, 0f, item.y, snapEdges = false))
+                        }
+                        QuickSideChip(kt("C", "S"), item.x in 0.34f..0.66f) {
+                            updateLayout(layout.withMoved(item.id, 0.5f, item.y, snapEdges = false))
+                        }
+                        QuickSideChip(kt("R", "P"), item.x > 0.66f) {
+                            updateLayout(layout.withMoved(item.id, 1f, item.y, snapEdges = false))
+                        }
+                        Box(
                             Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .shadow(6.dp, CircleShape)
+                                .size(26.dp)
                                 .clip(CircleShape)
-                                .background(interfaceSheet.copy(alpha = 0.96f))
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                .background(Vela.closed.copy(alpha = 0.16f))
+                                .clickable {
+                                    updateLayout(layout.withRemoved(item.id))
+                                    selected = null
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text(item.id.label, color = primaryText, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            QuickSideChip(kt("L", "L"), item.x < 0.34f) {
-                                updateLayout(layout.withMoved(item.id, 0f, item.y, snapEdges = false))
-                            }
-                            QuickSideChip(kt("C", "S"), item.x in 0.34f..0.66f) {
-                                updateLayout(layout.withMoved(item.id, 0.5f, item.y, snapEdges = false))
-                            }
-                            QuickSideChip(kt("R", "P"), item.x > 0.66f) {
-                                updateLayout(layout.withMoved(item.id, 1f, item.y, snapEdges = false))
-                            }
-                            Box(
-                                Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(Vela.closed.copy(alpha = 0.16f))
-                                    .clickable {
-                                        updateLayout(layout.withRemoved(item.id))
-                                        selected = null
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Filled.Close, kt("Remove", "Odebrat"), tint = Vela.closed, modifier = Modifier.size(16.dp))
-                            }
+                            Icon(Icons.Filled.Close, kt("Remove", "Odebrat"), tint = Vela.closed, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
+        }
 
-            // Floating bottom palette toggle + expandable drawer (stays out of the way during drags!)
-            Column(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        // Bottom icon & Road Ahead tray — cleanly elevated above the system navigation bar!
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AnimatedVisibility(
+                visible = trayOpen,
+                enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { it / 2 },
+                exit = fadeOut(tween(110)) + slideOutVertically(tween(130)) { it / 2 },
             ) {
-                AnimatedVisibility(
-                    visible = trayOpen,
-                    enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { it / 2 },
-                    exit = fadeOut(tween(110)) + slideOutVertically(tween(130)) { it / 2 },
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .shadow(12.dp, RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(interfaceSheet.copy(alpha = 0.97f))
+                        .border(1.dp, secondaryText.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
+                        .padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .shadow(10.dp, RoundedCornerShape(24.dp))
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(interfaceSheet.copy(alpha = 0.96f))
-                            .border(1.dp, secondaryText.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
-                            .padding(vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        // Road Ahead position control (for Drive / Bike / Walk navigation modes)
-                        if (mode.isNav) {
+                    if (mode.isNav) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp)
-                                    .horizontalScroll(rememberScrollState()),
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -483,9 +534,7 @@ internal fun MapControlsEditorScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = secondaryText,
                                 )
-                                QuickSideChip(kt("Off", "Skrytá"), !roadAheadOn) {
-                                    s.setRoadAheadEnabled(mode, false)
-                                }
+                                QuickSideChip(kt("Off", "Skrytá"), !roadAheadOn) { s.setRoadAheadEnabled(mode, false) }
                                 listOf(
                                     RoadStripPosition.BOTTOM to kt("Bottom", "Dole"),
                                     RoadStripPosition.TOP to kt("Top", "Nahoře"),
@@ -498,120 +547,145 @@ internal fun MapControlsEditorScreen(
                                     }
                                 }
                             }
-                        }
-
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                kt("Buttons (${layout.items.size}/${available.size}) · drag anywhere 1:1",
-                                    "Tlačítka (${layout.items.size}/${available.size}) · přetáhněte 1:1"),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = secondaryText,
-                            )
-                            Text(
-                                kt("Hide", "Skrýt"),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = interfaceAccentText,
-                                modifier = Modifier.clickable { trayOpen = false }.padding(horizontal = 4.dp),
-                            )
-                        }
-
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(available, key = { it.name }) { id ->
-                                val present = id in layout
-                                val chipBg by animateColorAsState(
-                                    if (present) interfaceHighlight else interfaceSurface,
-                                    tween(150),
-                                    label = "chipBg",
-                                )
-                                Column(
-                                    Modifier
-                                        .width(74.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(chipBg)
-                                        .border(
-                                            width = if (present) 1.5.dp else 1.dp,
-                                            color = if (present) interfaceAccent else secondaryText.copy(alpha = 0.22f),
-                                            shape = RoundedCornerShape(16.dp),
-                                        )
-                                        .clickable {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            if (present) {
-                                                updateLayout(layout.withRemoved(id))
-                                                if (selected == id) selected = null
-                                            } else {
-                                                updateLayout(layout.withAdded(id, mode, liveStepY))
-                                                selected = id
-                                            }
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 7.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                            if (roadAheadOn && (roadAheadPos == RoadStripPosition.LEFT || roadAheadPos == RoadStripPosition.RIGHT)) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            id.icon,
-                                            null,
-                                            tint = if (present) interfaceAccentText else secondaryText,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                        Box(
-                                            Modifier
-                                                .align(Alignment.TopEnd)
-                                                .size(15.dp)
-                                                .clip(CircleShape)
-                                                .background(if (present) interfaceAccent else secondaryText.copy(alpha = 0.25f)),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                if (present) Icons.Filled.Remove else Icons.Filled.Add,
-                                                null,
-                                                tint = if (present) interfaceOnAccent else primaryText,
-                                                modifier = Modifier.size(11.dp),
-                                            )
-                                        }
-                                    }
                                     Text(
-                                        id.label,
-                                        fontSize = 10.sp,
+                                        kt("Vertical position", "Svislá poloha"),
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = primaryText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        color = secondaryText,
                                     )
+                                    Slider(
+                                        value = savedRoadAheadY,
+                                        onValueChange = { raw ->
+                                            val snapped = if (abs(raw - 0.5f) <= 0.04f) 0.5f else raw
+                                            s.setRoadAheadSideY(mode, snapped)
+                                        },
+                                        modifier = Modifier.weight(1f).height(26.dp),
+                                    )
+                                    QuickSideChip(kt("Center", "Střed"), abs(savedRoadAheadY - 0.5f) < 0.02f) {
+                                        s.setRoadAheadSideY(mode, 0.5f)
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                if (!trayOpen) {
                     Row(
-                        Modifier
-                            .shadow(6.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(interfaceAccent)
-                            .clickable { trayOpen = true }
-                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Icon(Icons.Filled.Tune, null, tint = interfaceOnAccent, modifier = Modifier.size(18.dp))
                         Text(
-                            kt("Buttons (+/−) & Road Ahead", "Tlačítka (+/−) a Lišta před vámi"),
-                            color = interfaceOnAccent,
-                            fontSize = 13.sp,
+                            kt("Buttons (${layout.items.size}/${available.size}) · drag on live map",
+                                "Tlačítka (${layout.items.size}/${available.size}) · přetáhněte po mapě"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = secondaryText,
+                        )
+                        Text(
+                            kt("Hide", "Skrýt"),
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
+                            color = interfaceAccentText,
+                            modifier = Modifier.clickable { trayOpen = false }.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(available, key = { it.name }) { id ->
+                            val present = id in layout
+                            val chipBg by animateColorAsState(
+                                if (present) interfaceHighlight else interfaceSurface,
+                                tween(150),
+                                label = "chipBg",
+                            )
+                            Column(
+                                Modifier
+                                    .width(78.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(chipBg)
+                                    .border(
+                                        width = if (present) 1.5.dp else 1.dp,
+                                        color = if (present) interfaceAccent else secondaryText.copy(alpha = 0.22f),
+                                        shape = RoundedCornerShape(16.dp),
+                                    )
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (present) {
+                                            updateLayout(layout.withRemoved(id))
+                                            if (selected == id) selected = null
+                                        } else {
+                                            updateLayout(layout.withAdded(id, mode, liveStepY))
+                                            selected = id
+                                        }
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        id.icon,
+                                        null,
+                                        tint = if (present) interfaceAccentText else secondaryText,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(if (present) interfaceAccent else secondaryText.copy(alpha = 0.25f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            if (present) Icons.Filled.Remove else Icons.Filled.Add,
+                                            null,
+                                            tint = if (present) interfaceOnAccent else primaryText,
+                                            modifier = Modifier.size(11.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    id.label,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = primaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!trayOpen) {
+                Row(
+                    Modifier
+                        .shadow(8.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(interfaceAccent)
+                        .clickable { trayOpen = true }
+                        .padding(horizontal = 18.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Icon(Icons.Filled.Tune, null, tint = interfaceOnAccent, modifier = Modifier.size(18.dp))
+                    Text(
+                        kt("Buttons (+/−) & Road Ahead", "Tlačítka (+/−) a Lišta před vámi"),
+                        color = interfaceOnAccent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
         }
@@ -619,31 +693,39 @@ internal fun MapControlsEditorScreen(
 }
 
 @Composable
-private fun RoadAheadGhostBar(vertical: Boolean, modifier: Modifier, onTap: () -> Unit) {
+private fun RoadAheadGhostBar(
+    vertical: Boolean,
+    modifier: Modifier,
+    dragging: Boolean = false,
+    onTap: () -> Unit,
+) {
     val shape = RoundedCornerShape(18.dp)
+    val borderColor = if (dragging) interfaceAccent else interfaceAccent.copy(alpha = 0.78f)
     if (vertical) {
         Column(
             modifier
                 .width(50.dp)
+                .shadow(if (dragging) 10.dp else 4.dp, shape)
                 .clip(shape)
-                .background(interfaceSheet.copy(alpha = 0.88f))
-                .border(1.5.dp, interfaceAccent.copy(alpha = 0.75f), shape)
+                .background(interfaceSheet.copy(alpha = 0.92f))
+                .border(if (dragging) 2.dp else 1.5.dp, borderColor, shape)
                 .clickable(onClick = onTap)
-                .padding(vertical = 10.dp),
+                .padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Icon(Icons.Filled.Traffic, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(18.dp))
-            Box(Modifier.width(3.dp).weight(1f).padding(vertical = 6.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.5f)))
-            Icon(Icons.Filled.Speed, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+            Icon(Icons.Filled.Traffic, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(17.dp))
+            Icon(Icons.Filled.UnfoldMore, kt("Drag vertically", "Posunout svisle"), tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+            Box(Modifier.width(3.dp).weight(1f).padding(vertical = 4.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.5f)))
+            Icon(Icons.Filled.Speed, null, tint = interfaceAccentText, modifier = Modifier.size(17.dp))
         }
     } else {
         Row(
             modifier
                 .height(42.dp)
                 .clip(shape)
-                .background(interfaceSheet.copy(alpha = 0.88f))
-                .border(1.5.dp, interfaceAccent.copy(alpha = 0.75f), shape)
+                .background(interfaceSheet.copy(alpha = 0.92f))
+                .border(1.5.dp, borderColor, shape)
                 .clickable(onClick = onTap)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -695,10 +777,9 @@ private fun EditorDragCanvas(
 
         LaunchedEffect(stepY) { onStepY(stepY) }
 
-        // Rail guides + magnetic snap lines while dragging
         Canvas(Modifier.fillMaxSize()) {
             val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))
-            val railColor = accentColor.copy(alpha = if (dark) 0.24f else 0.18f)
+            val railColor = accentColor.copy(alpha = if (dark) 0.28f else 0.22f)
             val leftCenter = fabPx / 2f
             val rightCenter = size.width - fabPx / 2f
             val midCenter = size.width / 2f
@@ -766,9 +847,7 @@ private fun EditorDragCanvas(
                                 rawY = latestPlaced.y
                                 onDragStart(latestPlaced.id, rawX, rawY)
                             },
-                            onDragEnd = {
-                                onDragEnd(latestPlaced.id, latestStepY)
-                            },
+                            onDragEnd = { onDragEnd(latestPlaced.id, latestStepY) },
                             onDragCancel = { onDragCancel() },
                             onDrag = { change, dragAmount ->
                                 change.consume()
@@ -830,7 +909,6 @@ internal fun FloatingMapControlsLayer(
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val fabPx = with(density) { controlSize.toPx() }
-        // Only prevent actual overlap (4dp safety cushion), preserving exact user-chosen spacing.
         val minGapPx = with(density) { (controlSize + 4.dp).toPx() }
         val travelX = (constraints.maxWidth - fabPx).coerceAtLeast(1f)
         val travelY = (constraints.maxHeight - fabPx).coerceAtLeast(1f)

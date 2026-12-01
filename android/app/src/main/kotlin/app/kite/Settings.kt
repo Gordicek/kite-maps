@@ -38,9 +38,11 @@ enum class GuidanceCardStyle(val label: String) {
 enum class RoadStripPosition(val label: String) { BOTTOM("Bottom"), TOP("Top"), LEFT("Left"), RIGHT("Right") }
 
 enum class RouteArrowStyle(val label: String, val sprite: String, val fill: String, val edge: String, val width: Double) {
-    OUTLINED("Outlined", "turn-head", "#FFFFFF", "#0F766E", 10.0),
-    SOLID("Solid", "turn-solid", "#37E5CC", "#103843", 9.0),
-    OPEN("Open chevron", "turn-open", "#FFE6A5", "#3B301A", 5.0),
+    OUTLINED("Classic", "turn-head", "#FFFFFF", "#0F766E", 10.0),
+    SOLID("Dart", "turn-solid", "#37E5CC", "#103843", 9.0),
+    OPEN("Chevron", "turn-open", "#FFE6A5", "#2D2414", 6.5),
+    NEON("Glow", "turn-neon", "#38BDF8", "#0B2545", 9.5),
+    MINIMAL("Modern", "turn-ribbon", "#FFFFFF", "#1D4ED8", 8.5),
 }
 
 enum class DriveMarker(val label: String, val sprite: String, val top: Int? = null, val tilted: Int? = null) {
@@ -259,6 +261,26 @@ object AppSettings {
         RoadStripPosition.entries.firstOrNull { it.name == p.getString("walkRoadStripPosition", null) }
             ?: if (p.getBoolean("walkingAheadRight", false)) RoadStripPosition.RIGHT else RoadStripPosition.LEFT
     }, { e, v -> e.putString("walkRoadStripPosition", v.name) })
+    var driveRoadAheadY by Pref("driveRoadAheadY", { it.getFloat("driveRoadAheadY", 0.5f) }, { e, v -> e.putFloat("driveRoadAheadY", v) })
+    var bikeRoadAheadY by Pref("bikeRoadAheadY", { it.getFloat("bikeRoadAheadY", 0.5f) }, { e, v -> e.putFloat("bikeRoadAheadY", v) })
+    var walkRoadAheadY by Pref("walkRoadAheadY", { it.getFloat("walkRoadAheadY", 0.5f) }, { e, v -> e.putFloat("walkRoadAheadY", v) })
+
+    fun roadAheadSideY(mode: MapControlMode): Float = when (mode) {
+        MapControlMode.NAV_DRIVE -> driveRoadAheadY
+        MapControlMode.NAV_BIKE -> bikeRoadAheadY
+        MapControlMode.NAV_WALK -> walkRoadAheadY
+        MapControlMode.BROWSE -> 0.5f
+    }.coerceIn(0f, 1f)
+
+    fun setRoadAheadSideY(mode: MapControlMode, y: Float) {
+        val c = y.coerceIn(0f, 1f)
+        when (mode) {
+            MapControlMode.NAV_DRIVE -> driveRoadAheadY = c
+            MapControlMode.NAV_BIKE -> bikeRoadAheadY = c
+            MapControlMode.NAV_WALK -> walkRoadAheadY = c
+            MapControlMode.BROWSE -> Unit
+        }
+    }
 
     fun roadAheadEnabled(mode: MapControlMode): Boolean = when (mode) {
         MapControlMode.NAV_DRIVE -> roadAheadStrip
@@ -501,6 +523,8 @@ object AppSettings {
         { e, v -> e.putStringSet("ownedVignettes", v) })
     /** Automatically avoid tolls when routing through a country without an owned vignette. */
     var autoCountryVignette by bool("autoCountryVignette", true)
+    /** Show the quick vehicle profile & country vignette strip in the pre-navigation route preview card. */
+    var showVehicleProfileStrip by bool("showVehicleProfileStrip", true)
     /** Street View blue-line coverage overlay on the map. */
     var streetViewCoverage by bool("streetViewCoverage", false)
     /** "Use Kite without Google": search and routes from open data only. */

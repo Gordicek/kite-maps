@@ -28,6 +28,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -503,8 +504,7 @@ fun SettingsPage(model: AppModel) {
         screen = destination
     }
     fun openControls(mode: MapControlMode) {
-        controlsInitialMode = mode
-        open(SettingsScreen.CONTROLS)
+        model.controlsEditorMode = mode
     }
     fun back(fromGesture: Boolean = false) {
         goingBack = true
@@ -871,6 +871,17 @@ private fun RouteEngineSettings() {
 private fun RoutePlanningSettings(openProviders: () -> Unit) {
     val s = AppSettings
     SettingsGroup(header = kt("Vehicle & Vignettes", "Vozidlo a dálniční známky")) {
+        ToggleRow(
+            kt("Show vehicle & vignette bar", "Zobrazit lištu vozidla a známek"),
+            Icons.Filled.ViewWeek,
+            0x0F766E,
+            s.showVehicleProfileStrip,
+            detail = kt(
+                "Show the quick vehicle profile and vignette bar on the pre-navigation route card.",
+                "Zobrazovat lištu pro rychlé přepínání vozidla a známek v přednavigační kartě.",
+            ),
+        ) { s.showVehicleProfileStrip = it }
+        RowDivider()
         PickRow(
             kt("Vehicle profile", "Profil vozidla"),
             Icons.Filled.DirectionsCar,
@@ -894,18 +905,13 @@ private fun RoutePlanningSettings(openProviders: () -> Unit) {
             RowDivider()
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(kt("Owned vignettes / toll passes", "Platné dálniční známky / mýto"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = secondaryText)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    VignetteCountry.tollCountries.forEach { country ->
-                        val owned = country.code in s.ownedVignettes
-                        FilterChip(
-                            selected = owned,
-                            onClick = {
-                                s.ownedVignettes = if (owned) s.ownedVignettes - country.code else s.ownedVignettes + country.code
-                            },
-                            label = { Text("${country.flag} ${kt(country.en, country.cs)}", fontSize = 13.sp) },
-                        )
-                    }
-                }
+                VignetteCountryPicker(
+                    owned = s.ownedVignettes,
+                    onToggle = { code ->
+                        s.ownedVignettes = if (code in s.ownedVignettes) s.ownedVignettes - code else s.ownedVignettes + code
+                    },
+                    onAdd = { code -> s.ownedVignettes = s.ownedVignettes + code },
+                )
             }
         }
     }
@@ -1013,8 +1019,8 @@ private fun MapIconDesignSettings() {
         PickRow("Icon pack", Icons.Filled.Palette, 0x6E467B, current,
             MarkerTheme.selectable + listOf(current).filterNot { it in MarkerTheme.selectable },
             { it.label }) { s.markerTheme = it }
-        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).height(78.dp)) {
-            MapAppearanceScene(mapPalette(LocalDark.current), Modifier.fillMaxSize())
+        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).height(92.dp).clip(RoundedCornerShape(16.dp))) {
+            RenderedMapPreview(mapPalette(LocalDark.current), LocalDark.current, Modifier.fillMaxSize())
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 MapPinPreview(MapIcons.Sample.GOOGLE, s.googleIconPercent)
                 MapPinPreview(MapIcons.Sample.OSM, s.osmIconPercent)
@@ -1039,13 +1045,26 @@ private fun NavigationIconSettings() {
     val s = AppSettings
     SettingsGroup(kt("Arrow style", "Styl navigační šipky"), searchAnchor = "Arrow style") {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Segmented(RouteArrowStyle.entries, s.routeArrowStyle, { style ->
-                when (style) {
-                    RouteArrowStyle.OUTLINED -> kt("Outlined", "Obrysové")
-                    RouteArrowStyle.SOLID -> kt("Solid", "Plné")
-                    RouteArrowStyle.OPEN -> kt("Open chevron", "Otevřené")
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                RouteArrowStyle.entries.forEach { style ->
+                    val selected = s.routeArrowStyle == style
+                    val label = when (style) {
+                        RouteArrowStyle.OUTLINED -> kt("Classic", "Klasická")
+                        RouteArrowStyle.SOLID -> kt("Dart", "Šipka")
+                        RouteArrowStyle.OPEN -> kt("Chevron", "Dvojitá")
+                        RouteArrowStyle.NEON -> kt("Glow", "Neonová")
+                        RouteArrowStyle.MINIMAL -> kt("Modern", "Moderní")
+                    }
+                    FilterChip(
+                        selected = selected,
+                        onClick = { s.routeArrowStyle = style },
+                        label = { Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+                    )
                 }
-            }) { s.routeArrowStyle = it }
+            }
             RouteArrowPreview(Modifier.fillMaxWidth())
         }
     }
@@ -1352,8 +1371,8 @@ private fun PinSizeRow(title: String, percent: Int, sample: MapIcons.Sample? = n
                 RoadStripPosition.RIGHT -> Alignment.CenterEnd
             }
             val vertical = position == RoadStripPosition.LEFT || position == RoadStripPosition.RIGHT
-            Box(Modifier.fillMaxWidth().height(if (vertical) 172.dp else 105.dp)) {
-                MapAppearanceScene(mapPalette(LocalDark.current), Modifier.fillMaxSize())
+            Box(Modifier.fillMaxWidth().height(if (vertical) 172.dp else 105.dp).clip(RoundedCornerShape(14.dp))) {
+                RenderedMapPreview(mapPalette(LocalDark.current), LocalDark.current, Modifier.fillMaxSize())
                 Box(Modifier.align(alignment).padding(6.dp)) { RoadAheadPreview(value.toInt()) }
             }
         }

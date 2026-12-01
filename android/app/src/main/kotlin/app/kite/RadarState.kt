@@ -109,7 +109,7 @@ internal object RadarState {
 
     suspend fun play() {
         while (playing && frames.size > 1) {
-            delay(if (index == frames.lastIndex) 4_500L else 3_000L)
+            delay(if (index == frames.lastIndex) 2_200L else 1_200L)
             val count = frames.size
             if (count < 2) return
             index = (index + 1) % count

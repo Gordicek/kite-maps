@@ -80,6 +80,8 @@ data class DirectionsState(
     val selected: Int = 0,
     /** Places to stop at on the way, in order. */
     val stops: List<Place> = emptyList(),
+    /** True after the user ran Smart Optimize Order; resets when stops change. */
+    val stopsOptimized: Boolean = false,
     /** The Transit tab is showing (its trips come from Transitous, not the road routers). */
     val transit: Boolean = false,
     val trips: List<TransitTrip>? = null,
@@ -237,6 +239,7 @@ class AppModel {
     private var transitDeparturesJob: Job? = null
     private var transitCameraAt = 0L
     var showLayers by mutableStateOf(false)
+    var controlsEditorMode by mutableStateOf<MapControlMode?>(null)
     var placesMenuExpanded by mutableStateOf(false)
     var offlineSelecting by mutableStateOf(false)
     var offlineSettingsRequested by mutableStateOf(false)
@@ -1007,7 +1010,7 @@ class AppModel {
             browseFollowing = false
             MapCam.animate(m, CameraPosition.Builder(camera).target(p.location.ml()).zoom(zoom)
                 .tilt(browsePitch).bearing(if (browseLook == MapLook.NORTH) 0.0 else camera.bearing).build(),
-                padding = intArrayOf(0, 120, 0, (mapHeightDp * 0.45f).toInt()),
+                padding = intArrayOf(0, 120, 0, (mapHeightDp * 0.54f).toInt()),
                 ms = duration, native = nativeCamera)
         }
         scope.launch {
@@ -1227,9 +1230,9 @@ class AppModel {
         val from = places.first()
         val to = places.last()
         val updated = if (to == null && from != null) {
-            d.copy(destination = from, reversed = true, start = null, stops = orderedStops.asReversed())
+            d.copy(destination = from, reversed = true, start = null, stops = orderedStops.asReversed(), stopsOptimized = false)
         } else if (to != null) {
-            d.copy(destination = to, reversed = false, start = from, stops = orderedStops)
+            d.copy(destination = to, reversed = false, start = from, stops = orderedStops, stopsOptimized = false)
         } else return
         directions = updated
         reloadRoutes()
@@ -1480,7 +1483,7 @@ class AppModel {
         val d = directions ?: return
         if (d.stops.size >= 8) return
         val insertion = (if (d.reversed) d.stops.size - index else index).coerceIn(0, d.stops.size)
-        edit { it.copy(stops = it.stops.toMutableList().apply { add(insertion, p) }) }
+        edit { it.copy(stops = it.stops.toMutableList().apply { add(insertion, p) }, stopsOptimized = false) }
         reloadRoutes()
     }
 
@@ -1488,7 +1491,7 @@ class AppModel {
         val d = directions ?: return
         if (i !in d.stops.indices) return
         val index = if (d.reversed) d.stops.lastIndex - i else i
-        edit { it.copy(stops = it.stops.filterIndexed { j, _ -> j != index }) }
+        edit { it.copy(stops = it.stops.filterIndexed { j, _ -> j != index }, stopsOptimized = false) }
         reloadRoutes()
     }
 
@@ -1501,10 +1504,10 @@ class AppModel {
         val current = if (d.reversed) d.stops.reversed() else d.stops
         val optimized = StopOptimizer.optimizeOrder(origin, current, dest)
         val updated = if (d.reversed) optimized.reversed() else optimized
-        if (updated.map { it.id } == d.stops.map { it.id }) return false
-        edit { it.copy(stops = updated) }
-        reloadRoutes()
-        return true
+        val changed = updated.map { it.id } != d.stops.map { it.id }
+        edit { it.copy(stops = if (changed) updated else it.stops, stopsOptimized = true) }
+        if (changed) reloadRoutes()
+        return changed
     }
 
     /** 0 leave now, 1 depart at, 2 arrive by. */
@@ -2777,6 +2780,9 @@ class AppModel {
         isGuiding || cruise != null || streetView != null || directions != null || offlineSelecting || tab != AppTab.MAP -> false
         else -> !settings.browseNorthUp
     }
+    /** Keeps the sensor gently active on the browse map so the blue dot's heading cone always shows where you face. */
+    val compassSensorActive: Boolean get() =
+        currentCompass || (LocationService.authorized && tab == AppTab.MAP && mapNavigator == null && cruise == null && streetView == null)
     var phoneHeading: Double? = null; private set
     var refreshPosition: (() -> Unit)? = null
 
@@ -2805,18 +2811,23 @@ class AppModel {
     }
 
     private var headingOverlayAt = 0L
+    private var headingOverlayDeg = Double.NaN
 
     fun headingChanged(heading: Double) {
         phoneHeading = heading
-        if (!currentCompass) return
-        if (mapNavigator != null && indoorView == null) {
-            glide.setPhoneHeading(heading)
-        } else {
-            rotateBrowsingMap(heading)
+        if (currentCompass) {
+            if (mapNavigator != null && indoorView == null) {
+                glide.setPhoneHeading(heading)
+            } else {
+                rotateBrowsingMap(heading)
+            }
         }
         val at = android.os.SystemClock.elapsedRealtime()
-        if (at - headingOverlayAt >= 650L) {
+        val delta = if (headingOverlayDeg.isNaN()) 999.0 else Geo.diff(heading, headingOverlayDeg)
+        val minInterval = if (currentCompass) 80L else 55L
+        if (delta >= 1.5 && at - headingOverlayAt >= minInterval) {
             headingOverlayAt = at
+            headingOverlayDeg = heading
             refreshPosition?.invoke()
         }
     }

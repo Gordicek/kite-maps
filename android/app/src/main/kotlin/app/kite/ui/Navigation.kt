@@ -281,9 +281,19 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                 RoadAheadStrip(nav, Modifier.padding(horizontal = 12.dp), showLabels = h >= 550.dp) { model.wazeInfo = it }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 if (sideStrip && !compactSideStrip && maxHeight >= 54.dp) {
-                    val edge = if (leftStrip) Alignment.CenterStart else Alignment.CenterEnd
-                    RoadAheadStrip(nav, Modifier.align(edge).padding(horizontal = 10.dp), showLabels = false,
-                        verticalHeight = maxHeight.coerceAtMost(240.dp)) { model.wazeInfo = it }
+                    val stripH = maxHeight.coerceAtMost(240.dp)
+                    val sideY = AppSettings.roadAheadSideY(navControlMode)
+                    val travelY = (maxHeight - stripH).coerceAtLeast(0.dp)
+                    val edge = if (leftStrip) Alignment.TopStart else Alignment.TopEnd
+                    RoadAheadStrip(
+                        nav,
+                        Modifier
+                            .align(edge)
+                            .padding(horizontal = 10.dp)
+                            .offset(y = travelY * sideY),
+                        showLabels = false,
+                        verticalHeight = stripH,
+                    ) { model.wazeInfo = it }
                 }
                 val visibleNavIds = buildSet {
                     if (risk != null && showRiskChip) add(MapControlId.POLICE_RISK)
@@ -692,13 +702,18 @@ internal fun GuidanceStylePreview() {
                     GuidanceCardStyle.BOLD -> kt("Bold", "Výrazná")
                 }
             }) { AppSettings.guidanceCardStyle = it }
-            DrivingBanner(example, 340.0, following, compact = false, preview = false, onSteps = null)
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))) {
+                RenderedMapPreview(mapPalette(LocalDark.current), LocalDark.current, Modifier.matchParentSize())
+                Box(Modifier.fillMaxWidth().padding(8.dp)) {
+                    DrivingBanner(example, 340.0, following, compact = false, preview = false, onSteps = null)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun DrivingBanner(
+internal fun DrivingBanner(
     maneuver: Maneuver?, distance: Double?, then: Maneuver?, compact: Boolean, preview: Boolean, onSteps: (() -> Unit)?,
     laneApproach: LaneApproach? = null, approachDistance: Double? = null,
 ) {

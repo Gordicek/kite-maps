@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -98,15 +99,41 @@ internal fun MapPinPreview(sample: MapIcons.Sample, percent: Int, modifier: Modi
 
 @Composable
 internal fun RouteArrowPreview(modifier: Modifier = Modifier) {
-    val palette = mapPalette(LocalDark.current)
+    val dark = LocalDark.current
+    val palette = mapPalette(dark)
     val style = AppSettings.routeArrowStyle
     val bitmap = remember(style) { MapIcons.turnHead(style).asImageBitmap() }
-    Box(modifier.height(104.dp).clip(RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
-        MapAppearanceScene(palette, Modifier.fillMaxSize())
-        Image(bitmap, null, Modifier.size(44.dp))
+    val fillCol = remember(style) { Color(android.graphics.Color.parseColor(style.fill)) }
+    val edgeCol = remember(style) { Color(android.graphics.Color.parseColor(style.edge)) }
+    Box(modifier.height(126.dp).clip(RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
+        RenderedMapPreview(palette, dark, Modifier.fillMaxSize())
+        // Draw the real turn shaft + casing + real arrowhead sprite curving right onto a cross street.
+        Canvas(Modifier.fillMaxSize()) {
+            val cx = size.width * 0.45f
+            val bottom = size.height * 0.90f
+            val cornerY = size.height * 0.48f
+            val tipX = size.width * 0.62f
+            val shaft = Path().apply {
+                moveTo(cx, bottom)
+                lineTo(cx, cornerY + 14.dp.toPx())
+                quadraticTo(cx, cornerY, cx + 14.dp.toPx(), cornerY)
+                lineTo(tipX, cornerY)
+            }
+            val w = (style.width * 0.95).dp.toPx()
+            drawPath(shaft, Color.Black.copy(alpha = 0.28f), style = Stroke(w + 7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(shaft, edgeCol, style = Stroke(w + 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(shaft, fillCol, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        Image(
+            bitmap,
+            null,
+            Modifier
+                .offset(x = 40.dp, y = (-3).dp)
+                .size(34.dp)
+                .graphicsLayer { rotationZ = 90f },
+        )
     }
 }
-
 
 @Composable
 internal fun DrivingZoomPreview(zoom: MapZoom, modifier: Modifier = Modifier) {
@@ -115,7 +142,7 @@ internal fun DrivingZoomPreview(zoom: MapZoom, modifier: Modifier = Modifier) {
     val bitmap = remember(dark, marker) { MapIcons.drivePuck(marker, dark, tilted = false).asImageBitmap() }
     val scale = (MapZoom.WIDER.scale / zoom.scale).toFloat()
     Box(modifier.clip(RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
-        MapAppearanceScene(mapPalette(dark), Modifier.fillMaxSize().graphicsLayer {
+        RenderedMapPreview(mapPalette(dark), dark, Modifier.fillMaxSize().graphicsLayer {
             scaleX = scale
             scaleY = scale
         })

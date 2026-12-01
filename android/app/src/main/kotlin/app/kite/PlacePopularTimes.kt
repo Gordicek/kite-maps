@@ -5,8 +5,8 @@ import android.webkit.WebView
 
 /** Reuses the warmed headless Chromium session for reliable `[84]` Popular Times without cold-start UI hitches. */
 internal object PlacePopularTimes {
-    suspend fun fetch(context: Context, @Suppress("UNUSED_PARAMETER") listing: String, lookupUrl: String): String? =
-        GoogleWebSession.fetchPopularTimes(context, lookupUrl)
+    suspend fun fetch(context: Context, listing: String, lookupUrl: String): String? =
+        GoogleWebSession.fetchPopularTimes(context, listing, lookupUrl)
 }
 
 /** Leave optional cookies off when an anonymous Google Maps WebView encounters its consent page. */

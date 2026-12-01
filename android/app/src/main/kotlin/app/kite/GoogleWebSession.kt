@@ -208,34 +208,100 @@ internal object GoogleWebSession {
     }
 
     /**
-     * Fetches a Google `/search?tbm=map` URL inside our warmed desktop Chromium session so Google
-     * returns the full `[84]` Popular Times histogram.
+     * Fetches Popular Times for a place using our warmed desktop Chromium session:
+     * 1) If a direct Google Maps CID [listingUrl] is provided, loads the real listing page and extracts
+     *    `window.APP_INITIALIZATION_STATE` (returns `"maps-bootstrap:..."`, which reliably contains `[84]`!).
+     * 2) Falls back to same-origin `fetch()` of [lookupUrl] using the WebView's active origin (avoids google.cz CORS errors).
      */
-    suspend fun fetchPopularTimes(context: Context, lookupUrl: String): String? = popularMutex.withLock {
+    suspend fun fetchPopularTimes(context: Context, listingUrl: String, lookupUrl: String): String? = popularMutex.withLock {
         val view = withContext(Dispatchers.Main) {
-            ensurePopularView(context).also { it.onResume() }
+            ensurePopularView(context).also {
+                it.layout(0, 0, 1024, 768)
+                it.onResume()
+            }
         }
         val id = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<String>()
         pending[id] = deferred
         try {
-            if (!ensurePopularWarmed(view)) return@withLock null
-            val js = """
-                (function(){
-                  var id = ${JSONObject.quote(id)};
-                  var url = ${JSONObject.quote(lookupUrl)};
-                  fetch(url, {credentials:'include', headers:{'accept-language':'en-US,en;q=0.9'}})
-                    .then(function(r){ return r.text(); })
-                    .then(function(t){ $BRIDGE.onResult(id, t.slice(0, 2000000)); })
-                    .catch(function(){ $BRIDGE.onResult(id, ''); });
-                })();
-            """.trimIndent()
-            withContext(Dispatchers.Main) { view.evaluateJavascript(js, null) }
-            val text = withTimeoutOrNull(12_000L) { deferred.await() }
-            text?.takeIf { it.isNotBlank() }
+            if (listingUrl.isNotBlank()) {
+                val target = if ("hl=" in listingUrl) listingUrl else "$listingUrl&hl=en&gl=us"
+                var injected = false
+                withContext(Dispatchers.Main) {
+                    popularOnPageFinished = { v, url ->
+                        val u = url.orEmpty()
+                        if (u.contains("consent.google.")) {
+                            v.evaluateJavascript(
+                                "(function(){var b=document.querySelector('form button[type=\"submit\"],button[aria-label*=\"Accept\"],button[aria-label*=\"Přijmout\"],button[aria-label*=\"Reject\"]');if(b)b.click();})();",
+                                null,
+                            )
+                        } else if (!injected && u.contains("/maps")) {
+                            injected = true
+                            val extractJs = """
+                                (function(){
+                                  var id = ${JSONObject.quote(id)};
+                                  var tries = 0;
+                                  function poll(){
+                                    try {
+                                      var s = window.APP_INITIALIZATION_STATE;
+                                      if (s && s[3] && typeof s[3][6] === 'string' && s[3][6].length > 500) {
+                                        $BRIDGE.onResult(id, 'maps-bootstrap:' + s[3][6].slice(0, 2000000));
+                                        return;
+                                      }
+                                      if (s && s[3] && typeof s[3][5] === 'string' && s[3][5].length > 500) {
+                                        $BRIDGE.onResult(id, 'maps-bootstrap:' + s[3][5].slice(0, 2000000));
+                                        return;
+                                      }
+                                    } catch(e){}
+                                    if (++tries < 22) setTimeout(poll, 350);
+                                    else $BRIDGE.onResult(id, '');
+                                  }
+                                  poll();
+                                })();
+                            """.trimIndent()
+                            v.evaluateJavascript(extractJs, null)
+                        }
+                    }
+                    view.evaluateJavascript("window.APP_INITIALIZATION_STATE = null;", null)
+                    view.loadUrl(target)
+                }
+                val bootstrap = withTimeoutOrNull(11_000L) { deferred.await() }
+                withContext(Dispatchers.Main) { popularOnPageFinished = null }
+                if (!bootstrap.isNullOrBlank()) return@withLock bootstrap
+            }
+
+            // Fallback: same-origin fetch inside the warmed Maps page (rewrites host to active origin to avoid CORS).
+            val fallbackId = UUID.randomUUID().toString()
+            val fallbackDeferred = CompletableDeferred<String>()
+            pending[fallbackId] = fallbackDeferred
+            try {
+                if (!ensurePopularWarmed(view)) return@withLock null
+                val pathAndQuery = runCatching {
+                    val u = java.net.URI(lookupUrl)
+                    (u.rawPath ?: "/search") + (u.rawQuery?.let { "?$it" } ?: "")
+                }.getOrDefault(lookupUrl)
+                val js = """
+                    (function(){
+                      var id = ${JSONObject.quote(fallbackId)};
+                      var url = location.origin + ${JSONObject.quote(pathAndQuery)};
+                      fetch(url, {credentials:'include'})
+                        .then(function(r){ return r.text(); })
+                        .then(function(t){ $BRIDGE.onResult(id, t.slice(0, 2000000)); })
+                        .catch(function(){ $BRIDGE.onResult(id, ''); });
+                    })();
+                """.trimIndent()
+                withContext(Dispatchers.Main) { view.evaluateJavascript(js, null) }
+                val text = withTimeoutOrNull(10_000L) { fallbackDeferred.await() }
+                text?.takeIf { it.isNotBlank() }
+            } finally {
+                pending.remove(fallbackId)
+            }
         } finally {
             pending.remove(id)
-            withContext(Dispatchers.Main) { runCatching { view.onPause() } }
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                popularOnPageFinished = null
+                runCatching { view.onPause() }
+            }
         }
     }
 

@@ -300,4 +300,19 @@ class BigUpdateFeatureTests {
         assertTrue(graphRoute.summary.orEmpty().contains("Cached roads"))
         assertTrue(graphRoute.polyline.size >= 3)
     }
+
+    @Test
+    fun countryTollCatalogSupportsCzechDiacriticFreeSearchAndBrandFuelDetection() {
+        val greece = CountryTollCatalog.search("recko")
+        assertEquals("GR", greece.firstOrNull()?.code)
+        val bulgaria = CountryTollCatalog.search("bulhar", excludeCodes = setOf("CZ"))
+        assertEquals("BG", bulgaria.firstOrNull()?.code)
+        val excluded = CountryTollCatalog.search("bulhar", excludeCodes = setOf("BG"))
+        assertTrue(excluded.none { it.code == "BG" })
+        assertNotNull(CountryTollCatalog.byCode("GR"))
+
+        // Czech fuel brand detected even when Google category is generic/missing.
+        val molNoCat = Place(id = "m1", name = "MOL Fresh Corner", location = LatLng(50.08, 14.42), source = "google", category = "Convenience store")
+        assertTrue(FuelPrices.isStation(molNoCat))
+    }
 }

@@ -1263,7 +1263,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             if (source == "vela-turn-head") layer.iconSize(Expression.fromRaw(KiteMap.ARROW_SCALE))
             if (source == "vela-results") layer.symbolSortKey(Expression.get("rank"))
             if (source == "vela-signals") layer.minZoom(13.3).iconAllowOverlap(true)
-            if (source == "vela-waze-group") layer.iconAllowOverlap(true)
+            if (source == "vela-waze") layer.minZoom(10.8)
+            if (source == "vela-waze-group") layer.minZoom(10.8).iconAllowOverlap(true)
             if (source == NavGlide.PUCK || source == "vela-turn-head") layer
                 .iconRotate(Expression.get("bearing")).iconRotationAlignment(IconRotationAlignment.MAP)
             if (source == NavGlide.PUCK) layer.iconSize(1.0).iconPitchAlignment(IconPitchAlignment.VIEWPORT)
@@ -1314,7 +1315,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         }
         st.addSource(RasterSource.Builder(KiteMap.SV_COVERAGE).tiles(listOf(KiteMap.SV_COVERAGE_URL))
             .tileSize(256).minzoom(3).maxzoom(19).build())
-        st.addLayer(RasterLayer(KiteMap.SV_COVERAGE, KiteMap.SV_COVERAGE).slot("top").rasterOpacity(0.88).visibility(Visibility.NONE))
+        st.addLayer(RasterLayer(KiteMap.SV_COVERAGE, KiteMap.SV_COVERAGE).slot("top")
+            .rasterOpacity(0.92).rasterEmissiveStrength(1.0).visibility(Visibility.NONE))
         for ((id, definition) in OpenMapStyle.pathLayers) {
             val (filter, tint) = definition
             st.addLayer(LineLayer(id, OpenMapStyle.SOURCE).sourceLayer("transportation").slot("top")

@@ -117,19 +117,18 @@ class GoogleClient {
                     authoritativeReply = true
                     return directChart
                 }
-                val url = searchUrl(query, place.location, spanMeters = null, offset = 0)
+                val url = searchUrl(query, place.location, spanMeters = 350.0, offset = 0)
                 val body = get(url, "https://www.google.com/maps/", true)
                 val chart = SearchParser.popularTimesFor(GoogleJSON.parse(body), id)
                 if (!chart.isNullOrEmpty()) authoritativeReply = true
                 chart.orEmpty()
             } else {
-                val url = searchUrl(query, place.location, spanMeters = null, offset = 0)
+                val url = searchUrl(query, place.location, spanMeters = 350.0, offset = 0)
                 val body = if (browserLookup != null) browserLookup(url) else get(url, "https://www.google.com/maps/", true)
                 val chart = if (body?.startsWith("maps-bootstrap:") == true) {
                     GooglePlaceMedia.listingPopularTimes(body.removePrefix("maps-bootstrap:"), id).takeIf { it.isNotEmpty() }
                 } else SearchParser.popularTimesFor(body?.let(GoogleJSON::parse), id)
-                // Only mark authoritative if the browser fetch actually returned a parsed place payload.
-                if (body != null && chart != null) authoritativeReply = true
+                if (!chart.isNullOrEmpty()) authoritativeReply = true
                 chart.orEmpty()
             }
         } catch (e: CancellationException) {
@@ -379,11 +378,14 @@ object SearchParser {
     }
 
     internal fun popularTimesFor(root: Any?, id: String): List<BusyDay>? {
+        if (root == null) return null
         val focusedNode = atPath(root, paths.getValue("single"))
-        val focused = listOf(null, focusedNode)
-        val focusedId = gstr(field(focused, "featureId"))
-        val focusedChart = if (focusedId == null || focusedId.equals(id, ignoreCase = true)) {
-            GooglePlaceMedia.popularTimes(field(focused, "popularTimes"))
+        val focusedChart = if (focusedNode != null) {
+            val focused = listOf(null, focusedNode)
+            val focusedId = gstr(field(focused, "featureId"))
+            if (focusedId == null || focusedId.equals(id, ignoreCase = true)) {
+                GooglePlaceMedia.popularTimes(field(focused, "popularTimes"))
+            } else null
         } else null
         if (!focusedChart.isNullOrEmpty()) return focusedChart
         val match = parse(root, null).firstOrNull { it.featureId?.equals(id, ignoreCase = true) == true }
