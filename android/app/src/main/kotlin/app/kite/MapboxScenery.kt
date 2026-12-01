@@ -245,9 +245,10 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     }
 
     private fun applyOutdoorLayers(st: Style) {
+        if (!st.isValid()) return
         val s = AppSettings
         fun show(id: String, enabled: Boolean) {
-            st.setStyleLayerProperty(id, "visibility", Value.valueOf(if (enabled) "visible" else "none"))
+            runCatching { st.setStyleLayerProperty(id, "visibility", Value.valueOf(if (enabled) "visible" else "none")) }
         }
         val groups = OpenMapStyle.visibleGroups(model)
         show(OpenMapStyle.POIS, groups.isNotEmpty())
@@ -255,8 +256,14 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         show(OpenMapStyle.CYCLING, s.bikeTrails)
         show(OpenMapStyle.WALK_PATHS, s.footpaths)
         show(OpenMapStyle.BIKE_PATHS, s.cycleways)
-        Value.fromJson(OpenMapStyle.filter(groups, lastHiddenOsmNames)).value?.let {
-            st.setStyleLayerProperty(OpenMapStyle.POIS, "filter", it)
+        val svCoverage = (s.streetViewCoverage || model.streetView != null) && !s.noGoogle && s.welcomed
+        show(KiteMap.SV_COVERAGE, svCoverage)
+        if (groups.isNotEmpty()) {
+            runCatching {
+                Value.fromJson(OpenMapStyle.filter(groups, lastHiddenOsmNames)).value?.let {
+                    st.setStyleLayerProperty(OpenMapStyle.POIS, "filter", it)
+                }
+            }
         }
     }
     var ready by mutableStateOf(false)
@@ -899,13 +906,18 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     .take(2).associate { it.key to it.value }
                 if (batch.isEmpty()) break
                 batch.keys.forEach(pendingOverlays::remove)
-                val encoded = withContext(Dispatchers.Default) { batch.mapValues { (_, encode) -> encode() } }
+                val encoded = withContext(Dispatchers.Default) {
+                    batch.mapNotNull { (k, encode) ->
+                        runCatching { k to encode() }.getOrNull()
+                    }.toMap()
+                }
+                val st = style?.takeIf { it.isValid() }
                 for ((source, value) in encoded) {
                     if (source in pendingOverlays) continue
                     if (!canPublish(source)) {
                         pendingOverlays[source] = { value }
-                    } else if (overlayData.put(source, value) != value) {
-                        style?.getSourceAs<GeoJsonSource>(source)?.data(value)
+                    } else if (overlayData.put(source, value) != value && st != null) {
+                        runCatching { st.getSourceAs<GeoJsonSource>(source)?.data(value) }
                     }
                 }
                 if (pendingOverlays.isNotEmpty()) delay(16) else yield()
@@ -1173,7 +1185,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             val source = GeoJsonSource.Builder(id).data(overlayData[id] ?: EMPTY)
             if (id == "kite-google-places") source.maxzoom(18)
             if (id == "vela-rail") source.tolerance(0.65)
-            if (id == "vela-route" || id == "vela-route-traffic") source.maxzoom(20).tolerance(0.12)
+            if (id == "vela-route" || id == "vela-route-traffic") source.maxzoom(16).tolerance(0.375)
             st.addSource(source.build())
         }
         fun line(id: String, source: String, color: Int, width: Double) = LineLayer(id, source).slot("middle")
@@ -1300,6 +1312,9 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                 .tileSize(256).minzoom(6).maxzoom(18).attribution(OpenMapStyle.ATTRIBUTION).build())
             st.addLayer(RasterLayer(id, id).slot("top").rasterOpacity(0.9).visibility(Visibility.NONE))
         }
+        st.addSource(RasterSource.Builder(KiteMap.SV_COVERAGE).tiles(listOf(KiteMap.SV_COVERAGE_URL))
+            .tileSize(256).minzoom(3).maxzoom(19).build())
+        st.addLayer(RasterLayer(KiteMap.SV_COVERAGE, KiteMap.SV_COVERAGE).slot("top").rasterOpacity(0.88).visibility(Visibility.NONE))
         for ((id, definition) in OpenMapStyle.pathLayers) {
             val (filter, tint) = definition
             st.addLayer(LineLayer(id, OpenMapStyle.SOURCE).sourceLayer("transportation").slot("top")

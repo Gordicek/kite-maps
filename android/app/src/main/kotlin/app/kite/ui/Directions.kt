@@ -27,6 +27,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -773,7 +774,148 @@ fun TripHeader(model: AppModel) {
             }
         }
         ModeTabs(model, d)
+        if (!d.transit && d.mode == TravelMode.DRIVE) {
+            VehicleProfileQuickStrip(model, d)
+        }
     }
+}
+
+@Composable
+private fun VehicleProfileQuickStrip(model: AppModel, d: DirectionsState) {
+    val s = AppSettings
+    var showVignettes by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            VehicleProfile.entries.forEach { profile ->
+                val selected = s.vehicleProfile == profile
+                val icon = when (profile) {
+                    VehicleProfile.CAR_VIGNETTE -> Icons.Filled.DirectionsCar
+                    VehicleProfile.CAR_NO_HIGHWAYS -> Icons.Filled.AltRoute
+                    VehicleProfile.CAR_NO_TOLLS -> Icons.Filled.MoneyOff
+                    VehicleProfile.VAN -> Icons.Filled.LocalShipping
+                    VehicleProfile.MOTORCYCLE -> Icons.Filled.TwoWheeler
+                }
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(if (selected) interfaceAccent else interfaceChip)
+                        .tap { model.selectVehicleProfile(profile) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(icon, null, tint = if (selected) interfaceOnAccent else primaryText, modifier = Modifier.size(15.dp))
+                    Text(
+                        kt(profile.shortEn, profile.shortCs),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) interfaceOnAccent else primaryText,
+                        maxLines = 1,
+                    )
+                }
+            }
+            val ownedFlags = VignetteCountry.tollCountries
+                .filter { it.code in s.ownedVignettes }
+                .take(3)
+                .joinToString("") { it.flag }
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(interfaceChip)
+                    .tap { showVignettes = true }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Toll, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
+                Text(
+                    if (ownedFlags.isNotEmpty()) "${kt("Vignettes", "Známky")} $ownedFlags" else kt("Vignettes", "Známky"),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryText,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (d.missingVignettes.isNotEmpty() && s.vehicleProfile != VehicleProfile.CAR_NO_HIGHWAYS && s.vehicleProfile != VehicleProfile.CAR_NO_TOLLS) {
+            val list = d.missingVignettes.joinToString(", ") { "${it.flag} ${it.code}" }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFFF59E0B).copy(alpha = 0.16f))
+                    .tap { showVignettes = true }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Toll, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
+                Text(
+                    kt("No vignette for $list → avoiding tolls (tap to edit)", "Bez známky pro $list → vyhýbám se mýtu (upravit)"),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+    if (showVignettes) {
+        VehicleVignetteSheet(model) { showVignettes = false }
+    }
+}
+
+@Composable
+fun VehicleVignetteSheet(model: AppModel, onDismiss: () -> Unit) {
+    val s = AppSettings
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(kt("Vehicle & country vignettes", "Vozidlo a dálniční známky"), fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(kt("Driving profile", "Profil vozidla"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = secondaryText)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    VehicleProfile.entries.forEach { profile ->
+                        FilterChip(
+                            selected = s.vehicleProfile == profile,
+                            onClick = { model.selectVehicleProfile(profile) },
+                            label = { Text(kt(profile.en, profile.cs), fontSize = 13.sp) },
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(kt("Auto tolls by country", "Automaticky podle států"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = primaryText, modifier = Modifier.weight(1f))
+                    Switch(checked = s.autoCountryVignette, onCheckedChange = {
+                        s.autoCountryVignette = it
+                        if (model.directions != null) model.reloadRoutes()
+                    })
+                }
+                if (s.autoCountryVignette) {
+                    Text(
+                        kt("Tap countries where you have a vignette or want to allow tolls:", "Vyberte státy, kde máte známku nebo chcete jet po placených úsecích:"),
+                        fontSize = 12.sp,
+                        color = secondaryText,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        VignetteCountry.tollCountries.forEach { country ->
+                            val owned = country.code in s.ownedVignettes
+                            FilterChip(
+                                selected = owned,
+                                onClick = { model.toggleVignette(country.code) },
+                                label = { Text("${country.flag} ${kt(country.en, country.cs)}", fontSize = 13.sp) },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(localizeLabel("Done")) } },
+    )
 }
 
 fun modeIcon(m: TravelMode): ImageVector = when (m) {
@@ -927,17 +1069,33 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                 val plan = model.routePlan("")
                 var saved by remember(r.id) { mutableStateOf(false) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton({
+                        ctx.share(
+                            formatShareEta(
+                                destination = d.destination,
+                                mode = d.mode,
+                                remainingSeconds = r.durationSeconds,
+                                remainingMeters = r.distanceMeters,
+                                currentLocation = LocationService.last?.coord,
+                                stops = d.stops,
+                            )
+                        )
+                    }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 10.dp)) {
+                        Icon(Icons.Filled.ShareLocation, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(kt("Share ETA", "Sdílet ETA"), maxLines = 1)
+                    }
                     FilledTonalButton({ plan?.let { ctx.share(it.shareText()) } },
-                        Modifier.weight(1f), enabled = plan != null) {
+                        Modifier.weight(1f), enabled = plan != null, contentPadding = PaddingValues(horizontal = 10.dp)) {
                         Icon(Icons.Filled.Share, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(localizeLabel("Share route"))
+                        Spacer(Modifier.width(5.dp))
+                        Text(kt("Route", "Trasa"), maxLines = 1)
                     }
                     FilledTonalButton({ plan?.let(model::saveRoadPlan); saved = true },
-                        Modifier.weight(1f), enabled = plan != null && !saved) {
+                        Modifier.weight(1f), enabled = plan != null && !saved, contentPadding = PaddingValues(horizontal = 10.dp)) {
                         Icon(if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (saved) kt("Saved", "Uloženo") else localizeLabel("Save route"))
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (saved) kt("Saved", "Uloženo") else kt("Save", "Uložit"), maxLines = 1)
                     }
                 }
             }

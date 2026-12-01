@@ -603,7 +603,7 @@ fun SettingsPage(model: AppModel) {
                 }
                 scrollMemory.SaveableStateProvider(sc.name) {
                     if (sc == SettingsScreen.OFFLINE) OfflineMapsPage(model)
-                    else if (sc == SettingsScreen.CONTROLS) MapControlsEditorScreen(controlsInitialMode)
+                    else if (sc == SettingsScreen.CONTROLS) MapControlsEditorScreen(controlsInitialMode, onClose = { back(fromGesture = false) })
                     else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 120.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         CompositionLocalProvider(LocalSettingTarget provides target.takeIf { sc == screen }) {
@@ -619,7 +619,7 @@ fun SettingsPage(model: AppModel) {
                                 SettingsScreen.ROUTING -> RoutePlanningSettings { open(SettingsScreen.PRIVACY, "Route providers") }
                                 SettingsScreen.NAVIGATION -> NavigationSettings(
                                     openTraffic = { open(SettingsScreen.TRAFFIC, "Road ahead and map alerts") },
-                                    openControls = { openControls(MapControlMode.NAVIGATION) },
+                                    openControls = { openControls(MapControlMode.NAV_DRIVE) },
                                 )
                                 SettingsScreen.DRIVING -> DrivingSettings()
                                 SettingsScreen.TRANSIT -> TransitSettings()
@@ -870,6 +870,45 @@ private fun RouteEngineSettings() {
 @Composable
 private fun RoutePlanningSettings(openProviders: () -> Unit) {
     val s = AppSettings
+    SettingsGroup(header = kt("Vehicle & Vignettes", "Vozidlo a dálniční známky")) {
+        PickRow(
+            kt("Vehicle profile", "Profil vozidla"),
+            Icons.Filled.DirectionsCar,
+            0x0F766E,
+            s.vehicleProfile,
+            VehicleProfile.entries,
+            { kt(it.en, it.cs) },
+        ) { s.vehicleProfile = it }
+        RowDivider()
+        ToggleRow(
+            kt("Auto tolls by country vignette", "Automaticky podle dálniční známky"),
+            Icons.Filled.Public,
+            0x2563EB,
+            s.autoCountryVignette,
+            detail = kt(
+                "Automatically avoid tolls in countries without your vignette (motorcycles free in CZ/SK).",
+                "Automaticky se vyhne mýtu ve státech bez vaší známky (motorky v ČR/SR zdarma).",
+            ),
+        ) { s.autoCountryVignette = it }
+        if (s.autoCountryVignette) {
+            RowDivider()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(kt("Owned vignettes / toll passes", "Platné dálniční známky / mýto"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = secondaryText)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    VignetteCountry.tollCountries.forEach { country ->
+                        val owned = country.code in s.ownedVignettes
+                        FilterChip(
+                            selected = owned,
+                            onClick = {
+                                s.ownedVignettes = if (owned) s.ownedVignettes - country.code else s.ownedVignettes + country.code
+                            },
+                            label = { Text("${country.flag} ${kt(country.en, country.cs)}", fontSize = 13.sp) },
+                        )
+                    }
+                }
+            }
+        }
+    }
     SettingsGroup(header = "Route preferences") {
         PickRow("Default travel mode", Icons.Filled.DirectionsCar, 0x2563EB, s.defaultMode, TravelMode.entries, { it.label }) { s.defaultMode = it }
         RowDivider()
@@ -1151,6 +1190,8 @@ private fun NavigationSettings(openTraffic: () -> Unit, openControls: () -> Unit
         ToggleRow("Swap navigation controls and speedometer", Icons.Filled.SwapHoriz, 0x2563EB, s.swapNavigationSides) {
             s.swapNavigationSides = it
             s.navControlsLayout = MapControlsLayout(s.navControlsLayout.items.map { item -> item.copy(x = 1f - item.x) })
+            s.navBikeControlsLayout = MapControlsLayout(s.navBikeControlsLayout.items.map { item -> item.copy(x = 1f - item.x) })
+            s.navWalkControlsLayout = MapControlsLayout(s.navWalkControlsLayout.items.map { item -> item.copy(x = 1f - item.x) })
         }
     }
     SettingsGroup(header = "Navigation overlays") {

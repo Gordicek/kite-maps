@@ -5,6 +5,10 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.kite.core.Box
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.offline.OfflineManager
 import org.maplibre.android.offline.OfflineRegion
@@ -29,6 +33,7 @@ internal object OfflineMaps {
     val creating: Boolean get() = pendingName != null
     private var loaded = false
     private val regions = mutableMapOf<Long, OfflineRegion>()
+    private val indexScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val manager get() = OfflineManager.getInstance(KiteApp.app)
 
     fun load() {
@@ -99,6 +104,8 @@ internal object OfflineMaps {
                     register(region)
                     resume(region.id)
                     pendingName = null
+                    // Also index searchable towns, streets and key POIs inside this region for offline search.
+                    indexScope.launch { runCatching { OfflineStore.indexRegion(KiteApp.app, box) } }
                 }
                 override fun onError(error: String) { pendingName = null; message = error }
             })

@@ -76,6 +76,16 @@ class NavGlide : Choreographer.FrameCallback {
 
     fun replayPuck() { publishPuck(publishedPuck) }
 
+    private var manualZoomTarget = 1.0
+    private var manualZoomShown = 1.0
+
+    fun setManualZoomScale(scale: Double) {
+        val clamped = scale.coerceIn(0.03, 5.0)
+        manualZoomTarget = clamped
+        if (shownCoord == null) manualZoomShown = clamped
+        if (nav != null) start()
+    }
+
     fun setPhoneHeading(value: Double?) {
         if (phoneHeading == value) return
         phoneHeading = value
@@ -390,16 +400,20 @@ class NavGlide : Choreographer.FrameCallback {
             (if (dt == 0.0) 1.0 else 1 - exp(-dt / 0.16)) + 360) % 360
         shownBearing = (shownBearing + shortestTurn(shownBearing, bearingTarget) *
             (if (dt == 0.0) 1.0 else 1 - exp(-dt / 0.45)) + 360) % 360
-        // Double-filtered S-curve zoom glide: silky early zoom-in toward turns and gentle, unhurried zoom-out afterwards.
+        // Double-filtered S-curve zoom glide for automatic turn-approach zoom,
+        // plus a crisp single-stage 130ms ease for manual +/- taps so zoom buttons react instantly.
         if (dt == 0.0) {
             filteredAcross = targetAcross
             shownAcross = targetAcross
+            manualZoomShown = manualZoomTarget
         } else {
             val zoomingIn = targetAcross < shownAcross
             val preTime = if (zoomingIn) 0.55 else 1.10
             val postTime = if (zoomingIn) 0.85 else 1.65
             filteredAcross += (targetAcross - filteredAcross) * (1 - exp(-dt / preTime))
             shownAcross += (filteredAcross - shownAcross) * (1 - exp(-dt / postTime))
+            manualZoomShown += (manualZoomTarget - manualZoomShown) * (1 - exp(-dt / 0.13))
+            if (abs(manualZoomTarget - manualZoomShown) < 0.0005) manualZoomShown = manualZoomTarget
         }
         if (!waitingForCameraAnchor) {
             shownPitch = easePitch(shownPitch, targetPitch, dt, System.nanoTime() < takeoffUntil)
@@ -450,7 +464,8 @@ class NavGlide : Choreographer.FrameCallback {
             carNorth = northBlend.toFloat()
             carSquash = (1 - 0.36 * (shownPitch / 50.0).coerceIn(0.0, 1.0)).toFloat()
             // A pitched camera sees farther than the same zoom flat: zoom in slightly closer for clearer turns.
-            val across = if (compactViewport) max(54.0, shownAcross * 0.42) else shownAcross
+            val effectiveAcross = (shownAcross * manualZoomShown).coerceIn(22.0, 25_000.0)
+            val across = if (compactViewport) max(54.0, effectiveAcross * 0.42) else effectiveAcross
             val zoom = (MapCam.zoomFor(across, shown.lat, widthDp) + 0.45).coerceAtMost(21.5)
             val top = if (centeredViewport) 0.0 else topInset(heightDp, compactViewport) * (if (compactViewport) 1.0 else 1 - northBlend) * d * viewportInsetsBlend
             val bottom = if (centeredViewport) 0.0 else bottomInset(heightDp, compactViewport) * d * viewportInsetsBlend

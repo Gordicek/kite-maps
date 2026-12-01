@@ -78,8 +78,14 @@ class DriveService : Service() {
             if (running) publish(KiteApp.app)
         }
 
+        private val notifyExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
         private fun publish(c: Context) {
-            runCatching { c.getSystemService(NotificationManager::class.java).notify(1, build(c, title, text)) }
+            val snapTitle = title
+            val snapText = text
+            notifyExecutor.execute {
+                runCatching { c.getSystemService(NotificationManager::class.java).notify(1, build(c, snapTitle, snapText)) }
+            }
         }
 
         private fun turnIcon(type: ManeuverType?) = when (type) {

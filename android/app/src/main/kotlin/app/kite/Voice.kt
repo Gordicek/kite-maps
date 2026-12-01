@@ -129,6 +129,8 @@ object Voice {
 
     val isSpeaking: Boolean get() = tts?.isSpeaking == true
 
+    private val audioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     /** Says [text]; [urgent] cuts off whatever is being said first. */
     fun say(text: String, urgent: Boolean = false) {
         val said = if (czechUi) text else SpokenText.forVoice(text)
@@ -138,9 +140,15 @@ object Voice {
         warmUp()
         val t = tts
         if (t == null || !ready) { pending.add(text); return }
-        am.requestAudioFocus(focus)
         speaking++
-        t.speak(said, if (urgent) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "kite${System.nanoTime()}")
+        val mode = if (urgent) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        val id = "kite${System.nanoTime()}"
+        audioExecutor.execute {
+            runCatching {
+                am.requestAudioFocus(focus)
+                t.speak(said, mode, null, id)
+            }
+        }
     }
 
     fun stop() {

@@ -49,6 +49,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         const val INDOOR = "kite-indoor"
         const val PROFILE_PROBE = "kite-profile-probe"
         const val STREET_VIEW = "kite-street-view"
+        const val SV_COVERAGE = "kite-sv-coverage"
+        const val SV_COVERAGE_URL = "https://maps.googleapis.com/maps/vt?pb=!1m5!1m4!1i{z}!2i{x}!3i{y}!4i256!2m8!1e2!2ssvv!4m2!1scb_client!2sapiv3!4m2!1scc!2s*211m3*211e3*212b1*213e2*211m3*211e2*212b1*213e2!3m3!3sUS!12m1!1e68!4e0"
         const val CURRENT_POSITION = "kite-location"
         internal const val POSITION_OPACITY = """["case",["==",["get","cached"],true],0.58,1.0]"""
         const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
@@ -187,6 +189,13 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private val viewportRefresh = Runnable {
         val m = map ?: return@Runnable
         if (viewportMoving || model.showLayers) return@Runnable
+        if (model.nav != null) {
+            loadCameras(m)
+            loadWazeCameras(m)
+            loadWaze(m)
+            loadGooglePlaces(m)
+            return@Runnable
+        }
         loadCameras(m)
         loadWazeCameras(m)
         loadSurveillance(m)
@@ -316,7 +325,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         policeHeatKey = null
         classicBadges.clear()
         lastRouteBadges = null
-        lastResultsKey = ""; lastResultPinsKey = ""; lastRouteKey = ""; lastMineKey = ""; lastCameraKey = ""
+        lastResultsKey = ""; lastResultPinsKey = ""; lastRouteKey = ""; lastRouteGeomKey = ""; lastArrowKey = ""; lastMineKey = ""; lastCameraKey = ""
         lastWazeKey = null; lastLiveKey = ""; lastSignalsKey = ""; lastHeadKey = ""; lastNextRoadKey = ""; lastPuckKey = ""
         shownStopPins = null
         shownMeasurement = null
@@ -722,7 +731,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         policeHeatKey = null
         classicBadges.clear()
         lastRouteBadges = null
-        lastResultsKey = ""; lastResultPinsKey = ""; lastRouteKey = ""; lastMineKey = ""; lastPuckKey = ""; lastHeadKey = ""; lastNextRoadKey = ""; lastCameraKey = ""; lastSignalsKey = ""; lastWazeKey = null; lastLiveKey = ""
+        lastResultsKey = ""; lastResultPinsKey = ""; lastRouteKey = ""; lastRouteGeomKey = ""; lastArrowKey = ""; lastMineKey = ""; lastPuckKey = ""; lastHeadKey = ""; lastNextRoadKey = ""; lastCameraKey = ""; lastSignalsKey = ""; lastWazeKey = null; lastLiveKey = ""
         positionKey = null
         refreshPosition()
         model.glide.replayPuck()
@@ -839,7 +848,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             Color.rgb(Color.red(rgb) / 3, Color.green(rgb) / 3, Color.blue(rgb) / 3)))
         lastResultsKey = ""
         lastResultPinsKey = ""
-        lastRouteKey = ""
+        lastRouteKey = ""; lastRouteGeomKey = ""; lastArrowKey = ""
     }
 
     private fun firstSymbolLayer(style: Style): String? = style.layers.firstOrNull { it is SymbolLayer }?.id
@@ -922,7 +931,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private var prebuiltGoogleFeatures: List<Feature> = emptyList()
     private var googleStreamSettled = true
 
-    private fun buildAmbientFeatures(places: List<Place>): List<Feature> = places.map { place ->
+    private fun buildAmbientFeatures(places: List<Place>): List<Feature> = places.mapNotNull { place ->
+        if (!place.location.isWebMercatorCoordinate()) return@mapNotNull null
         val icon = when {
             place.source == "transitous" -> "osm-transit"
             OutdoorData.kind(place.category.orEmpty()) == OutdoorData.WATER -> "osm-drinking_water"
@@ -962,10 +972,14 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (layerOptions != config) {
             layerOptions = config
             hiddenOsmNames = suppress
-            if (style != null) {
+            if (style != null && style.isFullyLoaded) {
                 for (id in STOCK_POI) visible(style, id, false)
                 visible(style, OpenMapStyle.POIS, !native && groups.isNotEmpty())
-                (style.getLayer(OpenMapStyle.POIS) as? SymbolLayer)?.setFilter(raw(OpenMapStyle.filter(groups, suppress)))
+                if (!native && groups.isNotEmpty()) {
+                    runCatching {
+                        (style.getLayer(OpenMapStyle.POIS) as? SymbolLayer)?.setFilter(raw(OpenMapStyle.filter(groups, suppress)))
+                    }
+                }
                 visible(style, OpenMapStyle.HIKING, !native && s.hikingTrails)
                 visible(style, OpenMapStyle.CYCLING, !native && s.bikeTrails)
                 visible(style, OpenMapStyle.WALK_PATHS, !native && s.footpaths)
@@ -1145,15 +1159,15 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             // Single prioritized parallel stream (primary first, concurrency 8) so a slow primary query
             // never blocks secondary categories, and the very first reply paints immediately.
             val batches = Channel<List<Place>>(terms.size)
-            val gate = Semaphore(8)
+            val gate = Semaphore(4)
             val primarySet = primaryTerms.toSet()
             for (term in terms) launch(Dispatchers.IO) {
-                val pageSize = if (term in primarySet) 60 else 40
+                val pageSize = if (term in primarySet) 50 else 35
                 val places = try {
                     gate.withPermit { GoogleClient.shared.searchAmbient(term, center, span, pageSize = pageSize) }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                     emptyList()
                 }
                 batches.send(places)
@@ -1189,6 +1203,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             googleRetryAt = now() + if (found.isEmpty()) 15_000 else 240_000
             if (found.isNotEmpty()) {
                 googlePlacesCache[request] = PlaceBatch(shown, googleRetryAt)
+                while (googlePlacesCache.size > 12) {
+                    val oldest = googlePlacesCache.keys.firstOrNull() ?: break
+                    googlePlacesCache.remove(oldest)
+                }
                 if (!driving) launch(Dispatchers.IO) { AmbientPlacesCache.put(context, center, zoomBucket, shown, span) }
             }
         }
@@ -1263,6 +1281,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             .apply { maxZoom = 16f; attribution = "Hillshade © Esri" }, 256))
         val hill = RasterLayer("vela-terrain", "vela-terrain").withProperties(rasterOpacity(if (dark) 0.22f else 0.32f), visibility(Property.NONE))
         style.layers.firstOrNull { it.id.startsWith("tunnel_") || it.id.startsWith("road_") || (it is LineLayer && it.sourceLayer == "road") }?.let { style.addLayerBelow(hill, it.id) } ?: style.addLayer(hill)
+
+        style.addSource(RasterSource(SV_COVERAGE, TileSet("tiles", SV_COVERAGE_URL).apply {
+            minZoom = 3f; maxZoom = 19f
+        }, 256))
+        val svLayer = RasterLayer(SV_COVERAGE, SV_COVERAGE).withProperties(rasterOpacity(0.88f), visibility(Property.NONE))
+        firstSymbolLayer(style)?.let { style.addLayerBelow(svLayer, it) } ?: style.addLayer(svLayer)
 
         // Google's live traffic tiles, the same keyless overlay Vela draws.
         val trafficURL = "https://www.google.com/maps/vt/pb=!1m4!1m3!1i{z}!2i{x}!3i{y}!2m9!1e2!2straffic!3i999999" +
@@ -1498,8 +1522,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private fun setShape(style: Style?, id: String, features: List<Feature>) {
         val collection = FeatureCollection.fromFeatures(features)
         val native = scenery
-        if (!standardVisible || native?.ready != true || !native.renders(id))
-            (style?.getSource(id) as? GeoJsonSource)?.setGeoJson(collection)
+        if (!standardVisible || native?.ready != true || !native.renders(id)) {
+            if (style != null && style.isFullyLoaded) {
+                runCatching { (style.getSource(id) as? GeoJsonSource)?.setGeoJson(collection) }
+            }
+        }
         native?.updateOverlay(id) { collection.toJson() }
     }
 
@@ -1574,6 +1601,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (s.surveillanceCameras && !surveillanceWasOn) loadSurveillance(m)
         surveillanceWasOn = s.surveillanceCameras
         visible(style, "vela-terrain", s.terrain && !s.satellite)
+        visible(style, SV_COVERAGE, (s.streetViewCoverage || model.streetView != null) && !s.noGoogle && s.welcomed)
         for (id in listOf("vela-rail", "vela-rail-case")) visible(style, id, s.transitLines && !navigating && scenery?.ready != true)
         val guidance = navigating || driving
         if (styledGuidance != guidance) {
@@ -1653,7 +1681,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 RoadAhead.path(lines, f.coord, f.course)?.let { line = it; name = road }
             }
         }
-        val key = (name ?: "") + (line.firstOrNull()?.let { "${(it.lat * 20_000).toInt()},${(it.lng * 20_000).toInt()}" } ?: "")
+        val key = (name ?: "") + (line.firstOrNull()?.let { "${(it.lat * 2_000).toInt()},${(it.lng * 2_000).toInt()}" } ?: "")
         if (key == lastRoadNameKey) return
         lastRoadNameKey = key
         setShape(style, "vela-road-name", if (name != null && line.size >= 2) listOf(polyline(line, mapOf("label" to name))) else emptyList())
@@ -1994,7 +2022,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         lastRouteBadges = null
         lastResultsKey = ""
         lastResultPinsKey = ""
-        lastRouteKey = ""
+        lastRouteKey = ""; lastRouteGeomKey = ""; lastArrowKey = ""
         render()
     }
 
@@ -2170,6 +2198,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private var routeDistances = DoubleArray(0)
     private var routeDisplayShape: NavigationDrawing.RouteShape? = null
     private var routeContext = ""
+    private var lastRouteGeomKey = ""
+    private var lastArrowKey = ""
+    private var bubblesCleared = true
     private var renderedTransitPreview: TransitStepPreview? = null
     private var transitStopsKey: List<Any?>? = null
     private var visiblePathSection: Pair<String, Valhalla.PathSection>? = null
@@ -2233,16 +2264,21 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             setShape(style, "kite-path-section", if (points.size >= 2) listOf(polyline(points)) else emptyList())
         }
         val turnStyle = AppSettings.routeArrowStyle
-        val key = "$turnStyle|$context|${model.plannedStep?.alongMeters}|${model.navigatingStep?.alongMeters}|${(from / if (n?.route?.mode == TravelMode.WALK) 4 else 6).toInt()}|$follows|" +
-            "${n?.paused}|${n?.nextManeuver?.alongMeters}|${traffic.hashCode()}"
-        // The stop-only change has already been published above; the route source stays put.
+        val sliceWindow = follows || (n != null && viewportMoving)
+        // Re-slice the 24 km route geometry only every 800 m (or on route/traffic/follow change) instead of every 6 m!
+        val geomBucket = if (n != null && sliceWindow) (from / 800.0).toInt() else 0
+        val geomKey = "$context|$geomBucket|$sliceWindow|${traffic.hashCode()}"
+        val arrowBucket = if (n != null) (from / if (n.route.mode == TravelMode.WALK) 10 else 25).toInt() else 0
+        val arrowKey = "$turnStyle|${main?.id}|${model.plannedStep?.alongMeters}|${model.navigatingStep?.alongMeters}|$arrowBucket|${n?.paused}|${n?.nextManeuver?.alongMeters}"
         val previewGeometry = transitPreview?.let { if (it.stop == null) it else it.copy(stop = null) }
-        if (key == lastRouteKey && renderedTransitPreview == previewGeometry) {
+        val contextChanged = routeContext != context || renderedTransitPreview != previewGeometry
+        val geomChanged = geomKey != lastRouteGeomKey || contextChanged
+        val arrowChanged = arrowKey != lastArrowKey || contextChanged
+        if (!geomChanged && !arrowChanged) {
             if (n == null && d?.route != null && !viewportMoving) renderRouteBadges(style, d)
             return
         }
-        lastRouteKey = key
-        if (routeContext != context || renderedTransitPreview != previewGeometry) {
+        if (contextChanged) {
             routeContext = context
             renderedTransitPreview = previewGeometry
             setShape(style, "vela-route-alt", alts.map { polyline(it.polyline, mapOf("idx" to d?.current?.indexOf(it))) })
@@ -2264,7 +2300,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
         val r = main
         if (r == null) {
+            lastRouteGeomKey = ""
+            lastArrowKey = ""
             lastRouteBadges = null
+            bubblesCleared = true
             for (id in listOf("vela-route", "vela-route-traffic", "vela-route-bubbles", "vela-turn-arrow", "vela-turn-head", "vela-next-road")) setShape(style, id, emptyList())
             lastHeadKey = ""; lastNextRoadKey = ""
             return
@@ -2280,64 +2319,75 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val line = driveShape?.points ?: r.polyline
         val cum = driveShape?.distances ?: routeDistances
         val total = cum.lastOrNull() ?: return
-        val to = if (follows) min(total, from + 16_000.0) else total
-        val ahead = if (from > 1 || to < total) Geo.slice(line, from, to, cum) else line
-        val googleDrive = n != null && r.source == "google" && r.mode == TravelMode.DRIVE
-        setShape(style, "vela-route", if (ahead.size >= 2) listOf(polyline(ahead, mapOf("googleDrive" to googleDrive))) else emptyList())
-        setShape(style, "vela-route-traffic", RouteTrafficPaint.ranges(from, to, traffic).mapNotNull { range ->
-            if (range.level == 0) return@mapNotNull null
-            val piece = Geo.slice(line, range.from, range.to, cum)
-            if (piece.size >= 2) polyline(piece, mapOf("level" to range.level, "googleDrive" to googleDrive)) else null
-        })
-        // Start on the approach and leave the arrowhead on the road the driver should take.
-        val preview = if (n != null) model.navigatingStep else model.plannedStep
-        val m = preview ?: n?.takeUnless { it.paused }?.nextManeuver
-        val p = n?.progress
-        var arrow = emptyList<Feature>()
-        var head: Pair<LatLng, Double>? = null
-        var nextRoad: Pair<LatLng, String>? = null
-        val arrowRange = if (m != null && NavigationDrawing.isExitApproach(m)) 950 else 600
-        if (m != null && m.type != ManeuverType.ARRIVE && m.type != ManeuverType.DEPART &&
-            m.type != ManeuverType.STRAIGHT && (preview != null || p != null &&
-                m.alongMeters - p.alongMeters < arrowRange)) {
-            val isExit = NavigationDrawing.isExitApproach(m)
-            var end = m.alongMeters + if (isExit) 78 else 40
-            if (isExit) r.maneuvers.firstOrNull { !it.silent && it.alongMeters > m.alongMeters + 5 }?.let {
-                end = min(end, it.alongMeters)
-            }
-            if (m.type == ManeuverType.ROUNDABOUT) {
-                r.maneuvers.firstOrNull { it.leavesRoundabout && it.alongMeters > m.alongMeters }?.let {
-                    if (it.alongMeters - m.alongMeters < 250) end = it.alongMeters + 40
+        if (geomChanged) {
+            lastRouteGeomKey = geomKey
+            val sliceStart = if (sliceWindow) (geomBucket * 800.0 - 150.0).coerceAtLeast(0.0) else 0.0
+            val to = if (sliceWindow) min(total, sliceStart + 24_000.0) else total
+            val ahead = if (sliceStart > 1 || to < total) Geo.slice(line, sliceStart, to, cum) else line
+            val googleDrive = n != null && r.source == "google" && r.mode == TravelMode.DRIVE
+            setShape(style, "vela-route", if (ahead.size >= 2) listOf(polyline(ahead, mapOf("googleDrive" to googleDrive))) else emptyList())
+            setShape(style, "vela-route-traffic", RouteTrafficPaint.ranges(sliceStart, to, traffic).mapNotNull { range ->
+                if (range.level == 0) return@mapNotNull null
+                val piece = Geo.slice(line, range.from, range.to, cum)
+                if (piece.size >= 2) polyline(piece, mapOf("level" to range.level, "googleDrive" to googleDrive)) else null
+            })
+        }
+        if (arrowChanged) {
+            lastArrowKey = arrowKey
+            val preview = if (n != null) model.navigatingStep else model.plannedStep
+            val m = preview ?: n?.takeUnless { it.paused }?.nextManeuver
+            val p = n?.progress
+            var arrow = emptyList<Feature>()
+            var head: Pair<LatLng, Double>? = null
+            var nextRoad: Pair<LatLng, String>? = null
+            val arrowRange = if (m != null && NavigationDrawing.isExitApproach(m)) 950 else 600
+            if (m != null && m.type != ManeuverType.ARRIVE && m.type != ManeuverType.DEPART &&
+                m.type != ManeuverType.STRAIGHT && (preview != null || p != null &&
+                    m.alongMeters - p.alongMeters < arrowRange)) {
+                val isExit = NavigationDrawing.isExitApproach(m)
+                var end = m.alongMeters + if (isExit) 78 else 40
+                if (isExit) r.maneuvers.firstOrNull { !it.silent && it.alongMeters > m.alongMeters + 5 }?.let {
+                    end = min(end, it.alongMeters)
                 }
+                if (m.type == ManeuverType.ROUNDABOUT) {
+                    r.maneuvers.firstOrNull { it.leavesRoundabout && it.alongMeters > m.alongMeters }?.let {
+                        if (it.alongMeters - m.alongMeters < 250) end = it.alongMeters + 40
+                    }
+                }
+                val approach = NavigationDrawing.arrowStart(m, r.laneApproaches, n?.speedMps ?: 0.0)
+                val a = max(approach, if (preview == null) from else 0.0)
+                val b = min(end, total)
+                val shaft = Geo.slice(line, a, b, cum)
+                if (shaft.size >= 2) {
+                    val tip = shaft.last(); val prev = Geo.point(line, max(a, b - 4), cum)
+                    arrow = listOf(polyline(shaft, mapOf("part" to "shaft", "width" to (turnStyle.width * 0.68),
+                        "fill" to turnStyle.fill, "edge" to turnStyle.edge)))
+                    head = tip to Geo.bearing(prev, tip)
+                }
+                nextRoadName(m)?.let { nextRoad = Geo.point(line, min(end + 55, total), cum) to it }
             }
-            val approach = NavigationDrawing.arrowStart(m, r.laneApproaches, n?.speedMps ?: 0.0)
-            val a = max(approach, if (preview == null) from else 0.0)
-            val b = min(end, total)
-            val shaft = Geo.slice(line, a, b, cum)
-            if (shaft.size >= 2) {
-                val tip = shaft.last(); val prev = Geo.point(line, max(a, b - 4), cum)
-                arrow = listOf(polyline(shaft, mapOf("part" to "shaft", "width" to (turnStyle.width * 0.68),
-                    "fill" to turnStyle.fill, "edge" to turnStyle.edge)))
-                head = tip to Geo.bearing(prev, tip)
+            setShape(style, "vela-turn-arrow", arrow)
+            val headKey = head?.let { (t, b) -> String.format(java.util.Locale.US, "%.6f,%.6f,%.0f,%s", t.lat, t.lng, b, turnStyle) } ?: ""
+            if (headKey != lastHeadKey) {
+                lastHeadKey = headKey
+                setShape(style, "vela-turn-head", head?.let { (t, b) -> listOf(point(t, mapOf("bearing" to b, "icon" to turnStyle.sprite, "scale" to NavigationDrawing.TURN_HEAD_SCALE))) } ?: emptyList())
             }
-            // The new road's name, a little way into it, clear of the arrow head.
-            nextRoadName(m)?.let { nextRoad = Geo.point(line, min(end + 55, total), cum) to it }
-        }
-        setShape(style, "vela-turn-arrow", arrow)
-        val headKey = head?.let { (t, b) -> String.format(java.util.Locale.US, "%.6f,%.6f,%.0f,%s", t.lat, t.lng, b, turnStyle) } ?: ""
-        if (headKey != lastHeadKey) {
-            lastHeadKey = headKey
-            setShape(style, "vela-turn-head", head?.let { (t, b) -> listOf(point(t, mapOf("bearing" to b, "icon" to turnStyle.sprite, "scale" to NavigationDrawing.TURN_HEAD_SCALE))) } ?: emptyList())
-        }
-        val nextRoadKey = nextRoad?.let { (at, name) -> String.format(java.util.Locale.US, "%.6f,%.6f,%s", at.lat, at.lng, name) } ?: ""
-        if (nextRoadKey != lastNextRoadKey) {
-            lastNextRoadKey = nextRoadKey
-            setShape(style, "vela-next-road", nextRoad?.let { (at, name) -> listOf(point(at, mapOf("label" to name))) } ?: emptyList())
+            val nextRoadKey = nextRoad?.let { (at, name) -> String.format(java.util.Locale.US, "%.6f,%.6f,%s", at.lat, at.lng, name) } ?: ""
+            if (nextRoadKey != lastNextRoadKey) {
+                lastNextRoadKey = nextRoadKey
+                setShape(style, "vela-next-road", nextRoad?.let { (at, name) -> listOf(point(at, mapOf("label" to name))) } ?: emptyList())
+            }
         }
         if (n != null || d == null) {
-            lastRouteBadges = null
-            setShape(style, "vela-route-bubbles", emptyList())
-        } else renderRouteBadges(style, d)
+            if (!bubblesCleared || lastRouteBadges != null) {
+                lastRouteBadges = null
+                bubblesCleared = true
+                setShape(style, "vela-route-bubbles", emptyList())
+            }
+        } else {
+            bubblesCleared = false
+            renderRouteBadges(style, d)
+        }
     }
 
     private fun renderPuck(style: Style?) {

@@ -290,11 +290,18 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             kotlinx.coroutines.delay(60_000)
         }
     }
+    val sunCoord by remember {
+        derivedStateOf {
+            LocationService.last?.coord?.let {
+                app.kite.core.LatLng((it.lat * 20.0).toInt() / 20.0, (it.lng * 20.0).toInt() / 20.0)
+            }
+        }
+    }
     val baseMapDark = when (s.mapStyleMode) {
         MapStyleMode.SYSTEM -> LocalBaseDark.current
         MapStyleMode.LIGHT -> false
         MapStyleMode.DARK -> true
-        MapStyleMode.SUN -> app.kite.core.Daylight.isDark(LocationService.last?.coord ?: model.viewport.first, clock)
+        MapStyleMode.SUN -> app.kite.core.Daylight.isDark(sunCoord ?: model.viewport.first, clock)
     }
     val tunnelMap = tunnelNight && !baseMapDark
     val mapDark = baseMapDark || tunnelMap
@@ -325,7 +332,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         kiteMap.refreshPinSizes()
         scenery.refreshPinSizes()
     }
-    LaunchedEffect(s.googleMapPlaces, s.openMapPlaces, s.openPlaceGroups, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, s.transitLines, s.noGoogle, model.tab, model.mapNavigator != null, model.transitGuidance != null, model.directions != null, model.cruise != null, model.searching, model.results.isEmpty()) {
+    LaunchedEffect(s.googleMapPlaces, s.openMapPlaces, s.openPlaceGroups, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, s.transitLines, s.streetViewCoverage, model.streetView != null, s.noGoogle, model.tab, model.mapNavigator != null, model.transitGuidance != null, model.directions != null, model.cruise != null, model.searching, model.results.isEmpty()) {
         kiteMap.refreshGooglePlaces()
         scenery.showTransit(s.transitLines && model.nav == null && model.transitGuidance == null)
         kiteMap.refreshPosition()
@@ -423,7 +430,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     LaunchedEffect(Unit) {
         snapshotFlow {
             listOf(model.mapTick, model.results, model.searching, model.selected?.id, model.streetView != null, model.directions, model.detent.takeIf { model.directions != null }, model.pathSectionHighlight, model.mapNavigator, model.mapNavigator?.following, model.transitGuidance?.legIndex, model.transitGuidance?.overviewing, model.transitStepPreview, model.transitLive, model.stopSearch, model.measurement, model.nav?.routeWaze, model.mapNavigator?.roadControls, model.nav?.roadTraffic, model.openNowOnly, model.rating4Only,
-                s.mapTraffic, s.satellite, s.terrain, s.transitLines, s.showBrowsingSpeedCameras, s.speedCameras, s.mapPlateCameras, s.mapBuildings, s.wazeOnMap, s.wazeHeatmap,
+                s.mapTraffic, s.satellite, s.terrain, s.transitLines, s.streetViewCoverage, s.showBrowsingSpeedCameras, s.speedCameras, s.mapPlateCameras, s.mapBuildings, s.wazeOnMap, s.wazeHeatmap,
                 s.home, s.work, s.parking, s.saved, s.placeFolders, LocationService.authorized, model.tab,
                 s.welcomed, s.noGoogle, s.surveillanceCameras, s.wazeOn, s.wazeKinds, s.wazeMaxAge,
                 s.mapLiveCameras, s.liveCams, s.liveRoadCams, s.liveWebcams, LiveCamStore.version, model.cruise, s.driveMarker, s.routeArrowStyle, model.routeReports,

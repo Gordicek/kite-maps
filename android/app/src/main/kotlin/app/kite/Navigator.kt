@@ -213,8 +213,16 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
     private var stopped = false
     /** Roads tapped away on the plan (a point on each): reroutes and faster ways keep off them too. */
     var avoid: List<LatLng> = emptyList()
-    private val avoidHighways = AppSettings.avoidHighways
-    private val avoidTolls = AppSettings.avoidTolls
+    private val routingRules = VehicleProfiles.resolve(
+        profile = AppSettings.vehicleProfile,
+        ownedVignettes = AppSettings.ownedVignettes,
+        autoCountryVignette = AppSettings.autoCountryVignette,
+        points = listOfNotNull(route.polyline.firstOrNull(), route.polyline.lastOrNull()),
+        manualAvoidHighways = AppSettings.avoidHighways,
+        manualAvoidTolls = AppSettings.avoidTolls,
+    )
+    private val avoidHighways = routingRules.avoidHighways
+    private val avoidTolls = routingRules.avoidTolls
     var routeCameras by mutableStateOf<List<PlacedCamera>>(emptyList()); private set
     private val spokenCameras = mutableSetOf<Long>()
     private var zones: List<AverageSpeedZone> = emptyList()
@@ -1233,10 +1241,12 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         val previousStops = stops
         val waypoints = (if (removing != null) previousStops.drop(1) else previousStops).map { it.location }
         scope.launch {
-            var r = runCatching {
-                Directions.routes(from, to, mode, avoidHighways, avoidTolls, !AppSettings.noGoogle, waypoints, course,
-                    mapboxToken = AppSettings.activeMapboxToken, engine = engine)
-            }.getOrNull()
+            var r = if (Connectivity.online) {
+                runCatching {
+                    Directions.routes(from, to, mode, avoidHighways, avoidTolls, !AppSettings.noGoogle, waypoints, course,
+                        mapboxToken = AppSettings.activeMapboxToken, engine = engine)
+                }.getOrNull()
+            } else null
             // The new way goes back along a road tapped away on the plan: the way round it instead,
             // when there is one (otherwise the usual route, rather than none at all).
             val first = r?.routes?.firstOrNull()
@@ -1249,6 +1259,14 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
             if (arrived || removing != null && stops != previousStops) return@launch
             val fresh = r?.routes?.firstOrNull()
             if (fresh == null) {
+                // Offline fallback reroute: guide cleanly back onto the cached route corridor when signal drops abroad.
+                if (adding == null && parking == null && removing == null && !Connectivity.online) {
+                    val offlineJoin = withContext(Dispatchers.Default) {
+                        OfflineRouter.rejoinRoute(from, route) ?: OfflineStore.planOffline(KiteApp.app, from, to, mode, waypoints)
+                    }
+                    adopt(offlineJoin)
+                    return@launch
+                }
                 if (removing != null) speak(kt("Couldn't skip the next stop. Keeping your route.", "Zastávku se nepodařilo vynechat. Pokračujte po původní trase."))
                 if (parking != null) {
                     parkingOfferDismissed = false

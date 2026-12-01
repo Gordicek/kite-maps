@@ -83,7 +83,8 @@ fun LayersSheet(
         LayerCard(MapLayer.CYCLING, Icons.Filled.PedalBike, kt("Cycling routes", "Cyklistické trasy")),
         LayerCard(MapLayer.TRANSIT, Icons.Filled.Tram, kt("Public transport", "Veřejná doprava")),
         LayerCard(MapLayer.FOOTPATHS, Icons.Filled.DirectionsWalk, kt("Footpaths", "Chodníky")),
-        LayerCard(MapLayer.CYCLEWAYS, Icons.Filled.PedalBike, kt("Cycleways", "Cyklostezky"), wide = true),
+        LayerCard(MapLayer.CYCLEWAYS, Icons.Filled.PedalBike, kt("Cycleways", "Cyklostezky")),
+        LayerCard(MapLayer.STREET_VIEW, Icons.Filled.Streetview, kt("Street View lines", "Street View pokrytí"), available = !s.noGoogle),
     )
     val details = listOf(
         LayerCard(MapLayer.BUILDINGS, Icons.Filled.Apartment, kt("3D buildings", "3D budovy"), available = !s.satellite),

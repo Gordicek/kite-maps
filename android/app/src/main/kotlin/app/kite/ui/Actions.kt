@@ -23,8 +23,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import app.kite.Fmt
+import app.kite.core.LatLng
 import app.kite.core.Place
+import app.kite.core.TravelMode
 import app.kite.core.plain
+import app.kite.kt
 
 /** Opens a link in whatever app handles it (browser, dialer, another maps app). */
 fun Context.open(url: String) {
@@ -59,6 +63,48 @@ fun Context.share(text: String) {
 
 fun Context.copy(text: String) {
     (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Kite", text))
+}
+
+/** Builds a rich localized ETA + live location share message ready for SMS/WhatsApp. */
+fun formatShareEta(
+    destination: Place,
+    mode: TravelMode,
+    remainingSeconds: Double,
+    remainingMeters: Double,
+    currentLocation: LatLng? = null,
+    stops: List<Place> = emptyList(),
+): String {
+    val icon = when (mode) {
+        TravelMode.DRIVE -> "🚗"
+        TravelMode.BIKE -> "🚴"
+        TravelMode.WALK -> "🚶"
+    }
+    val verb = when (mode) {
+        TravelMode.DRIVE -> kt("Driving to", "Jedu do")
+        TravelMode.BIKE -> kt("Cycling to", "Jedu na kole do")
+        TravelMode.WALK -> kt("Walking to", "Jdu do")
+    }
+    val arrival = Fmt.arrival(remainingSeconds)
+    val duration = Fmt.duration(remainingSeconds)
+    val distance = Fmt.distance(remainingMeters)
+    return buildString {
+        append("$icon $verb ${destination.name}\n")
+        append(kt("ETA: ~$arrival ($duration · $distance left)", "Příjezd cca $arrival (za $duration · zbývá $distance)"))
+        if (stops.isNotEmpty()) {
+            append("\n")
+            append(kt("Via: ", "Přes: "))
+            append(stops.joinToString(" → ") { it.name })
+        }
+        if (currentLocation != null) {
+            val ll = "${currentLocation.lat.plain()},${currentLocation.lng.plain()}"
+            append("\n")
+            append(kt("My location: ", "Moje poloha: "))
+            append("https://maps.google.com/?q=$ll")
+        }
+        append("\n")
+        append(kt("Destination: ", "Cíl: "))
+        append(destination.shareUrl)
+    }
 }
 
 fun telUrl(phone: String?): String? = phone?.let { "tel:" + it.filter { c -> c in "+0123456789" } }

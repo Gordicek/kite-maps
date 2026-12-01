@@ -234,21 +234,90 @@ object AppSettings {
         { e, v -> e.putString("browseControlsLayout", v.encode()) })
     var navControlsLayout: MapControlsLayout by Pref("navControlsLayout",
         { p ->
-            MapControlsLayout.decode(p.getString("navControlsLayout", null), MapControlMode.NAVIGATION)
-                ?: MapControlsLayout.defaultNavigation(p.getBoolean("swapMapSides", false))
+            MapControlsLayout.decode(p.getString("navControlsLayout", null), MapControlMode.NAV_DRIVE)
+                ?: MapControlsLayout.defaultNavigation(MapControlMode.NAV_DRIVE, p.getBoolean("swapMapSides", false))
         },
         { e, v -> e.putString("navControlsLayout", v.encode()) })
+    var navBikeControlsLayout: MapControlsLayout by Pref("navBikeControlsLayout",
+        { p ->
+            MapControlsLayout.decode(p.getString("navBikeControlsLayout", null), MapControlMode.NAV_BIKE)
+                ?: MapControlsLayout.defaultNavigation(MapControlMode.NAV_BIKE, p.getBoolean("swapMapSides", false))
+        },
+        { e, v -> e.putString("navBikeControlsLayout", v.encode()) })
+    var navWalkControlsLayout: MapControlsLayout by Pref("navWalkControlsLayout",
+        { p ->
+            MapControlsLayout.decode(p.getString("navWalkControlsLayout", null), MapControlMode.NAV_WALK)
+                ?: MapControlsLayout.defaultNavigation(MapControlMode.NAV_WALK, p.getBoolean("swapMapSides", false))
+        },
+        { e, v -> e.putString("navWalkControlsLayout", v.encode()) })
 
-    fun controlsLayout(mode: MapControlMode): MapControlsLayout =
-        if (mode == MapControlMode.BROWSE) browseControlsLayout else navControlsLayout
+    var bikeAheadStrip by bool("bikeAheadStrip", true)
+    var bikeRoadStripPosition by Pref("bikeRoadStripPosition", { p ->
+        RoadStripPosition.entries.firstOrNull { it.name == p.getString("bikeRoadStripPosition", null) } ?: RoadStripPosition.BOTTOM
+    }, { e, v -> e.putString("bikeRoadStripPosition", v.name) })
+    var walkRoadStripPosition by Pref("walkRoadStripPosition", { p ->
+        RoadStripPosition.entries.firstOrNull { it.name == p.getString("walkRoadStripPosition", null) }
+            ?: if (p.getBoolean("walkingAheadRight", false)) RoadStripPosition.RIGHT else RoadStripPosition.LEFT
+    }, { e, v -> e.putString("walkRoadStripPosition", v.name) })
+
+    fun roadAheadEnabled(mode: MapControlMode): Boolean = when (mode) {
+        MapControlMode.NAV_DRIVE -> roadAheadStrip
+        MapControlMode.NAV_BIKE -> bikeAheadStrip
+        MapControlMode.NAV_WALK -> walkingAhead
+        MapControlMode.BROWSE -> false
+    }
+
+    fun setRoadAheadEnabled(mode: MapControlMode, enabled: Boolean) {
+        when (mode) {
+            MapControlMode.NAV_DRIVE -> roadAheadStrip = enabled
+            MapControlMode.NAV_BIKE -> bikeAheadStrip = enabled
+            MapControlMode.NAV_WALK -> walkingAhead = enabled
+            MapControlMode.BROWSE -> Unit
+        }
+    }
+
+    fun roadAheadPos(mode: MapControlMode): RoadStripPosition = when (mode) {
+        MapControlMode.NAV_DRIVE -> roadStripPosition
+        MapControlMode.NAV_BIKE -> bikeRoadStripPosition
+        MapControlMode.NAV_WALK -> walkRoadStripPosition
+        MapControlMode.BROWSE -> RoadStripPosition.BOTTOM
+    }
+
+    fun setRoadAheadPos(mode: MapControlMode, pos: RoadStripPosition) {
+        when (mode) {
+            MapControlMode.NAV_DRIVE -> roadStripPosition = pos
+            MapControlMode.NAV_BIKE -> bikeRoadStripPosition = pos
+            MapControlMode.NAV_WALK -> {
+                walkRoadStripPosition = pos
+                walkingAheadRight = pos == RoadStripPosition.RIGHT
+            }
+            MapControlMode.BROWSE -> Unit
+        }
+    }
+
+    fun controlsLayout(mode: MapControlMode): MapControlsLayout = when (mode) {
+        MapControlMode.BROWSE -> browseControlsLayout
+        MapControlMode.NAV_DRIVE -> navControlsLayout
+        MapControlMode.NAV_BIKE -> navBikeControlsLayout
+        MapControlMode.NAV_WALK -> navWalkControlsLayout
+    }
 
     fun setControlsLayout(mode: MapControlMode, layout: MapControlsLayout) {
-        if (mode == MapControlMode.BROWSE) browseControlsLayout = layout else navControlsLayout = layout
+        when (mode) {
+            MapControlMode.BROWSE -> browseControlsLayout = layout
+            MapControlMode.NAV_DRIVE -> navControlsLayout = layout
+            MapControlMode.NAV_BIKE -> navBikeControlsLayout = layout
+            MapControlMode.NAV_WALK -> navWalkControlsLayout = layout
+        }
     }
 
     fun resetControlsLayout(mode: MapControlMode) {
-        if (mode == MapControlMode.BROWSE) browseControlsLayout = MapControlsLayout.defaultBrowse()
-        else navControlsLayout = MapControlsLayout.defaultNavigation(swapNavigationSides)
+        when (mode) {
+            MapControlMode.BROWSE -> browseControlsLayout = MapControlsLayout.defaultBrowse()
+            MapControlMode.NAV_DRIVE -> navControlsLayout = MapControlsLayout.defaultNavigation(MapControlMode.NAV_DRIVE, swapNavigationSides)
+            MapControlMode.NAV_BIKE -> navBikeControlsLayout = MapControlsLayout.defaultNavigation(MapControlMode.NAV_BIKE, swapNavigationSides)
+            MapControlMode.NAV_WALK -> navWalkControlsLayout = MapControlsLayout.defaultNavigation(MapControlMode.NAV_WALK, swapNavigationSides)
+        }
     }
 
     fun resetNavigationControls() {
@@ -256,7 +325,9 @@ object AppSettings {
             voice = true
             voiceAlertsOnly = false
             swapNavigationSides = false
-            navControlsLayout = MapControlsLayout.defaultNavigation(false)
+            navControlsLayout = MapControlsLayout.defaultNavigation(MapControlMode.NAV_DRIVE, false)
+            navBikeControlsLayout = MapControlsLayout.defaultNavigation(MapControlMode.NAV_BIKE, false)
+            navWalkControlsLayout = MapControlsLayout.defaultNavigation(MapControlMode.NAV_WALK, false)
             navigationPictureInPicture = true
             portraitPip = false
             navigationHoldAnywhere = false
@@ -420,6 +491,18 @@ object AppSettings {
     var transitLines by bool("transitLines")
     var avoidTolls by bool("avoidTolls")
     var avoidHighways by bool("avoidHighways")
+    /** Quick driving vehicle profile (car w/ vignette, no highways, toll-free, van, motorcycle). */
+    var vehicleProfile: VehicleProfile by Pref("vehicleProfile",
+        { p -> VehicleProfile.of(p.getString("vehicleProfile", null)) },
+        { e, v -> e.putString("vehicleProfile", v.name) })
+    /** Country ISO codes where the driver owns a motorway vignette/toll pass (default: Czechia). */
+    var ownedVignettes: Set<String> by Pref("ownedVignettes",
+        { p -> p.getStringSet("ownedVignettes", null)?.toSet() ?: setOf("CZ") },
+        { e, v -> e.putStringSet("ownedVignettes", v) })
+    /** Automatically avoid tolls when routing through a country without an owned vignette. */
+    var autoCountryVignette by bool("autoCountryVignette", true)
+    /** Street View blue-line coverage overlay on the map. */
+    var streetViewCoverage by bool("streetViewCoverage", false)
     /** "Use Kite without Google": search and routes from open data only. */
     var noGoogle by bool("noGoogle")
     var waitForPopularTimes by bool("waitForPopularTimes", true)

@@ -194,4 +194,110 @@ class BigUpdateFeatureTests {
         assertEquals("fuel", OutdoorData.kind("benzinka"))
         assertEquals("fuel", OutdoorData.kind("petrol station"))
     }
+
+    @Test
+    fun vehicleProfilesAndCountryVignettesResolveTollsAccurately() {
+        val prague = LatLng(50.0755, 14.4378)
+        val brno = LatLng(49.1951, 16.6068)
+        val vienna = LatLng(48.2082, 16.3738)
+
+        // Car with CZ vignette inside Czechia -> tolls allowed, no missing vignettes.
+        val czCar = VehicleProfiles.resolve(
+            profile = VehicleProfile.CAR_VIGNETTE,
+            ownedVignettes = setOf("CZ"),
+            autoCountryVignette = true,
+            points = listOf(prague, brno),
+            manualAvoidHighways = false,
+            manualAvoidTolls = false,
+        )
+        assertTrue(!czCar.avoidTolls)
+        assertTrue(!czCar.avoidHighways)
+        assertTrue(czCar.missingVignettes.isEmpty())
+
+        // Cross-border Prague -> Vienna with only CZ vignette -> detects missing AT vignette & avoids tolls.
+        val toVienna = VehicleProfiles.resolve(
+            profile = VehicleProfile.CAR_VIGNETTE,
+            ownedVignettes = setOf("CZ"),
+            autoCountryVignette = true,
+            points = listOf(prague, vienna),
+            manualAvoidHighways = false,
+            manualAvoidTolls = false,
+        )
+        assertTrue(toVienna.avoidTolls)
+        assertTrue(VignetteCountry.AT in toVienna.missingVignettes)
+
+        // Motorcycle in CZ without CZ vignette -> motorcycles are exempt in CZ!
+        val czMoto = VehicleProfiles.resolve(
+            profile = VehicleProfile.MOTORCYCLE,
+            ownedVignettes = emptySet(),
+            autoCountryVignette = true,
+            points = listOf(prague, brno),
+            manualAvoidHighways = false,
+            manualAvoidTolls = false,
+        )
+        assertTrue(!czMoto.avoidTolls)
+        assertTrue(czMoto.missingVignettes.isEmpty())
+
+        // No highways profile forces both flags.
+        val noHwy = VehicleProfiles.resolve(
+            profile = VehicleProfile.CAR_NO_HIGHWAYS,
+            ownedVignettes = setOf("CZ", "AT"),
+            autoCountryVignette = true,
+            points = listOf(prague, brno),
+            manualAvoidHighways = false,
+            manualAvoidTolls = false,
+        )
+        assertTrue(noHwy.avoidHighways)
+        assertTrue(noHwy.avoidTolls)
+    }
+
+    @Test
+    fun offlineSearchAndOfflineRouterHandleSavedPlacesCachedReverseAndRejoin() {
+        val prague = LatLng(50.0755, 14.4378)
+        val candidates = listOf(
+            Place(id = "1", name = "Karlův most", location = LatLng(50.0865, 14.4114), source = "offline", address = "Praha 1"),
+            Place(id = "2", name = "Václavské náměstí", location = LatLng(50.0813, 14.4270), source = "offline", address = "Nové Město"),
+            Place(id = "3", name = "Benzina ORLEN", location = LatLng(50.0700, 14.4300), source = "offline", category = "Čerpací stanice"),
+        )
+        val hits = OfflineSearch.search("karluv", prague, candidates)
+        assertEquals(1, hits.size)
+        assertEquals("1", hits[0].id)
+
+        // Cached forward route can be reused in reverse offline (return trip!).
+        val cached = OfflineRouter.CachedRoute(
+            mode = TravelMode.DRIVE,
+            summary = "D1",
+            distanceMeters = 5_000.0,
+            typicalSeconds = 400.0,
+            polyline = listOf(LatLng(50.070, 14.420), LatLng(50.080, 14.430), LatLng(50.090, 14.440)),
+            savedAt = 1_764_500_000_000L,
+        )
+        val returnTrip = OfflineRouter.findCachedRoute(
+            from = LatLng(50.0902, 14.4401),
+            to = LatLng(50.0701, 14.4202),
+            mode = TravelMode.DRIVE,
+            cached = listOf(cached),
+        )
+        assertNotNull(returnTrip)
+        assertEquals("offline", returnTrip!!.source)
+        assertTrue(returnTrip.polyline.first().lat > returnTrip.polyline.last().lat)
+
+        // Off-route rejoin preserves destination and remaining route cleanly.
+        val rejoined = OfflineRouter.rejoinRoute(LatLng(50.075, 14.435), returnTrip)
+        assertNotNull(rejoined)
+        assertEquals("offline", rejoined!!.source)
+        assertTrue(rejoined.maneuvers.any { it.type == ManeuverType.ARRIVE })
+
+        // On-device A* routes over connected local OSM segments.
+        val way1 = listOf(LatLng(50.000, 14.000), LatLng(50.005, 14.000))
+        val way2 = listOf(LatLng(50.005, 14.000), LatLng(50.005, 14.008))
+        val graphRoute = OfflineRouter.buildFallbackRoute(
+            from = LatLng(50.000, 14.000),
+            to = LatLng(50.005, 14.008),
+            mode = TravelMode.DRIVE,
+            cachedWays = listOf(way1, way2),
+        )
+        assertTrue(graphRoute.summary.orEmpty().contains("Cached roads"))
+        assertTrue(graphRoute.polyline.size >= 3)
+    }
 }

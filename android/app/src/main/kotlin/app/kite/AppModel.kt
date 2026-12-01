@@ -115,6 +115,7 @@ data class DirectionsState(
     val transitSource: String? = null,
     val transitPaging: Boolean = false,
     val engineOverride: RouteEngine? = null,
+    val missingVignettes: List<VignetteCountry> = emptyList(),
 ) {
     fun orderedPlaces(): List<Place?> =
         if (reversed) listOf(destination) + stops.asReversed() + listOf(null)
@@ -348,10 +349,34 @@ class AppModel {
         }
     }
 
+    private var streetViewLookupJob: Job? = null
+
     fun streetViewMapTapped(point: LatLng): Boolean {
-        if (streetView == null) return false
-        streetViewTap = point to ++streetViewTapNumber
-        return true
+        if (streetView != null) {
+            streetViewTap = point to ++streetViewTapNumber
+            return true
+        }
+        if (settings.streetViewCoverage && !settings.noGoogle && nav == null && directions == null &&
+            transitGuidance == null && measurement == null) {
+            openStreetViewAt(point)
+            return true
+        }
+        return false
+    }
+
+    fun openStreetViewAt(point: LatLng, label: String? = null) {
+        streetViewLookupJob?.cancel()
+        notice = kt("Opening Street View…", "Otevírám Street View…")
+        streetViewLookupJob = scope.launch {
+            val pano = withContext(Dispatchers.IO) { runCatching { StreetView.find(point, 65) }.getOrNull() }
+            if (pano != null) {
+                notice = null
+                val look = if (pano.location.distanceTo(point) > 3.0) Geo.bearing(pano.location, point) else pano.heading
+                openStreetView(StreetViewRequest(label ?: kt("Street View", "Street View"), pano, look))
+            } else {
+                notice = kt("No Street View near this spot.", "V tomto místě není Street View.")
+            }
+        }
     }
 
     fun updateStreetViewFrame(pano: StreetView.Panorama, heading: Double) {
@@ -588,7 +613,14 @@ class AppModel {
             detent = SheetDetent.HALF
         }
         searchTask = scope.launch {
-            val answer = if (osmOnly) PlaceSearch.Result(OpenPlaceSearch.search(q, vp.first, vp.second).ifEmpty { openPreview }) else coroutineScope {
+            var offlineUsed = false
+            val answer = if (!Connectivity.online) {
+                offlineUsed = true
+                val localHits = withContext(Dispatchers.IO) { OfflineStore.searchLocal(KiteApp.app, q, user ?: vp.first) }
+                PlaceSearch.Result(localHits)
+            } else if (osmOnly) {
+                PlaceSearch.Result(OpenPlaceSearch.search(q, vp.first, vp.second).ifEmpty { openPreview })
+            } else coroutineScope {
                 val full = async { PlaceSearch.search(q, vp.first, vp.second, useGoogle = true) }
                 val local = async {
                     if (OutdoorData.classicKind(q) != null) return@async emptyList()
@@ -612,6 +644,17 @@ class AppModel {
                 PlaceSearch.Result(places, r.googleError)
             }
             var places = answer.places
+            if (places.isNotEmpty() && !offlineUsed) {
+                val toIndex = places.take(40)
+                scope.launch(Dispatchers.IO) { OfflineStore.indexPlaces(KiteApp.app, toIndex) }
+            }
+            if (places.isEmpty() && !offlineUsed) {
+                val localHits = withContext(Dispatchers.IO) { OfflineStore.searchLocal(KiteApp.app, q, user ?: vp.first) }
+                if (localHits.isNotEmpty()) {
+                    places = localHits
+                    offlineUsed = true
+                }
+            }
             val isFuel = OutdoorData.kind(q) == "fuel"
             if (isFuel) places = FuelPrices.rankedStations(places, user ?: vp.first)
             ensureActive()
@@ -620,7 +663,7 @@ class AppModel {
             resultsTitle = title ?: q
             searchFuelQuotes = emptyMap()
             results = places
-            if (places.isNotEmpty() && (isFuel || places.any(FuelPrices::isStation))) {
+            if (places.isNotEmpty() && !offlineUsed && (isFuel || places.any(FuelPrices::isStation))) {
                 val fuelResults = places
                 scope.launch(Dispatchers.IO) {
                     val quotes = FuelPrices.quotes(fuelResults)
@@ -634,6 +677,8 @@ class AppModel {
             }
             if (places.isEmpty()) {
                 notice = Connectivity.explain("No results for \"$q\" here. Try another word, or move the map.")
+            } else if (offlineUsed) {
+                notice = kt("Offline results from saved places and downloaded areas.", "Offline výsledky z uložených míst a stažených oblastí.")
             } else if (answer.googleError != null) {
                 notice = "Google didn't answer, so these results are from OpenStreetMap."
             }
@@ -655,11 +700,20 @@ class AppModel {
         val osmOnly = settings.osmOnlySearch || settings.noGoogle
         val user = userLatLng
         suggestTask = scope.launch {
-            delay(250)
+            delay(if (Connectivity.online) 250 else 80)
+            if (!Connectivity.online) {
+                val localHits = withContext(Dispatchers.IO) { OfflineStore.searchLocal(KiteApp.app, q, user ?: vp.first) }
+                ensureActive()
+                suggestions = SuggestParser.Result(localHits, emptyList())
+                return@launch
+            }
             if (osmOnly) {
                 val answer = OpenPlaceSearch.suggestions(q, vp.first)
                 ensureActive()
-                suggestions = if (user == null) answer else answer.copy(places = answer.places.map {
+                val places = answer.places.ifEmpty {
+                    withContext(Dispatchers.IO) { OfflineStore.searchLocal(KiteApp.app, q, user ?: vp.first) }
+                }
+                suggestions = if (user == null) answer.copy(places = places) else answer.copy(places = places.map {
                     it.copy(distanceMeters = user.distanceTo(it.location))
                 })
                 return@launch
@@ -676,6 +730,9 @@ class AppModel {
             if (PlaceSearch.needsNearbyFallback(places, vp.first)) {
                 val open = runCatching { Photon.search(q, vp.first, 8) }.getOrDefault(emptyList())
                 places = PlaceSearch.withNearbyFallback(places, open, vp.first)
+            }
+            if (places.isEmpty()) {
+                places = withContext(Dispatchers.IO) { OfflineStore.searchLocal(KiteApp.app, q, user ?: vp.first) }
             }
             ensureActive()
             if (user != null) places = places.map { it.copy(distanceMeters = user.distanceTo(it.location)) }
@@ -1513,6 +1570,21 @@ class AppModel {
         reloadRoutes()
     }
 
+    fun selectVehicleProfile(profile: VehicleProfile) {
+        if (settings.vehicleProfile == profile) return
+        settings.vehicleProfile = profile
+        if (directions != null) reloadRoutes()
+    }
+
+    fun toggleVignette(code: String) {
+        settings.ownedVignettes = if (code in settings.ownedVignettes) {
+            settings.ownedVignettes - code
+        } else {
+            settings.ownedVignettes + code
+        }
+        if (directions != null) reloadRoutes()
+    }
+
     /**
      * End the trip at [p] instead of the place picked (its main entrance, or a car park near it),
      * with [note] saying so; null goes back to the place itself.
@@ -1703,15 +1775,31 @@ class AppModel {
         val modes = if (d.startRequested) listOf(d.mode) else TravelMode.entries.filter { it !in d.routes }.sortedBy { it != d.mode }
         if (modes.isEmpty()) return
         routePlanJob?.cancel()
-        val hw = settings.avoidHighways
-        val tolls = settings.avoidTolls
+        val vehicleProfile = settings.vehicleProfile
+        val effective = VehicleProfiles.resolve(
+            profile = vehicleProfile,
+            ownedVignettes = settings.ownedVignettes,
+            autoCountryVignette = settings.autoCountryVignette,
+            points = listOf(from) + via + to,
+            manualAvoidHighways = settings.avoidHighways,
+            manualAvoidTolls = settings.avoidTolls,
+        )
+        val hw = effective.avoidHighways
+        val tolls = effective.avoidTolls
         val google = !settings.noGoogle
         val mapboxToken = settings.activeMapboxToken
         if (!settings.noGoogle && settings.googleMapPlaces) {
             scope.launch(Dispatchers.IO) { AmbientPlacesCache.prefetch(KiteApp.app, to) }
         }
         val engines = modes.associateWith { d.engineOverride ?: settings.routeEngine(it) }
-        edit { it.copy(loading = modes.toSet(), errors = it.errors - modes.toSet(), waitingForLocation = false) }
+        edit {
+            it.copy(
+                loading = modes.toSet(),
+                errors = it.errors - modes.toSet(),
+                waitingForLocation = false,
+                missingVignettes = effective.missingVignettes,
+            )
+        }
         routePlanJob = scope.launch {
             for (mode in modes) launch {
                 val engine = engines.getValue(mode)
@@ -1756,9 +1844,19 @@ class AppModel {
                     Directions.Result(emptyList(), e.message)
                 }
                 ensureActive()
-                val routes = result.routes.filter { it.polyline.size >= 2 }.let { valid ->
-                    if (engine == RouteEngine.AUTO) Directions.deduplicateAndRank(valid)
-                    else valid.sortedBy { it.durationSeconds }
+                var routes = result.routes.filter { it.polyline.size >= 2 }.let { valid ->
+                    val adjusted = if (mode == TravelMode.DRIVE) VehicleProfiles.adjustForVehicle(valid, vehicleProfile) else valid
+                    if (engine == RouteEngine.AUTO) Directions.deduplicateAndRank(adjusted)
+                    else adjusted.sortedBy { it.durationSeconds }
+                }
+                if (routes.isNotEmpty()) {
+                    val primaryRoute = routes.first()
+                    scope.launch(Dispatchers.IO) { OfflineStore.cacheRoute(KiteApp.app, primaryRoute) }
+                } else if (!Connectivity.online) {
+                    val offlineRoute = withContext(Dispatchers.Default) {
+                        OfflineStore.planOffline(KiteApp.app, from, to, mode, via)
+                    }
+                    routes = listOf(offlineRoute)
                 }
                 val error = Connectivity.explain(result.error ?: "Couldn't get a route just now. Try again in a moment.")
                 val shouldStart = directions?.let { !it.transit && it.mode == mode && it.startRequested } == true
@@ -2380,33 +2478,32 @@ class AppModel {
         (navigationFix ?: location.last)?.let { followCamera(n, it) }
     }
 
-    fun zoomBrowse(step: Int) {
+    private var pendingZoomTarget: Double? = null
+    private var pendingZoomAt = 0L
+
+    private fun animateZoomStep(step: Double) {
         val camera = visibleCamera?.invoke() ?: map?.cameraPosition ?: return
-        val next = CameraPosition.Builder(camera)
-            .zoom((camera.zoom + step * 1.0).coerceIn(2.0, 21.5)).build()
-        val native = nativeCamera
-        if (native != null) {
-            native(next, 220)
-        } else {
-            map?.let { MapCam.animate(it, next, ms = 220, native = null, keepPadding = true) }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val base = pendingZoomTarget?.takeIf { now - pendingZoomAt < 380L } ?: camera.zoom
+        val targetZoom = (base + step).coerceIn(2.0, 21.5)
+        pendingZoomTarget = targetZoom
+        pendingZoomAt = now
+        val next = CameraPosition.Builder(camera).zoom(targetZoom).build()
+        if (nativeCamera?.invoke(next, 200) != true) {
+            map?.let { MapCam.animate(it, next, ms = 200, native = null, keepPadding = true) }
         }
     }
+
+    fun zoomBrowse(step: Int) = animateZoomStep(step * 1.0)
 
     fun zoomNavigation(step: Int) {
         val n = mapNavigator ?: return
         if (n.following) {
             navZoomSteps = (navZoomSteps + step).coerceIn(-4, 10)
-            (navigationFix ?: location.last)?.let { followCamera(n, it) }
+            // Apply manual zoom directly via NavGlide's fast 130ms scale ease without resetting fixAt.
+            glide.setManualZoomScale(1.0 / 1.36.pow(navZoomSteps))
         } else {
-            val camera = visibleCamera?.invoke() ?: map?.cameraPosition ?: return
-            val next = CameraPosition.Builder(camera)
-                .zoom((camera.zoom + step * 0.55).coerceIn(2.0, 21.5)).build()
-            val native = nativeCamera
-            if (native != null) {
-                native(next, 220)
-            } else {
-                map?.let { MapCam.animate(it, next, ms = 220, native = null, keepPadding = true) }
-            }
+            animateZoomStep(step * 0.70)
         }
     }
 
@@ -2657,7 +2754,8 @@ class AppModel {
         glide.setPhoneHeading(phoneHeading.takeIf { guidanceCompass })
         val across = if (n.route.mode == TravelMode.DRIVE && android.os.SystemClock.elapsedRealtime() < navigationCameraUntil)
             min(view.across, 350.0 * settings.mapZoom.scale) else view.across
-        glide.fix(n, f, across / 1.36.pow(navZoomSteps), view.pitch)
+        glide.setManualZoomScale(1.0 / 1.36.pow(navZoomSteps))
+        glide.fix(n, f, across, view.pitch)
     }
 
     /** 2D or 3D perspective, saved for the next drive. */

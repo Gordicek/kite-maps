@@ -11,23 +11,30 @@ class MapControlsLayoutTests {
     @Test fun browseAndNavigationLayoutsRoundTripAndSnapEdges() {
         val browse = MapControlsLayout.defaultBrowse()
             .withAdded(MapControlId.ZOOM_IN, MapControlMode.BROWSE)
-            .withMoved(MapControlId.ZOOM_IN, 0.05f, 0.42f, snapEdges = true)
+            .withMoved(MapControlId.ZOOM_IN, 0.05f, 0.37f, snapEdges = true)
             .withRemoved(MapControlId.PARKING)
         assertTrue(MapControlId.ZOOM_IN in browse)
         assertFalse(MapControlId.PARKING in browse)
         assertEquals(0f, browse.get(MapControlId.ZOOM_IN)!!.x, 0.001f)
-        // Horizontally aligns cleanly with MAP_LOOK (y = 0.43f) on the opposite rail.
-        assertEquals(0.43f, browse.get(MapControlId.ZOOM_IN)!!.y, 0.001f)
+        // Horizontally aligns cleanly with MAP_LOOK (y = 0.376f) on the opposite rail.
+        assertEquals(0.376f, browse.get(MapControlId.ZOOM_IN)!!.y, 0.001f)
 
         val decodedBrowse = MapControlsLayout.decode(browse.encode(), MapControlMode.BROWSE)
         assertEquals(browse, decodedBrowse)
 
-        val nav = MapControlsLayout.defaultNavigation()
-            .withAdded(MapControlId.LAYERS, MapControlMode.NAVIGATION)
-            .withMoved(MapControlId.LAYERS, 0.94f, 0.15f, snapEdges = true)
-        assertTrue(MapControlId.LAYERS in nav)
-        assertEquals(1f, nav.get(MapControlId.LAYERS)!!.x, 0.001f)
-        assertEquals(nav, MapControlsLayout.decode(nav.encode(), MapControlMode.NAVIGATION))
+        val navDrive = MapControlsLayout.defaultNavigation(MapControlMode.NAV_DRIVE)
+            .withAdded(MapControlId.SHARE_ETA, MapControlMode.NAV_DRIVE)
+            .withMoved(MapControlId.SHARE_ETA, 0.94f, 0.15f, snapEdges = true)
+        assertTrue(MapControlId.SHARE_ETA in navDrive)
+        assertEquals(1f, navDrive.get(MapControlId.SHARE_ETA)!!.x, 0.001f)
+        assertEquals(navDrive, MapControlsLayout.decode(navDrive.encode(), MapControlMode.NAV_DRIVE))
+
+        val navBike = MapControlsLayout.defaultNavigation(MapControlMode.NAV_BIKE)
+        val navWalk = MapControlsLayout.defaultNavigation(MapControlMode.NAV_WALK)
+        assertTrue(MapControlId.SHARE_ETA in navBike)
+        assertTrue(MapControlId.SHARE_ETA in navWalk)
+        assertEquals(navBike, MapControlsLayout.decode(navBike.encode(), MapControlMode.NAV_BIKE))
+        assertEquals(navWalk, MapControlsLayout.decode(navWalk.encode(), MapControlMode.NAV_WALK))
     }
 
     @Test fun editorAutoAlignSpacesColumnsEvenlyAndSnapsMidpoint() {

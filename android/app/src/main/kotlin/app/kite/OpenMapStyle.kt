@@ -62,8 +62,18 @@ object OpenMapStyle {
     val icon = """["match",$category,${detailIcons.entries.joinToString(",") { (tag, id) ->
         quote(tag) + "," + quote("open-$id")
     }},$groupIcon]"""
-    private fun escapeJson(value: String): String =
-        value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ")
+    private fun escapeJson(value: String): String {
+        val out = StringBuilder(value.length + 8)
+        for (ch in value) {
+            when {
+                ch == '\\' -> out.append("\\\\")
+                ch == '"' -> out.append("\\\"")
+                ch.code < 0x20 || ch == '\u2028' || ch == '\u2029' -> out.append(' ')
+                else -> out.append(ch)
+            }
+        }
+        return out.toString()
+    }
 
     fun filter(groups: Set<OpenPlaceGroup>, hiddenNames: Set<String> = emptySet()): String {
         fun matches(values: Set<OpenPlaceGroup>): String {
@@ -78,7 +88,7 @@ object OpenMapStyle {
             """["all",$enabled,["any",["<=",["number",["get","rank"],999],$rank],$more]]"""
         val base = """["step",["zoom"],${show(4)},14,${show(8)},15,${show(18, facilities)},
             16,${show(32, closeFacilities)},17,${show(68, closeFacilities)}]"""
-        val suppress = hiddenNames.asSequence().filter { it.length >= 2 }.take(260).toList()
+        val suppress = hiddenNames.asSequence().map { it.trim() }.filter { it.length >= 2 }.distinct().take(140).toList()
         if (suppress.isEmpty()) return base
         val lit = suppress.joinToString(",") { '"' + escapeJson(it) + '"' }
         val notHidden = """["all",["!",["in",["downcase",["coalesce",["get","name"],""]],["literal",[$lit]]]],["!",["in",["downcase",["coalesce",["get","name:en"],""]],["literal",[$lit]]]]]"""

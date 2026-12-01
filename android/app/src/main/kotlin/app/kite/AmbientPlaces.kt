@@ -2,6 +2,7 @@ package app.kite
 
 import app.kite.core.LatLng
 import app.kite.core.Place
+import app.kite.core.isWebMercatorCoordinate
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
@@ -24,8 +25,9 @@ internal object AmbientPlaces {
     /** Continuous Vela-style prominence score: higher means more important on the map. */
     fun prominence(place: Place): Double {
         val reviews = (place.reviewCount ?: 0).coerceAtLeast(0)
-        val rating = (place.rating ?: 3.8).coerceIn(1.0, 5.0)
-        return ln(reviews + 1.0) * (0.6 + rating / 10.0) + (categoryPrior(place) - 2.2) * 0.9
+        val rating = (place.rating?.takeIf { it.isFinite() } ?: 3.8).coerceIn(1.0, 5.0)
+        val score = ln(reviews + 1.0) * (0.6 + rating / 10.0) + (categoryPrior(place) - 2.2) * 0.9
+        return if (score.isFinite()) score else 0.0
     }
 
     /** Coarse stable rank (0..3) independent of camera position. */
@@ -48,20 +50,30 @@ internal object AmbientPlaces {
             if (raw.length >= 2) names += raw
             val folded = Place.fold(place.name)
             if (folded.length >= 2) names += folded
-            // Also include the short brand prefix before " - " or " | " (e.g. "Billa - Opava" -> "billa").
             val short = raw.substringBefore(" - ").substringBefore(" – ").substringBefore(" | ").trim()
             if (short.length >= 3) names += short
         }
         return names
     }
 
-    /** Keep published pins within the buffered area, adding new ones and deduplicating repeated searches. */
+    /** Keep published pins within the buffered area, adding new ones and deduplicating repeated searches in O(N). */
     fun merge(retained: List<Place>, fresh: List<Place>, center: LatLng, radius: Double, capacity: Int): List<Place> {
-        val byId = fresh.groupBy { it.id }.mapValues { (_, places) -> places.minBy(::rank) }
+        val byId = fresh.filter { it.location.isWebMercatorCoordinate() }
+            .groupBy { it.id }.mapValues { (_, places) -> places.minBy(::rank) }
         val visible = ArrayList<Place>(capacity)
-        val seen = HashSet<String>()
+        val seenIds = HashSet<String>(capacity * 2)
+        val byFoldedName = HashMap<String, MutableList<Place>>(capacity * 2)
+        fun hasNearbyDuplicate(place: Place, folded: String): Boolean {
+            val bucket = byFoldedName[folded] ?: return false
+            return bucket.any { it.location.distanceTo(place.location) < 90.0 }
+        }
         fun add(place: Place, near: Boolean = place.location.distanceTo(center) <= radius) {
-            if (near && visible.size < capacity && seen.add(place.id) && visible.none { it.matchesNearby(place) }) visible += place
+            if (!near || visible.size >= capacity || !place.location.isWebMercatorCoordinate()) return
+            if (!seenIds.add(place.id)) return
+            val folded = Place.fold(place.name)
+            if (hasNearbyDuplicate(place, folded)) return
+            visible += place
+            byFoldedName.getOrPut(folded) { ArrayList(2) }.add(place)
         }
         for (old in retained) {
             val update = byId[old.id]?.takeIf { rank(it) <= rank(old) && it.location.distanceTo(old.location) < 70 }

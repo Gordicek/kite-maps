@@ -93,11 +93,14 @@ object Json {
             while (i < s.length && (s[i] == ' ' || s[i] == '\n' || s[i] == '\r' || s[i] == '\t')) i++
         }
 
+        private var depth = 0
+
         fun value(): Any? {
             if (i >= s.length) throw Bad("end")
+            if (depth > 128) throw Bad("depth")
             return when (val c = s[i]) {
-                '{' -> obj()
-                '[' -> arr()
+                '{' -> { depth++; try { obj() } finally { depth-- } }
+                '[' -> { depth++; try { arr() } finally { depth-- } }
                 '"' -> str()
                 't' -> lit("true", true)
                 'f' -> lit("false", false)
@@ -244,8 +247,8 @@ fun gstr(v: Any?): String? = when (v) {
 }
 
 fun gdbl(v: Any?): Double? = when (v) {
-    is Number -> v.toDouble()
-    is String -> v.toDoubleOrNull()
+    is Number -> v.toDouble().takeIf { it.isFinite() }
+    is String -> v.toDoubleOrNull()?.takeIf { it.isFinite() }
     else -> null
 }
 

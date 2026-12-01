@@ -11,7 +11,8 @@ internal enum class MapLayer(val setting: kotlin.reflect.KMutableProperty0<Boole
     FOOTPATHS(AppSettings::footpaths), CYCLEWAYS(AppSettings::cycleways),
     RADAR(AppSettings::rainRadar), BUILDINGS(AppSettings::mapBuildings), TERRAIN_3D(AppSettings::terrain3D),
     HILLSHADE(AppSettings::terrain), TREES(AppSettings::mapTrees), LAMPS(AppSettings::streetLamps),
-    GOOGLE_PLACES(AppSettings::googleMapPlaces), OSM_PLACES(AppSettings::openMapPlaces);
+    GOOGLE_PLACES(AppSettings::googleMapPlaces), OSM_PLACES(AppSettings::openMapPlaces),
+    STREET_VIEW(AppSettings::streetViewCoverage);
 
     private val bit get() = 1 shl ordinal
     var shown: Boolean

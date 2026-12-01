@@ -33,6 +33,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -112,6 +114,8 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
         } else 86.dp
         val topClearance = if (model.resumeOffer != null) 256.dp else 156.dp
 
+        var showVehicleSheet by remember { mutableStateOf(false) }
+
         if (showControls) {
             val effectiveLayout = if (s.parking != null && MapControlId.PARKING !in s.browseControlsLayout) {
                 s.browseControlsLayout.withAdded(MapControlId.PARKING, MapControlMode.BROWSE)
@@ -122,6 +126,13 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 add(MapControlId.ZOOM_OUT)
                 add(MapControlId.MAP_LOOK)
                 add(MapControlId.COMPASS)
+                add(MapControlId.VEHICLE_PROFILE)
+                add(MapControlId.FUEL_SEARCH)
+                add(MapControlId.MEASURE)
+                add(MapControlId.SPEED_CAMS)
+                add(MapControlId.SATELLITE)
+                add(MapControlId.NIGHT_MAP)
+                if (!s.noGoogle) add(MapControlId.STREET_VIEW)
                 if (idle) add(MapControlId.DEPARTURES)
                 if (s.parkingButton || s.parking != null || MapControlId.PARKING in s.browseControlsLayout) add(MapControlId.PARKING)
                 if (showRisk) add(MapControlId.POLICE_RISK)
@@ -138,28 +149,103 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 controlSize = 48.dp,
             ) { placed ->
                 when (placed.id) {
-                    MapControlId.LAYERS -> MapFab(Icons.Outlined.Layers) {
+                    MapControlId.LAYERS -> MapFab(Icons.Outlined.Layers, size = 48.dp) {
                         model.placesMenuExpanded = false
                         model.showLayers = true
                     }
-                    MapControlId.DEPARTURES -> MapFab(Icons.Filled.DirectionsTransit) { nearbyDepartures = true }
-                    MapControlId.PARKING -> MapFab(Icons.Filled.LocalParking, tint = if (s.parking != null) Vela.routeBlue else null) {
+                    MapControlId.DEPARTURES -> MapFab(Icons.Filled.DirectionsTransit, size = 48.dp) { nearbyDepartures = true }
+                    MapControlId.PARKING -> MapFab(Icons.Filled.LocalParking, size = 48.dp, tint = if (s.parking != null) Vela.routeBlue else null) {
                         val p = s.parking
                         if (p != null) model.select(p) else model.saveParking()
                     }
                     MapControlId.MAP_LOOK -> MapLookButton(model.browseLook, 48.dp) { model.cycleBrowseLook(ctx) }
-                    MapControlId.COMPASS -> CompassButton({ model.mapHeading }, model.currentCompass, onClick = model::toggleBrowseCompass)
+                    MapControlId.COMPASS -> CompassButton({ model.mapHeading }, model.currentCompass, size = 48.dp, onClick = model::toggleBrowseCompass)
                     MapControlId.POLICE_RISK -> if (risk != null) PoliceRiskButton(risk, opensLeft = !placed.isLeft)
                     MapControlId.ZOOM_IN -> MapFab(Icons.Filled.Add, size = 48.dp,
                         modifier = Modifier.semantics { contentDescription = localizeLabel("Zoom in") }) { model.zoomBrowse(1) }
                     MapControlId.ZOOM_OUT -> MapFab(Icons.Filled.Remove, size = 48.dp,
                         modifier = Modifier.semantics { contentDescription = localizeLabel("Zoom out") }) { model.zoomBrowse(-1) }
+                    MapControlId.STREET_VIEW -> MapFab(
+                        Icons.Filled.Streetview,
+                        size = 48.dp,
+                        tint = if (s.streetViewCoverage) Vela.routeBlue else null,
+                    ) {
+                        s.streetViewCoverage = !s.streetViewCoverage
+                    }
+                    MapControlId.VEHICLE_PROFILE -> MapFab(
+                        Icons.Filled.Toll,
+                        size = 48.dp,
+                        tint = if (s.vehicleProfile != VehicleProfile.CAR_VIGNETTE) Color(0xFFF59E0B) else null,
+                    ) { showVehicleSheet = true }
+                    MapControlId.FUEL_SEARCH -> MapFab(Icons.Filled.LocalGasStation, size = 48.dp) {
+                        model.search(kt("gas stations", "čerpací stanice"), kt("Fuel", "Benzínky"))
+                    }
+                    MapControlId.MEASURE -> MapFab(
+                        Icons.Filled.Straighten,
+                        size = 48.dp,
+                        tint = if (model.measurement != null) interfaceAccentText else null,
+                    ) {
+                        if (model.measurement != null) {
+                            model.measurement = null
+                        } else {
+                            val center = model.map?.cameraPosition?.target?.kite() ?: model.userLatLng
+                            if (center != null) {
+                                model.measurement = center to LatLng(center.lat + 0.0022, center.lng)
+                            }
+                        }
+                    }
+                    MapControlId.SPEED_CAMS -> MapFab(
+                        Icons.Filled.Speed,
+                        size = 48.dp,
+                        tint = if (s.mapSpeedCameras) interfaceAccentText else null,
+                    ) { s.mapSpeedCameras = !s.mapSpeedCameras }
+                    MapControlId.SATELLITE -> MapFab(
+                        Icons.Filled.SatelliteAlt,
+                        size = 48.dp,
+                        tint = if (s.satellite) interfaceAccentText else null,
+                    ) { s.satellite = !s.satellite }
+                    MapControlId.NIGHT_MAP -> {
+                        val isDarkNow = s.mapStyleMode == MapStyleMode.DARK || (s.mapStyleMode == MapStyleMode.SYSTEM && dark)
+                        MapFab(
+                            if (isDarkNow) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                            size = 48.dp,
+                        ) {
+                            s.mapStyleMode = if (isDarkNow) MapStyleMode.LIGHT else MapStyleMode.DARK
+                        }
+                    }
                     MapControlId.MY_LOCATION -> Box(Modifier.graphicsLayer { alpha = locateAlpha.value }) {
                         LocateButton(model, enabled = idle || followPeek)
                     }
                     else -> Unit
                 }
             }
+        }
+        if (s.streetViewCoverage && idle && !s.noGoogle) {
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 122.dp)
+                    .shadow(6.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Vela.routeBlue.copy(alpha = 0.94f))
+                    .tap { s.streetViewCoverage = false }
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Filled.Streetview, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Text(
+                    kt("Street View · tap any blue line", "Street View · klepněte na modrou čáru"),
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Icon(Icons.Filled.Close, kt("Turn off", "Vypnout"), tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(15.dp))
+            }
+        }
+        if (showVehicleSheet) {
+            VehicleVignetteSheet(model) { showVehicleSheet = false }
         }
         AnimatedVisibility(
             visible = idle,
@@ -419,9 +505,9 @@ private fun LocateButton(model: AppModel, enabled: Boolean = true) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     Box {
-        Box(Modifier.size(52.dp).glass(CircleShape, solid = true).combinedClickable(enabled = enabled, onClick = { model.centerOnUser(ctx) }, onLongClick = { menu = true }),
+        Box(Modifier.size(48.dp).glass(CircleShape, solid = true).combinedClickable(enabled = enabled, onClick = { model.centerOnUser(ctx) }, onLongClick = { menu = true }),
             contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.MyLocation, "Centre on me", tint = interfaceAccentText, modifier = Modifier.size(24.dp))
+            Icon(Icons.Filled.MyLocation, "Centre on me", tint = interfaceAccentText, modifier = Modifier.size(23.dp))
         }
         DropdownMenu(menu, { menu = false }) {
             model.userLatLng?.let { u ->
@@ -484,15 +570,30 @@ private fun SearchBar(
                     color = if (model.query.isEmpty()) secondaryText else primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        if (editing && model.query.isNotEmpty()) {
+            Box(Modifier.size(40.dp).clip(CircleShape).tap {
+                model.query = ""
+                model.typed("")
+                if (model.results.isNotEmpty() || model.selected != null) model.clearSearch()
+            }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Close, localizeLabel("Clear search"), tint = secondaryText, modifier = Modifier.size(20.dp))
+            }
+        }
         when {
             editing && model.query.isNotBlank() -> IconButton({ finish(); model.search() }) {
                 Icon(Icons.Filled.Search, kt("Search for ${model.query}", "Hledat ${model.query}"), tint = mapControlTint)
             }
-            model.searching -> CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 3.dp, color = interfaceAccentText)
-            !editing && (model.query.isNotEmpty() || model.results.isNotEmpty() || model.selected != null) ->
-                Box(Modifier.size(48.dp).clip(CircleShape).tap { model.clearSearch() }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Close, localizeLabel("Clear search"), tint = primaryText, modifier = Modifier.size(22.dp))
+            !editing && (model.query.isNotEmpty() || model.results.isNotEmpty() || model.selected != null) -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (model.searching) {
+                        CircularProgressIndicator(Modifier.padding(end = 4.dp).size(18.dp), strokeWidth = 2.5.dp, color = interfaceAccentText)
+                    }
+                    Box(Modifier.size(44.dp).clip(CircleShape).tap { model.clearSearch() }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Close, localizeLabel("Clear search"), tint = primaryText, modifier = Modifier.size(22.dp))
+                    }
                 }
+            }
+            model.searching -> CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 3.dp, color = interfaceAccentText)
             else -> Box(Modifier.size(48.dp).clip(CircleShape).tap { voice() }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.Mic, localizeLabel("Search by voice"), tint = primaryText, modifier = Modifier.size(24.dp))
             }

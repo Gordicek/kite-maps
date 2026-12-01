@@ -2,6 +2,10 @@ package app.kite.core
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.withLock
 import okhttp3.Cookie
 import java.io.IOException
@@ -67,10 +71,16 @@ class GoogleClient {
     /** Quietly warms the Google cookie session at startup so first POI/ETA calls don't wait. */
     suspend fun prewarm() { warm() }
 
-    /** Deep single-page ambient map POI search (up to 60 results per category, zoom-tracked). */
+    private val ambientParseGate = kotlinx.coroutines.sync.Semaphore(2)
+
+    /** Deep single-page ambient map POI search (up to 60 results per category, zoom-tracked, slim parsing to prevent OOM). */
     suspend fun searchAmbient(query: String, center: LatLng, spanMeters: Double, pageSize: Int = 60): List<Place> {
         warm()
-        return page(query, center, spanMeters, offset = 0, pageSize = pageSize, zoomTrack = true)
+        val body = get(searchUrl(query, center, spanMeters, offset = 0, pageSize = pageSize, zoomTrack = true), "https://www.google.com/maps/", true)
+        return ambientParseGate.withPermit {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            SearchParser.parse(GoogleJSON.parse(body) ?: throw KiteError.unexpected(), center, slim = true)
+        }
     }
 
     private data class BusySnapshot(val days: List<BusyDay>, val expiresAt: Long, val retried: Boolean)
@@ -361,11 +371,11 @@ object SearchParser {
         "closedFlag" to listOf(1, 23),
     )
 
-    fun parse(root: Any?, near: LatLng?): List<Place> {
+    fun parse(root: Any?, near: LatLng?, slim: Boolean = false): List<Place> {
         val entries: List<Any?> = arr(atPath(root, paths["results"]!!))?.takeIf { it.isNotEmpty() }
             ?: atThisPlaceEntries(root) ?: singleEntry(root) ?: emptyList()
         val seen = HashSet<String>()
-        return entries.mapNotNull { toPlace(it, near) }.filter { seen.add(it.featureId ?: it.id) }
+        return entries.mapNotNull { toPlace(it, near, slim) }.filter { seen.add(it.featureId ?: it.id) }
     }
 
     internal fun popularTimesFor(root: Any?, id: String): List<BusyDay>? {
@@ -399,24 +409,29 @@ object SearchParser {
 
     private fun field(entry: Any?, key: String) = atPath(entry, paths[key]!!)
 
-    fun toPlace(entry: Any?, near: LatLng?): Place? {
+    fun toPlace(entry: Any?, near: LatLng?, slim: Boolean = false): Place? {
         val name = gstr(field(entry, "name")) ?: return null
         val lat = gdbl(field(entry, "lat")) ?: return null
         val lng = gdbl(field(entry, "lng")) ?: return null
         val loc = LatLng(lat, lng)
+        if (!loc.isWebMercatorCoordinate()) return null
         val p = Place("g:" + (gstr(field(entry, "featureId")) ?: "$name|${(lat * 1e4).toInt()}|${(lng * 1e4).toInt()}"), name, loc, "google")
         p.category = gstr(field(entry, "category"))
-        val components = arr(field(entry, "addressComponents"))?.mapNotNull { gstr(it) }?.filter { !it.equals(name, ignoreCase = true) }
-        val joined = components?.joinToString(", ")?.ifEmpty { null }
-        p.address = (gstr(field(entry, "address")) ?: joined)?.let { stripNamePrefix(it, name) }
         p.rating = gdbl(field(entry, "rating"))
         p.reviewCount = gint(field(entry, "reviewCount"))
-        p.popularTimes = GooglePlaceMedia.popularTimes(field(entry, "popularTimes"))
-        p.priceText = gstr(field(entry, "priceText"))
         p.fuelStation = gstr(field(entry, "placeType")) == "SearchResult.TYPE_GAS_STATION"
         if (FuelPrices.isStation(p)) {
             p.fuelPrice = FuelPrices.googleLabel(gstr(field(entry, "fuelPrice")))
         }
+        p.featureId = gstr(field(entry, "featureId"))
+        p.placeId = gstr(field(entry, "placeId"))
+        p.distanceMeters = near?.distanceTo(loc)
+        if (slim) return p
+        val components = arr(field(entry, "addressComponents"))?.mapNotNull { gstr(it) }?.filter { !it.equals(name, ignoreCase = true) }
+        val joined = components?.joinToString(", ")?.ifEmpty { null }
+        p.address = (gstr(field(entry, "address")) ?: joined)?.let { stripNamePrefix(it, name) }
+        p.popularTimes = GooglePlaceMedia.popularTimes(field(entry, "popularTimes"))
+        p.priceText = gstr(field(entry, "priceText"))
         p.website = gstr(field(entry, "website"))
         p.phone = gstr(field(entry, "phone"))
         val rich = gstr(field(entry, "statusRich"))
@@ -439,9 +454,6 @@ object SearchParser {
             val items = (arr(at(s, 2)) ?: emptyList()).mapNotNull { gstr(at(it, 1))?.nilIfBlank() }
             if (items.isEmpty()) null else AboutSection(title, items)
         }
-        p.featureId = gstr(field(entry, "featureId"))
-        p.placeId = gstr(field(entry, "placeId"))
-        p.distanceMeters = near?.distanceTo(loc)
         return p
     }
 

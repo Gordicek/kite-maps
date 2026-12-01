@@ -1,11 +1,7 @@
 package app.kite
 
 import android.content.Context
-import app.kite.core.Json
-import app.kite.core.LatLng
-import app.kite.core.Place
-import app.kite.core.asMap
-import app.kite.core.asMaps
+import app.kite.core.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -13,12 +9,14 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * Persistent disk + memory LRU cache for ambient Google Maps POIs so revisiting areas or
- * arriving at a prefetched destination paints place icons in ~0 ms.
+ * Compact persistent disk + memory LRU cache for ambient Google Maps POIs.
+ * Stores only lightweight pin attributes (no 24 photo URLs / hours / reviews) without double JSON
+ * encoding, preventing OOM spikes and file-write races when panning through dense cities.
  */
 internal object AmbientPlacesCache {
-    private const val FILE_NAME = "ambient_google_places_v2.json"
-    private const val MAX_CELLS = 64
+    private const val FILE_NAME = "ambient_google_places_v3.json"
+    private const val MAX_CELLS = 24
+    private const val MAX_PLACES_PER_CELL = 160
     private const val FRESH_MS = 12 * 60_000L
     private const val MAX_AGE_MS = 24 * 60 * 60_000L
 
@@ -34,6 +32,7 @@ internal object AmbientPlacesCache {
     )
 
     private val lock = Any()
+    private val fileLock = Any()
     private var loaded = false
     private val entries = object : LinkedHashMap<String, Entry>(MAX_CELLS, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > MAX_CELLS
@@ -45,8 +44,54 @@ internal object AmbientPlacesCache {
         return "$rLat:$rLng:$zoomBucket"
     }
 
+    private fun toSlimMap(p: Place): Map<String, Any> = buildMap {
+        put("id", p.id)
+        put("n", p.name)
+        put("la", p.location.lat)
+        put("ln", p.location.lng)
+        p.category?.let { put("c", it) }
+        p.rating?.takeIf { it.isFinite() }?.let { put("r", it) }
+        p.reviewCount?.let { put("rc", it) }
+        p.featureId?.let { put("fid", it) }
+        p.placeId?.let { put("pid", it) }
+        if (p.fuelStation) put("fs", true)
+        p.fuelPrice?.let { put("fp", it) }
+    }
+
+    private fun fromSlimMap(m: Map<String, Any?>): Place? {
+        val id = m["id"] as? String ?: return null
+        val name = m["n"] as? String ?: return null
+        val lat = (m["la"] as? Number)?.toDouble() ?: return null
+        val lng = (m["ln"] as? Number)?.toDouble() ?: return null
+        val loc = LatLng(lat, lng)
+        if (!loc.isWebMercatorCoordinate()) return null
+        return Place(
+            id = id,
+            name = name,
+            location = loc,
+            source = "google",
+            category = m["c"] as? String,
+            rating = (m["r"] as? Number)?.toDouble()?.takeIf { it.isFinite() },
+            reviewCount = (m["rc"] as? Number)?.toInt(),
+            featureId = m["fid"] as? String,
+            placeId = m["pid"] as? String,
+            fuelStation = m["fs"] == true,
+            fuelPrice = m["fp"] as? String,
+        )
+    }
+
     fun preload(context: Context) {
         synchronized(lock) { ensureLoaded(context) }
+    }
+
+    fun allPlaces(context: Context): List<Place> {
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            ensureLoaded(context)
+            return entries.values
+                .filter { now - it.savedAt <= MAX_AGE_MS }
+                .flatMap { it.places }
+        }
     }
 
     private fun ensureLoaded(context: Context) {
@@ -60,14 +105,13 @@ internal object AmbientPlacesCache {
             for (raw in list) {
                 val m = raw.asMap() ?: continue
                 val key = m["k"] as? String ?: continue
-                val lat = (m["lat"] as? Number)?.toDouble() ?: continue
-                val lng = (m["lng"] as? Number)?.toDouble() ?: continue
+                val lat = (m["lat"] as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: continue
+                val lng = (m["lng"] as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: continue
                 val zb = (m["zb"] as? Number)?.toInt() ?: 12
-                val sp = (m["sp"] as? Number)?.toDouble() ?: 3_800.0
+                val sp = (m["sp"] as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: 3_800.0
                 val savedAt = (m["at"] as? Number)?.toLong() ?: continue
                 if (now - savedAt > MAX_AGE_MS) continue
-                val encoded = m["p"] as? String ?: continue
-                val places = PlaceCodec.decodeList(encoded)
+                val places = (m["p"] as? List<*>)?.mapNotNull { it.asMap()?.let(::fromSlimMap) }.orEmpty()
                 if (places.isNotEmpty()) entries[key] = Entry(lat, lng, zb, sp, savedAt, places)
             }
         }
@@ -77,8 +121,6 @@ internal object AmbientPlacesCache {
         val now = System.currentTimeMillis()
         synchronized(lock) {
             ensureLoaded(context)
-            // Span-aware matching: any cached cell whose fetched span comfortably covers [center]
-            // hits immediately even if the user arrived at a closer street zoom.
             val best = entries.values
                 .filter { entry ->
                     if (now - entry.savedAt > MAX_AGE_MS) return@filter false
@@ -98,49 +140,53 @@ internal object AmbientPlacesCache {
         if (places.isEmpty()) return
         val key = cellKey(center, zoomBucket)
         val now = System.currentTimeMillis()
-        val snapshot: List<Map<String, Any>>
-        synchronized(lock) {
-            ensureLoaded(context)
-            entries[key] = Entry(center.lat, center.lng, zoomBucket, spanM, now, places.take(200))
-            snapshot = entries.entries.map { (k, v) ->
-                mapOf(
-                    "k" to k,
-                    "lat" to v.lat,
-                    "lng" to v.lng,
-                    "zb" to v.zoomBucket,
-                    "sp" to v.spanM,
-                    "at" to v.savedAt,
-                    "p" to PlaceCodec.encodeList(v.places),
-                )
+        val trimmed = places.asSequence().filter { it.location.isWebMercatorCoordinate() }.take(MAX_PLACES_PER_CELL).toList()
+        if (trimmed.isEmpty()) return
+        val snapshot: List<Map<String, Any>> = runCatching {
+            synchronized(lock) {
+                ensureLoaded(context)
+                entries[key] = Entry(center.lat, center.lng, zoomBucket, spanM, now, trimmed)
+                entries.entries.map { (k, v) ->
+                    mapOf(
+                        "k" to k,
+                        "lat" to v.lat,
+                        "lng" to v.lng,
+                        "zb" to v.zoomBucket,
+                        "sp" to v.spanM,
+                        "at" to v.savedAt,
+                        "p" to v.places.map(::toSlimMap),
+                    )
+                }
             }
-        }
-        runCatching {
-            val file = File(context.cacheDir, FILE_NAME)
-            val tmp = File(context.cacheDir, "$FILE_NAME.tmp")
-            tmp.writeText(Json.write(snapshot))
-            tmp.renameTo(file)
+        }.getOrNull() ?: return
+        synchronized(fileLock) {
+            runCatching {
+                val file = File(context.cacheDir, FILE_NAME)
+                val tmp = File(context.cacheDir, "$FILE_NAME.tmp")
+                tmp.writeText(Json.write(snapshot))
+                if (!tmp.renameTo(file)) {
+                    file.writeText(tmp.readText())
+                    tmp.delete()
+                }
+            }
         }
     }
 
-    /** Quietly warms the main Google POI icons around [center] in parallel into the disk cache. */
-    suspend fun prefetch(context: Context, center: LatLng) {
-        if (AppSettings.noGoogle || !AppSettings.googleMapPlaces) return
-        val zoomBucket = 13
-        val span = 3_800.0
-        if (lookup(context, center, zoomBucket, maxDistanceMeters = 1_100.0)?.fresh == true) return
+    /** Silently prefetches Google POIs around a target location (e.g., chosen destination or search target). */
+    suspend fun prefetch(context: Context, target: LatLng, spanM: Double = 3_600.0) {
+        val zoomBucket = (14.5 / 1.2).roundToInt()
+        if (lookup(context, target, zoomBucket, 600.0)?.fresh == true) return
         val terms = listOf("places", "restaurants", "coffee", "shops")
-        val collected = coroutineScope {
+        val found = coroutineScope {
             terms.map { term ->
                 async {
-                    runCatching {
-                        app.kite.core.GoogleClient.shared.searchAmbient(term, center, span, pageSize = 60)
-                    }.getOrDefault(emptyList())
+                    runCatching { GoogleClient.shared.searchAmbient(term, target, spanM, pageSize = 50) }.getOrDefault(emptyList())
                 }
             }.awaitAll().flatten()
         }
-        if (collected.isNotEmpty()) {
-            val merged = AmbientPlaces.merge(emptyList(), collected, center, 3_600.0, 200)
-            put(context, center, zoomBucket, merged, span)
+        if (found.isNotEmpty()) {
+            val merged = AmbientPlaces.merge(emptyList(), found, target, spanM * 0.9, MAX_PLACES_PER_CELL)
+            put(context, target, zoomBucket, merged, spanM)
         }
     }
 }

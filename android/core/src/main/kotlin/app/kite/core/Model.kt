@@ -59,8 +59,16 @@ data class Place(
         }
 
     companion object {
-        fun fold(s: String): String =
-            Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
+        private val COMBINING_MARKS = Regex("\\p{Mn}+")
+
+        fun fold(s: String): String {
+            var ascii = true
+            for (i in 0 until s.length) {
+                if (s[i].code >= 128) { ascii = false; break }
+            }
+            if (ascii) return s.lowercase(java.util.Locale.ROOT)
+            return Normalizer.normalize(s, Normalizer.Form.NFD).replace(COMBINING_MARKS, "").lowercase(java.util.Locale.ROOT)
+        }
 
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     }

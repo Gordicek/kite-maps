@@ -61,6 +61,13 @@ class RoadCache(private val file: File? = defaultFile) {
         return s
     }
 
+    /** Returns cached OSM road polylines intersecting [box] for basic offline routing. */
+    fun waysInBox(box: Box): List<List<LatLng>> = synchronized(lock) {
+        loaded().ways.values.mapNotNull { way ->
+            if (way.line.size >= 2 && way.line.any { it.lat in box.s..box.n && it.lng in box.w..box.e }) way.line else null
+        }
+    }
+
     /** Remembers one Overpass answer. */
     fun add(ways: List<Overpass.LimitWay>, cameras: List<RoadCamera>, signals: List<Overpass.SignalNode>) {
         var start: Boolean

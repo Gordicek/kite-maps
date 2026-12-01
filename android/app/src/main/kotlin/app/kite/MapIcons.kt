@@ -503,8 +503,15 @@ object MapIcons {
         Sample.WAZE -> waze(WazeAlert.Kind.POLICE)
     }
 
-    fun stripBadge(icon: ImageVector, tint: Int) = image(32f, 32f) {
-        if (!drawThemePlate(it, icon, tint, 32f)) drawIcon(it, icon, RectF(0f, 0f, 32f, 32f), tint)
+    private val stripBadgeCache = HashMap<String, Bitmap>()
+
+    fun stripBadge(icon: ImageVector, tint: Int): Bitmap {
+        val key = "${AppSettings.markerTheme.name}|${icon.name}|$tint"
+        return stripBadgeCache.getOrPut(key) {
+            image(32f, 32f) {
+                if (!drawThemePlate(it, icon, tint, 32f)) drawIcon(it, icon, RectF(0f, 0f, 32f, 32f), tint)
+            }
+        }
     }
 
     private fun selectedPin() = image(34f, 46f) { cv ->

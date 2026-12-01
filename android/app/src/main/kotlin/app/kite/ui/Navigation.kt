@@ -132,20 +132,26 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
 
     fun etaText(): String {
         val left = nav.progress?.remainingSeconds ?: nav.route.durationSeconds
-        return "On my way to ${nav.destination.name}, arriving around ${Fmt.arrival(left)} (${Fmt.duration(left)} away).\n${nav.destination.shareUrl}"
+        val meters = nav.progress?.remainingMeters ?: nav.route.distanceMeters
+        return formatShareEta(
+            destination = nav.destination,
+            mode = nav.route.mode,
+            remainingSeconds = left,
+            remainingMeters = meters,
+            currentLocation = LocationService.last?.coord,
+            stops = nav.stops,
+        )
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val h = maxHeight
         val w = maxWidth
         val walking = nav.route.mode == TravelMode.WALK
-        val showRoadAhead = (if (walking) AppSettings.walkingAhead else nav.route.mode == TravelMode.DRIVE && AppSettings.roadAheadStrip) &&
+        val navControlMode = MapControlMode.forTravelMode(nav.route.mode)
+        val showRoadAhead = AppSettings.roadAheadEnabled(navControlMode) &&
             !nav.arrived && !nav.paused && !confirmEnd && (h >= 480.dp || mainAlert == null)
-        val roadPosition = when {
-            !walking -> AppSettings.roadStripPosition
-            AppSettings.walkingAheadRight -> RoadStripPosition.RIGHT
-            else -> RoadStripPosition.LEFT
-        }
+        val roadPosition = AppSettings.roadAheadPos(navControlMode)
+        var showNavVehicleSheet by remember { mutableStateOf(false) }
         val bottomStrip = showRoadAhead && roadPosition == RoadStripPosition.BOTTOM
         val leftStrip = showRoadAhead && roadPosition == RoadStripPosition.LEFT
         val rightStrip = showRoadAhead && roadPosition == RoadStripPosition.RIGHT
@@ -284,16 +290,26 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                     if (!nav.arrived) {
                         add(MapControlId.ZOOM_IN)
                         add(MapControlId.ZOOM_OUT)
-                        if (nav.route.mode == TravelMode.DRIVE) add(MapControlId.ADD_STOP)
+                        add(MapControlId.ADD_STOP)
+                        add(MapControlId.SHARE_ETA)
+                        add(MapControlId.ROUTE_OVERVIEW)
+                        if (nav === model.nav) add(MapControlId.PAUSE_NAV)
                     }
                     add(MapControlId.MAP_LOOK)
                     add(MapControlId.COMPASS)
                     add(MapControlId.VOICE)
                     add(MapControlId.LAYERS)
                     add(MapControlId.MY_LOCATION)
+                    add(MapControlId.SATELLITE)
+                    add(MapControlId.NIGHT_MAP)
+                    if (nav.route.mode == TravelMode.DRIVE) {
+                        add(MapControlId.VEHICLE_PROFILE)
+                        add(MapControlId.FUEL_SEARCH)
+                        add(MapControlId.SPEED_CAMS)
+                    }
                 }
                 FloatingMapControlsLayer(
-                    layout = AppSettings.navControlsLayout,
+                    layout = AppSettings.controlsLayout(navControlMode),
                     visibleIds = visibleNavIds,
                     modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp),
                     controlSize = 48.dp,
@@ -304,21 +320,21 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                             modifier = Modifier.semantics { contentDescription = localizeLabel("Zoom out") }) { model.zoomNavigation(-1) }
                         MapControlId.ZOOM_IN -> MapFab(Icons.Filled.Add, size = 48.dp,
                             modifier = Modifier.semantics { contentDescription = localizeLabel("Zoom in") }) { model.zoomNavigation(1) }
-                        MapControlId.ADD_STOP -> MapFab(Icons.Filled.AddLocationAlt,
+                        MapControlId.ADD_STOP -> MapFab(Icons.Filled.AddLocationAlt, size = 48.dp,
                             modifier = Modifier.semantics { contentDescription = localizeLabel("Add stop") }) { model.addingStop = true }
                         MapControlId.MAP_LOOK -> MapLookButton(AppSettings.driveLook, size = 48.dp) {
                             model.cycleDriveLook()
                             val look = AppSettings.driveLook
                             buttonNote = localizeLabel(look.title) to localizeLabel(look.detail)
                         }
-                        MapControlId.COMPASS -> CompassButton({ model.mapHeading }, model.guidanceCompass, onClick = model::toggleDriveCompass)
+                        MapControlId.COMPASS -> CompassButton({ model.mapHeading }, model.guidanceCompass, size = 48.dp, onClick = model::toggleDriveCompass)
                         MapControlId.VOICE -> {
                             val icon = when (nav.voiceMode) {
                                 VoiceMode.ALL -> Icons.AutoMirrored.Filled.VolumeUp
                                 VoiceMode.ALERTS -> Icons.Filled.Notifications
                                 VoiceMode.OFF -> Icons.AutoMirrored.Filled.VolumeOff
                             }
-                            MapFab(icon, tint = if (nav.voiceMode == VoiceMode.ALERTS) interfaceAccentText else null, size = 50.dp,
+                            MapFab(icon, tint = if (nav.voiceMode == VoiceMode.ALERTS) interfaceAccentText else null, size = 48.dp,
                                 modifier = Modifier.semantics { contentDescription = localizeLabel("Voice") + " · " + localizeLabel(nav.voiceMode.title) }) {
                                 nav.voiceMode = nav.voiceMode.next
                                 buttonNote = localizeLabel(nav.voiceMode.title) to localizeLabel(nav.voiceMode.detail)
@@ -327,8 +343,42 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                         MapControlId.LAYERS -> MapFab(Icons.Outlined.Layers, size = 48.dp) { model.showLayers = true }
                         MapControlId.MY_LOCATION -> MapFab(Icons.Filled.MyLocation, size = 48.dp,
                             tint = if (nav.following) interfaceAccentText else null) { model.tapNavigationLocation() }
+                        MapControlId.SHARE_ETA -> MapFab(Icons.Filled.ShareLocation, size = 48.dp) { ctx.share(etaText()) }
+                        MapControlId.ROUTE_OVERVIEW -> MapFab(Icons.Filled.ZoomOutMap, size = 48.dp) { model.overviewNav() }
+                        MapControlId.PAUSE_NAV -> MapFab(
+                            if (nav.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                            size = 48.dp,
+                            tint = if (nav.paused) interfaceAccentText else null,
+                        ) { model.toggleNavigationPause() }
+                        MapControlId.VEHICLE_PROFILE -> MapFab(
+                            Icons.Filled.Toll,
+                            size = 48.dp,
+                            tint = if (AppSettings.vehicleProfile != VehicleProfile.CAR_VIGNETTE) Color(0xFFF59E0B) else null,
+                        ) { showNavVehicleSheet = true }
+                        MapControlId.FUEL_SEARCH -> MapFab(Icons.Filled.LocalGasStation, size = 48.dp) {
+                            model.searchStops(kt("gas stations", "čerpací stanice"))
+                        }
+                        MapControlId.SPEED_CAMS -> MapFab(
+                            Icons.Filled.Speed,
+                            size = 48.dp,
+                            tint = if (AppSettings.speedCameras) interfaceAccentText else null,
+                        ) { AppSettings.speedCameras = !AppSettings.speedCameras }
+                        MapControlId.SATELLITE -> MapFab(
+                            Icons.Filled.SatelliteAlt,
+                            size = 48.dp,
+                            tint = if (AppSettings.satellite) interfaceAccentText else null,
+                        ) { AppSettings.satellite = !AppSettings.satellite }
+                        MapControlId.NIGHT_MAP -> {
+                            val isDarkNow = AppSettings.mapStyleMode == MapStyleMode.DARK || (AppSettings.mapStyleMode == MapStyleMode.SYSTEM && dark)
+                            MapFab(if (isDarkNow) Icons.Filled.LightMode else Icons.Filled.DarkMode, size = 48.dp) {
+                                AppSettings.mapStyleMode = if (isDarkNow) MapStyleMode.LIGHT else MapStyleMode.DARK
+                            }
+                        }
                         else -> Unit
                     }
+                }
+                if (showNavVehicleSheet) {
+                    VehicleVignetteSheet(model) { showNavVehicleSheet = false }
                 }
                 val speed: @Composable () -> Unit = {
                     Column(horizontalAlignment = if (AppSettings.swapNavigationSides) Alignment.Start else Alignment.End,
@@ -398,6 +448,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                 else if (showing == 1) EndTripCard(nav.destination.name, onKeep = { confirmEnd = false }, onEnd = { model.endNavigation() })
                 else TripBar(nav, onEnd = { if (nav.arrived) model.endNavigation() else confirmEnd = true },
                     onPause = (model::toggleNavigationPause).takeIf { nav === model.nav && !nav.arrived },
+                    onShareEta = { ctx.share(etaText()) }.takeUnless { nav.arrived },
                     onSteps = { if (onTransitTrip != null) onTransitTrip() else showSteps = true })
             }
         }
@@ -410,9 +461,9 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                 // The things that used to be buttons on the map, out of the way until wanted.
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TripAction(Icons.Filled.Search, localizeLabel("Add stop")) { showSteps = false; model.addingStop = true }
-                    TripAction(Icons.Filled.Share, "Share ETA") { ctx.share(etaText()) }
-                    TripAction(Icons.Filled.ZoomOutMap, "Overview") { showSteps = false; model.overviewNav() }
-                    TripAction(Icons.Filled.Terrain, "Profile") { showSteps = false; model.openProfile(nav.route) }
+                    TripAction(Icons.Filled.ShareLocation, kt("Share ETA", "Sdílet ETA")) { ctx.share(etaText()) }
+                    TripAction(Icons.Filled.ZoomOutMap, kt("Overview", "Přehled")) { showSteps = false; model.overviewNav() }
+                    TripAction(Icons.Filled.Terrain, kt("Profile", "Profil")) { showSteps = false; model.openProfile(nav.route) }
                 }
                 nav.stops.firstOrNull()?.let { stop ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(interfaceSurface).padding(10.dp),
@@ -574,9 +625,14 @@ private fun DrivingTurns(
         nav.route.maneuvers.drop(next + 1).filter { !it.silent && !it.leavesRoundabout }
     }
     val liveOnTurn by rememberUpdatedState(onTurn)
-    key(nav.route.id, next) {
+    // Key ONLY by route.id so advancing to the next maneuver updates the banner in-place
+    // instead of tearing down and re-inflating HorizontalPager + LaneStrip + RoundaboutDiagram.
+    key(nav.route.id) {
         val pager = rememberPagerState { 1 + upcoming.size }
         var firstSettledPage by remember { mutableStateOf(true) }
+        LaunchedEffect(next) {
+            if (!previewing && pager.currentPage != 0) pager.scrollToPage(0)
+        }
         LaunchedEffect(requested) {
             if (requested != null) {
                 val index = upcoming.indexOfFirst { it.alongMeters == requested.alongMeters && it.type == requested.type }
@@ -1015,7 +1071,7 @@ fun EndTripCard(destination: String, onKeep: () -> Unit, onEnd: () -> Unit) {
 
 /** The bottom bar while driving, one slim see-through pill: end, when you get there, time and miles left, and the trip menu. */
 @Composable
-fun TripBar(nav: Navigator, onEnd: () -> Unit, onPause: (() -> Unit)? = null, onSteps: () -> Unit) {
+fun TripBar(nav: Navigator, onEnd: () -> Unit, onPause: (() -> Unit)? = null, onShareEta: (() -> Unit)? = null, onSteps: () -> Unit) {
     val dark = LocalDark.current
     val remaining = nav.progress?.remainingSeconds ?: nav.route.durationSeconds
     val meters = nav.progress?.remainingMeters ?: nav.route.distanceMeters
@@ -1036,37 +1092,43 @@ fun TripBar(nav: Navigator, onEnd: () -> Unit, onPause: (() -> Unit)? = null, on
         } else if (nav.paused) {
             Text(kt("Paused", "Pozastaveno"), color = primaryText, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         } else BoxWithConstraints(Modifier.weight(1f).clearAndSetSemantics { contentDescription = spoken }, contentAlignment = Alignment.Center) {
-            // The biggest size where the whole line fits, dropping the small "am"/"pm" only when even that won't.
             val measurer = rememberTextMeasurer()
             val avail = with(LocalDensity.current) { maxWidth.toPx() }
             val late = delayColor(nav.route, dark)
-            fun line(size: Int, ampm: Boolean) = buildAnnotatedString {
-                withStyle(SpanStyle(color = late, fontSize = size.sp, fontWeight = FontWeight.ExtraBold)) { append(arrive.first) }
-                if (ampm && arrive.second.isNotEmpty()) withStyle(SpanStyle(color = late, fontSize = (size * 0.58f).sp, fontWeight = FontWeight.Bold)) { append(arrive.second) }
-                withStyle(SpanStyle(fontSize = (size * 0.73f).sp, fontWeight = FontWeight.SemiBold)) { append("   ${left.first} ${left.second} · ${dist.first} ${dist.second}") }
+            val chosenLine = remember(arrive, left, dist, avail, late) {
+                fun line(size: Int, ampm: Boolean) = buildAnnotatedString {
+                    withStyle(SpanStyle(color = late, fontSize = size.sp, fontWeight = FontWeight.ExtraBold)) { append(arrive.first) }
+                    if (ampm && arrive.second.isNotEmpty()) withStyle(SpanStyle(color = late, fontSize = (size * 0.58f).sp, fontWeight = FontWeight.Bold)) { append(arrive.second) }
+                    withStyle(SpanStyle(fontSize = (size * 0.73f).sp, fontWeight = FontWeight.SemiBold)) { append("   ${left.first} ${left.second} · ${dist.first} ${dist.second}") }
+                }
+                val candidates = listOf(26 to true, 24 to true, 22 to true, 22 to false, 20 to false, 18 to false)
+                val (size, ampm) = candidates.firstOrNull { (s, a) ->
+                    measurer.measure(line(s, a), TextStyle(fontFamily = Rounded), maxLines = 1, softWrap = false).size.width <= avail
+                } ?: candidates.last()
+                line(size, ampm)
             }
-            val candidates = listOf(26 to true, 24 to true, 22 to true, 22 to false, 20 to false, 18 to false)
-            val (size, ampm) = candidates.firstOrNull { (s, a) ->
-                measurer.measure(line(s, a), TextStyle(fontFamily = Rounded), maxLines = 1, softWrap = false).size.width <= avail
-            } ?: candidates.last()
-            Text(line(size, ampm), color = primaryText, maxLines = 1, softWrap = false)
+            Text(chosenLine, color = primaryText, maxLines = 1, softWrap = false)
         }
-        if (onPause != null) IconButton(onPause, enabled = !nav.rerouting, modifier = Modifier.size(44.dp)) {
+        if (onShareEta != null) IconButton(onShareEta, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Filled.ShareLocation, kt("Share live ETA", "Sdílet čas příjezdu"), tint = primaryText, modifier = Modifier.size(22.dp))
+        }
+        if (onPause != null) IconButton(onPause, enabled = !nav.rerouting, modifier = Modifier.size(40.dp)) {
             Icon(if (nav.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                 if (nav.paused) kt("Resume navigation", "Pokračovat v navigaci") else kt("Pause navigation", "Pozastavit navigaci"),
-                tint = interfaceAccentText, modifier = Modifier.size(26.dp))
+                tint = interfaceAccentText, modifier = Modifier.size(24.dp))
         }
-        Box(Modifier.size(48.dp).clip(CircleShape).tap(onSteps), contentAlignment = Alignment.Center) {
-            Icon(Icons.AutoMirrored.Filled.List, "Trip and steps", tint = primaryText, modifier = Modifier.size(28.dp))
+        Box(Modifier.size(44.dp).clip(CircleShape).tap(onSteps), contentAlignment = Alignment.Center) {
+            Icon(Icons.AutoMirrored.Filled.List, "Trip and steps", tint = primaryText, modifier = Modifier.size(26.dp))
         }
     }
 }
 
+private val AM_PM_STRINGS: Array<String> by lazy { java.text.DateFormatSymbols.getInstance().amPmStrings }
+
 /** "9:18" and " pm" (nothing on a 24 hour clock), so the time stays big and the pm small. */
 internal fun arrivalParts(s: Double): Pair<String, String> {
     val full = Fmt.arrival(s)
-    val syms = java.text.DateFormatSymbols.getInstance().amPmStrings
-    for (sym in syms) if (sym.isNotEmpty() && full.contains(sym)) {
+    for (sym in AM_PM_STRINGS) if (sym.isNotEmpty() && full.contains(sym)) {
         return full.replace(sym, "").trim { it.isWhitespace() || it == '\u202F' || it == '\u00A0' } to " " + sym.lowercase()
     }
     return full to ""
