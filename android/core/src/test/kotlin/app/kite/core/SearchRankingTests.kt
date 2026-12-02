@@ -203,4 +203,27 @@ class SearchRankingTests {
         assertEquals(2, extracted.second)
         assertEquals(450, extracted.third)
     }
+
+    @Test fun cityBoundaryRejectsFuelStationsAndSubstringFalsePositives() {
+        val pos = LatLng(50.08, 14.43)
+        val nonGeo = listOf(
+            Place("fuel1", "Orlen", pos, "google", category = "Gas station"),
+            Place("fuel2", "Shell", pos, "google", category = "Fuel station", fuelStation = true),
+            Place("ev1", "PREpoint", pos, "google", category = "Electric vehicle charging station"),
+            Place("rail1", "Praha hl.n.", pos, "google", category = "Train station"),
+            Place("re1", "RE/MAX", pos, "google", category = "Real estate agency"),
+            Place("pg1", "Dětské hřiště", pos, "osm", category = "Playground"),
+        )
+        for (p in nonGeo) {
+            assertEquals("Expected ${p.name} (${p.category}) not to be treated as geographic boundary", false, CityBoundaryLookup.isGeographicCandidate(p))
+        }
+        val geo = listOf(
+            Place("city1", "Vídeň", LatLng(48.2082, 16.3738), "google", category = "City"),
+            Place("city2", "Praha", pos, "google", category = "Hlavní město"),
+            Place("country1", "Rakousko", LatLng(47.5162, 14.5501), "google", category = "Stát"),
+        )
+        for (p in geo) {
+            assertTrue("Expected ${p.name} (${p.category}) to be geographic candidate", CityBoundaryLookup.isGeographicCandidate(p))
+        }
+    }
 }

@@ -107,28 +107,36 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         if (!ready || model.glide.mapTouched) return@Runnable
         viewportMoving = false
         val camera = map.mapboxMap.cameraState
-        lastSettledCenter = camera.center.kite()
+        val center = camera.center.kite()
+        lastSettledCenter = center
         lastSettledZoom = camera.zoom
         if (model.mapNavigator?.following != true) {
-            copyCameraToKite(map)
+            val movedEnough = lastCopiedCenter?.let { it.distanceTo(center) >= 15.0 } != false ||
+                kotlin.math.abs(camera.zoom - lastCopiedZoom) >= 0.15
+            if (movedEnough) {
+                lastCopiedCenter = center
+                lastCopiedZoom = camera.zoom
+                copyCameraToKite(map)
+            }
             kite.noteVisibleHeading(camera.bearing)
             kite.refreshRouteBadges()
             if (movingFromTouch) {
-                model.noteSearchArea(camera.center.kite(), camera.zoom)
+                model.noteSearchArea(center, camera.zoom)
                 movingFromTouch = false
             }
             refreshLamps()
         }
+        flushPendingOsmFilter()
         flushOverlays()
         kite.refreshPosition()
-        kite.queueViewportRefresh(delayMillis = 0)
+        kite.queueViewportRefresh(delayMillis = 120)
     }
 
     private fun scheduleViewportSettled(map: MapView) {
         if (viewportMoving && model.glide.mapTouched) return
         viewportMoving = true
         map.removeCallbacks(viewportSettled)
-        if (!model.glide.mapTouched) map.postDelayed(viewportSettled, 115)
+        if (!model.glide.mapTouched) map.postDelayed(viewportSettled, 260)
     }
     private var movingFromTouch = false
     private var downCenter: LatLng? = null
@@ -136,6 +144,10 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     private var downBearing: Double = 0.0
     private var lastSettledCenter: LatLng? = null
     private var lastSettledZoom: Double = -1.0
+    private var lastCopiedCenter: LatLng? = null
+    private var lastCopiedZoom: Double = -1.0
+    private var lastAppliedOsmFilter: String? = null
+    private var pendingOsmFilter: String? = null
     private var compassWriteAt = 0L
     private var destroying = false
     private var lampJob: Job? = null
@@ -293,18 +305,20 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         val sizes = MapPinSizes.read()
         val text = if (look.dark) "#D5D8DD" else "#192128"
         val halo = if (look.dark) "#171A20" else "#FFFFFF"
-        st.addSource(VectorSource.Builder(OpenMapStyle.SOURCE).url(OpenMapStyle.tileJsonUrl()).build())
-        st.addLayer(SymbolLayer(OpenMapStyle.POIS, OpenMapStyle.SOURCE).sourceLayer("poi").slot("top")
+        st.addSource(VectorSource.Builder(OpenMapStyle.SOURCE).url(OpenMapStyle.tileJsonUrl()).minzoom(12).build())
+        val poiLayer = SymbolLayer(OpenMapStyle.POIS, OpenMapStyle.SOURCE).sourceLayer("poi").slot("top")
             .iconPadding(density.iconPadding).textOptional(true).textAnchor(TextAnchor.TOP)
             .textOffset(listOf(0.0, 1.05))
-            .textSize(Expression.fromRaw("""["interpolate",["linear"],["zoom"],11,11.5,15,13,18,14.5]"""))
+            .textSize(Expression.fromRaw("""["step",["zoom"],11.5,15,13,17,14]"""))
             .textField(Expression.fromRaw("""["step",["zoom"],"",14.3,["get","name"]]"""))
-            .textColor(text).textHaloColor(halo).textHaloWidth(1.35).textHaloBlur(0.35)
+            .textColor(text).textHaloColor(halo).textHaloWidth(1.35).textHaloBlur(0.0)
             .minZoom(density.osmMinZoom)
             .iconSize(0.55 * sizes.osm)
             .symbolSortKey(Expression.fromRaw("""["coalesce",["get","rank"],9]"""))
             .iconImage(Expression.fromRaw(OpenMapStyle.icon))
-            .visibility(Visibility.NONE))
+            .visibility(Visibility.NONE)
+        if (st.styleLayerExists(KiteMap.GOOGLE_UNREVIEWED)) st.addLayerBelow(poiLayer, KiteMap.GOOGLE_UNREVIEWED)
+        else st.addLayer(poiLayer)
         for ((id, definition) in OpenMapStyle.pathLayers) {
             val (filter, _) = definition
             val color = when (id) {
@@ -364,10 +378,33 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         show(OpenMapStyle.BIKE_PATHS, s.cycleways)
         show(KiteMap.SV_COVERAGE, svCoverage)
         if (groups.isNotEmpty() && st.styleLayerExists(OpenMapStyle.POIS)) {
-            runCatching {
-                Value.fromJson(OpenMapStyle.filter(groups, lastHiddenOsmNames)).value?.let {
-                    st.setStyleLayerProperty(OpenMapStyle.POIS, "filter", it)
+            val filterJson = OpenMapStyle.filter(groups, lastHiddenOsmNames)
+            if (filterJson != lastAppliedOsmFilter) {
+                if (viewportMoving) {
+                    pendingOsmFilter = filterJson
+                } else {
+                    pendingOsmFilter = null
+                    runCatching {
+                        Value.fromJson(filterJson).value?.let {
+                            st.setStyleLayerProperty(OpenMapStyle.POIS, "filter", it)
+                            lastAppliedOsmFilter = filterJson
+                        }
+                    }
                 }
+            }
+        }
+    }
+
+    private fun flushPendingOsmFilter() {
+        val filterJson = pendingOsmFilter ?: return
+        val st = style?.takeIf { it.isValid() } ?: return
+        if (!st.styleLayerExists(OpenMapStyle.POIS)) return
+        pendingOsmFilter = null
+        if (filterJson == lastAppliedOsmFilter) return
+        runCatching {
+            Value.fromJson(filterJson).value?.let {
+                st.setStyleLayerProperty(OpenMapStyle.POIS, "filter", it)
+                lastAppliedOsmFilter = filterJson
             }
         }
     }
@@ -417,22 +454,28 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         val map = mapView.mapboxMap
         val initial = model.glide.followingCamera ?: model.map?.cameraPosition ?: kite.startupCamera()
         cameraOptions(initial)?.let(map::setCamera)
-        map.setPrefetchZoomDelta(1)
+        map.setPrefetchZoomDelta(0)
+        map.setTileCacheBudget(com.mapbox.maps.TileCacheBudget(com.mapbox.maps.TileCacheBudgetInMegabytes(96L)))
         mapView.logo.enabled = false
         mapView.attribution.enabled = false
         mapView.compass.enabled = false
         var headingUpdatedAt = 0L
+        var lastHeading = Double.NaN
         cameraSubscription = map.subscribeCameraChangedCoalesced {
             if (!ready) return@subscribeCameraChangedCoalesced
             if (model.mapNavigator?.following == true) kite.watchFollowingCamera()
             else {
                 val state = map.cameraState
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (now - headingUpdatedAt >= 64L) {
+                if (now - headingUpdatedAt >= 96L && (lastHeading.isNaN() || Geo.diff(state.bearing, lastHeading) > 2.5)) {
                     headingUpdatedAt = now
+                    lastHeading = state.bearing
                     kite.noteVisibleHeading(state.bearing)
                 }
-                if (viewportMoving && model.glide.mapTouched) return@subscribeCameraChangedCoalesced
+                if (viewportMoving) {
+                    if (!model.glide.mapTouched && cameraEase == null) scheduleViewportSettled(mapView)
+                    return@subscribeCameraChangedCoalesced
+                }
                 val centerChanged = lastSettledCenter?.let { it.distanceTo(state.center.kite()) > 2.5 } ?: true
                 val zoomChanged = kotlin.math.abs(state.zoom - lastSettledZoom) > 0.02
                 if (cameraEase == null && (movingFromTouch || ((centerChanged || zoomChanged) && now - compassWriteAt > 260L))) {
@@ -1051,6 +1094,10 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         lastLampCell = null
         lastLampCenter = null
         lampRequestAt = 0L
+        lastCopiedCenter = null
+        lastCopiedZoom = -1.0
+        lastAppliedOsmFilter = null
+        pendingOsmFilter = null
         model.glide.mapTouched = false
         movingFromTouch = false
         ready = false
@@ -1074,6 +1121,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         lastLampCell = null
         lastLampCenter = null
         lampRequestAt = 0L
+        lastAppliedOsmFilter = null
+        pendingOsmFilter = null
         val payload = if (look.satellite) SatelliteStyle.json(mapbox = true, source = look.satelliteSource)
             else StandardBasemap.json(look.dark, look.palette, look.buildings, look.trees, look.indoor, look.shadows)
         submittedCamera = null
@@ -1141,9 +1190,9 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                 st.setStyleLayerProperty(id, "text-color", Value.valueOf(text))
                 st.setStyleLayerProperty(id, "text-halo-color", Value.valueOf(halo))
                 st.setStyleLayerProperty(id, "text-halo-width", Value.valueOf(1.35))
-                st.setStyleLayerProperty(id, "text-halo-blur", Value.valueOf(0.35))
+                st.setStyleLayerProperty(id, "text-halo-blur", Value.valueOf(0.0))
                 if (id in listOf(OpenMapStyle.POIS, GOOGLE_PLACES, KiteMap.GOOGLE_UNREVIEWED)) {
-                    Value.fromJson("""["interpolate",["linear"],["zoom"],11,11.5,15,13,18,14.5]""").value?.let {
+                    Value.fromJson("""["step",["zoom"],11.5,15,13,17,14]""").value?.let {
                         st.setStyleLayerProperty(id, "text-size", it)
                     }
                 }
@@ -1332,8 +1381,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         for (id in overlaySources) {
             val source = GeoJsonSource.Builder(id).data(overlayData[id] ?: EMPTY)
             when (id) {
-                "kite-google-places" -> source.maxzoom(16).buffer(32).tolerance(0.5)
-                "vela-mine", "vela-waze", "vela-cameras", "vela-signals", KiteMap.TRANSIT_STOPS -> source.maxzoom(16).buffer(32)
+                "kite-google-places" -> source.maxzoom(14).buffer(16).tolerance(0.5)
+                "vela-mine", "vela-waze", "vela-cameras", "vela-signals", KiteMap.TRANSIT_STOPS -> source.maxzoom(14).buffer(16)
                 "vela-rail" -> source.tolerance(0.65)
                 "vela-route" -> source.lineMetrics(true).maxzoom(16).tolerance(0.375)
                 "vela-route-traffic" -> source.maxzoom(16).tolerance(0.375)
@@ -1454,7 +1503,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .iconSize(if (id == GOOGLE_PLACES || id == KiteMap.GOOGLE_UNREVIEWED) 1.01 else 0.74).iconPadding(density.iconPadding).textOptional(true).textAnchor(TextAnchor.TOP)
             .textOffset(listOf(0.0, 1.05)).textSize(12.0).textField(Expression.fromRaw("""["step",["zoom"],"",14.3,["get","name"]]"""))
             .textColor(if (look.dark) 0xFFD5D8DD.toInt() else 0xFF263A4F.toInt())
-            .textHaloColor(if (look.dark) 0xFF171A20.toInt() else Color.WHITE).textHaloWidth(0.8).textHaloBlur(0.5).minZoom(density.osmMinZoom)
+            .textHaloColor(if (look.dark) 0xFF171A20.toInt() else Color.WHITE).textHaloWidth(0.8).textHaloBlur(0.0).minZoom(density.osmMinZoom)
         fun googleMarker(id: String, reviewed: Boolean) = marker(id, "kite-google-places")
             .minZoom(KiteMap.ambientMarkerZoom(reviewed, density)).iconImage(Expression.get("icon"))
             .iconSize(Expression.fromRaw(KiteMap.ambientIconSize(MapPinSizes.read().google)))
@@ -1467,7 +1516,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         st.addLayer(googleMarker(GOOGLE_PLACES, true))
         st.addLayer(marker(KiteMap.TRANSIT_STOPS, KiteMap.TRANSIT_STOPS).iconImage(Expression.get("icon"))
             .textField(Expression.get("name"))
-            .textSize(Expression.fromRaw("""["interpolate",["linear"],["zoom"],12.5,10,16,12]"""))
+            .textSize(Expression.fromRaw("""["step",["zoom"],10.5,15,12]"""))
             .minZoom(KiteMap.TRANSIT_STOPS_ZOOM))
     }
 
@@ -1534,16 +1583,16 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         st.addSource(GeoJsonSource.Builder(LAMP_GLOWS).data(EMPTY).build())
         st.addStyleModel("kite-model-post", "asset://models/lamp.glb")
         st.addStyleModel("kite-model-lens", "asset://models/lamp_lens.glb")
-        st.addLayer(CircleLayer(LAMP_HALO, LAMP_GLOWS).slot("middle").circleColor("#FFAD66").circleBlur(1.0)
+        st.addLayer(CircleLayer(LAMP_HALO, LAMP_GLOWS).slot("middle").circleColor("#FFAD66").circleBlur(0.65)
             .circleOpacity(0.24).circlePitchAlignment(CirclePitchAlignment.MAP).circlePitchScale(CirclePitchScale.MAP)
-            .circleEmissiveStrength(1.0).circleRadius(Expression.fromRaw("""["interpolate",["exponential",2],["zoom"],15.0,4,18,16,21,64]""")).minZoom(15.0))
-        st.addLayer(CircleLayer(LAMP_POOL, LAMP_GLOWS).slot("middle").circleColor("#FFE2AF").circleBlur(1.0)
+            .circleEmissiveStrength(1.0).circleRadius(Expression.fromRaw("""["interpolate",["exponential",2],["zoom"],15.8,4,18,12,21,34]""")).minZoom(15.8))
+        st.addLayer(CircleLayer(LAMP_POOL, LAMP_GLOWS).slot("middle").circleColor("#FFE2AF").circleBlur(0.65)
             .circleOpacity(0.30).circlePitchAlignment(CirclePitchAlignment.MAP).circlePitchScale(CirclePitchScale.MAP)
-            .circleEmissiveStrength(1.0).circleRadius(Expression.fromRaw("""["interpolate",["exponential",2],["zoom"],15.0,2,18,8,21,30]""")).minZoom(15.0))
+            .circleEmissiveStrength(1.0).circleRadius(Expression.fromRaw("""["interpolate",["exponential",2],["zoom"],15.8,2,18,6,21,18]""")).minZoom(15.8))
         for ((layer, id) in listOf(LAMP_POST to "kite-model-post", LAMP_LENS to "kite-model-lens")) {
             st.addLayer(ModelLayer(layer, LAMPS).slot("middle").modelId(id).modelType(ModelType.COMMON_3D)
                 .modelScale(listOf(2.2, 2.2, 2.2)).modelRotation(Expression.get("rotation"))
-                .modelAllowDensityReduction(true).modelCastShadows(false).modelReceiveShadows(false).minZoom(15.6))
+                .modelAllowDensityReduction(true).modelCastShadows(false).modelReceiveShadows(false).minZoom(16.4))
         }
     }
 
@@ -1606,15 +1655,15 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     fun refreshLamps() {
         val map = view?.mapboxMap ?: return
         val st = style ?: return
-        if (!ready || look.satellite || !look.lamps || model.showLayers || model.glide.mapTouched || model.placingStop || model.stopSearch != null) return
+        if (!ready || look.satellite || !look.lamps || viewportMoving || model.showLayers || model.glide.mapTouched || model.placingStop || model.stopSearch != null) return
         val cam = map.cameraState
-        if (cam.zoom < 15.0) return
+        if (cam.zoom < 15.8) return
         val center = cam.center.kite()
         val cell = lampCell(center)
         val currentTime = android.os.SystemClock.elapsedRealtime()
         if (lastLampCell == cell && lampJob?.isActive == true) return
         val cached = lampCache[cell]
-        if (lastLampCell == cell && cached != null && lastLampCenter?.distanceTo(center)?.let { it < 180 } == true) return
+        if (lastLampCell == cell && cached != null && lastLampCenter?.distanceTo(center)?.let { it < 320 } == true) return
         val interval = if (lastLampCell == cell && cached == null) 15_000 else 1_100
         if (lampRequestAt != 0L && currentTime - lampRequestAt < interval) return
         lampRequestAt = currentTime
@@ -1622,12 +1671,13 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         lastLampCenter = center
         lampJob?.cancel()
         lampJob = model.scope.launch {
-            delay(220)
+            delay(450)
+            if (viewportMoving) return@launch
             val lamps = cached ?: requestLampArea(cell)?.await()
                 ?: lampCache.entries.firstOrNull { (key, _) ->
                     abs(key.first - cell.first) <= 1 && abs(key.second - cell.second) <= 1
                 }?.value ?: return@launch
-            val budget = if (look.shadows && model.mapNavigator?.following == true) 20 else 28
+            val budget = if (look.shadows && model.mapNavigator?.following == true) 10 else 14
             val (features, pools) = withContext(Dispatchers.Default) {
                 val actual = lamps.mapped.filter { center.distanceTo(it.at) < 1_300 }
                 val nearby = (actual + lamps.inferred.filter { center.distanceTo(it.at) < 1_000 })

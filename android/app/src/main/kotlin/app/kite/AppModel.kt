@@ -269,6 +269,13 @@ class AppModel {
     var placesMenuExpanded by mutableStateOf(false)
     var offlineSelecting by mutableStateOf(false)
     var offlineSettingsRequested by mutableStateOf(false)
+
+    fun resetSettingsRoot() {
+        settingsScreenName = "MENU"
+        settingsTrail = emptyList()
+        settingsTarget = null
+        offlineSettingsRequested = false
+    }
     var offlineMapShown by mutableStateOf(false)
     var offlineFocus by mutableStateOf<Pair<LatLng, Double>?>(null)
     var tab by mutableStateOf(AppTab.MAP)

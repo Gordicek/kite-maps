@@ -11,7 +11,7 @@ internal object StandardBasemap {
             val horizon = dark && palette.horizon
             put("lightPreset", if (dark) "night" else "day")
             put("showPointOfInterestLabels", false)
-            put("show3dObjects", !indoor)
+            put("show3dObjects", !indoor && (buildings || trees))
             put("show3dBuildings", !indoor && buildings)
             put("show3dTrees", !indoor && trees)
             put("show3dLandmarks", !indoor)

@@ -36,13 +36,41 @@ object CityBoundaryLookup {
         "arena", "stadion", "stadium", "nemocnice", "hospital", "nadrazi", "station", "letiste", "airport",
         "skola", "school", "univerzit", "university", "muzeum", "museum", "divadlo", "kino", "cinema",
         "banka", "bank", "obchod", "market", "supermarket", "hypermarket", "lidl", "albert", "kaufland", "tesco", "ikea",
+        "benzina", "orlen", "shell", "omv", "mol", "eurooil", "tank ono", "cerpaci", "benzin", "fuel", "petrol", "gas", "lpg", "cng", "pumpa",
     )
 
+    private val nonGeographicCategoryHints = setOf(
+        "station", "stanice", "store", "shop", "obchod", "restaurant", "restaurace", "hotel",
+        "agency", "office", "service", "servis", "center", "centrum", "parking", "parkoviste",
+        "cafe", "kavarna", "bank", "school", "skola", "hospital", "nemocnice", "dealer", "repair",
+        "estate", "landmark", "attraction", "park", "museum", "muzeum", "church", "kostel",
+        "gas", "fuel", "petrol", "charging", "cerpaci", "benzin", "supermarket", "pharmacy", "lekarna",
+        "playground",
+    )
+
+    private fun containsWholeWord(text: String, word: String): Boolean {
+        if (text.isEmpty() || word.isEmpty()) return false
+        var from = 0
+        while (true) {
+            val idx = text.indexOf(word, from)
+            if (idx < 0) return false
+            val beforeOk = idx == 0 || !text[idx - 1].isLetterOrDigit()
+            val after = idx + word.length
+            val afterOk = after == text.length || !text[after].isLetterOrDigit()
+            if (beforeOk && afterOk) return true
+            from = idx + 1
+        }
+    }
+
     fun isGeographicCandidate(place: Place): Boolean {
-        val cat = Place.fold(place.category.orEmpty())
+        if (place.fuelStation || place.fuelPrice != null || FuelPrices.isStation(place) || FuelPrices.isEvCharger(place)) {
+            return false
+        }
+        val cat = Place.fold(place.category.orEmpty()).replace('_', ' ').trim()
         if (cat.isNotEmpty()) {
+            if (nonGeographicCategoryHints.any { containsWholeWord(cat, it) }) return false
             if (cat in PlaceSearch.geographicCategories || cat in geoKeywords) return true
-            return geoKeywords.any { kw -> cat.contains(kw) }
+            return geoKeywords.any { kw -> containsWholeWord(cat, kw) }
         }
         // Never treat autocomplete suggestion stubs as full city/country candidates before full resolution.
         if (place.id.startsWith("suggest:")) return false

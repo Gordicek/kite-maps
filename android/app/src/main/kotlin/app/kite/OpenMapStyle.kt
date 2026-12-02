@@ -112,7 +112,7 @@ object OpenMapStyle {
             """["all",$enabled,["any",["<=",["number",["get","rank"],999],$rank],$more]]"""
         val base = """["step",["zoom"],${show(4)},14,${show(8)},15,${show(18, facilities)},
             16,${show(32, closeFacilities)},17,${show(68, closeFacilities)}]"""
-        val suppress = hiddenNames.asSequence().map { it.trim() }.filter { it.length >= 2 }.distinct().take(140).toList()
+        val suppress = hiddenNames.asSequence().map { it.trim() }.filter { it.length >= 2 }.distinct().take(40).toList()
         if (suppress.isEmpty()) return base
         val lit = suppress.joinToString(",") { '"' + escapeJson(it) + '"' }
         val notHidden = """["all",["!",["in",["downcase",["coalesce",["get","name"],""]],["literal",[$lit]]]],["!",["in",["downcase",["coalesce",["get","name:en"],""]],["literal",[$lit]]]]]"""

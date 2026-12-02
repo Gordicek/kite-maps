@@ -118,7 +118,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             return """["step",["zoom"],"",$z,["get","name"]]"""
         }
         fun ambientIconSize(scale: Double) =
-            """["interpolate",["linear"],["zoom"],12,${scale * 0.66},15,${scale * 0.83},19,$scale]"""
+            """["step",["zoom"],${scale * 0.72},15,${scale * 0.85},17,${scale * 0.96}]"""
         const val GOOGLE_UNREVIEWED = "kite-google-unreviewed"
         const val TRANSIT_STOPS = "kite-transit-stops"
         internal fun routeWidth(standard: Double, google: Double = 6.5): String =
@@ -1241,7 +1241,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
         val request = PlaceArea(center, terms, driving, zoomBucket)
         val previous = googleArea
-        val distance = if (driving) 1_100.0 else (span * 0.22).coerceIn(220.0, 1_050.0)
+        val distance = if (driving) 1_100.0 else (span * 0.36).coerceIn(380.0, 1_200.0)
         val radius = if (driving) 4_200.0 else (span * 0.90).coerceIn(1_300.0, 4_800.0)
         val time = now()
         fun compatible(area: PlaceArea) = area.driving == driving && area.terms == terms
@@ -1273,7 +1273,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     }
                     googlePlaces = visible
                     // Native GeoJSON is queued during a gesture and becomes visible on idle.
-                    if (viewportMoving) queueViewportRefresh() else render()
+                    if (viewportMoving) queueViewportRefresh(delayMillis = 160) else render()
                 }
                 return visible
             }
@@ -1298,7 +1298,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             var initialPublished = false
             // Single prioritized parallel stream so the first fast wave + final settled set cause at most 2 GeoJSON updates per pan.
             val batches = Channel<List<Place>>(terms.size)
-            val gate = Semaphore(4)
+            val gate = Semaphore(2)
             val primarySet = primaryTerms.toSet()
             for (term in terms) launch(Dispatchers.IO) {
                 val pageSize = if (term in primarySet) 50 else 35

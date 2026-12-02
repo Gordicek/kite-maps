@@ -588,7 +588,10 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             }
         }
         androidx.activity.compose.BackHandler(enabled = stage is ScreenStage.Saved || stage is ScreenStage.Settings) {
-            if (stage is ScreenStage.Settings) model.reloadRoutes()
+            if (stage is ScreenStage.Settings) {
+                model.reloadRoutes()
+                model.resetSettingsRoot()
+            }
             model.tab = AppTab.MAP
         }
         CompositionLocalProvider(

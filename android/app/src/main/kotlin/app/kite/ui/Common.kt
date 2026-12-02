@@ -298,7 +298,12 @@ fun KiteDock(model: AppModel, modifier: Modifier = Modifier) {
                             .size(slotW, 52.dp)
                             .clip(CircleShape)
                             .clickable {
-                                if (tab != model.tab && model.tab == AppTab.SETTINGS) model.reloadRoutes()
+                                if (tab != model.tab && model.tab == AppTab.SETTINGS) {
+                                    model.reloadRoutes()
+                                    model.resetSettingsRoot()
+                                } else if (tab == AppTab.SETTINGS && !model.offlineSettingsRequested) {
+                                    model.resetSettingsRoot()
+                                }
                                 model.placesMenuExpanded = false
                                 model.browseSearchOpen = false
                                 model.tab = tab

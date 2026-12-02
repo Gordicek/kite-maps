@@ -96,4 +96,18 @@ class MapAppearanceTests {
         val bright = Color(0xFFA8CBFF)
         assertEquals(bright, app.kite.ui.horizonReadableColor(bright))
     }
+
+    @Test fun zoomedInPoiExpressionsUseDiscreteStepAndCappedOsmSuppression() {
+        val iconSize = KiteMap.ambientIconSize(1.0)
+        assertTrue("Expected discrete step icon-size expression, got $iconSize", iconSize.startsWith("""["step",["zoom"]"""))
+        assertEquals(false, iconSize.contains("interpolate"))
+
+        val manyNames = (1..120).map { "place-name-$it" }.toSet()
+        val filter = OpenMapStyle.filter(setOf(OpenPlaceGroup.FOOD, OpenPlaceGroup.SHOP), manyNames)
+        val count = Regex("place-name-\\d+").findAll(filter).map { it.value }.toSet().size
+        assertTrue("Expected OSM suppression list capped at <= 40, got $count", count in 1..40)
+
+        val no3d = StandardBasemap.config(true, MapPalette.default(true), buildings = false, trees = false, indoor = false)
+        assertEquals(false, no3d["show3dObjects"])
+    }
 }
