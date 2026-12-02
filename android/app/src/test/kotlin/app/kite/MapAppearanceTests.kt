@@ -60,8 +60,40 @@ class MapAppearanceTests {
         val defaultStyle = StandardBasemap.config(true, classic, buildings = true, trees = true, indoor = false)
         val customStyle = StandardBasemap.config(true, custom, buildings = true, trees = true, indoor = false)
         assertEquals("night", defaultStyle["lightPreset"])
+        assertEquals(false, defaultStyle["showHdRoads"])
+        assertEquals(false, customStyle["showHdRoads"])
         assertEquals(classic[MapColor.LAND], defaultStyle["colorLand"])
         assertEquals(custom.mapboxColor(MapColor.STREETS, true), customStyle["colorHdRoads"])
         assertTrue(customStyle["colorBuildings"] != defaultStyle["colorBuildings"])
+    }
+
+    @Test fun lightToDarkSwitchReloadsStyleAndTunnelUsesRuntimeNightLights() {
+        val dayLook = MapboxScenery.Look(
+            dark = false, satellite = false, terrain = false, shade = false,
+            shadows = true, lamps = true, traffic = false, palette = MapPalette.default(false),
+        )
+        val afterglowNight = dayLook.copy(dark = true, palette = MapPalette.night.getValue("Afterglow"))
+        val horizonNight = dayLook.copy(dark = true, palette = MapPalette.default(true))
+        val tunnelNight = dayLook.copy(dark = true, tunnel = true, palette = MapPalette.tunnelNight)
+
+        assertTrue(MapboxScenery.shouldReloadStyle(dayLook, afterglowNight))
+        assertTrue(MapboxScenery.shouldReloadStyle(dayLook, horizonNight))
+        assertTrue(MapboxScenery.shouldReloadStyle(afterglowNight, dayLook))
+        assertEquals(false, MapboxScenery.shouldReloadStyle(dayLook, tunnelNight))
+
+        // Runtime dark transition (such as tunnel entry with shadows=true) must still replace daytime sun lights
+        assertTrue(StandardBasemap.runtimeLights(dark = true, horizon = false, shadows = true) != null)
+        assertEquals(true, StandardBasemap.config(false, MapPalette.default(false), true, true, false)["showHdRoads"])
+        assertEquals(false, StandardBasemap.config(true, MapPalette.night.getValue("Afterglow"), true, true, false)["showHdRoads"])
+    }
+
+    @Test fun horizonReadableColorLiftsDarkMarkerColorsWithoutWashingToWhite() {
+        for (darkTint in listOf(Color(0xFF29558C), Color(0xFF835021), Color(0xFF126782))) {
+            val lifted = app.kite.ui.horizonReadableColor(darkTint)
+            assertTrue("Expected lifted color to be readable on dark capsule", lifted.luminance() >= 0.35f)
+            assertTrue("Expected lifted color to preserve hue instead of pure white", lifted != Color.White)
+        }
+        val bright = Color(0xFFA8CBFF)
+        assertEquals(bright, app.kite.ui.horizonReadableColor(bright))
     }
 }

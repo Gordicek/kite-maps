@@ -757,23 +757,13 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         Log.w("KiteScenery", "Mapbox style unavailable")
     }
 
-    private fun Look.horizonNight() = dark && !satellite && palette.horizon
-
     fun setLook(value: Look) {
         val previous = look
         if (previous == value) return
         look = value
         val horizonChanged = previous.horizonNight() != value.horizonNight()
-        val horizonColorsReset = value.horizonNight() && MapColor.entries.any { field ->
-            field.styleKey != null && previous.palette[field] != value.palette[field] &&
-                value.palette[field].equals(MapPalette.horizonNight[field], ignoreCase = true)
-        }
-        val restoreNightLight = value.dark && value.shadows && !previous.shadows
-        val restoreClassic = value.palette == MapPalette.default(value.dark) && previous.palette != value.palette
         val tunnelTransition = previous.tunnel != value.tunnel && !horizonChanged
-        if (previous.satellite != value.satellite ||
-            (value.satellite && previous.satelliteSource != value.satelliteSource) ||
-            (!tunnelTransition && (restoreClassic || horizonChanged || horizonColorsReset || restoreNightLight))) load()
+        if (shouldReloadStyle(previous, value)) load()
         else style?.let {
             try {
                 if (tunnelTransition) it.setStyleTransition(com.mapbox.maps.TransitionOptions.Builder()
@@ -1235,8 +1225,12 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             publishStreetLabels(st)
         }
         if (themeChanged || previous.shadows != look.shadows) {
-            StandardBasemap.lights(look.dark, look.horizonNight(), look.shadows)
-                ?.let { Value.fromJson(it).value }?.let(st::setStyleLights)
+            val lightsJson = if (previous != null) {
+                StandardBasemap.runtimeLights(look.dark, look.horizonNight(), look.shadows)
+            } else {
+                StandardBasemap.lights(look.dark, look.horizonNight(), look.shadows)
+            }
+            lightsJson?.let { Value.fromJson(it).value }?.let(st::setStyleLights)
         }
         if (!look.satellite && (look.terrain || look.shade) && !st.styleSourceExists(DEM)) {
             st.addSource(RasterDemSource.Builder(DEM)
@@ -1711,6 +1705,23 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     private fun Point.kite() = LatLng(latitude(), longitude())
 
     companion object {
+        internal fun Look.horizonNight() = dark && !satellite && palette.horizon
+
+        internal fun shouldReloadStyle(previous: Look, value: Look): Boolean {
+            val horizonChanged = previous.horizonNight() != value.horizonNight()
+            val horizonColorsReset = value.horizonNight() && MapColor.entries.any { field ->
+                field.styleKey != null && previous.palette[field] != value.palette[field] &&
+                    value.palette[field].equals(MapPalette.horizonNight[field], ignoreCase = true)
+            }
+            val lightingChanged = previous.dark != value.dark
+            val restoreNightLight = value.dark && value.shadows && (!previous.dark || !previous.shadows)
+            val restoreClassic = value.palette == MapPalette.default(value.dark) && previous.palette != value.palette
+            val tunnelTransition = previous.tunnel != value.tunnel && !horizonChanged
+            return previous.satellite != value.satellite ||
+                (value.satellite && previous.satelliteSource != value.satelliteSource) ||
+                (!tunnelTransition && (lightingChanged || restoreClassic || horizonChanged || horizonColorsReset || restoreNightLight))
+        }
+
         private const val ROUTE_TILE_REGION = "kite-driving-ahead"
         private const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
         private const val GOOGLE_PLACES = "kite-standard-google-places"

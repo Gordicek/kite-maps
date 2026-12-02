@@ -27,7 +27,7 @@ internal object StandardBasemap {
                 horizon -> "#E4DDD0"
                 else -> "#E2E5EB"
             })
-            if (!dark) put("showHdRoads", true)
+            put("showHdRoads", !dark)
             for (field in MapColor.entries) {
                 val key = field.styleKey ?: continue
                 if (horizon && field != MapColor.LAND && field != MapColor.BUILDINGS &&
@@ -37,9 +37,12 @@ internal object StandardBasemap {
                 put(key, painted)
                 if (field == MapColor.HIGHWAYS) put("colorTrunks", if (classic) painted else
                     mixMapColor(palette.mapboxColor(MapColor.STREETS, dark), painted, 0.62))
-                if (field == MapColor.STREETS && !classic) put("colorHdRoads", painted)
+                if (field == MapColor.STREETS) put("colorHdRoads", painted)
             }
         }
+
+    fun runtimeLights(dark: Boolean, horizon: Boolean, shadows: Boolean): String? =
+        lights(dark, horizon, shadows) ?: if (dark) lights(dark = true, horizon = horizon, shadows = false) else null
 
     fun lights(dark: Boolean, horizon: Boolean, shadows: Boolean): String? {
         if (horizon) {

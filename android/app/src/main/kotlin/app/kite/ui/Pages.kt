@@ -1638,7 +1638,7 @@ private fun RoadStripDesignSettings() {
                             val subtitle = when (style) {
                                 RoadStripStyle.CLASSIC -> kt("Balanced pill rail", "Vyvážená pilulka")
                                 RoadStripStyle.HORIZON -> kt("Dark frosted capsule", "Tmavá kapsle s jasnou lištou")
-                                RoadStripStyle.MATERIAL3 -> kt("Tonal rounded tiles", "Tónované dlaždice M3")
+                                RoadStripStyle.MATERIAL3 -> kt("Tonal M3 circles & rounded icons", "Tónované kroužky a ikony M3")
                                 RoadStripStyle.TIMELINE -> kt("Rail with distance ticks", "Časová osa se vzdálenostmi")
                                 RoadStripStyle.CONTRAST -> kt("Separate event cards", "Samostatné karty událostí")
                                 RoadStripStyle.MINIMAL -> kt("Clean floating line", "Čistá linka bez rámečku")
@@ -1720,13 +1720,14 @@ private fun RoadStripMiniPreview(style: RoadStripStyle) {
             }
             RoadStripStyle.MATERIAL3 -> {
                 Row(
-                    Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(horizontal = 4.dp),
+                    Modifier.fillMaxSize().clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .border(1.dp, accent.copy(alpha = 0.28f), CircleShape).padding(horizontal = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Box(Modifier.weight(1f).height(3.dp).clip(CircleShape).background(accent))
-                    Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(accent.copy(alpha = 0.28f)))
-                    Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFFF59E0B).copy(alpha = 0.35f)))
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(accent.copy(alpha = 0.26f)).border(1.dp, accent.copy(alpha = 0.7f), CircleShape))
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(Color(0xFFF59E0B).copy(alpha = 0.28f)).border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.75f), CircleShape))
                 }
             }
             RoadStripStyle.TIMELINE -> {
@@ -1981,10 +1982,24 @@ private fun NavigationSettings(
     val ctx = LocalContext.current
     var editNavigationPlaces by rememberSaveable { mutableStateOf(false) }
     SettingsGroup(header = kt("Voice and controls", "Hlas a ovládání")) {
-        ToggleRow("Voice guidance", Icons.AutoMirrored.Filled.VolumeUp, 0x0F766E, s.voice,
-            detail = kt("Spoken turn instructions and alerts while navigating.", "Hlasové pokyny a upozornění během navigace.")) {
-            s.voice = it
-            s.voiceAlertsOnly = false
+        val voiceMode = when {
+            !s.voice -> VoiceMode.OFF
+            s.voiceAlertsOnly -> VoiceMode.ALERTS
+            else -> VoiceMode.ALL
+        }
+        Column(
+            Modifier.fillMaxWidth().settingsTarget("Voice guidance").padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SettingLabel(kt("Voice & sound", "Hlas a hlášení"), Icons.AutoMirrored.Filled.VolumeUp, 0x0F766E)
+            VoiceModeCards(
+                selected = voiceMode,
+                onSelect = { mode ->
+                    s.voice = mode != VoiceMode.OFF
+                    s.voiceAlertsOnly = mode == VoiceMode.ALERTS
+                },
+                compact = true,
+            )
         }
         RowDivider()
         MapSettingLink(

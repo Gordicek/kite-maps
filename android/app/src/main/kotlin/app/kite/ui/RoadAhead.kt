@@ -12,11 +12,28 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CarCrash
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.Train
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CarCrash
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Construction
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Report
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Traffic
+import androidx.compose.material.icons.rounded.Train
+import androidx.compose.material.icons.rounded.Warning
 import app.kite.core.TravelMode
 import app.kite.core.TrafficSpan
 import androidx.compose.ui.unit.Dp
@@ -33,8 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -158,15 +174,33 @@ internal fun RoadAheadPreview(percent: Int = AppSettings.wazeStripPercent, showM
     }
 }
 
+internal fun horizonReadableColor(color: Color): Color =
+    if (color.luminance() < 0.24f) lerp(color, Color.White, 0.52f) else color
+
+private fun m3RoadIcon(icon: ImageVector): ImageVector = when (icon) {
+    Icons.Filled.Traffic -> Icons.Rounded.Traffic
+    Icons.Filled.StopCircle -> Icons.Rounded.Report
+    Icons.AutoMirrored.Filled.DirectionsWalk -> Icons.AutoMirrored.Rounded.DirectionsWalk
+    Icons.Filled.Train -> Icons.Rounded.Train
+    Icons.Filled.PhotoCamera -> Icons.Rounded.PhotoCamera
+    Icons.Filled.Shield -> Icons.Rounded.Shield
+    Icons.Filled.CarCrash -> Icons.Rounded.CarCrash
+    Icons.Filled.Warning -> Icons.Rounded.Warning
+    Icons.Filled.Cloud -> Icons.Rounded.Cloud
+    Icons.Filled.Construction -> Icons.Rounded.Construction
+    Icons.Filled.Block -> Icons.Rounded.Block
+    else -> icon
+}
+
 @Composable
-private fun RoadGlyph(icon: ImageVector, label: String, size: Dp, tint: Color) {
-    val theme = AppSettings.markerTheme
-    if (theme == app.kite.MarkerTheme.VELA || theme == app.kite.MarkerTheme.CLASSIC) {
-        Icon(icon, label, Modifier.size(size), tint = tint)
-    } else {
-        val bitmap = remember(theme, icon, tint) { MapIcons.stripBadge(icon, tint.toArgb()).asImageBitmap() }
-        Image(bitmap, label, Modifier.size(size + 6.dp))
-    }
+private fun RoadGlyph(
+    icon: ImageVector,
+    label: String,
+    size: Dp,
+    tint: Color,
+    material3Rounded: Boolean = false,
+) {
+    Icon(if (material3Rounded) m3RoadIcon(icon) else icon, label, Modifier.size(size), tint = tint)
 }
 
 @Composable
@@ -194,7 +228,7 @@ private fun RoadAheadContent(
                         } ?: Modifier
                         Row(Modifier.fillMaxWidth().then(click).padding(vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RoadGlyph(marker.icon, marker.name, 24.dp, marker.color)
+                            RoadGlyph(marker.icon, marker.name, 22.dp, marker.color, material3Rounded = style == RoadStripStyle.MATERIAL3)
                             Column(Modifier.weight(1f)) {
                                 Text(marker.name, color = primaryText, fontWeight = FontWeight.SemiBold)
                                 marker.alert?.street?.let { Text(it, color = secondaryText, fontSize = KType.caption) }
@@ -222,7 +256,7 @@ private fun RoadAheadContent(
             ) {
                 Box(Modifier.fillMaxWidth().height(3.dp).background(marker.color))
                 Column(Modifier.padding(horizontal = 6.dp, vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    val icon = 21.dp * if (marker.scalable) iconScale else 1f
+                    val icon = 20.dp * if (marker.scalable) iconScale else 1f
                     Box {
                         RoadGlyph(marker.icon, marker.name, icon, marker.color)
                         if (group.size > 1) GroupCount(group.size, Modifier.align(Alignment.TopEnd).offset(x = 9.dp, y = (-3).dp))
@@ -353,28 +387,32 @@ private fun RoadAheadContent(
                     isTimeline -> Modifier.align(Alignment.TopStart).offset(x = offset, y = 2.dp)
                     else -> Modifier.align(Alignment.CenterStart).offset(x = offset)
                 }
-                val size = 22.dp * if (marker.scalable) iconScale else 1f
-                val badgeShape = if (isM3) RoundedCornerShape(11.dp) else CircleShape
+                val size = 19.dp * if (marker.scalable) iconScale else 1f
+                val badgeShape = CircleShape
+                val readable = when {
+                    isHorizon -> horizonReadableColor(marker.color)
+                    dark && marker.color.luminance() < 0.24f -> horizonReadableColor(marker.color)
+                    else -> marker.color
+                }
                 val badgeBg = when {
-                    isHorizon -> Color(0xFF1D2C36)
-                    isM3 -> marker.color.copy(alpha = if (dark) 0.22f else 0.14f)
+                    isHorizon -> Color(0xFF1B2A34)
+                    isM3 -> lerp(MaterialTheme.colorScheme.surfaceContainerHighest, readable, if (dark) 0.22f else 0.14f)
                     else -> interfaceSurface
                 }
                 val ring = when (style) {
                     RoadStripStyle.MINIMAL -> 0.dp
                     RoadStripStyle.TIMELINE -> 1.5.dp
-                    RoadStripStyle.MATERIAL3 -> 1.2.dp
+                    RoadStripStyle.MATERIAL3 -> 1.25.dp
                     RoadStripStyle.HORIZON -> 1.5.dp
                     RoadStripStyle.CLASSIC -> 1.5.dp
                     RoadStripStyle.CONTRAST -> 2.dp
                 }
-                val iconInk = if (marker.color.luminance() < 0.20f && (dark || isHorizon)) Color.White else marker.color
                 val backing = if (isMinimal) Modifier else Modifier.background(badgeBg, badgeShape)
-                    .border(ring, marker.color.copy(alpha = if (isHorizon) 0.85f else 0.65f), badgeShape)
+                    .border(ring, readable.copy(alpha = if (isHorizon) 0.88f else if (isM3) 0.56f else 0.65f), badgeShape)
                 if (isTimeline && !vertical) {
                     Column(position.width(badge + 8.dp).then(action(group)), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(badge).then(backing), contentAlignment = Alignment.Center) {
-                            RoadGlyph(marker.icon, "${marker.name} · ${Fmt.distance(marker.distance)}", size, iconInk)
+                            RoadGlyph(marker.icon, "${marker.name} · ${Fmt.distance(marker.distance)}", size, readable, material3Rounded = isM3)
                             if (group.size > 1) GroupCount(group.size, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp))
                         }
                         Text(
@@ -387,7 +425,7 @@ private fun RoadAheadContent(
                     }
                 } else {
                     Box(position.size(badge).then(backing).then(action(group)), contentAlignment = Alignment.Center) {
-                        RoadGlyph(marker.icon, "${marker.name} · ${Fmt.distance(marker.distance)}", size, iconInk)
+                        RoadGlyph(marker.icon, "${marker.name} · ${Fmt.distance(marker.distance)}", size, readable, material3Rounded = isM3)
                         if (group.size > 1) GroupCount(group.size, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp))
                     }
                 }

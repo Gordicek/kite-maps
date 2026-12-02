@@ -37,8 +37,15 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import kotlinx.coroutines.launch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -90,6 +97,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
     val ctx = LocalContext.current
     var showSteps by remember { mutableStateOf(false) }
     var showAltRoutes by remember { mutableStateOf(false) }
+    var showVoicePicker by remember(nav) { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
     val parkingShown = nav.offerParking && !confirmEnd && !nav.paused
     LaunchedEffect(nav, parkingShown) {
@@ -358,14 +366,13 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                         MapControlId.COMPASS -> CompassButton({ model.mapHeading }, model.guidanceCompass, size = 48.dp, onClick = model::toggleDriveCompass)
                         MapControlId.VOICE -> {
                             val icon = when (nav.voiceMode) {
-                                VoiceMode.ALL -> Icons.AutoMirrored.Filled.VolumeUp
-                                VoiceMode.ALERTS -> Icons.Filled.Notifications
-                                VoiceMode.OFF -> Icons.AutoMirrored.Filled.VolumeOff
+                                VoiceMode.ALL -> Icons.AutoMirrored.Rounded.VolumeUp
+                                VoiceMode.ALERTS -> Icons.Rounded.NotificationsActive
+                                VoiceMode.OFF -> Icons.AutoMirrored.Rounded.VolumeOff
                             }
-                            MapFab(icon, tint = if (nav.voiceMode == VoiceMode.ALERTS) interfaceAccentText else null, size = 48.dp,
+                            MapFab(icon, tint = if (showVoicePicker || nav.voiceMode == VoiceMode.ALERTS) interfaceAccentText else null, size = 48.dp,
                                 modifier = Modifier.semantics { contentDescription = localizeLabel("Voice") + " · " + localizeLabel(nav.voiceMode.title) }) {
-                                nav.voiceMode = nav.voiceMode.next
-                                buttonNote = localizeLabel(nav.voiceMode.title) to localizeLabel(nav.voiceMode.detail)
+                                showVoicePicker = !showVoicePicker
                             }
                         }
                         MapControlId.LAYERS -> MapFab(Icons.Outlined.Layers, size = 48.dp) { model.showLayers = true }
@@ -397,7 +404,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                             tint = if (AppSettings.satellite) interfaceAccentText else null,
                         ) { AppSettings.satellite = !AppSettings.satellite }
                         MapControlId.NIGHT_MAP -> {
-                            val isDarkNow = AppSettings.mapStyleMode == MapStyleMode.DARK || (AppSettings.mapStyleMode == MapStyleMode.SYSTEM && dark)
+                            val isDarkNow = AppSettings.mapStyleMode == MapStyleMode.DARK || (AppSettings.mapStyleMode != MapStyleMode.LIGHT && dark)
                             MapFab(if (isDarkNow) Icons.Filled.LightMode else Icons.Filled.DarkMode, size = 48.dp) {
                                 AppSettings.mapStyleMode = if (isDarkNow) MapStyleMode.LIGHT else MapStyleMode.DARK
                             }
@@ -409,20 +416,33 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                     VehicleVignetteSheet(model) { showNavVehicleSheet = false }
                 }
                 buttonNote?.let { (title, detail) ->
-                    // Says which of the three the speaker (or the map view) is on now, for a moment.
-                    Column(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                            .shadow(6.dp, RoundedCornerShape(18.dp))
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(hex(0x0F172A).copy(alpha = 0.95f))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    val expressive = AppSettings.interfacePalette == InterfacePalette.EXPRESSIVE
+                    val noteShape = RoundedCornerShape(if (expressive) 24.dp else 20.dp)
+                    val noteBg = if (expressive) MaterialTheme.colorScheme.surfaceContainerHigh else interfaceSheet
+                    val noteBorder = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = 0.14f) else secondaryText.copy(alpha = 0.16f))
+                    Surface(
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 6.dp),
+                        shape = noteShape,
+                        color = noteBg,
+                        border = noteBorder,
+                        shadowElevation = 6.dp,
                     ) {
-                        Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = interfaceAccentText)
-                        Text(detail, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color.White)
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Explore, null, tint = interfaceAccentText, modifier = Modifier.size(19.dp))
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                                Text(detail, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = secondaryText)
+                            }
+                        }
                     }
                 }
                 if (leftStrip && compactSideStrip) {
@@ -471,8 +491,74 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                     onSteps = { if (onTransitTrip != null) onTransitTrip() else showSteps = true })
             }
         }
+        if (showVoicePicker) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (dark) 0.36f else 0.18f))
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                    ) { showVoicePicker = false },
+            )
+        }
+        val reducedMotion = AppSettings.reducedMotion
+        AnimatedVisibility(
+            visible = showVoicePicker,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .systemBarsPadding()
+                .padding(start = 12.dp, end = 12.dp, bottom = 92.dp),
+            enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 3 },
+            exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 3 },
+        ) {
+            val expressive = AppSettings.interfacePalette == InterfacePalette.EXPRESSIVE
+            val cardShape = RoundedCornerShape(if (expressive) 28.dp else 24.dp)
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp),
+                shape = cardShape,
+                color = if (expressive) MaterialTheme.colorScheme.surfaceContainerHigh else interfaceSheet,
+                border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = 0.14f) else secondaryText.copy(alpha = 0.16f)),
+                shadowElevation = 8.dp,
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.RecordVoiceOver, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(kt("Voice & sound", "Hlas a hlášení"), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                            Text(kt("Choose what Kite speaks while driving", "Vyber, co má Kite během jízdy hlásit"), fontSize = KType.caption, color = secondaryText)
+                        }
+                        IconButton({ showVoicePicker = false }) {
+                            Icon(Icons.Rounded.Close, localizeLabel("Close"), tint = secondaryText)
+                        }
+                    }
+                    VoiceModeCards(
+                        selected = nav.voiceMode,
+                        onSelect = { mode ->
+                            nav.voiceMode = mode
+                            showVoicePicker = false
+                            buttonNote = null
+                        },
+                    )
+                }
+            }
+        }
     }
-    androidx.activity.compose.BackHandler { if (confirmEnd) confirmEnd = false else if (!nav.arrived) confirmEnd = true else model.endNavigation() }
+    androidx.activity.compose.BackHandler {
+        if (showVoicePicker) showVoicePicker = false
+        else if (confirmEnd) confirmEnd = false
+        else if (!nav.arrived) confirmEnd = true
+        else model.endNavigation()
+    }
 
     if (showSteps) {
         val fromIndex = nav.progress?.nextIndex ?: 0
@@ -640,6 +726,112 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Material 3 & theme-aware selectable cards for navigation voice/sound modes. */
+@Composable
+internal fun VoiceModeCards(
+    selected: VoiceMode,
+    onSelect: (VoiceMode) -> Unit,
+    compact: Boolean = false,
+) {
+    val dark = LocalDark.current
+    val expressive = AppSettings.interfacePalette == InterfacePalette.EXPRESSIVE
+    val cardShape = RoundedCornerShape(if (expressive) 20.dp else 16.dp)
+    val options = listOf(
+        Triple(
+            VoiceMode.ALL,
+            Icons.AutoMirrored.Rounded.VolumeUp,
+            kt("All voice guidance", "Všechna hlášení") to kt("Turn instructions, cameras & alerts", "Pokyny k odbočkám, radary i upozornění"),
+        ),
+        Triple(
+            VoiceMode.ALERTS,
+            Icons.Rounded.NotificationsActive,
+            kt("Alerts only", "Jen upozornění") to kt("Cameras, police & hazards — no turns", "Jen radary, policie a rizika bez odboček"),
+        ),
+        Triple(
+            VoiceMode.OFF,
+            Icons.AutoMirrored.Rounded.VolumeOff,
+            kt("Muted", "Ztlumeno") to kt("Silent guidance, visual cards only", "Tichá navigace, jen vizuální karty"),
+        ),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 8.dp)) {
+        for ((mode, icon, copy) in options) {
+            val active = mode == selected
+            val fill = when {
+                active && expressive -> MaterialTheme.colorScheme.primaryContainer
+                active -> interfaceHighlight
+                expressive -> MaterialTheme.colorScheme.surfaceContainerHighest
+                else -> interfaceSurface
+            }
+            val border = if (active) {
+                BorderStroke(1.5.dp, interfaceAccent)
+            } else {
+                BorderStroke(1.dp, if (dark) Color.White.copy(alpha = 0.10f) else secondaryText.copy(alpha = 0.14f))
+            }
+            val titleInk = when {
+                active && expressive -> MaterialTheme.colorScheme.onPrimaryContainer
+                active -> interfaceAccentText
+                else -> primaryText
+            }
+            Surface(
+                onClick = { onSelect(mode) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = cardShape,
+                color = fill,
+                border = border,
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = if (compact) 56.dp else 64.dp)
+                        .padding(horizontal = 12.dp, vertical = if (compact) 9.dp else 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(if (compact) 38.dp else 42.dp)
+                            .clip(CircleShape)
+                            .background(if (active) interfaceAccent else interfaceGround),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            icon,
+                            null,
+                            tint = if (active) interfaceOnAccent else primaryText,
+                            modifier = Modifier.size(if (compact) 20.dp else 22.dp),
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            copy.first,
+                            fontSize = if (compact) 15.sp else 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = titleInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            copy.second,
+                            fontSize = KType.caption,
+                            color = if (active && expressive) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f) else secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (active) {
+                        Icon(
+                            Icons.Rounded.CheckCircle,
+                            null,
+                            tint = interfaceAccent,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
                 }
             }

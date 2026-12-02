@@ -205,7 +205,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                         tint = if (s.satellite) interfaceAccentText else null,
                     ) { s.satellite = !s.satellite }
                     MapControlId.NIGHT_MAP -> {
-                        val isDarkNow = s.mapStyleMode == MapStyleMode.DARK || (s.mapStyleMode == MapStyleMode.SYSTEM && dark)
+                        val isDarkNow = s.mapStyleMode == MapStyleMode.DARK || (s.mapStyleMode != MapStyleMode.LIGHT && dark)
                         MapFab(
                             if (isDarkNow) Icons.Filled.LightMode else Icons.Filled.DarkMode,
                             size = 48.dp,
