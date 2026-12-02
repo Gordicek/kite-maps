@@ -2281,7 +2281,8 @@ fun TripBar(nav: Navigator, onEnd: () -> Unit, onPause: (() -> Unit)? = null, on
             val measurer = rememberTextMeasurer()
             val avail = with(LocalDensity.current) { maxWidth.toPx() }
             val late = delayColor(nav.route, dark)
-            val chosenLine = remember(arrive, left, dist, avail, late) {
+            val activeFont = LocalAppFont.current
+            val chosenLine = remember(arrive, left, dist, avail, late, activeFont) {
                 fun line(size: Int, ampm: Boolean) = buildAnnotatedString {
                     withStyle(SpanStyle(color = late, fontSize = size.sp, fontWeight = FontWeight.ExtraBold)) { append(arrive.first) }
                     if (ampm && arrive.second.isNotEmpty()) withStyle(SpanStyle(color = late, fontSize = (size * 0.58f).sp, fontWeight = FontWeight.Bold)) { append(arrive.second) }
@@ -2289,7 +2290,7 @@ fun TripBar(nav: Navigator, onEnd: () -> Unit, onPause: (() -> Unit)? = null, on
                 }
                 val candidates = listOf(26 to true, 24 to true, 22 to true, 22 to false, 20 to false, 18 to false)
                 val (size, ampm) = candidates.firstOrNull { (s, a) ->
-                    measurer.measure(line(s, a), TextStyle(fontFamily = Rounded), maxLines = 1, softWrap = false).size.width <= avail
+                    measurer.measure(line(s, a), TextStyle(fontFamily = activeFont), maxLines = 1, softWrap = false).size.width <= avail
                 } ?: candidates.last()
                 line(size, ampm)
             }
@@ -3171,7 +3172,7 @@ fun RoundaboutDiagram(
             clockwise = known?.clockwise ?: clockwise, complete = false)
     }
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-    val font = Rounded
+    val font = LocalAppFont.current
     val lit = if (routeColor != Color.Unspecified) routeColor else interfaceAccentText
     val ink = if (inkColor != Color.Unspecified) inkColor else primaryText
     Canvas(modifier) {

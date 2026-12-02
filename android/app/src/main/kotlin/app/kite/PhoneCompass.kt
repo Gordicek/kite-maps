@@ -29,15 +29,23 @@ internal class PhoneCompass(private val activity: Activity, private val changed:
     private var rotationAt = 0L
     private var declination = 0f
     private var declinationAt = 0L
+    private var sensorThread: android.os.HandlerThread? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     fun start() {
         val sensors = manager ?: return
-        if (sensor != null && sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)) return
-        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
-        sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        stop()
+        val thread = android.os.HandlerThread("kite-compass").also { it.start() }
+        sensorThread = thread
+        val handler = android.os.Handler(thread.looper)
+        if (sensor != null && sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME, handler)) return
+        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME, handler) }
+        sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME, handler) }
     }
     fun stop() {
         manager?.unregisterListener(this)
+        sensorThread?.quitSafely()
+        sensorThread = null
         last = Double.NaN
         lastEmitted = Double.NaN
         hasGravity = false
@@ -84,13 +92,13 @@ internal class PhoneCompass(private val activity: Activity, private val changed:
         if (!SensorManager.remapCoordinateSystem(matrix, x, y, adjusted)) return
         val azimuth = matrixAzimuth(adjusted) ?: return
         val heading = (azimuth + declination + 360) % 360
-        // Smooth continuously on every sensor frame (no stair-step deadband freeze).
+        // Smooth continuously on every sensor frame off the UI thread.
         val eased = if (last.isNaN()) heading else
-            (last + NavGlide.shortestTurn(last, heading) * (1 - kotlin.math.exp(-dt / 45.0)) + 360) % 360
+            (last + NavGlide.shortestTurn(last, heading) * (1 - kotlin.math.exp(-dt / 38.0)) + 360) % 360
         last = eased
-        if (lastEmitted.isNaN() || Geo.diff(lastEmitted, eased) >= 0.15) {
+        if (lastEmitted.isNaN() || Geo.diff(lastEmitted, eased) >= 0.35) {
             lastEmitted = eased
-            changed(eased)
+            mainHandler.post { changed(eased) }
         }
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

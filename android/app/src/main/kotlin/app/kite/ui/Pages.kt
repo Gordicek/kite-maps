@@ -539,7 +539,10 @@ fun SavedPage(model: AppModel) {
                     Column(Modifier.clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom))
                         .background(interfaceSurface)) {
                         if (i > 0) HorizontalDivider(Modifier.padding(start = 78.dp))
-                        SavedRow(p, Icons.Filled.Bookmark, hex(0xF59E0B), distance(p), { action ->
+                        val itemColor = folder?.let { parseFolderColor(it.colorHex) }
+                            ?: s.placeFolders.firstOrNull { p.id in it.members }?.let { parseFolderColor(it.colorHex) }
+                            ?: hex(0xF59E0B)
+                        SavedRow(p, Icons.Filled.Bookmark, itemColor, distance(p), { action ->
                             when (action) {
                                 0 -> { newName = p.name; renaming = p }
                                 1 -> if (folder == null) s.removeSaved(p.id) else s.toggleFolderMember(folder.id, p.id)
@@ -758,6 +761,7 @@ fun SettingsPage(model: AppModel) {
     val scope = rememberCoroutineScope()
     var predictiveBack by remember { mutableStateOf(false) }
     fun openControls(mode: MapControlMode) {
+        model.preserveSettingsSubscreen = true
         model.controlsEditorMode = mode
     }
     fun open(destination: SettingsScreen, focus: String? = null) {
@@ -766,6 +770,7 @@ fun SettingsPage(model: AppModel) {
             openControls(if (navHint) MapControlMode.NAV_DRIVE else MapControlMode.BROWSE)
             return
         }
+        if (model.settingsScreenName != screen.name) return
         goingBack = false
         predictiveBack = false
         swipeDirection = 0
@@ -783,6 +788,27 @@ fun SettingsPage(model: AppModel) {
         model.settingsScreenName = prevScreen.name
         model.settingsTrail = nextTrail
         model.settingsTarget = null
+    }
+    LaunchedEffect(Unit) {
+        when {
+            model.preserveSettingsSubscreen -> model.preserveSettingsSubscreen = false
+            !model.offlineSettingsRequested && model.settingsTarget == null && DemoScript.step == null ->
+                model.resetSettingsRoot()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!model.preserveSettingsSubscreen && !model.offlineSelecting) {
+                model.resetSettingsRoot()
+            }
+        }
+    }
+    LaunchedEffect(model.settingsScreenName) {
+        if (model.settingsScreenName == SettingsScreen.MENU.name) {
+            goingBack = false
+            predictiveBack = false
+            predictiveProgress = 0f
+        }
     }
     LaunchedEffect(model.offlineSettingsRequested) {
         if (model.offlineSettingsRequested) {
@@ -821,6 +847,7 @@ fun SettingsPage(model: AppModel) {
         }
     }
     BackHandler(enabled = screen == SettingsScreen.MENU) {
+        model.resetSettingsRoot()
         model.reloadRoutes()
         model.tab = AppTab.MAP
     }
@@ -1347,6 +1374,8 @@ private fun AppearanceSettings() {
             detail = kt("Uses simpler, faster transitions across screens.", "Použije jednodušší a rychlejší přechody obrazovek."),
         ) { s.reducedMotion = it }
         RowDivider()
+        AppFontPicker()
+        RowDivider()
         PickRow("Settings icon colors", Icons.Filled.ColorLens, 0x6D4EB0, s.settingsIconColors,
             SettingsIconColors.entries, { it.label }) { s.settingsIconColors = it }
         RowDivider()
@@ -1465,15 +1494,91 @@ private fun MapAppearanceSettings(openProvider: () -> Unit, openControls: () -> 
             detail = kt("Drag and arrange map buttons freely", "Přetáhni a poskládej ovládací prvky na mapě"),
             open = openControls,
         )
+        RowDivider()
+        ToggleRow(
+            kt("Detailed layers sheet", "Podrobný panel vrstev"),
+            Icons.Filled.Layers,
+            0x0F766E,
+            s.advancedLayersSheet,
+            detail = kt("Use the full technical layers layout instead of the quick visual preview grid.",
+                "Použít původní podrobný panel vrstev místo rychlého vizuálního přehledu."),
+        ) { s.advancedLayersSheet = it }
     }
     if (editColors) MapColorsPage { editColors = false }
     MapRenderingSettings(openProvider)
 }
 
 @Composable
+internal fun AppFontPicker() {
+    val s = AppSettings
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .settingsTarget("App font")
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SettingLabel(kt("App font", "Písmo aplikace"), Icons.Filled.FontDownload, 0x0F766E)
+        val fonts = AppFont.entries
+        for (row in fonts.chunked(2)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (font in row) {
+                    val picked = s.appFont == font
+                    val family = remember(font) { fontFamilyFor(font) }
+                    val border = if (picked) interfaceAccent else secondaryText.copy(alpha = 0.22f)
+                    val bg = if (picked) interfaceAccent.copy(alpha = 0.14f) else interfaceGround.copy(alpha = 0.65f)
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(bg)
+                            .border(if (picked) 2.dp else 1.dp, border, RoundedCornerShape(16.dp))
+                            .tap { s.appFont = font }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Aa",
+                                fontFamily = family,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (picked) interfaceAccentText else primaryText,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (picked) {
+                                Icon(Icons.Filled.CheckCircle, null, tint = interfaceAccent, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        Text(
+                            font.displayName,
+                            fontFamily = family,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            font.sample,
+                            fontFamily = family,
+                            fontSize = 11.5.sp,
+                            color = secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
 private fun MapIconDesignSettings() {
     val s = AppSettings
-    val current = s.markerTheme.takeIf { it in MarkerTheme.selectable } ?: MarkerTheme.VELA
+    val current = s.markerTheme.takeIf { it in MarkerTheme.selectable } ?: MarkerTheme.MINIMAL
     SettingsGroup(
         header = kt("Map icon packs", "Sady mapových ikonek"),
         footer = kt("Controls the visual style and scale of pins across the map.", "Určuje vzhled a velikost špendlíků napříč celou mapou."),
@@ -1485,11 +1590,18 @@ private fun MapIconDesignSettings() {
                 options = MarkerTheme.selectable.map { theme ->
                     ChoiceOption(
                         theme,
-                        theme.label,
                         when (theme) {
+                            MarkerTheme.MINIMAL -> kt("Minimal Crisp (Default)", "Minimal Crisp (Výchozí)")
+                            MarkerTheme.VELA -> kt("Kite Pin", "Kite špendlík")
+                            MarkerTheme.M3_TONAL -> "Material 3 Tonal"
+                            MarkerTheme.MODERN -> kt("Kite Modern", "Kite Modern")
+                            else -> theme.label
+                        },
+                        when (theme) {
+                            MarkerTheme.MINIMAL -> Icons.Filled.Circle
                             MarkerTheme.VELA -> Icons.Filled.Place
-                            MarkerTheme.CLASSIC -> Icons.Filled.LocationOn
                             MarkerTheme.M3_TONAL -> Icons.Filled.Palette
+                            MarkerTheme.MODERN -> Icons.Filled.AutoAwesome
                             else -> Icons.Filled.Circle
                         },
                     )
@@ -3508,7 +3620,7 @@ private fun AboutSettings(openDiagnostics: () -> Unit) {
         MapSettingLink("Credits and data sources", Icons.Filled.Favorite, 0xAA3863) { showCredits = true }
         RowDivider()
         MapSettingLink(kt("Source code license · GPL-3.0", "Licence zdrojového kódu · GPL-3.0"), Icons.Filled.Info, 0x475569) {
-            context.open("$ANDROID_PROJECT/blob/android/kite-driving-0.8.19/LICENSE")
+            context.open("$ANDROID_PROJECT/blob/main/LICENSE")
         }
     }
     SettingsGroup(footer = "Makes a small file to send with a bug report.") {

@@ -1065,7 +1065,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val native = scenery?.ready == true
         val groups = OpenMapStyle.visibleGroups(model)
         val searchActive = model.searching || model.results.isNotEmpty()
-        val googleLayer = driving || browsing && s.googleMapPlaces && !searchActive
+        val googleLayer = !model.hideMapPois && (driving || browsing && s.googleMapPlaces && !searchActive)
         // Defer OSM suppression filter updates until POI streaming settles so Mapbox doesn't re-filter OSM tiles 4x mid-pan.
         val suppress = if (googleLayer && groups.isNotEmpty()) {
             if (!googleStreamSettled && hiddenOsmNames.isNotEmpty()) hiddenOsmNames
@@ -2694,7 +2694,29 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private fun str(f: Feature, k: String): String? = f.getProperty(k)?.takeIf { it.isJsonPrimitive }?.asString
 
     private fun tapped(m: MapLibreMap, at: org.maplibre.android.geometry.LatLng, collapseResults: Boolean = true): Boolean {
-        if (model.selectIndoor(at.kite()) || model.streetViewMapTapped(at.kite()) || model.positionEndpointPin(at.kite())) return true
+        if (model.selectIndoor(at.kite())) return true
+        if (model.streetView != null) {
+            if (!model.hideMapPois) {
+                val b = box(m, at)
+                m.queryRenderedFeatures(b, "vela-mine").firstOrNull()?.let { f ->
+                    str(f, "id")?.let { model.myPlace(it) }?.let { model.openStreetViewPlace(it); return true }
+                }
+                m.queryRenderedFeatures(b, "kite-google-places", GOOGLE_UNREVIEWED).firstOrNull()?.let { f ->
+                    googlePlace(str(f, "id"))?.let { model.openStreetViewPlace(it); return true }
+                }
+                m.queryRenderedFeatures(b, OpenMapStyle.POIS).firstOrNull()?.let { poi ->
+                    val name = OpenMapStyle.title(str(poi, "name:cs").takeIf { czechUi } ?: str(poi, "name") ?: str(poi, "name:en"), str(poi, "subclass"), str(poi, "class"))
+                    val g = poi.geometry() as? Point
+                    val place = Place("osm:${g?.latitude()},${g?.longitude()}:$name", name,
+                        g?.let { LatLng(it.latitude(), it.longitude()) } ?: at.kite(), "osm",
+                        category = str(poi, "subclass") ?: str(poi, "class"))
+                    model.openStreetViewPlace(place)
+                    return true
+                }
+            }
+            return model.streetViewMapTapped(at.kite())
+        }
+        if (model.streetViewMapTapped(at.kite()) || model.positionEndpointPin(at.kite())) return true
         if (model.stopSearch != null) {
             val pin = m.queryRenderedFeatures(box(m, at), StopSearch.PINS).firstOrNull()
             model.selectStopPin(pin?.let { str(it, "id") })

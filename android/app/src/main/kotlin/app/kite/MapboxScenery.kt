@@ -462,7 +462,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         var headingUpdatedAt = 0L
         var lastHeading = Double.NaN
         cameraSubscription = map.subscribeCameraChangedCoalesced {
-            if (!ready) return@subscribeCameraChangedCoalesced
+            if (!ready || flyoverActive) return@subscribeCameraChangedCoalesced
             if (model.mapNavigator?.following == true) kite.watchFollowingCamera()
             else {
                 val state = map.cameraState
@@ -472,13 +472,14 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     lastHeading = state.bearing
                     kite.noteVisibleHeading(state.bearing)
                 }
+                if (now - compassWriteAt < 600L) return@subscribeCameraChangedCoalesced
                 if (viewportMoving) {
                     if (!model.glide.mapTouched && cameraEase == null) scheduleViewportSettled(mapView)
                     return@subscribeCameraChangedCoalesced
                 }
                 val centerChanged = lastSettledCenter?.let { it.distanceTo(state.center.kite()) > 2.5 } ?: true
                 val zoomChanged = kotlin.math.abs(state.zoom - lastSettledZoom) > 0.02
-                if (cameraEase == null && (movingFromTouch || ((centerChanged || zoomChanged) && now - compassWriteAt > 260L))) {
+                if (cameraEase == null && (movingFromTouch || (centerChanged || zoomChanged))) {
                     scheduleViewportSettled(mapView)
                 }
             }
@@ -611,11 +612,48 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         val pixel = ScreenCoordinate(x.toDouble(), y.toDouble())
         val point = mapView.mapboxMap.coordinateForPixel(pixel)
         if (!point.latitude().isFinite() || !point.longitude().isFinite()) return
+        if (model.streetView != null) {
+            tapUpDispatched = true
+            if (!model.hideMapPois) {
+                val svLayers = listOf("kite-vela-mine", GOOGLE_PLACES, KiteMap.GOOGLE_UNREVIEWED, OpenMapStyle.POIS)
+                    .filter { style?.styleLayerExists(it) == true }
+                if (svLayers.isNotEmpty()) {
+                    val map = mapView.mapboxMap
+                    map.queryRenderedFeatures(RenderedQueryGeometry(hitBox(mapView, pixel, 16.0)), RenderedQueryOptions(svLayers, null)) { result ->
+                        if (model.streetView == null) return@queryRenderedFeatures
+                        val hit = result.value.orEmpty()
+                            .minByOrNull { distanceFromTap(map, pixel, it.queriedFeature.feature.geometry() as? Point) }
+                        val feature = hit?.queriedFeature?.feature
+                        val loc = feature?.geometry() as? Point
+                        if (feature != null && loc != null) {
+                            fun str(key: String) = feature.getProperty(key)?.takeIf { it.isJsonPrimitive }?.asString
+                            val id = str("id")
+                            val resolved: Place? = when {
+                                "kite-vela-mine" in hit.layers -> id?.let(model::myPlace)
+                                GOOGLE_PLACES in hit.layers || KiteMap.GOOGLE_UNREVIEWED in hit.layers -> id?.let(kite::googlePlace)
+                                OpenMapStyle.POIS in hit.layers -> {
+                                    val name = OpenMapStyle.title(str("name:cs").takeIf { czechUi } ?: str("name") ?: str("name:en"), str("subclass"), str("class"))
+                                    Place("osm:${loc.latitude()},${loc.longitude()}:$name", name, loc.kite(), "osm", category = str("subclass") ?: str("class"))
+                                }
+                                else -> null
+                            }
+                            if (resolved != null) {
+                                model.openStreetViewPlace(resolved)
+                                return@queryRenderedFeatures
+                            }
+                        }
+                        model.streetViewMapTapped(point.kite())
+                    }
+                    return
+                }
+            }
+            model.streetViewMapTapped(point.kite())
+            return
+        }
         if (model.streetViewMapTapped(point.kite())) {
             tapUpDispatched = true
             return
         }
-        if (model.streetView != null) return
         tapUpDispatched = true
         if (navigatingRoad) reportAt(mapView, point) { navigationPlaceAt(mapView, point, longPress = false) }
         else browseAt(mapView, point, pixel)
@@ -961,17 +999,52 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         cameraOptions(camera)?.let(map::setCamera)
     }
 
+    @Volatile var flyoverActive: Boolean = false
+
+    fun flyoverEnter(center: LatLng, zoom: Double, bearing: Double, pitch: Double, onReady: () -> Unit) {
+        val mapView = view ?: run { onReady(); return }
+        cancelCameraEase()
+        val target = CameraOptions.Builder()
+            .center(Point.fromLngLat(center.lng, center.lat))
+            .zoom(zoom)
+            .bearing(bearing)
+            .pitch(pitch.coerceIn(0.0, 68.0))
+            .build()
+        cameraEase = mapView.mapboxMap.easeTo(target, mapAnimationOptions {
+            duration(850L)
+            interpolator(cameraEasing)
+        })
+        cameraEaseSync = model.scope.launch {
+            delay(860L)
+            cameraEase = null
+            onReady()
+        }
+    }
+
+    fun flyoverStep(center: LatLng, zoom: Double, bearing: Double, pitch: Double) {
+        val map = view?.mapboxMap ?: return
+        if (cameraEase != null || model.glide.mapTouched) return
+        map.setCamera(
+            CameraOptions.Builder()
+                .center(Point.fromLngLat(center.lng, center.lat))
+                .zoom(zoom)
+                .bearing(bearing)
+                .pitch(pitch.coerceIn(0.0, 68.0))
+                .build(),
+        )
+    }
+
     private fun cameraOptions(camera: CameraPosition): CameraOptions? {
         val at = camera.target ?: return null
         val padding = camera.padding ?: DoubleArray(4)
         return CameraOptions.Builder().center(Point.fromLngLat(at.longitude, at.latitude))
-            .zoom(camera.zoom).pitch(camera.tilt.coerceIn(0.0, 60.0)).bearing(camera.bearing)
+            .zoom(camera.zoom).pitch(camera.tilt.coerceIn(0.0, 68.0)).bearing(camera.bearing)
             .padding(EdgeInsets(padding[1], padding[0], padding[3], padding[2])).build()
     }
 
     fun rotateBearing(bearing: Double): Boolean {
         val map = view?.mapboxMap ?: return false
-        if (cameraEase == null && !model.glide.mapTouched && Geo.diff(map.cameraState.bearing, bearing) >= 0.1) {
+        if (!flyoverActive && cameraEase == null && !model.glide.mapTouched && Geo.diff(map.cameraState.bearing, bearing) >= 0.1) {
             compassWriteAt = android.os.SystemClock.elapsedRealtime()
             map.setCamera(CameraOptions.Builder().bearing(bearing).build())
         }

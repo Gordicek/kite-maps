@@ -36,6 +36,8 @@ object BackupManager {
             "avoidHighways" to s.avoidHighways,
             "avoidTolls" to s.avoidTolls,
             "markerTheme" to s.markerTheme.name,
+            "appFont" to s.appFont.name,
+            "advancedLayersSheet" to s.advancedLayersSheet,
             "guidanceCardStyle" to s.guidanceCardStyle.name,
             "turnArrowStyle" to s.turnArrowStyle.name,
             "laneArrowStyle" to s.laneArrowStyle.name,
@@ -87,8 +89,12 @@ object BackupManager {
         (root["avoidHighways"] as? Boolean)?.let { s.avoidHighways = it }
         (root["avoidTolls"] as? Boolean)?.let { s.avoidTolls = it }
         (root["markerTheme"] as? String)?.let { name ->
-            MarkerTheme.entries.firstOrNull { it.name == name && it in MarkerTheme.selectable }?.let { s.markerTheme = it }
+            s.markerTheme = MarkerTheme.entries.firstOrNull { it.name == name && it in MarkerTheme.selectable } ?: MarkerTheme.MINIMAL
         }
+        (root["appFont"] as? String)?.let { name ->
+            AppFont.entries.firstOrNull { it.name == name }?.let { s.appFont = it }
+        }
+        (root["advancedLayersSheet"] as? Boolean)?.let { s.advancedLayersSheet = it }
         (root["guidanceCardStyle"] as? String)?.let { name ->
             GuidanceCardStyle.entries.firstOrNull { it.name == name }?.let { s.guidanceCardStyle = it }
         }

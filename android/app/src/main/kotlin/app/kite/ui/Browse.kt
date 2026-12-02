@@ -86,7 +86,8 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
         model.placesMenuExpanded = false
         s.searchSource = if (s.noGoogle) SearchSource.OSM else s.defaultSearchSource
         previousQuery = model.query
-        model.typed(model.query)
+        model.query = ""
+        model.typed("")
         searchOpen = true
     }
     LaunchedEffect(model.searchPrompt) {
@@ -223,23 +224,52 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 122.dp)
-                    .shadow(6.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(interfaceAccent.copy(alpha = 0.95f))
-                    .tap { s.streetViewCoverage = false }
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                    .padding(top = 122.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Filled.Streetview, null, tint = interfaceOnAccent, modifier = Modifier.size(16.dp))
-                Text(
-                    kt("Street View · tap any blue line", "Street View · klepněte na modrou čáru"),
-                    color = interfaceOnAccent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Icon(Icons.Filled.Close, kt("Turn off", "Vypnout"), tint = interfaceOnAccent.copy(alpha = 0.9f), modifier = Modifier.size(15.dp))
+                Row(
+                    Modifier
+                        .shadow(6.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(interfaceAccent.copy(alpha = 0.95f))
+                        .tap { s.streetViewCoverage = false }
+                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Filled.Streetview, null, tint = interfaceOnAccent, modifier = Modifier.size(16.dp))
+                    Text(
+                        kt("Street View", "Street View"),
+                        color = interfaceOnAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Icon(Icons.Filled.Close, kt("Turn off", "Vypnout"), tint = interfaceOnAccent.copy(alpha = 0.9f), modifier = Modifier.size(15.dp))
+                }
+                Row(
+                    Modifier
+                        .shadow(6.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(if (model.hideMapPois) interfaceAccent else interfaceSheet.copy(alpha = 0.95f))
+                        .tap { model.hideMapPois = !model.hideMapPois }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        if (model.hideMapPois) Icons.Filled.VisibilityOff else Icons.Filled.Place,
+                        null,
+                        tint = if (model.hideMapPois) interfaceOnAccent else interfaceAccentText,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        if (model.hideMapPois) kt("Icons off", "Ikonky skryty") else kt("Hide icons", "Skrýt ikonky"),
+                        color = if (model.hideMapPois) interfaceOnAccent else primaryText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
         if (showVehicleSheet) {
@@ -318,19 +348,39 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                 BottomSheet(detent, { if (active) model.detent = it }, full, placePeekHeight, opaque = true,
                                     halfFraction = placeHalf,
                                     dismissOnDragFromExpanded = false, detentAnimationMillis = MAP_CARD_MOTION_MS, stablePeekContent = true, acceptsInput = active, onDismiss = { if (active) model.closePlace() },
-                                    floatingAbove = if (active && model.placeIndoorPlan?.first == shown.id && detent != SheetDetent.FULL) {
+                                    floatingAbove = if (active && detent != SheetDetent.FULL &&
+                                        (model.placeIndoorPlan?.first == shown.id ||
+                                            (s.standardMap && s.activeMapboxToken != null && !s.satellite && CityBoundaryLookup.isGeographicCandidate(shown)))) {
                                         {
-                                            Row(
-                                                Modifier
-                                                    .clip(CircleShape)
-                                                    .glass(CircleShape, solid = true)
-                                                    .tap { model.openIndoor(shown) }
-                                                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Icon(Icons.Filled.Apartment, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
-                                                Text(kt("Indoor floors", "Patra uvnitř"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                if (model.placeIndoorPlan?.first == shown.id) {
+                                                    Row(
+                                                        Modifier
+                                                            .clip(CircleShape)
+                                                            .glass(CircleShape, solid = true)
+                                                            .tap { model.openIndoor(shown) }
+                                                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        Icon(Icons.Filled.Apartment, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                                                        Text(kt("Indoor floors", "Patra uvnitř"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                                                    }
+                                                }
+                                                if (s.standardMap && s.activeMapboxToken != null && !s.satellite && CityBoundaryLookup.isGeographicCandidate(shown)) {
+                                                    Row(
+                                                        Modifier
+                                                            .clip(CircleShape)
+                                                            .glass(CircleShape, solid = true)
+                                                            .tap { model.startFlyover(shown) }
+                                                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        Icon(Icons.Filled.ViewInAr, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                                                        Text(kt("3D Flyover", "3D Flyover"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                                                    }
+                                                }
                                             }
                                         }
                                     } else null,
@@ -528,7 +578,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     }
     if (searchOpen) {
         fun dismiss() {
-            model.query = previousQuery
+            model.query = if (model.results.isNotEmpty()) previousQuery else ""
             model.typed("")
             searchOpen = false
         }
@@ -628,7 +678,7 @@ private fun SearchBar(
             BasicTextField(model.query, { q -> model.query = q; model.typed(q) },
                 Modifier.weight(1f).focusRequester(requester),
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 19.sp, fontWeight = FontWeight.Medium, color = primaryText, fontFamily = Rounded),
+                textStyle = TextStyle(fontSize = 19.sp, fontWeight = FontWeight.Medium, color = primaryText, fontFamily = LocalAppFont.current),
                 cursorBrush = SolidColor(mapControlTint),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { if (model.query.isNotBlank()) { finish(); model.search() } }),

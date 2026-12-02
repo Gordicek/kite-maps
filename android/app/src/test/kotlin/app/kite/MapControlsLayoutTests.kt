@@ -15,9 +15,12 @@ class MapControlsLayoutTests {
             .withRemoved(MapControlId.PARKING)
         assertTrue(MapControlId.ZOOM_IN in browse)
         assertFalse(MapControlId.PARKING in browse)
-        assertEquals(0f, browse.get(MapControlId.ZOOM_IN)!!.x, 0.001f)
-        // Horizontally aligns cleanly with MAP_LOOK (y = 0.376f) on the opposite rail.
-        assertEquals(0.376f, browse.get(MapControlId.ZOOM_IN)!!.y, 0.001f)
+        // Free placement preserves exact dropped coordinates without teleporting.
+        assertEquals(0.05f, browse.get(MapControlId.ZOOM_IN)!!.x, 0.001f)
+        assertEquals(0.37f, browse.get(MapControlId.ZOOM_IN)!!.y, 0.001f)
+        val snapped = browse.snapPosition(MapControlId.ZOOM_IN, 0.05f, 0.37f)
+        assertEquals(0f, snapped.x, 0.001f)
+        assertEquals(0.376f, snapped.y, 0.001f)
 
         val decodedBrowse = MapControlsLayout.decode(browse.encode(), MapControlMode.BROWSE)
         assertEquals(browse, decodedBrowse)
@@ -29,7 +32,7 @@ class MapControlsLayoutTests {
         assertTrue(MapControlId.SPEEDOMETER in navDrive)
         assertEquals(0f, navDrive.get(MapControlId.SPEEDOMETER)!!.x, 0.001f)
         assertEquals(1f, navDrive.get(MapControlId.VOICE)!!.x, 0.001f)
-        assertEquals(0f, navDrive.get(MapControlId.SHARE_ETA)!!.x, 0.001f)
+        assertEquals(0.04f, navDrive.get(MapControlId.SHARE_ETA)!!.x, 0.001f)
         assertEquals(navDrive, MapControlsLayout.decode(navDrive.encode(), MapControlMode.NAV_DRIVE))
 
         val navBike = MapControlsLayout.defaultNavigation(MapControlMode.NAV_BIKE)

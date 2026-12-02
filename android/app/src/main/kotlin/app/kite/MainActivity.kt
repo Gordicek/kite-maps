@@ -380,7 +380,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         kiteMap.refreshPoiDensity()
         kiteMap.refreshGooglePlaces()
     }
-    LaunchedEffect(s.googleMapPlaces, s.openMapPlaces, s.openPlaceGroups, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, s.transitLines, s.streetViewCoverage, model.streetView != null, s.noGoogle, model.tab, model.mapNavigator != null, model.transitGuidance != null, model.directions != null, model.cruise != null, model.searching, model.results.isEmpty()) {
+    LaunchedEffect(s.googleMapPlaces, s.openMapPlaces, s.openPlaceGroups, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, s.transitLines, s.streetViewCoverage, model.streetView != null, model.hideMapPois, s.noGoogle, model.tab, model.mapNavigator != null, model.transitGuidance != null, model.directions != null, model.cruise != null, model.searching, model.results.isEmpty()) {
         kiteMap.refreshGooglePlaces()
         scenery.applyOutdoorLayers()
         scenery.showTransit(s.transitLines && model.nav == null && model.transitGuidance == null)
@@ -538,7 +538,12 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val panorama = model.streetView
-        val mapPane = if (panorama == null) maxHeight else maxHeight * if (model.streetViewMapExpanded) 0.58f else 0.30f
+        val targetMapPane = if (panorama == null) maxHeight else maxHeight * if (model.streetViewMapExpanded) 0.56f else 0.34f
+        val mapPane by androidx.compose.animation.core.animateDpAsState(
+            targetValue = targetMapPane,
+            animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.88f, stiffness = 420f),
+            label = "streetViewMapPane",
+        )
         val useMapMarker = !inPip && (model.stopSearch != null || model.placingStop || model.placingEndpoint != null ||
             model.transitGuidance?.overviewing == true)
         SideEffect {
@@ -571,6 +576,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             model.controlsEditorMode != null -> ScreenStage.ControlsEditor(requireNotNull(model.controlsEditorMode))
             model.offlineSelecting -> ScreenStage.OfflineSelect
             panorama != null -> ScreenStage.StreetView(panorama)
+            model.flyover != null -> ScreenStage.Flyover(requireNotNull(model.flyover))
             model.indoorView != null -> ScreenStage.Indoor(requireNotNull(model.indoorView))
             model.profileRoute != null -> ScreenStage.Profile(requireNotNull(model.profileRoute))
             model.placingEndpoint != null -> ScreenStage.EndpointPin
@@ -660,6 +666,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                     is ScreenStage.ControlsEditor -> MapControlsEditorScreen(current.initialMode) { model.controlsEditorMode = null }
                     ScreenStage.OfflineSelect -> OfflineViewportPicker(model) { x, y -> scenery.pointAt(x, y) ?: kiteMap.pointAt(x, y) }
                     is ScreenStage.StreetView -> StreetViewScreen(model, current.panorama, mapPane, showingMapbox)
+                    is ScreenStage.Flyover -> FlyoverOverlay(model, scenery)
                     is ScreenStage.Indoor -> IndoorFloorOverlay(model, current.view)
                     is ScreenStage.Profile -> RouteProfileOverlay(model, current.route)
                     ScreenStage.EndpointPin -> EndpointPinOverlay(model, showingMapbox) { scenery.centerPoint() ?: kiteMap.centerPoint() }
@@ -817,6 +824,7 @@ private sealed interface ScreenStage {
     data class ControlsEditor(val initialMode: MapControlMode) : ScreenStage { override val key = "controlsEditor" }
     data object OfflineSelect : ScreenStage { override val key = "offline" }
     data class StreetView(val panorama: StreetViewRequest) : ScreenStage { override val key = "streetView" }
+    data class Flyover(val state: AppModel.FlyoverState) : ScreenStage { override val key = "flyover" }
     data class Indoor(val view: AppModel.IndoorView) : ScreenStage { override val key = "indoor" }
     data class Profile(val route: app.kite.core.Route) : ScreenStage { override val key = "profile" }
     data object EndpointPin : ScreenStage { override val key = "endpointPin" }

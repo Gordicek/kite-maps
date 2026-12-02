@@ -111,7 +111,10 @@ internal object AmbientPlacesCache {
                 val sp = (m["sp"] as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: 3_800.0
                 val savedAt = (m["at"] as? Number)?.toLong() ?: continue
                 if (now - savedAt > MAX_AGE_MS) continue
-                val places = (m["p"] as? List<*>)?.mapNotNull { it.asMap()?.let(::fromSlimMap) }.orEmpty()
+                val freshFuel = now - savedAt <= FRESH_MS
+                val places = (m["p"] as? List<*>)?.mapNotNull {
+                    it.asMap()?.let(::fromSlimMap)?.let { p -> if (freshFuel) p else p.copy(fuelPrice = null) }
+                }.orEmpty()
                 if (places.isNotEmpty()) entries[key] = Entry(lat, lng, zb, sp, savedAt, places)
             }
         }

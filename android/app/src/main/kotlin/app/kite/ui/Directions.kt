@@ -1646,7 +1646,7 @@ fun PickerSearchField(
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (query.isEmpty()) Text(localizeLabel(prompt), fontSize = KType.body, color = secondaryText)
             BasicTextField(query, onQuery, Modifier.fillMaxWidth().focusRequester(requester).onFocusChanged { if (it.isFocused) onFocused() }, singleLine = true,
-                textStyle = TextStyle(fontSize = KType.body, color = primaryText, fontFamily = Rounded), cursorBrush = SolidColor(interfaceAccent),
+                textStyle = TextStyle(fontSize = KType.body, color = primaryText, fontFamily = LocalAppFont.current), cursorBrush = SolidColor(interfaceAccent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onSearch() }))
         }
         if (query.isNotEmpty()) Icon(Icons.Filled.Cancel, localizeLabel("Clear"), tint = secondaryText, modifier = Modifier.size(20.dp).tap { onQuery("") })

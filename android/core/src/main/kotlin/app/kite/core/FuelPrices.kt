@@ -46,7 +46,21 @@ object FuelPrices {
     private var czStationsCheckedAt = 0L
     private var czFetchedDay: LocalDate? = null
     private var czStations = emptyList<Station>()
-    private val globusCache = LinkedHashMap<String, Pair<LocalDate, Quote>>()
+    private val globusCache = LinkedHashMap<String, Triple<LocalDate, Long, Quote>>()
+    private val webFuelCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Quote>>()
+
+    fun cachedWebQuote(key: String): Quote? {
+        val now = System.currentTimeMillis()
+        val entry = webFuelCache[key] ?: return null
+        return if (now - entry.first <= 30 * 60_000L) entry.second else {
+            webFuelCache.remove(key)
+            null
+        }
+    }
+
+    fun putWebQuote(key: String, quote: Quote) {
+        webFuelCache[key] = System.currentTimeMillis() to quote
+    }
 
     private data class GlobusStore(val slug: String, val pos: LatLng)
     private val globusStores = listOf(
@@ -139,7 +153,7 @@ object FuelPrices {
      * - Great Britain: GB open fuel CSV feed.
      */
     suspend fun quotes(places: List<Place>, forceRefresh: Boolean = false): Map<String, Quote> {
-        val candidates = places.filter { it.fuelPrice == null && isStation(it) && !isEvCharger(it) }
+        val candidates = places.filter { (forceRefresh || it.fuelPrice == null) && isStation(it) && !isEvCharger(it) }
         if (candidates.isEmpty()) return emptyMap()
         return withContext(Dispatchers.IO) {
             val out = LinkedHashMap<String, Quote>()
@@ -147,7 +161,7 @@ object FuelPrices {
             val cz = candidates.filter { nearCzechia(it.location) }
             val at = candidates.filter { nearAustria(it.location) && !nearCzechia(it.location) }
             coroutineScope {
-                val gbTask = async { if (gb.isNotEmpty()) fetchGbQuotes(gb) else emptyMap() }
+                val gbTask = async { if (gb.isNotEmpty()) fetchGbQuotes(gb, forceRefresh) else emptyMap() }
                 val czTask = async { if (cz.isNotEmpty()) fetchCzechQuotes(cz, forceRefresh) else emptyMap() }
                 val atTask = async { if (at.isNotEmpty()) fetchAustriaQuotes(at) else emptyMap() }
                 out.putAll(gbTask.await())
@@ -158,10 +172,11 @@ object FuelPrices {
         }
     }
 
-    private suspend fun fetchGbQuotes(candidates: List<Place>): Map<String, Quote> {
+    private suspend fun fetchGbQuotes(candidates: List<Place>, forceRefresh: Boolean = false): Map<String, Quote> {
         val now = System.currentTimeMillis() / 1000
+        val ttl = if (stations.isEmpty() || forceRefresh) 15 * 60 else 3 * 60 * 60
         val data = lock.withLock {
-            if (now - checkedAt >= if (stations.isEmpty()) 15 * 60 else 3 * 60 * 60) {
+            if (now - checkedAt >= ttl) {
                 val incoming = try {
                     val response = Http.get(GB_FEED)
                     if (!response.ok) emptyList() else GZIPInputStream(response.body.inputStream()).bufferedReader().use(::readStations)
@@ -523,13 +538,15 @@ object FuelPrices {
             val fetchedGlobus = coroutineScope {
                 globusHits.map { (p, store) ->
                     async {
-                        val cached = czLock.withLock { globusCache[store.slug]?.takeIf { it.first == today }?.second }
+                        val cached = czLock.withLock {
+                            globusCache[store.slug]?.takeIf { it.first == today && now - it.second < minTtl }?.third
+                        }
                         val quote = cached ?: runCatching {
                             val url = "https://www.globus.cz/${store.slug}/sluzby/cerpaci-stanice-a-myci-linka"
                             val resp = Http.get(url, browserHeaders)
                             if (resp.ok) parseGlobusHtml(resp.text, now) else null
                         }.getOrNull()?.also { fresh ->
-                            czLock.withLock { globusCache[store.slug] = today to fresh }
+                            czLock.withLock { globusCache[store.slug] = Triple(today, now, fresh) }
                         }
                         p.id to quote
                     }

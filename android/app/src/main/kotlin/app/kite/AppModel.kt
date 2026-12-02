@@ -269,12 +269,14 @@ class AppModel {
     var placesMenuExpanded by mutableStateOf(false)
     var offlineSelecting by mutableStateOf(false)
     var offlineSettingsRequested by mutableStateOf(false)
+    var preserveSettingsSubscreen by mutableStateOf(false)
 
     fun resetSettingsRoot() {
         settingsScreenName = "MENU"
         settingsTrail = emptyList()
         settingsTarget = null
         offlineSettingsRequested = false
+        preserveSettingsSubscreen = false
     }
     var offlineMapShown by mutableStateOf(false)
     var offlineFocus by mutableStateOf<Pair<LatLng, Double>?>(null)
@@ -354,6 +356,8 @@ class AppModel {
     var browseLook by mutableStateOf(settings.browseMapLook)
     /** Whether the browse map is following you in 3D or 2D; dragging the map stops it. */
     var browseFollowing by mutableStateOf(false)
+    /** Temporary toggle to hide all ambient Google & OSM map POI icons (e.g. for Street View blue lines). */
+    var hideMapPois by mutableStateOf(false)
     /** Street View opened from a place. */
     var streetView by mutableStateOf<StreetViewRequest?>(null)
         private set
@@ -362,16 +366,78 @@ class AppModel {
         private set
     var streetViewTap by mutableStateOf<Pair<LatLng, Long>?>(null)
         private set
+    /** Place card opened from a POI tap on the Street View split map (keeps Street View open underneath). */
+    var streetViewPlace by mutableStateOf<Place?>(null)
+        private set
+    private var streetViewPlaceJob: Job? = null
     private var beforeStreetView: CameraPosition? = null
     private var streetViewTapNumber = 0L
+
+    data class FlyoverState(
+        val title: String,
+        val center: LatLng,
+        val zoom: Double,
+        val pitch: Double = 62.0,
+        val paused: Boolean = false,
+        val speed: Float = 1.0f,
+        val startBearing: Double = 0.0,
+    )
+    var flyover by mutableStateOf<FlyoverState?>(null)
+    private var beforeFlyover: CameraPosition? = null
+
+    fun startFlyover(place: Place) {
+        val current = visibleCamera?.invoke() ?: map?.cameraPosition
+        beforeFlyover = current
+        browseFollowing = false
+        val zoom = if (CityBoundaryLookup.isGeographicCandidate(place)) 15.8 else 16.8
+        flyover = FlyoverState(
+            title = place.name,
+            center = place.location,
+            zoom = zoom,
+            pitch = 62.0,
+            startBearing = current?.bearing ?: 0.0,
+        )
+    }
+
+    fun stopFlyover() {
+        flyover = null
+        val prev = beforeFlyover
+        beforeFlyover = null
+        if (prev != null) map?.let { MapCam.animate(it, prev, ms = 420, native = nativeCamera, keepPadding = true) }
+    }
 
     fun openStreetView(request: StreetViewRequest) {
         if (streetView == null) beforeStreetView = visibleCamera?.invoke() ?: map?.cameraPosition
         browseFollowing = false
+        streetViewPlace = null
         streetView = request
     }
 
+    fun openStreetViewPlace(place: Place) {
+        streetViewPlaceJob?.cancel()
+        val withDist = place.copy(distanceMeters = userLatLng?.distanceTo(place.location))
+        streetViewPlace = withDist
+        if (settings.noGoogle || (withDist.featureId != null && withDist.rating != null && !withDist.address.isNullOrBlank())) return
+        streetViewPlaceJob = scope.launch {
+            val found = runCatching {
+                GoogleClient.shared.search(withDist.name, withDist.location, 400.0, pages = 1)
+            }.getOrDefault(emptyList())
+            val best = found.filter { it.location.distanceTo(withDist.location) < 160 && similarNames(it.name, withDist.name) }
+                .minByOrNull { it.location.distanceTo(withDist.location) } ?: return@launch
+            if (streetViewPlace?.id == withDist.id) {
+                streetViewPlace = best.copy(distanceMeters = userLatLng?.distanceTo(best.location))
+            }
+        }
+    }
+
+    fun closeStreetViewPlace() {
+        streetViewPlaceJob?.cancel()
+        streetViewPlace = null
+    }
+
     fun closeStreetView() {
+        streetViewPlaceJob?.cancel()
+        streetViewPlace = null
         streetView = null
         streetViewFrame = null
         streetViewTap = null
@@ -379,9 +445,9 @@ class AppModel {
         val camera = beforeStreetView
         beforeStreetView = null
         if (camera != null) scope.launch {
-            // Let the shared map regain its full viewport before restoring the camera.
-            delay(65)
-            if (streetView == null) map?.let { MapCam.animate(it, camera, ms = 0, native = nativeCamera, keepPadding = true) }
+            // Let the shared map regain its full viewport before smoothly restoring the camera.
+            delay(85)
+            if (streetView == null) map?.let { MapCam.animate(it, camera, ms = 240, native = nativeCamera, keepPadding = true) }
         }
     }
 
@@ -636,9 +702,12 @@ class AppModel {
         return Pair(center, span.takeIf { it.isFinite() && it > 0 }?.coerceIn(1_500.0, 120_000.0))
     }
 
+    private var searchGeneration = 0
+
     fun search(text: String? = null, title: String? = null, fromMap: Boolean = false) {
         val q = (text ?: query).trim()
         if (q.isEmpty()) return
+        val gen = ++searchGeneration
         closeTransitStop()
         if (title == null && MapLinks.looksLikeLink(q)) { openLink(q); return }
         query = title ?: q
@@ -738,10 +807,12 @@ class AppModel {
                 val fuelResults = places
                 scope.launch(Dispatchers.IO) {
                     val quotes = FuelPrices.quotes(fuelResults)
-                    if (quotes.isNotEmpty() && results === fuelResults) {
+                    if (quotes.isNotEmpty() && searchGeneration == gen) {
                         withContext(Dispatchers.Main) {
-                            searchFuelQuotes = quotes
-                            mapTick++
+                            if (searchGeneration == gen) {
+                                searchFuelQuotes = quotes
+                                mapTick++
+                            }
                         }
                     }
                 }
@@ -1154,8 +1225,8 @@ class AppModel {
         maybeFetchPlacePrice(p)
     }
 
-    private fun maybeFetchPlacePrice(p: Place) {
-        if (settings.noGoogle || p.featureId == null || p.priceText != null || p.priceLevel != null || !isDiningPlace(p)) return
+    private fun maybeFetchPlacePrice(p: Place, force: Boolean = false) {
+        if (settings.noGoogle || p.featureId == null || (!force && (p.priceText != null || p.priceLevel != null)) || !isDiningPlace(p)) return
         val targetId = p.id
         val fid = p.featureId
         placePriceJob?.cancel()
@@ -1251,6 +1322,9 @@ class AppModel {
             detent = SheetDetent.HALF
             if (!restoreViewport) return
             frameSearchResults(results)
+        } else {
+            query = ""
+            suggestions = SuggestParser.Result()
         }
     }
 
@@ -1305,8 +1379,21 @@ class AppModel {
         scope.launch {
             val found = runCatching { GoogleClient.shared.search(q, p.location, 1_000.0, pages = 1) }.getOrDefault(emptyList())
             val fresh = found.firstOrNull { it.location.distanceTo(p.location) < 150 && similarNames(it.name, p.name) } ?: return@launch
-            if (selected?.id == p.id) selected = selected?.copy(statusText = fresh.statusText, openNow = fresh.openNow,
-                hours = fresh.hours, permanentlyClosed = fresh.permanentlyClosed)
+            if (selected?.id == p.id) {
+                val updated = selected?.copy(
+                    statusText = fresh.statusText,
+                    openNow = fresh.openNow,
+                    hours = fresh.hours,
+                    permanentlyClosed = fresh.permanentlyClosed,
+                    priceText = fresh.priceText ?: selected?.priceText,
+                    priceLevel = fresh.priceLevel ?: selected?.priceLevel,
+                    avgPricePerPerson = fresh.avgPricePerPerson ?: selected?.avgPricePerPerson,
+                    rating = fresh.rating ?: selected?.rating,
+                    reviewCount = fresh.reviewCount ?: selected?.reviewCount,
+                )
+                selected = updated
+                if (updated != null && isDiningPlace(updated)) maybeFetchPlacePrice(updated, force = true)
+            }
         }
     }
 
@@ -1570,7 +1657,6 @@ class AppModel {
         val d = directions ?: return
         if (!d.transit && d.mode == m) return
         edit { it.copy(transit = false, mode = m, selected = 0, startRequested = false, readyToStartRouteId = null) }
-        settings.defaultMode = m
         if (m !in d.routes && m !in d.loading) loadPlan()
         frameRoute()
     }
@@ -3255,8 +3341,10 @@ class AppModel {
         }
         val at = android.os.SystemClock.elapsedRealtime()
         val delta = if (headingOverlayDeg.isNaN()) 999.0 else Geo.diff(heading, headingOverlayDeg)
-        val minInterval = if (currentCompass) 64L else 33L
-        if (delta >= 0.8 && at - headingOverlayAt >= minInterval) {
+        // When the entire map rotates with the compass, mutating GeoJSON 15x/sec over 3D buildings stalls frames.
+        val minInterval = if (currentCompass) 480L else 180L
+        val minDelta = if (currentCompass) 8.0 else 3.0
+        if (delta >= minDelta && at - headingOverlayAt >= minInterval) {
             headingOverlayAt = at
             headingOverlayDeg = heading
             refreshPosition?.invoke()
@@ -3280,7 +3368,7 @@ class AppModel {
                 val turn = NavGlide.shortestTurn(shown, compassTarget)
                 val dt = if (previous == 0L) 1.0 / 60 else ((now - previous) / 1e9).coerceIn(0.0, 0.05)
                 previous = now
-                if (abs(turn) < 0.05) {
+                if (abs(turn) < 0.15) {
                     if (!currentCompass) {
                         if (shown != compassTarget) {
                             shown = compassTarget
@@ -3291,9 +3379,13 @@ class AppModel {
                         }
                         break
                     }
+                    // Sleep until phoneHeading actually moves instead of spinning at 120Hz forever.
+                    delay(48)
+                    previous = 0L
+                    shown = visibleCamera?.invoke()?.bearing ?: shown
                     continue
                 }
-                shown = (shown + turn * (1 - exp(-dt / 0.065)) + 360) % 360
+                shown = (shown + turn * (1 - exp(-dt / 0.028)) + 360) % 360
                 if (rotateMapBearing?.invoke(shown) != true) {
                     val current = m.cameraPosition
                     m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(current).bearing(shown).build()))
@@ -3326,12 +3418,17 @@ class AppModel {
         if (!browseFollowing || nav != null) return
         if (!entering && (selected != null || results.isNotEmpty() || directions != null || indoorView != null || glide.mapTouched)) return
         val current = visibleCamera?.invoke() ?: m.cameraPosition
-        val course = if (settings.browseNorthUp) 0.0 else phoneHeading ?: f.course.takeIf { f.courseKnown } ?: current.bearing
+        val compassActive = !settings.browseNorthUp
+        val course = if (settings.browseNorthUp) 0.0 else if (entering) (phoneHeading ?: f.course.takeIf { f.courseKnown } ?: current.bearing) else current.bearing
         val meters = if (closer) 72.0 else if (browseLook == MapLook.TILTED) 700.0 else 950.0
         val zoom = if (entering) max(current.zoom, MapCam.zoomFor(meters, f.lat, mapWidthDp)) else current.zoom
-        if (!entering && current.target?.kite()?.distanceTo(f.coord)?.let { it < 9 } == true && Geo.diff(current.bearing, course) < 4) return
+        val movedMeters = current.target?.kite()?.distanceTo(f.coord) ?: Double.MAX_VALUE
+        if (!entering) {
+            if (compassActive && movedMeters < 12.0) return
+            if (!compassActive && movedMeters < 9.0 && Geo.diff(current.bearing, course) < 4.0) return
+        }
         val pos = CameraPosition.Builder().target(f.coord.ml()).zoom(zoom).tilt(browsePitch).bearing(course).build()
-        MapCam.animate(m, pos, ms = if (entering) 300 else 260, native = nativeCamera)
+        MapCam.animate(m, pos, ms = if (entering) 300 else if (compassActive) 160 else 260, native = nativeCamera)
     }
 
     // Map
@@ -3449,6 +3546,7 @@ class AppModel {
     }
 
     fun pickOfflineViewport() {
+        preserveSettingsSubscreen = true
         tab = AppTab.MAP
         offlineSelecting = true
         browseFollowing = false

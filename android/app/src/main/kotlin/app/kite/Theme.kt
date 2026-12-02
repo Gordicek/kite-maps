@@ -175,6 +175,23 @@ val Rounded: FontFamily = FontFamily(
     }
 )
 
+private val CompactSans: FontFamily by lazy {
+    runCatching {
+        android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)?.let(::FontFamily)
+    }.getOrNull() ?: FontFamily.SansSerif
+}
+
+fun fontFamilyFor(font: AppFont): FontFamily = when (font) {
+    AppFont.ROUNDED -> Rounded
+    AppFont.SYSTEM -> FontFamily.Default
+    AppFont.CLEAN -> FontFamily.SansSerif
+    AppFont.COMPACT -> CompactSans
+    AppFont.EDITORIAL -> FontFamily.Serif
+    AppFont.MONO -> FontFamily.Monospace
+}
+
+val LocalAppFont = staticCompositionLocalOf { Rounded }
+
 /** Text sizes matching iOS's at the "xLarge" type size the iPhone app never goes below. */
 object KType {
     val largeTitle = 36.sp
@@ -350,31 +367,35 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
         onSurfaceVariant = scheme.onSurfaceVariant.withContrast(animatedTones.surface, Vela.primary(dark)),
     ) else scheme
     val mapBadges = MapIcons.BadgeColors(defaultTones.sheet.toArgb(), scheme.onSurface.toArgb(), accent.toArgb(), onAccent.toArgb())
-    val type = remember {
+    val activeFont = remember(AppSettings.appFont) { fontFamilyFor(AppSettings.appFont) }
+    val type = remember(activeFont) {
         val base = Typography()
         Typography(
-            displayLarge = base.displayLarge.copy(fontFamily = Rounded),
-            headlineLarge = base.headlineLarge.copy(fontFamily = Rounded),
-            headlineMedium = base.headlineMedium.copy(fontFamily = Rounded),
-            titleLarge = base.titleLarge.copy(fontFamily = Rounded, fontSize = KType.title3),
-            titleMedium = base.titleMedium.copy(fontFamily = Rounded, fontSize = KType.headline),
-            titleSmall = base.titleSmall.copy(fontFamily = Rounded),
-            bodyLarge = base.bodyLarge.copy(fontFamily = Rounded, fontSize = KType.body),
-            bodyMedium = base.bodyMedium.copy(fontFamily = Rounded, fontSize = KType.subheadline),
-            bodySmall = base.bodySmall.copy(fontFamily = Rounded, fontSize = KType.footnote),
-            labelLarge = base.labelLarge.copy(fontFamily = Rounded, fontSize = KType.callout),
-            labelMedium = base.labelMedium.copy(fontFamily = Rounded),
-            labelSmall = base.labelSmall.copy(fontFamily = Rounded),
+            displayLarge = base.displayLarge.copy(fontFamily = activeFont),
+            displayMedium = base.displayMedium.copy(fontFamily = activeFont),
+            displaySmall = base.displaySmall.copy(fontFamily = activeFont),
+            headlineLarge = base.headlineLarge.copy(fontFamily = activeFont),
+            headlineMedium = base.headlineMedium.copy(fontFamily = activeFont),
+            headlineSmall = base.headlineSmall.copy(fontFamily = activeFont),
+            titleLarge = base.titleLarge.copy(fontFamily = activeFont, fontSize = KType.title3),
+            titleMedium = base.titleMedium.copy(fontFamily = activeFont, fontSize = KType.headline),
+            titleSmall = base.titleSmall.copy(fontFamily = activeFont),
+            bodyLarge = base.bodyLarge.copy(fontFamily = activeFont, fontSize = KType.body),
+            bodyMedium = base.bodyMedium.copy(fontFamily = activeFont, fontSize = KType.subheadline),
+            bodySmall = base.bodySmall.copy(fontFamily = activeFont, fontSize = KType.footnote),
+            labelLarge = base.labelLarge.copy(fontFamily = activeFont, fontSize = KType.callout),
+            labelMedium = base.labelMedium.copy(fontFamily = activeFont),
+            labelSmall = base.labelSmall.copy(fontFamily = activeFont),
         )
     }
     CompositionLocalProvider(LocalDark provides dark, LocalBaseDark provides baseDark, LocalMapBadgeColors provides mapBadges,
         LocalMapChrome provides chrome, LocalInterfaceScheme provides displayScheme.takeIf { selected != null || animatedTones != null },
-        LocalPanelTones provides animatedTones,
+        LocalPanelTones provides animatedTones, LocalAppFont provides activeFont,
         LocalWallpaperPalettes provides wallpaper, LocalSettingsPalette provides selected) {
         MaterialExpressiveTheme(colorScheme = displayScheme, typography = type, motionScheme = MotionScheme.expressive()) {
             CompositionLocalProvider(
                 LocalContentColor provides displayScheme.onSurface,
-                LocalTextStyle provides TextStyle(fontFamily = Rounded, fontSize = KType.body),
+                LocalTextStyle provides TextStyle(fontFamily = activeFont, fontSize = KType.body),
             ) {
                 content()
             }

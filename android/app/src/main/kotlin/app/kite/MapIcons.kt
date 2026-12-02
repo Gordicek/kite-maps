@@ -313,6 +313,36 @@ object MapIcons {
             drawIcon(canvas, icon, RectF(center - halfGlyph, center - halfGlyph, center + halfGlyph, center + halfGlyph), Color.WHITE)
             return true
         }
+        if (theme == MarkerTheme.MODERN) {
+            val pad = size * 0.095f
+            val shape = RectF(pad, pad, size - pad, size - pad)
+            val corner = size * 0.34f
+            // Multi-layer soft elevation shadow
+            canvas.save()
+            canvas.translate(0f, size * 0.035f)
+            canvas.drawRoundRect(shape, corner, corner, paint(c(0x09111E, 0.28f)).apply {
+                maskFilter = android.graphics.BlurMaskFilter(size * 0.065f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+            })
+            canvas.restore()
+            val topTint = mixColor(tint, Color.WHITE, if (emphasized) 0.16f else 0.12f)
+            val bottomTint = shadeColor(tint, if (emphasized) 0.84f else 0.88f)
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(0f, shape.top, 0f, shape.bottom, topTint, bottomTint, Shader.TileMode.CLAMP)
+            }
+            canvas.drawRoundRect(shape, corner, corner, fillPaint)
+            // Subtle luminous inner highlight rim
+            val inset = size * 0.036f
+            val inner = RectF(shape.left + inset, shape.top + inset, shape.right - inset, shape.bottom - inset)
+            canvas.drawRoundRect(inner, (corner - inset).coerceAtLeast(2f), (corner - inset).coerceAtLeast(2f),
+                paint(Color.argb(115, 255, 255, 255), Paint.Style.STROKE, size * 0.032f))
+            // Crisp outer frame
+            canvas.drawRoundRect(shape, corner, corner, paint(Color.WHITE, Paint.Style.STROKE, size * 0.056f))
+            val dot = icon == Icons.Filled.FiberManualRecord
+            val halfGlyph = size * if (dot) 0.135f else 0.25f
+            val center = size / 2f
+            drawIcon(canvas, icon, RectF(center - halfGlyph, center - halfGlyph, center + halfGlyph, center + halfGlyph), Color.WHITE)
+            return true
+        }
         if (theme.assetPack != null) {
             val center = size / 2f
             val radius = size * 0.43f

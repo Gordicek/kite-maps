@@ -24,15 +24,15 @@ This is a hobby project built on [MatteoFX1's Kite Maps](https://github.com/Matt
 
 Updates of this fork signed with the same certificate install over earlier Kite Driving builds. See [the full Android changelog](docs/ANDROID-CHANGES.md) for what differs from the original Kite. For the original releases and the iPhone app, see [upstream Kite Maps](https://github.com/MatteoFX1/kite-maps).
 
-## Features at a glance
+## Features at a glance (v1.0.0)
 
 | Map and places | Routes and navigation |
 | --- | --- |
-| Mapbox Standard, OpenFreeMap, satellite imagery and downloadable map areas | Driving, cycling, walking and public transport |
-| 3D terrain, buildings, trees and street lamps, hiking and cycling layers | Route-engine choice, alternative route times, reorderable stops and map-based picking |
-| Day and night palettes, sunrise and sunset, Material 3 wallpaper colors and three icon packs | Lane guidance, road alerts, traffic on the route and nearby parking on arrival |
-| Google and OpenStreetMap places, indoor floors, interactive Street View and saved lists | Transit departures and transfers, route weather, elevation profiles and surface information |
-| Czech interface, voice guidance and dictation | Picture-in-picture, Android shortcuts, live trip notifications and route imports |
+| Mapbox Standard 3D, **3D Flyover tours**, OpenFreeMap, satellite (Google HD, ČÚZK Ortofoto, Esri) and offline maps | Driving, cycling, walking and color-coded public transport |
+| **Visual Layers sheet** (Street View, Traffic, Transit, Hiking, Cycling, 3D, Rain Radar, Alerts) + Detailed mode | Route-engine choice, Horizon 3D perspective lanes, 6 vehicle markers and smooth 60/120Hz route trimming |
+| Calibrated dark & day themes, **6 app fonts**, Material 3 wallpaper colors, **4 icon packs** (Minimal Crisp default, Kite Pin, M3 Tonal, Kite Modern) | Configurable Road Ahead event strip (6 styles), Waze road reports, speed/live cameras and nearby parking |
+| Google & OpenStreetMap places, **live CZ/AT/UK fuel prices & restaurant pricing**, indoor floors, smooth Street View morph & split place cards | Transit departures, transfers & Czech rail notices, route weather, elevation profiles and **free-drag Map Controls Editor** |
+| Full Czech & English interface, voice guidance, Material 3 voice cards and dictation | Picture-in-picture, Android shortcuts, live trip notifications, backup/restore and route link imports |
 
 Data coverage varies by provider. Transit delays, platforms, indoor floor plans, photos and fuel prices depend on the place or transit feed. Vehicle positions based on schedules or route segments can be estimates. A downloaded map area is for browsing cached maps. Online lookups and route calculation still need a connection.
 
@@ -53,16 +53,18 @@ Big thanks to the people and projects that made this possible.
 | [Horizon Maps](https://github.com/benbishop028-arch/Horizon-Maps), [Publit](https://github.com/elija-7580/Publit) | Map and scenery references, and inspiration for the public transport experience |
 | [Ausbloke's Kite fork](https://github.com/NotDiscordOfficial/kite-maps), [SABRE Plus](https://github.com/nicglazkov/highway-radar-sabre-plus) | Surveillance cameras, saved-place matching, GPS warnings and diagnostics, and Waze integration |
 | [Mapbox](https://www.mapbox.com/), [MapLibre Native](https://maplibre.org/) | Mapbox Standard, map imagery and Directions, and the open map renderer. [Mapbox logo license](licenses/Mapbox-GL-JS.txt) |
-| [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [OpenFreeMap](https://openfreemap.org/), [OpenMapTiles](https://openmaptiles.org/) | Open vector maps, roads, points of interest, indoor map data and geometry |
+| [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [OpenFreeMap](https://openfreemap.org/), [OpenMapTiles](https://openmaptiles.org/), [Nominatim](https://nominatim.openstreetmap.org/) | Open vector maps, roads, points of interest, indoor map data and city/region boundaries |
 | [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API), [Photon](https://photon.komoot.io/), [Postcodes.io](https://postcodes.io/) | OpenStreetMap queries, address lookup and UK postcodes |
 | [FOSSGIS routing](https://routing.openstreetmap.de/), [OSRM](https://project-osrm.org/), [Valhalla](https://valhalla.github.io/valhalla/) | Routing, map matching and route details |
-| [Google Maps](https://maps.google.com/), [Google Street View](https://www.google.com/streetview/), [Waze](https://www.waze.com/live-map) | Optional place data, search, traffic, directions, panoramas and road reports |
-| [Transitous](https://transitous.org/), its feed contributors, [MBTA V3 API](https://api-v3.mbta.com/) | Itineraries, departure boards, real-time transit and supported Boston vehicle data |
-| [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9), [Esri World Hillshade](https://services.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer), [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) | Fallback imagery, hillshade and terrain elevation |
+| [Google Maps](https://maps.google.com/), [Google Street View](https://www.google.com/streetview/), [Waze](https://www.waze.com/live-map) | Optional place data, search, restaurant pricing, traffic, directions, panoramas and road reports |
+| [RainViewer](https://www.rainviewer.com/), [ČHMÚ / CHMI Open Data (CC BY 4.0)](https://opendata.chmi.cz/) | Global precipitation radar tiles and Czech weather radar nowcast |
+| [ČÚZK Ortofoto](https://geoportal.cuzk.cz/), [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9), [Esri World Hillshade](https://services.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer), [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) | Czech orthophoto imagery, fallback satellite imagery, hillshade and terrain elevation |
+| [Transitous](https://transitous.org/), its feed contributors, [České dráhy](https://www.cd.cz/), [RegioJet](https://www.regiojet.cz/), [Leo Express](https://www.leoexpress.com/), [MBTA V3 API](https://api-v3.mbta.com/) | Itineraries, departure boards, real-time transit, Czech rail notices and supported vehicle data |
+| [kdetankovat.cz](https://www.kdetankovat.cz/), [Tank ONO](https://www.tank-ono.cz/), [Globus](https://www.globus.cz/), [ČeskýBenzín](https://www.ceskybenzin.cz/), [E-Control Austria](https://www.spritpreisrechner.at/) | Czech and Austrian live station fuel prices |
 | [Waymarked Trails](https://waymarkedtrails.org/), [Open-Meteo](https://open-meteo.com/) | Walking and cycling overlays, and route weather |
 | [OpenHighways](https://openhighways.uk/), [Transport for London](https://api.tfl.gov.uk/), [Windy Webcams](https://www.windy.com/webcams), [DeFlock](https://deflock.me/) | Road cameras, scenic webcams and surveillance data |
 | [Highway Radar](https://highwayradar.com/), [adsb.lol](https://adsb.lol/), [airplanes.live](https://airplanes.live/) | Optional heatmap and aircraft alerts |
-| [Lucide](https://lucide.dev/), [Google Material Icons](https://github.com/google/material-design-icons) | Two alternate icon packs. [Bundled asset licenses](android/app/src/main/assets/map-icons/) |
+| [OpenStreetMap Carto (CC0)](https://github.com/openstreetmap-carto/openstreetmap-carto/tree/master/symbols), [Lucide](https://lucide.dev/), [Google Material Icons](https://github.com/google/material-design-icons), [Nunito Font (SIL OFL)](https://fonts.google.com/specimen/Nunito) | Map symbols, UI icons and variable rounded typeface. [Bundled asset licenses](android/app/src/main/assets/map-icons/) |
 | [Android](https://developer.android.com/), [Kotlin](https://kotlinlang.org/), [Jetpack Compose](https://developer.android.com/compose), [Coil](https://coil-kt.github.io/coil/), [OkHttp](https://square.github.io/okhttp/), [Gson](https://github.com/google/gson) | App platform, Material 3, images, HTTP and JSON |
 
 The source code is available under [GPL-3.0](LICENSE). Individual dependencies, data providers and bundled assets have their own terms. This fork is an independent community project.

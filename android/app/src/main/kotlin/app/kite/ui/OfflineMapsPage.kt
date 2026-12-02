@@ -262,8 +262,7 @@ internal fun OfflineMapsPage(model: AppModel) {
                                     val c = area.bounds.center
                                     model.offlineFocus = LatLng(c.latitude, c.longitude) to minOf(13.0, area.maxZoom - 1.0)
                                     model.offlineMapShown = true
-                                    model.settingsScreenName = SettingsScreen.MENU.name
-                                    model.settingsTrail = emptyList()
+                                    model.resetSettingsRoot()
                                     model.tab = AppTab.MAP
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -304,8 +303,7 @@ internal fun OfflineMapsPage(model: AppModel) {
             FilledTonalButton(
                 onClick = {
                     model.offlineMapShown = false
-                    model.settingsScreenName = SettingsScreen.MENU.name
-                    model.settingsTrail = emptyList()
+                    model.resetSettingsRoot()
                     model.tab = AppTab.MAP
                 },
                 shape = RoundedCornerShape(14.dp),

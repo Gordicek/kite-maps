@@ -123,10 +123,12 @@ class GoogleClient {
      */
     suspend fun placePrice(place: Place): Triple<String?, Int?, Int?>? {
         val fid = place.featureId ?: return null
+        val cacheKey = "$fid:${if (PlaceContentLanguage.czech) "cs" else "en"}"
         val now = System.currentTimeMillis()
         synchronized(priceCache) {
-            priceCache[fid]?.takeIf { it.expiresAt > now }?.let { return it.info }
+            priceCache[cacheKey]?.takeIf { it.expiresAt > now }?.let { return it.info }
         }
+        warm()
         val body = runCatching { get(previewPlaceFullUrl(fid, place.location), "https://www.google.com/maps/", true) }
             .getOrElse { e -> if (e is CancellationException) throw e; return null }
         val root = GoogleJSON.parse(body) ?: return null
@@ -134,7 +136,7 @@ class GoogleClient {
         val hasPrice = parsed.first != null || parsed.second != null
         val stored = parsed.takeIf { hasPrice }
         val ttl = if (hasPrice) 30 * 60_000L else 5 * 60_000L
-        synchronized(priceCache) { priceCache[fid] = PriceSnapshot(stored, now + ttl) }
+        synchronized(priceCache) { priceCache[cacheKey] = PriceSnapshot(stored, now + ttl) }
         return stored
     }
 

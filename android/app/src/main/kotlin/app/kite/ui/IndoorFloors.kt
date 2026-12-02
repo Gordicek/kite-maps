@@ -67,7 +67,7 @@ fun IndoorFloorOverlay(model: AppModel, view: AppModel.IndoorView) {
         }
         Column(Modifier.align(Alignment.CenterEnd), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            CompassButton(model.mapHeading, model.indoorCompass, onClick = model::toggleIndoorCompass)
+            CompassButton({ model.mapHeading }, model.indoorCompass, onClick = model::toggleIndoorCompass)
             MapFab(Icons.Filled.MyLocation, modifier = Modifier.semantics { contentDescription = currentPosition }) {
                 model.locateIndoors(context)
             }

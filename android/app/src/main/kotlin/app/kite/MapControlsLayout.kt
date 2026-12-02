@@ -124,12 +124,12 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
         var sx = cx
         var gx: Float? = null
         when {
-            cx <= 0.10f -> { sx = 0f; gx = 0f }
-            cx >= 0.90f -> { sx = 1f; gx = 1f }
-            abs(cx - 0.5f) <= 0.042f -> { sx = 0.5f; gx = 0.5f }
+            cx <= 0.055f -> { sx = 0f; gx = 0f }
+            cx >= 0.945f -> { sx = 1f; gx = 1f }
+            abs(cx - 0.5f) <= 0.025f -> { sx = 0.5f; gx = 0.5f }
             else -> {
                 val nearestX = others.minByOrNull { abs(it.x - cx) }
-                if (nearestX != null && abs(nearestX.x - cx) <= 0.042f) {
+                if (nearestX != null && abs(nearestX.x - cx) <= 0.025f) {
                     sx = nearestX.x
                     gx = nearestX.x
                 }
@@ -143,7 +143,7 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
         val sameCol = others.filter { abs(it.x - sx) <= 0.14f }.sortedBy { it.y }
 
         // 1. Midpoint between two adjacent controls in the same column.
-        var bestMidDist = 0.028f
+        var bestMidDist = 0.020f
         for (i in 0 until sameCol.size - 1) {
             val a = sameCol[i].y
             val b = sameCol[i + 1].y
@@ -159,9 +159,9 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
             }
         }
 
-        // 2. Exact uniform spacing (10dp edge gap) above or below a neighbor in the same column.
+        // 2. Exact uniform spacing above or below a neighbor in the same column.
         if (gy == null) {
-            var bestStepDist = 0.028f
+            var bestStepDist = 0.020f
             for (neighbor in sameCol) {
                 for (candidateY in listOf(neighbor.y - stepY, neighbor.y + stepY)) {
                     if (candidateY !in 0f..1f) continue
@@ -179,14 +179,14 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
         // 3. Align vertically (same Y) with a control on another column.
         if (gy == null) {
             val nearestY = others.filter { abs(it.x - sx) > 0.08f }.minByOrNull { abs(it.y - cy) }
-            if (nearestY != null && abs(nearestY.y - cy) <= 0.026f) {
+            if (nearestY != null && abs(nearestY.y - cy) <= 0.018f) {
                 sy = nearestY.y
                 gy = nearestY.y
             }
         }
 
         // 4. Vertical center of the canvas.
-        if (gy == null && abs(cy - 0.5f) <= 0.026f) {
+        if (gy == null && abs(cy - 0.5f) <= 0.018f) {
             sy = 0.5f
             gy = 0.5f
         }
@@ -201,32 +201,8 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
         snapEdges: Boolean = true,
         stepY: Float = EQUAL_STEP_Y,
     ): MapControlsLayout {
-        var (sx, sy) = if (snapEdges) {
-            val snap = snapPosition(id, rawX, rawY, stepY)
-            snap.x to snap.y
-        } else {
-            rawX.coerceIn(0f, 1f) to rawY.coerceIn(0f, 1f)
-        }
-        // Prevent two controls from ever landing on top of each other (e.g. + and - sticking together).
-        val others = items.filter { it.id != id }
-        val minY = (stepY * 0.78f).coerceAtLeast(0.065f)
-        val minX = 0.14f
-        fun overlaps(cx: Float, cy: Float) = others.any { abs(it.x - cx) < minX && abs(it.y - cy) < minY }
-        if (overlaps(sx, sy)) {
-            val step = stepY.coerceIn(0.08f, 0.16f)
-            val candidates = listOf(
-                sx to (sy + step).coerceIn(0f, 1f),
-                sx to (sy - step).coerceIn(0f, 1f),
-                (sx + minX).coerceIn(0f, 1f) to sy,
-                (sx - minX).coerceIn(0f, 1f) to sy,
-                sx to (sy + step * 2).coerceIn(0f, 1f),
-                sx to (sy - step * 2).coerceIn(0f, 1f),
-            )
-            candidates.firstOrNull { (cx, cy) -> !overlaps(cx, cy) }?.let { (cx, cy) ->
-                sx = cx
-                sy = cy
-            }
-        }
+        val sx = rawX.coerceIn(0f, 1f)
+        val sy = rawY.coerceIn(0f, 1f)
         return copy(items = items.map { if (it.id == id) it.copy(x = sx, y = sy) else it })
     }
 

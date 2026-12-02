@@ -110,4 +110,20 @@ class MapAppearanceTests {
         val no3d = StandardBasemap.config(true, MapPalette.default(true), buildings = false, trees = false, indoor = false)
         assertEquals(false, no3d["show3dObjects"])
     }
+
+    @Test fun iconPacksFontsAndControlsLayoutMatchRelease100Spec() {
+        assertEquals(listOf(MarkerTheme.MINIMAL, MarkerTheme.VELA, MarkerTheme.M3_TONAL, MarkerTheme.MODERN), MarkerTheme.selectable)
+        assertEquals(false, MarkerTheme.CLASSIC in MarkerTheme.selectable)
+
+        for (font in AppFont.entries) {
+            assertTrue("Font ${font.name} must resolve cleanly", fontFamilyFor(font) != null)
+        }
+
+        val initial = MapControlsLayout.defaultBrowse()
+        val first = initial.items.first()
+        val moved = initial.withMoved(first.id, 0.37f, 0.62f, snapEdges = true)
+        val updated = moved.get(first.id)!!
+        assertEquals(0.37f, updated.x, 0.0001f)
+        assertEquals(0.62f, updated.y, 0.0001f)
+    }
 }

@@ -73,7 +73,7 @@ private val menu = listOf(
         MenuEntry(SettingsScreen.CAMERAS, "Speed radars, live cameras and road ahead bar", "Radary, živé kamery a lišta událostí před vámi", Icons.Filled.Speed, 0xDC2626),
     ),
     ("Personalization" to "Přizpůsobení") to listOf(
-        MenuEntry(SettingsScreen.APPEARANCE, "Dark themes, Material 3 colors, motion and icon", "Tmavé motivy, barvy Material 3, animace a ikona", Icons.Filled.Palette, 0x815797),
+        MenuEntry(SettingsScreen.APPEARANCE, "Dark themes, fonts, Material 3 colors, motion and icon", "Tmavé motivy, písma, barvy Material 3, animace a ikona", Icons.Filled.Palette, 0x815797),
         MenuEntry(SettingsScreen.PLACES, "Search engine, Home/Work, shortcuts, place card studio & links", "Vyhledávač, Domů/Práce, zkratky, editor karty a odkazy", Icons.Filled.Search, 0x117575),
         MenuEntry(SettingsScreen.LANGUAGE, "App language, voice and units", "Jazyk aplikace, hlas a jednotky", Icons.Filled.Translate, 0x136C7C),
     ),
@@ -114,6 +114,8 @@ internal data class SettingMatch(
 private val wordBreak = Regex("[^\\p{L}\\p{N}]+")
 
 private val searchIndex = listOf(
+    SettingMatch(SettingsScreen.APPEARANCE, "App font", "Písmo aplikace", "font písmo typografie nunito serif mono sans", "App font"),
+    SettingMatch(SettingsScreen.MAP, "Detailed layers sheet", "Podrobný panel vrstev", "vrstvy layers jednoduchý složitý náhled", "Detailed layers sheet"),
     SettingMatch(SettingsScreen.CAMERAS, "Show speed cameras during guidance", "Radary při navigaci", "radar radary speedcam kamery měření"),
     SettingMatch(SettingsScreen.CAMERAS, "Speed cameras only while navigating", "Radary jen při navigaci", "radar navigace waze skrýt"),
     SettingMatch(SettingsScreen.CAMERAS, "Say when I'm over the speed limit", "Upozornění na překročení rychlosti", "rychlost limit audio"),
@@ -234,7 +236,8 @@ internal fun Modifier.settingsTarget(title: String): Modifier {
 
 @Composable
 internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    androidx.activity.compose.BackHandler(enabled = query.isNotEmpty()) { query = "" }
     val focus = LocalFocusManager.current
     fun visit(screen: SettingsScreen, target: String? = null) {
         focus.clearFocus()

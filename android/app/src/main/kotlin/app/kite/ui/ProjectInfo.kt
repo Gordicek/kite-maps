@@ -39,8 +39,8 @@ internal fun ForkChanges(close: () -> Unit) {
     val context = LocalContext.current
     val sections = listOf(
         kt("Map and appearance", "Mapa a vzhled") to kt(
-            "Optional Mapbox Standard, satellite and offline maps, 3D terrain and buildings, hillshade, lamps and trees. Day, night and sunrise/sunset modes, wallpaper colors, editable palettes, interface colors and three icon packs with previews.",
-            "Volitelný Mapbox Standard, satelit a offline mapy, 3D terén a budovy, stínování, lampy a stromy. Denní, noční a automatický režim podle slunce, barvy tapety, vlastní palety, barvy rozhraní a tři sady ikon s náhledy.",
+            "Optional Mapbox Standard with 3D Flyover tours, satellite (Google HD, ČÚZK Ortofoto, Esri) and offline maps, 3D terrain, buildings, trees and street lamps. Quick visual Layers sheet (with optional detailed mode), calibrated dark themes, Material 3 colors, 6 app fonts, 4 icon packs (Minimal Crisp default, Kite Pin, Material 3 Tonal, Kite Modern) and a free-drag Map Controls Layout Editor.",
+            "Volitelný Mapbox Standard s 3D Flyover oblety, satelit (Google HD, ČÚZK Ortofoto, Esri) a offline mapy, 3D terén, budovy, stromy a lampy. Rychlý vizuální panel vrstev (s volitelným podrobným režimem), kalibrované tmavé motivy, barvy Material 3, 6 písem aplikace, 4 sady ikonek (výchozí Minimal Crisp, Kite špendlík, Material 3 Tonal, Kite Modern) a volný editor tlačítek na mapě.",
         ),
         kt("Search and places", "Hledání a místa") to kt(
             "Google and OpenStreetMap search, place categories and a search-this-area control. Swipe through results on the map. Add shortcuts and lists. Browse reviews, photos, hours and venue details. Explore Street View with a map and supported buildings floor by floor.",
@@ -93,12 +93,18 @@ internal fun ProjectCredits(close: () -> Unit) {
         Triple("MapLibre Native", kt("Open map renderer", "Vykreslení otevřené mapy"), "https://maplibre.org/"),
         Triple("OpenStreetMap contributors", kt("Roads, places, trails and indoor map data", "Silnice, místa, stezky a data pro mapy budov"), "https://www.openstreetmap.org/copyright"),
         Triple("OpenFreeMap and OpenMapTiles", kt("Open vector basemap", "Otevřený vektorový podklad"), "https://openfreemap.org/"),
+        Triple("Nominatim (OpenStreetMap)", kt("City, region and country boundary polygons", "Hranice měst, regionů a států"), "https://nominatim.openstreetmap.org/"),
         Triple("Overpass API", kt("Map objects, controls and street lamps", "Mapové objekty, dopravní prvky a osvětlení"), "https://wiki.openstreetmap.org/wiki/Overpass_API"),
         Triple("FOSSGIS · OSRM and Valhalla", kt("Open routing and map matching", "Otevřené plánování tras a přiřazení k silnici"), "https://routing.openstreetmap.de/"),
         Triple("Photon and Postcodes.io", kt("Open address search and UK postcodes", "Otevřené hledání adres a britská PSČ"), "https://photon.komoot.io/"),
-        Triple("Google Maps and Street View", kt("Optional places, search, traffic and directions", "Volitelná místa, hledání, provoz a trasy"), "https://maps.google.com/"),
+        Triple("Google Maps and Street View", kt("Optional places, search, prices, traffic and panoramas", "Volitelná místa, hledání, ceny, provoz a panoramata"), "https://maps.google.com/"),
         Triple("Waze and Highway Radar", kt("Optional road reports and traffic overlay", "Volitelná hlášení a dopravní vrstvy"), "https://www.waze.com/live-map"),
+        Triple("RainViewer", kt("Global precipitation rain radar tiles", "Globální dlaždice srážkového radaru"), "https://www.rainviewer.com/"),
+        Triple("ČHMÚ / CHMI Open Data · CC BY 4.0", kt("Czech high-resolution weather radar nowcast", "Český srážkový radar a předpověď (CC BY 4.0)"), "https://opendata.chmi.cz/"),
+        Triple("ČÚZK Ortofoto", kt("Czech high-resolution aerial orthophoto imagery", "Česká letecká ortofotomapa"), "https://geoportal.cuzk.cz/"),
         Triple("Transitous", kt("Trips, departures and real-time transit data", "Spoje, odjezdy a živá data MHD"), "https://transitous.org/"),
+        Triple("České dráhy, RegioJet and Leo Express", kt("Czech rail disruptions and booking links", "České železniční výluky a odkazy na jízdenky"), "https://www.cd.cz/"),
+        Triple("kdetankovat.cz, Tank ONO, Globus, ČeskýBenzín & E-Control", kt("Czech and Austrian live station fuel prices", "Živé ceny pohonných hmot v ČR a Rakousku"), "https://www.kdetankovat.cz/"),
         Triple("MBTA", kt("Vehicle positions and occupancy where supported", "Polohy a obsazenost podporovaných spojů"), "https://api-v3.mbta.com/"),
         Triple("Esri and AWS Terrain Tiles", kt("Fallback imagery, hillshade and terrain elevation", "Záložní snímky, stínování terénu a nadmořská výška"), "https://registry.opendata.aws/terrain-tiles/"),
         Triple("Waymarked Trails", kt("Hiking and cycling overlays", "Turistické a cyklistické vrstvy"), "https://waymarkedtrails.org/"),
@@ -110,6 +116,7 @@ internal fun ProjectCredits(close: () -> Unit) {
             "https://github.com/openstreetmap-carto/openstreetmap-carto/tree/master/symbols"),
         Triple("Lucide", kt("Open-source outline icons", "Otevřená sada obrysových ikon"), "https://lucide.dev/"),
         Triple("Google Material Icons", kt("Open-source rounded icons", "Otevřená sada zaoblených ikon"), "https://github.com/google/material-design-icons"),
+        Triple("Nunito Font · SIL OFL", kt("Rounded variable typeface", "Zaoblené variabilní písmo"), "https://fonts.google.com/specimen/Nunito"),
         Triple("Android, Kotlin and Jetpack Compose", kt("App platform and Material 3", "Platforma aplikace a Material 3"), "https://developer.android.com/compose"),
     )
     TripSheet(kt("Credits and data sources", "Poděkování a zdroje dat"), kt("Done", "Hotovo"), close) {

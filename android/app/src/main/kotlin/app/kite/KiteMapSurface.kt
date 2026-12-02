@@ -202,6 +202,7 @@ class KiteMapSurface(
             MotionEvent.ACTION_DOWN -> {
                 cancelMapTouch()
                 model.placesMenuExpanded = false
+                if (model.flyover?.paused == false) model.flyover = model.flyover?.copy(paused = true)
                 touchTarget = if (useStandard) standard ?: classic else classic
                 touchStartedAt = event.downTime
                 singleFinger = true

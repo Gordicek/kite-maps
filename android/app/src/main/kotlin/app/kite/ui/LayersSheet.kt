@@ -107,32 +107,57 @@ fun LayersSheet(
                 onDismiss = close, dismissOnDragFromExpanded = true, detentAnimationMillis = 185,
                 header = {
                     Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(kt("Map & layers", "Mapa a vrstvy"), Modifier.weight(1f),
                             fontSize = KType.title3, fontWeight = FontWeight.ExtraBold, color = primaryText)
-                        Box {
-                            val label = when {
-                                editing != null -> kt("Finish editing preset", "Dokončit úpravu předvolby")
-                                selected == LayerPreset.CUSTOM -> kt("Save layers to a preset", "Uložit vrstvy do předvolby")
-                                else -> kt("Edit this preset", "Upravit tuto předvolbu")
-                            }
-                            IconButton({
-                                when {
-                                    editing != null -> editing = null
-                                    selected == LayerPreset.CUSTOM -> saveMenu = true
-                                    else -> editing = selected
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(interfaceChip)
+                                .tap { s.advancedLayersSheet = !s.advancedLayersSheet }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                if (s.advancedLayersSheet) Icons.Filled.GridView else Icons.Filled.Tune,
+                                null,
+                                tint = interfaceAccentText,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                if (s.advancedLayersSheet) kt("Simple", "Jednoduchý") else kt("Detailed", "Podrobný"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryText,
+                            )
+                        }
+                        if (s.advancedLayersSheet) {
+                            Box {
+                                val label = when {
+                                    editing != null -> kt("Finish editing preset", "Dokončit úpravu předvolby")
+                                    selected == LayerPreset.CUSTOM -> kt("Save layers to a preset", "Uložit vrstvy do předvolby")
+                                    else -> kt("Edit this preset", "Upravit tuto předvolbu")
                                 }
-                            }) { Icon(if (editing != null) Icons.Filled.Check else Icons.Filled.Edit, label, tint = interfaceAccentText) }
-                            DropdownMenu(saveMenu, { saveMenu = false }) {
-                                for ((preset, icon, title) in presets) {
-                                    if (preset == LayerPreset.CUSTOM) continue
-                                    DropdownMenuItem({ Text(title) }, {
-                                        val mask = MapLayer.visibleMask()
-                                        s.customMapLayers = mask
-                                        LayerPreset.save(preset, mask)
-                                        editing = preset
-                                        saveMenu = false
-                                    }, leadingIcon = { Icon(icon, null) })
+                                IconButton({
+                                    when {
+                                        editing != null -> editing = null
+                                        selected == LayerPreset.CUSTOM -> saveMenu = true
+                                        else -> editing = selected
+                                    }
+                                }) { Icon(if (editing != null) Icons.Filled.Check else Icons.Filled.Edit, label, tint = interfaceAccentText) }
+                                DropdownMenu(saveMenu, { saveMenu = false }) {
+                                    for ((preset, icon, title) in presets) {
+                                        if (preset == LayerPreset.CUSTOM) continue
+                                        DropdownMenuItem({ Text(title) }, {
+                                            val mask = MapLayer.visibleMask()
+                                            s.customMapLayers = mask
+                                            LayerPreset.save(preset, mask)
+                                            editing = preset
+                                            saveMenu = false
+                                        }, leadingIcon = { Icon(icon, null) })
+                                    }
                                 }
                             }
                         }
@@ -167,6 +192,84 @@ fun LayersSheet(
                                 LayerPresets(presets, selected, editing) { editing = null }
                             }
                         }
+                        if (!s.advancedLayersSheet) {
+                            item("quick-details") {
+                                val quickTiles = buildList {
+                                    if (!s.noGoogle) {
+                                        add(QuickLayerTile(QuickPreviewKind.STREET_VIEW, kt("Street View", "Street View"),
+                                            s.streetViewCoverage, true) { LayerPreset.set(MapLayer.STREET_VIEW, it, null) })
+                                    }
+                                    add(QuickLayerTile(QuickPreviewKind.TRAFFIC, kt("Traffic", "Doprava"),
+                                        MapLayer.TRAFFIC.shown, true) { LayerPreset.set(MapLayer.TRAFFIC, it, null) })
+                                    add(QuickLayerTile(QuickPreviewKind.TRANSIT, kt("Transit", "MHD"),
+                                        s.transitLines, true) { LayerPreset.set(MapLayer.TRANSIT, it, null) })
+                                    add(QuickLayerTile(QuickPreviewKind.HIKING, kt("Hiking", "Turistika"),
+                                        s.hikingTrails, true) { LayerPreset.set(MapLayer.HIKING, it, null) })
+                                    add(QuickLayerTile(QuickPreviewKind.CYCLING, kt("Cycling", "Kolo"),
+                                        s.bikeTrails || s.cycleways, true) {
+                                        LayerPreset.set(MapLayer.CYCLING, it, null)
+                                        LayerPreset.set(MapLayer.CYCLEWAYS, it, null)
+                                    })
+                                    add(QuickLayerTile(QuickPreviewKind.BUILDINGS_3D, kt("3D map", "3D mapa"),
+                                        MapLayer.BUILDINGS.shown, !s.satellite) {
+                                        LayerPreset.set(MapLayer.BUILDINGS, it, null)
+                                        if (scenery) LayerPreset.set(MapLayer.TREES, it, null)
+                                    })
+                                    add(QuickLayerTile(QuickPreviewKind.RADAR, kt("Rain radar", "Srážky"),
+                                        s.rainRadar, true) { LayerPreset.set(MapLayer.RADAR, it, null) })
+                                    val alertsActive = MapLayer.SPEED_CAMERAS.shown || (!s.noGoogle && s.wazeOn && s.wazeOnMap)
+                                    add(QuickLayerTile(QuickPreviewKind.ALERTS, kt("Alerts & Radars", "Radary a hlášení"),
+                                        alertsActive, true) {
+                                        if (!s.speedCamerasOnlyWhileNavigating) LayerPreset.set(MapLayer.SPEED_CAMERAS, it, null)
+                                        if (!s.noGoogle) LayerPreset.set(MapLayer.REPORTS, it, null)
+                                    })
+                                }
+                                LayerSection(kt("Map details", "Detaily mapy")) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        for (row in quickTiles.chunked(4)) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                for (tile in row) {
+                                                    VisualLayerTileCard(tile, Modifier.weight(1f))
+                                                }
+                                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                                            }
+                                        }
+                                    }
+                                    AnimatedVisibility(
+                                        visible = s.rainRadar,
+                                        enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                                        exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+                                    ) { RadarControls(showToggle = false) }
+                                }
+                            }
+                            item("lighting") {
+                                LayerSection(kt("Map lighting", "Režim mapy")) {
+                                    AppearanceOptions(s.mapStyleMode, MapStyleMode.entries, kt("App", "Aplikace")) { s.mapStyleMode = it }
+                                }
+                            }
+                            item("places") {
+                                val placeModes = if (s.noGoogle) listOf(MapPlacesSource.OPENSTREETMAP, MapPlacesSource.OFF) else MapPlacesSource.entries
+                                LayerSection(kt("Places on the map", "Místa na mapě")) {
+                                    PlacesSourceOptions(s.mapPlacesSource, placeModes) { mode ->
+                                        val showGoogle = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.GOOGLE
+                                        val showOsm = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.OPENSTREETMAP
+                                        LayerPreset.set(MapLayer.GOOGLE_PLACES, showGoogle, null)
+                                        LayerPreset.set(MapLayer.OSM_PLACES, showOsm, null)
+                                    }
+                                }
+                            }
+                            item("more-layers") {
+                                FilledTonalButton(
+                                    onClick = { s.advancedLayersSheet = true },
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                ) {
+                                    Icon(Icons.Filled.Tune, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(kt("More layers & 3D details", "Podrobné vrstvy a 3D detaily"), fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        } else {
                         item("lighting") {
                             LayerSection(kt("Map lighting", "Režim mapy")) {
                                 AppearanceOptions(s.mapStyleMode, MapStyleMode.entries, kt("App", "Aplikace")) { s.mapStyleMode = it }
@@ -256,10 +359,155 @@ fun LayersSheet(
                                 }
                             }
                         }
+                        }
                     }
                 })
         }
     }
+}
+
+private enum class QuickPreviewKind {
+    STREET_VIEW, TRAFFIC, TRANSIT, HIKING, CYCLING, BUILDINGS_3D, RADAR, ALERTS
+}
+
+private data class QuickLayerTile(
+    val kind: QuickPreviewKind,
+    val label: String,
+    val checked: Boolean,
+    val available: Boolean,
+    val onToggle: (Boolean) -> Unit,
+)
+
+@Composable
+private fun VisualLayerTileCard(tile: QuickLayerTile, modifier: Modifier = Modifier) {
+    val dark = LocalDark.current
+    val active = tile.checked && tile.available
+    val border = if (active) interfaceAccent else secondaryText.copy(alpha = 0.22f)
+    Column(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .toggleable(tile.checked, enabled = tile.available, role = Role.Checkbox, onValueChange = tile.onToggle)
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(62.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .border(if (active) 2.5.dp else 1.dp, border, RoundedCornerShape(15.dp)),
+        ) {
+            VisualLayerPreviewCanvas(tile.kind, dark, Modifier.fillMaxSize())
+            if (active) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(interfaceAccent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Check, null, tint = interfaceOnAccent, modifier = Modifier.size(12.dp))
+                }
+            }
+            if (!tile.available) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
+            }
+        }
+        Text(
+            tile.label,
+            fontSize = 11.5.sp,
+            lineHeight = 13.5.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            color = if (!tile.available) secondaryText.copy(alpha = 0.5f) else if (active) interfaceAccentText else primaryText,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+        )
+    }
+}
+
+@Composable
+private fun VisualLayerPreviewCanvas(kind: QuickPreviewKind, dark: Boolean, modifier: Modifier) {
+    Box(modifier.drawWithCache {
+        val w = size.width
+        val h = size.height
+        val ground = if (dark) Color(0xFF1D2430) else Color(0xFFEAF0F5)
+        val park = if (dark) Color(0xFF21362C) else Color(0xFFCDE9D4)
+        val road = if (dark) Color(0xFF333F52) else Color.White
+        onDrawBehind {
+            drawRect(ground)
+            // Soft park corner
+            drawRect(park, Offset(0f, 0f), androidx.compose.ui.geometry.Size(w * 0.45f, h * 0.52f))
+            // Base grid roads
+            drawLine(road, Offset(0f, h * 0.66f), Offset(w, h * 0.32f), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
+            drawLine(road, Offset(w * 0.28f, 0f), Offset(w * 0.64f, h), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
+            when (kind) {
+                QuickPreviewKind.STREET_VIEW -> {
+                    drawLine(Color(0xFF38BDF8).copy(alpha = 0.35f), Offset(0f, h * 0.66f), Offset(w, h * 0.32f), strokeWidth = 8.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(Color(0xFF0EA5E9), Offset(0f, h * 0.66f), Offset(w, h * 0.32f), strokeWidth = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(Color(0xFF0EA5E9), Offset(w * 0.28f, 0f), Offset(w * 0.64f, h), strokeWidth = 2.6.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(Color.White, radius = 6.dp.toPx(), center = Offset(w * 0.52f, h * 0.48f))
+                    drawCircle(Color(0xFF0284C7), radius = 4.dp.toPx(), center = Offset(w * 0.52f, h * 0.48f))
+                }
+                QuickPreviewKind.TRAFFIC -> {
+                    drawLine(Color(0xFF22C55E), Offset(0f, h * 0.66f), Offset(w * 0.42f, h * 0.52f), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(Color(0xFFF59E0B), Offset(w * 0.42f, h * 0.52f), Offset(w * 0.72f, h * 0.42f), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(Color(0xFFEF4444), Offset(w * 0.72f, h * 0.42f), Offset(w, h * 0.32f), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+                }
+                QuickPreviewKind.TRANSIT -> {
+                    drawLine(Color(0xFF2563EB), Offset(w * 0.10f, h * 0.78f), Offset(w * 0.88f, h * 0.22f), strokeWidth = 3.4.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(Color(0xFF16A34A), Offset(w * 0.16f, h * 0.20f), Offset(w * 0.82f, h * 0.82f), strokeWidth = 3.0.dp.toPx(), cap = StrokeCap.Round)
+                    for (pt in listOf(Offset(w * 0.32f, h * 0.62f), Offset(w * 0.52f, h * 0.48f), Offset(w * 0.72f, h * 0.34f))) {
+                        drawCircle(Color.White, 4.dp.toPx(), pt)
+                        drawCircle(Color(0xFF2563EB), 2.3.dp.toPx(), pt)
+                    }
+                }
+                QuickPreviewKind.HIKING -> {
+                    drawRect(if (dark) Color(0xFF1E3629) else Color(0xFFCDE9D4))
+                    val trail = Path().apply {
+                        moveTo(w * 0.08f, h * 0.82f)
+                        quadraticTo(w * 0.45f, h * 0.22f, w * 0.92f, h * 0.30f)
+                    }
+                    drawPath(trail, Color(0xFFDC2626), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round))
+                    drawLine(Color(0xFF2563EB), Offset(w * 0.18f, h * 0.20f), Offset(w * 0.82f, h * 0.84f), strokeWidth = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                }
+                QuickPreviewKind.CYCLING -> {
+                    val bike = Path().apply {
+                        moveTo(w * 0.10f, h * 0.72f)
+                        quadraticTo(w * 0.52f, h * 0.65f, w * 0.90f, h * 0.22f)
+                    }
+                    drawPath(bike, Color(0xFF9333EA), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round))
+                    drawLine(Color(0xFF06B6D4), Offset(w * 0.18f, h * 0.24f), Offset(w * 0.72f, h * 0.86f), strokeWidth = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                }
+                QuickPreviewKind.BUILDINGS_3D -> {
+                    val roof = if (dark) Color(0xFF566882) else Color(0xFFD0DCE8)
+                    val side = if (dark) Color(0xFF39475C) else Color(0xFFA9BACD)
+                    val leftB = Path().apply {
+                        moveTo(w * 0.20f, h * 0.72f); lineTo(w * 0.20f, h * 0.32f); lineTo(w * 0.44f, h * 0.22f); lineTo(w * 0.44f, h * 0.62f); close()
+                    }
+                    val rightB = Path().apply {
+                        moveTo(w * 0.50f, h * 0.78f); lineTo(w * 0.50f, h * 0.20f); lineTo(w * 0.78f, h * 0.30f); lineTo(w * 0.78f, h * 0.84f); close()
+                    }
+                    drawPath(leftB, side)
+                    drawPath(rightB, roof)
+                    drawCircle(Color(0xFF22C55E), 6.dp.toPx(), Offset(w * 0.22f, h * 0.24f))
+                }
+                QuickPreviewKind.RADAR -> {
+                    drawCircle(Color(0xFF38BDF8).copy(alpha = 0.48f), w * 0.34f, Offset(w * 0.44f, h * 0.50f))
+                    drawCircle(Color(0xFF22C55E).copy(alpha = 0.52f), w * 0.22f, Offset(w * 0.50f, h * 0.48f))
+                    drawCircle(Color(0xFFFACC15).copy(alpha = 0.62f), w * 0.12f, Offset(w * 0.54f, h * 0.46f))
+                }
+                QuickPreviewKind.ALERTS -> {
+                    drawCircle(Color.White, 9.5.dp.toPx(), Offset(w * 0.36f, h * 0.48f))
+                    drawCircle(Color(0xFF2563EB), 7.5.dp.toPx(), Offset(w * 0.36f, h * 0.48f))
+                    drawCircle(Color.White, 9.5.dp.toPx(), Offset(w * 0.68f, h * 0.54f))
+                    drawCircle(Color(0xFFF59E0B), 7.5.dp.toPx(), Offset(w * 0.68f, h * 0.54f))
+                }
+            }
+        }
+    })
 }
 
 private data class LayerCard(

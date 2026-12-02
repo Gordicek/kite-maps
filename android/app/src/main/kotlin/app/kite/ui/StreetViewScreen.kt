@@ -325,8 +325,13 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
             }
 
             // 3D perspective ground chevrons projected directly onto the road for every neighbor link.
-            if (renderer.ready && !changing && viewport.width > 0 && viewport.height > 0) {
-                ComposeCanvas(Modifier.fillMaxSize()) {
+            val chevronAlpha by androidx.compose.animation.core.animateFloatAsState(
+                if (renderer.ready && !changing) 1f else 0f,
+                androidx.compose.animation.core.tween(160),
+                label = "svChevrons",
+            )
+            if (chevronAlpha > 0.01f && viewport.width > 0 && viewport.height > 0) {
+                ComposeCanvas(Modifier.fillMaxSize().graphicsLayer { alpha = chevronAlpha }) {
                     // Read reactive heading/pitch/fov so arrows stay 100% locked to the 360° image.
                     @Suppress("UNUSED_VARIABLE") val hWatch = heading
                     @Suppress("UNUSED_VARIABLE") val pWatch = pitch
@@ -480,10 +485,50 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
+            // Smooth loading scrim until first GL panorama frame is drawn (eliminates harsh black SurfaceView flash).
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !renderer.ready,
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(220)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Box(
+                    Modifier.fillMaxSize().background(interfaceGround.copy(alpha = 0.94f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = interfaceAccent, strokeWidth = 3.dp, modifier = Modifier.size(34.dp))
+                }
+            }
         }
         // Only these controls consume touches. The map underneath gets pan, pinch, and tap (with blue lines visible!).
         Box(Modifier.fillMaxWidth().height(mapHeight)) {
-            Row(Modifier.align(Alignment.TopEnd).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(
+                Modifier.align(Alignment.TopEnd).padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier
+                        .height(40.dp)
+                        .clip(CircleShape)
+                        .background(if (model.hideMapPois) interfaceAccent else interfaceSheet.copy(alpha = 0.94f))
+                        .tap { model.hideMapPois = !model.hideMapPois }
+                        .padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        if (model.hideMapPois) Icons.Filled.VisibilityOff else Icons.Filled.Place,
+                        kt("Toggle map icons", "Přepnout ikonky na mapě"),
+                        tint = if (model.hideMapPois) interfaceOnAccent else interfaceAccentText,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        if (model.hideMapPois) kt("Off", "Skryté") else kt("Icons", "Ikonky"),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (model.hideMapPois) interfaceOnAccent else primaryText,
+                    )
+                }
                 FilledTonalIconButton({ model.centerStreetView(pano.location) }) {
                     Icon(Icons.Filled.MyLocation, "Center panorama on map")
                 }
@@ -501,6 +546,24 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
             if (showMapbox) MapboxAttribution(Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(8.dp))
+        }
+    }
+    model.streetViewPlace?.let { svPlace ->
+        androidx.activity.compose.BackHandler { model.closeStreetViewPlace() }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            var svDetent by remember(svPlace.id) { mutableStateOf(SheetDetent.HALF) }
+            BottomSheet(
+                detent = svDetent,
+                onDetent = { svDetent = it },
+                containerHeight = maxHeight,
+                peekHeight = 140.dp,
+                opaque = true,
+                halfFraction = 0.56f,
+                dismissOnDragFromExpanded = true,
+                onDismiss = { model.closeStreetViewPlace() },
+                header = { PlaceHeader(model, svPlace) { model.closeStreetViewPlace() } },
+                content = { PlaceBody(model, svPlace) },
+            )
         }
     }
 }
@@ -738,7 +801,7 @@ class PanoRenderer(
             animTurnDelta = (((normFinal - heading) % 360.0 + 540.0) % 360.0) - 180.0
             animStartPitch = pitch
             animTargetPitch = clampedPitch
-            animStartWarp = if (useWarp) warp.coerceAtLeast(0.24f) else 0f
+            animStartWarp = if (useWarp) warp else 0f
             animTargetWarp = if (useWarp) 1.0f else 0f
             animUseWarp = useWarp
             animTargetPano = nextPano
@@ -753,6 +816,8 @@ class PanoRenderer(
     private fun startSharpUpgrade(targetPano: StreetView.Panorama) {
         upgradeJob?.cancel()
         upgradeJob = scope.launch {
+            // Let the landing frames settle at 60/120fps before stitching and uploading the sharp zoom-3 texture.
+            delay(260)
             val sharp = stitch(targetPano, zoom = 3, complete = true) ?: return@launch
             synchronized(this@PanoRenderer) {
                 if (!isActive || activePano.id != targetPano.id) {
@@ -912,26 +977,27 @@ class PanoRenderer(
 
             when (animPhase) {
                 AnimPhase.ANTICIPATE -> {
-                    val t = ((SystemClock.uptimeMillis() - animStartMs).toFloat() / animDurationMs.toFloat()).coerceIn(0f, 1f)
-                    val eased = t * t
-                    warp = animStartWarp + (animTargetWarp - animStartWarp) * eased
-                    heading = ((animStartHeading + animTurnDelta * eased) % 360.0 + 360.0) % 360.0
+                    // Continuous asymptotic forward glide: never freezes dead while waiting for network tiles.
+                    val elapsedSec = ((SystemClock.uptimeMillis() - animStartMs).coerceAtLeast(0L)) / 1000f
+                    val progress = (1f - kotlin.math.exp(-elapsedSec * 5.2f)).coerceIn(0f, 0.99f)
+                    warp = animStartWarp + (0.36f - animStartWarp) * progress
+                    heading = ((animStartHeading + animTurnDelta * progress) % 360.0 + 360.0) % 360.0
                     blend = 0f
-                    if (t >= 1f) {
-                        animPhase = AnimPhase.IDLE
-                        stopContinuous = true
-                    }
                 }
                 AnimPhase.MORPH -> {
                     val rawT = ((SystemClock.uptimeMillis() - animStartMs).toFloat() / animDurationMs.toFloat()).coerceIn(0f, 1f)
-                    val inv = 1f - rawT
-                    val eased = 1f - inv * inv * inv
+                    // Smoothstep S-curve for velocity-continuous glide from ANTICIPATE into the new panorama.
+                    val eased = rawT * rawT * (3f - 2f * rawT)
                     val nextHeading = ((animStartHeading + animTurnDelta * eased) % 360.0 + 360.0) % 360.0
                     val nextPitch = animStartPitch + (animTargetPitch - animStartPitch) * eased
                     heading = nextHeading
                     pitch = nextPitch
                     blend = eased
-                    warp = if (animUseWarp) animStartWarp + (animTargetWarp - animStartWarp) * eased else 0f
+                    warp = if (animUseWarp) {
+                        val base = animStartWarp * (1f - eased)
+                        val swell = kotlin.math.sin(Math.PI * eased).toFloat() * 0.22f
+                        (base + swell).coerceIn(0f, 0.72f)
+                    } else 0f
                     if (rawT >= 1f) {
                         val finalPano = animTargetPano
                         if (finalPano != null) {
@@ -1068,7 +1134,7 @@ void main() {
     vec4 colA = samplePano(panoA, ndcA, yawA);
     if (hasB == 1 && blend > 0.001) {
         float b = smoothstep(0.0, 1.0, blend);
-        vec2 ndcB = mix(ndc, warpFocus, -(1.0 - b) * 0.16 * warp);
+        vec2 ndcB = mix(ndc, warpFocus, -(1.0 - b) * 0.14);
         vec4 colB = samplePano(panoB, ndcB, yawB);
         gl_FragColor = mix(colA, colB, b);
     } else {

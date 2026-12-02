@@ -262,7 +262,7 @@ internal fun PlacePeek(model: AppModel, place: Place) {
 }
 
 @Composable
-fun PlaceHeader(model: AppModel, place: Place) {
+fun PlaceHeader(model: AppModel, place: Place, onClose: () -> Unit = { model.closePlace() }) {
     val ctx = LocalContext.current
     var share by remember(place.id) { mutableStateOf(false) }
     var chooseLists by remember(place.id) { mutableStateOf(false) }
@@ -273,7 +273,7 @@ fun PlaceHeader(model: AppModel, place: Place) {
                     PlaceCardTitle(place.name, lines = 2)
                 }
             }
-            CircleIconButton(Icons.Filled.Close, description = localizeLabel("Close place")) { model.closePlace() }
+            CircleIconButton(Icons.Filled.Close, description = localizeLabel("Close place")) { onClose() }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -283,29 +283,33 @@ fun PlaceHeader(model: AppModel, place: Place) {
                 }) { PlaceMetaLine(place, showStars = false, here = model.userLatLng) }
                 StatusText(place)
                 val headerIsFuel = remember(place.id, place.category, place.name, place.fuelStation) { FuelPrices.isStation(place) }
-                var headerFuel by remember(place.id) { mutableStateOf(model.searchFuelQuotes[place.id]) }
+                var headerFuel by remember(place.id) { mutableStateOf(FuelPrices.cachedWebQuote(place.id) ?: model.searchFuelQuotes[place.id]) }
                 LaunchedEffect(place.id, place.featureId, headerIsFuel) {
-                    if (!headerIsFuel || !place.fuelPrice.isNullOrBlank()) return@LaunchedEffect
-                    delay(180)
+                    if (!headerIsFuel) return@LaunchedEffect
+                    delay(140)
                     val fetched = withContext(Dispatchers.IO) {
                         runCatching { FuelPrices.quotes(listOf(place), forceRefresh = true)[place.id] }.getOrNull()
                     }
-                    if (fetched != null) headerFuel = fetched
-                    // If the feed has no price or it's older than 24h (e.g. older crowdsourced report),
-                    // try Google Maps' live station page in the background for today's price!
+                    if (fetched != null) {
+                        headerFuel = fetched
+                        FuelPrices.putWebQuote(place.id, fetched)
+                    }
                     val isStale = fetched == null || (System.currentTimeMillis() / 1000 - fetched.updatedSeconds) > 36 * 3600L
                     val cid = place.featureId?.let(GooglePlaceMedia::cid)
-                    if (isStale && !AppSettings.noGoogle && cid != null) {
+                    if (isStale && FuelPrices.cachedWebQuote("web:${place.id}") == null && !AppSettings.noGoogle && cid != null) {
                         val live = runCatching {
                             GoogleWebSession.fetchFuelPrices(ctx, "https://www.google.com/maps?cid=$cid")
                         }.getOrNull()
-                        if (live != null) headerFuel = live
+                        if (live != null) {
+                            headerFuel = live
+                            FuelPrices.putWebQuote(place.id, live)
+                            FuelPrices.putWebQuote("web:${place.id}", live)
+                        }
                     }
                 }
                 val headerFuelText = remember(place.fuelPrice, headerFuel, model.searchFuelQuotes[place.id]) {
-                    val q = headerFuel ?: model.searchFuelQuotes[place.id]
+                    val q = headerFuel ?: FuelPrices.cachedWebQuote(place.id) ?: model.searchFuelQuotes[place.id]
                     when {
-                        !place.fuelPrice.isNullOrBlank() -> place.fuelPrice
                         q != null && q.labels.isNotEmpty() -> {
                             val date = if (q.updatedSeconds > 0L) {
                                 runCatching {
@@ -321,6 +325,7 @@ fun PlaceHeader(model: AppModel, place: Place) {
                             } else ""
                             q.labels.joinToString(" · ") + date
                         }
+                        !place.fuelPrice.isNullOrBlank() -> place.fuelPrice
                         else -> null
                     }
                 }
@@ -364,8 +369,8 @@ fun PlaceHeader(model: AppModel, place: Place) {
             actionBarStyle = AppSettings.placeActionBarStyle,
             cardStyle = AppSettings.placeCardStyle,
             saved = AppSettings.isSaved(place),
-            onDirections = { model.openDirections(place) },
-            onGo = { model.openDirections(place, TravelMode.DRIVE, startNow = true) },
+            onDirections = { if (model.streetView != null) model.closeStreetView(); model.openDirections(place) },
+            onGo = { if (model.streetView != null) model.closeStreetView(); model.openDirections(place, AppSettings.defaultMode, startNow = true) },
             onSave = { chooseLists = true },
             onShare = { share = true },
             shareMenu = {
@@ -573,9 +578,10 @@ fun PlaceBody(model: AppModel, place: Place) {
         if (d <= 300 || d >= 300_000) return@LaunchedEffect
         delay(700)
         val s = model.settings
+        val mode = s.defaultMode
         var r: List<Route>? = null
-        if (!s.noGoogle) r = runCatching { GoogleClient.shared.directions(from, place.location, TravelMode.DRIVE, s.avoidHighways, s.avoidTolls) }.getOrNull()
-        if (r.isNullOrEmpty()) r = runCatching { OSRM.route(from, place.location, TravelMode.DRIVE) }.getOrNull()
+        if (!s.noGoogle) r = runCatching { GoogleClient.shared.directions(from, place.location, mode, s.avoidHighways, s.avoidTolls) }.getOrNull()
+        if (r.isNullOrEmpty()) r = runCatching { OSRM.route(from, place.location, mode) }.getOrNull()
         driveSeconds = r?.minOfOrNull { it.durationSeconds }
     }
     val scroll = rememberScrollState()
@@ -607,11 +613,12 @@ fun PlaceBody(model: AppModel, place: Place) {
             }
         }
         val selectedTab = tab.takeIf { it in mediaTabs } ?: "Overview"
+        val showSv = model.streetView == null
         if (selectedTab == "Overview") {
             when (photoStyle) {
-                PlacePhotoStyle.CAROUSEL -> PlacePhotoGallery(photos.take(10), place, model, height = if (isCompact) 158.dp else 196.dp)
-                PlacePhotoStyle.STRIP -> PhotoStrip(photos.take(10), height = if (isCompact) 118.dp else 138.dp, opensViewer = true, streetView = place, model = model)
-                PlacePhotoStyle.GRID -> PlacePhotoGrid(photos.take(6), place, model)
+                PlacePhotoStyle.CAROUSEL -> PlacePhotoGallery(photos.take(10), place, model, height = if (isCompact) 158.dp else 196.dp, showStreetView = showSv)
+                PlacePhotoStyle.STRIP -> PhotoStrip(photos.take(10), height = if (isCompact) 118.dp else 138.dp, opensViewer = true, streetView = place.takeIf { showSv }, model = model)
+                PlacePhotoStyle.GRID -> PlacePhotoGrid(photos.take(6), place, model, showStreetView = showSv)
                 PlacePhotoStyle.HIDDEN -> Unit
             }
         }
@@ -925,6 +932,9 @@ private fun PlaceActions(model: AppModel, place: Place, driveSeconds: Double?) {
                 Text("${Fmt.duration(it)} drive", fontWeight = FontWeight.Bold, color = primaryText)
             }
         }
+        if (AppSettings.standardMap && AppSettings.activeMapboxToken != null && !AppSettings.satellite && model.streetView == null) {
+            PillButton(kt("3D Flyover", "3D Flyover"), Icons.Filled.ViewInAr) { model.startFlyover(place) }
+        }
         telUrl(place.phone)?.let { PillButton("Call", Icons.Filled.Phone) { ctx.open(it) } }
         webUrl(place.website)?.let { PillButton("Website", Icons.Filled.Language) { ctx.open(it) } }
         if (place.id == model.settings.parking?.id) PillButton("Clear spot", Icons.Outlined.Cancel) { model.clearParking() }
@@ -959,14 +969,19 @@ private fun PlaceOverview(model: AppModel, place: Place) {
     val isFuelStation = remember(place.id, place.category, place.name, place.fuelStation) {
         FuelPrices.isStation(place)
     }
-    var liveFuel by remember(place.id) { mutableStateOf(model.searchFuelQuotes[place.id]) }
+    var liveFuel by remember(place.id) { mutableStateOf(FuelPrices.cachedWebQuote(place.id) ?: model.searchFuelQuotes[place.id]) }
     LaunchedEffect(place.id, isFuelStation) {
-        if (!isFuelStation || !place.fuelPrice.isNullOrBlank()) return@LaunchedEffect
+        if (!isFuelStation) return@LaunchedEffect
+        val cached = FuelPrices.cachedWebQuote(place.id)
+        if (cached != null) liveFuel = cached
         val fetched = withContext(Dispatchers.IO) { runCatching { FuelPrices.quotes(listOf(place), forceRefresh = true)[place.id] }.getOrNull() }
-        if (fetched != null) liveFuel = fetched
+        if (fetched != null) {
+            liveFuel = fetched
+            FuelPrices.putWebQuote(place.id, fetched)
+        }
     }
     val fuelText = remember(place.fuelPrice, liveFuel, model.searchFuelQuotes[place.id]) {
-        val q = liveFuel ?: model.searchFuelQuotes[place.id]
+        val q = liveFuel ?: FuelPrices.cachedWebQuote(place.id) ?: model.searchFuelQuotes[place.id]
         when {
             q != null && q.labels.isNotEmpty() -> {
                 val date = if (q.updatedSeconds > 0L) {
@@ -1211,19 +1226,19 @@ private fun fastCardPhoto(u: String): String = u.replace(PHOTO_SIZE_REGEX, "=w72
 
 /** Swipeable top gallery with Street View as the first slide, followed by unique place photos. */
 @Composable
-fun PlacePhotoGallery(all: List<String>, place: Place, model: AppModel, height: Dp = 196.dp) {
+fun PlacePhotoGallery(all: List<String>, place: Place, model: AppModel, height: Dp = 196.dp, showStreetView: Boolean = true) {
     val ctx = LocalContext.current
     val urls = remember(all, AppSettings.noGoogle) {
         if (AppSettings.noGoogle) all.filterNot(::isGooglePhoto) else all
     }
     var viewing by remember { mutableStateOf<Int?>(null) }
-    var pano by remember(place.id, place.streetViewHint) {
-        mutableStateOf(place.streetViewHint?.let { StreetView.Panorama(it.id, place.location, heading = it.yaw ?: 0.0) })
+    var pano by remember(place.id, place.streetViewHint, showStreetView) {
+        mutableStateOf(if (showStreetView) place.streetViewHint?.let { StreetView.Panorama(it.id, place.location, heading = it.yaw ?: 0.0) } else null)
     }
-    var panoLoaded by remember(place.id, place.streetViewHint) { mutableStateOf(place.streetViewHint != null) }
+    var panoLoaded by remember(place.id, place.streetViewHint, showStreetView) { mutableStateOf(!showStreetView || place.streetViewHint != null) }
     fun panoHeading(p: StreetView.Panorama): Double = place.streetViewHint?.takeIf { it.id == p.id }?.yaw
         ?: if (p.location.distanceTo(place.location) > 2) Geo.bearing(p.location, place.location) else p.heading
-    if (!AppSettings.noGoogle) {
+    if (showStreetView && !AppSettings.noGoogle) {
         LaunchedEffect(place.id, place.location, place.streetViewHint) {
             delay(16)
             val hint = place.streetViewHint
@@ -1248,7 +1263,7 @@ fun PlacePhotoGallery(all: List<String>, place: Place, model: AppModel, height: 
         }
     }
 
-    val includeStreetView = !AppSettings.noGoogle && (!panoLoaded || pano != null || urls.isEmpty())
+    val includeStreetView = showStreetView && !AppSettings.noGoogle && (!panoLoaded || pano != null || urls.isEmpty())
     val totalSlides = (if (includeStreetView) 1 else 0) + urls.size
     if (totalSlides == 0) return
 
@@ -1345,13 +1360,13 @@ fun PlacePhotoGallery(all: List<String>, place: Place, model: AppModel, height: 
 }
 
 @Composable
-fun PlacePhotoGrid(all: List<String>, place: Place, model: AppModel) {
+fun PlacePhotoGrid(all: List<String>, place: Place, model: AppModel, showStreetView: Boolean = true) {
     val ctx = LocalContext.current
     val urls = remember(all, AppSettings.noGoogle) {
         if (AppSettings.noGoogle) all.filterNot(::isGooglePhoto) else all
     }
     var viewing by remember { mutableStateOf<Int?>(null) }
-    val showSv = !AppSettings.noGoogle
+    val showSv = showStreetView && !AppSettings.noGoogle
     if (!showSv && urls.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().height(126.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -226,4 +226,13 @@ class SearchRankingTests {
             assertTrue("Expected ${p.name} (${p.category}) to be geographic candidate", CityBoundaryLookup.isGeographicCandidate(p))
         }
     }
+
+    @Test fun fuelWebQuoteCacheStoresAndRetrievesQuotes() {
+        val q = FuelPrices.Quote(listOf("N95 36,90 Kč", "Nafta 35,50 Kč"), System.currentTimeMillis() / 1000)
+        FuelPrices.putWebQuote("test-station-1", q)
+        val hit = FuelPrices.cachedWebQuote("test-station-1")
+        assertNotNull(hit)
+        assertEquals(q.labels, hit!!.labels)
+        assertNull(FuelPrices.cachedWebQuote("nonexistent-station-xyz"))
+    }
 }

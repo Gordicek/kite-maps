@@ -11,11 +11,12 @@ import kotlin.reflect.KProperty
 
 enum class MapStyleMode(val label: String) { SYSTEM("App"), LIGHT("Light"), DARK("Dark"), SUN("Sunrise & sunset") }
 enum class MarkerTheme(val label: String, val resource: Int? = null, val assetPack: String? = null) {
-    VELA("Kite Standard"),
-    CLASSIC("Kite Classic"),
-    M3_TONAL("Material 3 Tonal"),
     MINIMAL("Minimal Crisp"),
+    VELA("Kite Pin"),
+    M3_TONAL("Material 3 Tonal"),
+    MODERN("Kite Modern"),
     // Legacy enum entries kept only for safe deserialization of older preferences.
+    CLASSIC("Kite Classic"),
     OSM_CARTO("OpenStreetMap Carto", assetPack = "osm-carto"),
     LUCIDE("Lucide", assetPack = "lucide"),
     MATERIAL("Material Rounded", assetPack = "material"),
@@ -24,8 +25,19 @@ enum class MarkerTheme(val label: String, val resource: Int? = null, val assetPa
     TRAIL("Trail", R.drawable.icon_trail);
 
     companion object {
-        val selectable = listOf(VELA, CLASSIC, M3_TONAL, MINIMAL)
+        val selectable = listOf(MINIMAL, VELA, M3_TONAL, MODERN)
     }
+}
+
+enum class AppFont(val label: String, val labelCs: String, val sample: String) {
+    ROUNDED("Nunito Rounded", "Nunito Rounded", "Praha · 12:45 · 2,4 km"),
+    SYSTEM("System Sans", "Systémové písmo", "Praha · 12:45 · 2,4 km"),
+    CLEAN("Clean Grotesk", "Čisté bezpatkové", "Praha · 12:45 · 2,4 km"),
+    COMPACT("Compact Cockpit", "Kompaktní kokpit", "Praha · 12:45 · 2,4 km"),
+    EDITORIAL("Editorial Serif", "Redakční patkové", "Praha · 12:45 · 2,4 km"),
+    MONO("Instrument Mono", "Technické mono", "Praha · 12:45 · 2,4 km");
+
+    val displayName: String get() = kt(label, labelCs)
 }
 
 enum class MapColorMode(val label: String) {
@@ -311,9 +323,13 @@ object AppSettings {
     var markerTheme by Pref("markerTheme",
         { p ->
             val parsed = MarkerTheme.entries.firstOrNull { it.name == p.getString("markerTheme", null) }
-            if (parsed != null && parsed in MarkerTheme.selectable) parsed else MarkerTheme.VELA
+            if (parsed != null && parsed in MarkerTheme.selectable) parsed else MarkerTheme.MINIMAL
         },
         { e, v -> e.putString("markerTheme", v.name) })
+    var appFont by Pref("appFont",
+        { p -> AppFont.entries.firstOrNull { it.name == p.getString("appFont", null) } ?: AppFont.ROUNDED },
+        { e, v -> e.putString("appFont", v.name) })
+    var advancedLayersSheet by bool("advancedLayersSheet", false)
     var guidanceCardStyle by Pref("guidanceCardStyle",
         { p -> GuidanceCardStyle.entries.firstOrNull { it.name == p.getString("guidanceCardStyle", null) } ?: GuidanceCardStyle.CLASSIC },
         { e, style -> e.putString("guidanceCardStyle", style.name) })
@@ -396,6 +412,7 @@ object AppSettings {
         applyOverallAppearance(InterfacePalette.KITE)
         theme = ThemeMode.DARK
         amoledDark = false
+        appFont = AppFont.ROUNDED
         settingsIconColors = SettingsIconColors.AUTOMATIC
     }
 
