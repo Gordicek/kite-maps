@@ -1196,15 +1196,23 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             stopRequest = request
             stopRequestWide = wide
             transitStopsJob = scope.launch {
-                delay(300)
-                val found = withContext(Dispatchers.Default) {
-                    Transitous.stops(OutdoorData.bounds(center, if (wide) 4_000.0 else 2_200.0))
+                delay(80)
+                val found = runCatching {
+                    Transitous.stops(OutdoorData.bounds(center, if (wide) 3_600.0 else 2_000.0))
                         ?.let(Transitous::mapStopPlaces)?.sortedBy { it.location.distanceTo(center) }
-                        ?.take(if (wide) 65 else 100)
-                }
+                        ?.take(if (wide) 60 else 95)
+                }.getOrNull()
                 if (map !== m || stopRequest != request) return@launch
-                if (found != null) transitStops = found else stopRequest = request.copy(at = now() - 230_000)
-                if (viewportMoving) queueViewportRefresh() else render()
+                if (found != null) {
+                    transitStops = found
+                    if (viewportMoving) queueViewportRefresh() else render()
+                } else {
+                    stopRequest = null
+                    delay(2_500)
+                    if (map === m && model.tab == AppTab.MAP && model.settings.transitLines && !model.isGuiding) {
+                        loadOutdoor(m)
+                    }
+                }
             }
         }
     }
@@ -2064,41 +2072,45 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     /** Fetch and publish a bounded rail overlay after camera motion settles. */
     fun loadRail(m: MapLibreMap) {
         if (!model.settings.transitLines || model.isGuiding || viewportMoving || railFetch?.isActive == true || now() < railRetryAt) return
-        val camera = m.cameraPosition
+        val camera = model.visibleCamera?.invoke() ?: m.cameraPosition
         if (camera.zoom < 11.2) return
         val center = camera.target?.kite() ?: return
-        val b = m.projection.visibleRegion.latLngBounds
         val z = camera.zoom.toInt().coerceIn(11, 14)
-        val latMargin = ((b.latitudeNorth - b.latitudeSouth) * 0.85).coerceIn(0.012, 0.10)
-        val lonMargin = ((b.longitudeEast - b.longitudeWest) * 0.85).coerceIn(0.016, 0.19)
+        val radiusMeters = (6_500.0 / 2.0.pow((camera.zoom - 12.0).coerceAtLeast(0.0))).coerceIn(1_800.0, 9_000.0)
+        val bounds = OutdoorData.bounds(center, radiusMeters)
+        val latMargin = ((bounds.n - bounds.s) * 0.5).coerceIn(0.012, 0.085)
+        val lonMargin = ((bounds.e - bounds.w) * 0.5).coerceIn(0.016, 0.14)
         railBox?.let { box ->
-            if (center.lat in (box.s + latMargin * 0.18)..(box.n - latMargin * 0.18) &&
-                center.lng in (box.w + lonMargin * 0.18)..(box.e - lonMargin * 0.18) && abs(z - box.z) < 3) return
+            if (center.lat in (box.s + latMargin * 0.20)..(box.n - latMargin * 0.20) &&
+                center.lng in (box.w + lonMargin * 0.20)..(box.e - lonMargin * 0.20) && abs(z - box.z) < 3) return
         }
         val box = RailBox((center.lat - latMargin).coerceAtLeast(-85.0), (center.lng - lonMargin).coerceAtLeast(-180.0),
             (center.lat + latMargin).coerceAtMost(85.0), (center.lng + lonMargin).coerceAtMost(180.0), z)
         if (box.s >= box.n || box.w >= box.e) return
         railFetch = scope.launch {
-            val features = withContext(Dispatchers.Default) {
-                val lines = Transitous.lines(box.s, box.w, box.n, box.e, z) ?: return@withContext null
-                var budget = if (z <= 12) 3_000 else 5_000
+            val lines = runCatching { Transitous.lines(box.s, box.w, box.n, box.e, z) }.getOrNull()
+            val features = if (lines != null) withContext(Dispatchers.Default) {
+                var budget = if (z <= 12) 1_600 else 2_800
                 buildList<Feature> {
                     for (line in lines) {
                         for (piece in Transitous.trackPieces(line.points, box.s, box.w, box.n, box.e)) {
-                            if (budget < 2 || size >= 140) return@buildList
-                            val points = Overpass.thinTo(piece, min(budget, if (z <= 12) 42 else 80))
+                            if (budget < 2 || size >= 90) return@buildList
+                            val points = Overpass.thinTo(piece, min(budget, if (z <= 12) 32 else 56))
                             budget -= points.size
                             if (points.size >= 2) add(polyline(points, mapOf("color" to hex(line.color))))
                         }
                     }
                 }
-            }
+            } else null
             if (map !== m || !model.settings.transitLines) return@launch
-            railRetryAt = now() + if (features == null) 15_000 else 1_500
+            railRetryAt = now() + if (features == null) 3_500 else 1_200
             if (features != null) {
                 railBox = box
                 railFeatures = features
                 if (viewportMoving) railPublishPending = true else setShape(m.style, "vela-rail", features)
+            } else {
+                delay(3_500)
+                if (map === m && model.settings.transitLines && !model.isGuiding && !viewportMoving) loadRail(m)
             }
         }
     }

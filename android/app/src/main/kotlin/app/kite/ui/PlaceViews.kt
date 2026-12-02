@@ -932,7 +932,7 @@ private fun PlaceActions(model: AppModel, place: Place, driveSeconds: Double?) {
                 Text("${Fmt.duration(it)} drive", fontWeight = FontWeight.Bold, color = primaryText)
             }
         }
-        if (AppSettings.standardMap && AppSettings.activeMapboxToken != null && !AppSettings.satellite && model.streetView == null) {
+        if (AppSettings.placeShowFlyover && AppSettings.standardMap && AppSettings.activeMapboxToken != null && !AppSettings.satellite && model.streetView == null) {
             PillButton(kt("3D Flyover", "3D Flyover"), Icons.Filled.ViewInAr) { model.startFlyover(place) }
         }
         telUrl(place.phone)?.let { PillButton("Call", Icons.Filled.Phone) { ctx.open(it) } }

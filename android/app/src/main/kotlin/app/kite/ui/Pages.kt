@@ -770,21 +770,25 @@ fun SettingsPage(model: AppModel) {
             openControls(if (navHint) MapControlMode.NAV_DRIVE else MapControlMode.BROWSE)
             return
         }
-        if (model.settingsScreenName != screen.name) return
+        val liveScreen = SettingsScreen.entries.firstOrNull { it.name == model.settingsScreenName } ?: SettingsScreen.MENU
+        val liveTrail = model.settingsTrail
+        if (destination == liveScreen && focus == model.settingsTarget) return
         goingBack = false
         predictiveBack = false
         swipeDirection = 0
         predictiveProgress = 0f
-        val (nextScreen, nextTrail) = pushSettingsScreen(screen, trail, destination)
+        val (nextScreen, nextTrail) = pushSettingsScreen(liveScreen, liveTrail, destination)
         model.settingsTrail = nextTrail
         model.settingsTarget = focus
         model.settingsScreenName = nextScreen.name
     }
     fun back(fromGesture: Boolean = false) {
+        val liveScreen = SettingsScreen.entries.firstOrNull { it.name == model.settingsScreenName } ?: SettingsScreen.MENU
+        val liveTrail = model.settingsTrail
         goingBack = true
         predictiveBack = fromGesture
         predictiveProgress = 0f
-        val (prevScreen, nextTrail) = popSettingsScreen(screen, trail)
+        val (prevScreen, nextTrail) = popSettingsScreen(liveScreen, liveTrail)
         model.settingsScreenName = prevScreen.name
         model.settingsTrail = nextTrail
         model.settingsTarget = null
@@ -894,7 +898,7 @@ fun SettingsPage(model: AppModel) {
                 } else {
                     Box(Modifier.fillMaxWidth().height(56.dp)) {
                         IconButton({
-                            if (sc == screen) {
+                            if (sc.name == model.settingsScreenName) {
                                 swipeDirection = 0
                                 back(fromGesture = false)
                             }
@@ -2984,6 +2988,14 @@ private fun PlaceCardStudioSettings() {
         ) { s.placeShowActions = it }
         RowDivider()
         ToggleRow(
+            kt("3D Flyover button", "Tlačítko 3D Flyover"),
+            Icons.Filled.ViewInAr,
+            0x0F766E,
+            s.placeShowFlyover,
+            detail = kt("Show the 3D Flyover tour action on place cards.", "Zobrazit tlačítko 3D obletu na kartě místa."),
+        ) { s.placeShowFlyover = it }
+        RowDivider()
+        ToggleRow(
             kt("Fuel prices in header", "Ceny paliv v hlavičce"),
             Icons.Filled.LocalGasStation,
             0xEA580C,
@@ -3011,6 +3023,7 @@ private fun PlaceCardStudioSettings() {
             s.placeActionBarStyle = PlaceActionBarStyle.HERO_PILL
             s.placePhotoStyle = PlacePhotoStyle.CAROUSEL
             s.placeShowActions = true
+            s.placeShowFlyover = true
             s.placeShowFuelPrice = true
             s.placeShowPopularTimes = true
             s.placeShowDetails = true

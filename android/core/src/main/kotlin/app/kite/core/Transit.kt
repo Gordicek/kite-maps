@@ -388,10 +388,23 @@ object Transitous {
         }.distinctBy { it.id }
     }
 
+    private data class CachedStops(val atMs: Long, val list: List<Stop>)
+    private val stopCache = object : LinkedHashMap<String, CachedStops>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedStops>?) = size > 16
+    }
+
     suspend fun stops(box: Box, grouped: Boolean = false): List<Stop>? {
+        val q = { v: Double -> (kotlin.math.round(v / 0.005) * 0.005).plain() }
+        val key = "${q(box.s)},${q(box.w)},${q(box.n)},${q(box.e)}:$grouped"
+        val now = System.currentTimeMillis()
+        synchronized(stopCache) {
+            stopCache[key]?.takeIf { now - it.atMs <= 5 * 60_000L }?.let { return it.list }
+        }
         val args = "min=${box.s.plain()},${box.w.plain()}&max=${box.n.plain()},${box.e.plain()}&grouped=$grouped"
-        val r = Http.getOrNull("$base/api/v6/map/stops?$args", headers, client)?.takeIf { it.ok }
-            ?: Http.getOrNull("$base/api/v1/map/stops?$args", headers, client)?.takeIf { it.ok } ?: return null
+        val r = withContext(Dispatchers.IO) {
+            Http.getOrNull("$base/api/v6/map/stops?$args", headers, client)?.takeIf { it.ok }
+                ?: Http.getOrNull("$base/api/v1/map/stops?$args", headers, client)?.takeIf { it.ok }
+        } ?: return null
         return withContext(Dispatchers.Default) {
             Json.parse(r.body).asMaps()?.mapNotNull { s ->
                 val id = s["stopId"] as? String ?: return@mapNotNull null
@@ -400,6 +413,8 @@ object Transitous {
                 Stop(id, (s["parentId"] as? String)?.takeIf(String::isNotBlank), (s["name"] as? String).orEmpty(), at,
                     modes, s["importance"].num() ?: 0.0)
             }
+        }?.also { parsed ->
+            synchronized(stopCache) { stopCache[key] = CachedStops(System.currentTimeMillis(), parsed) }
         }
     }
 
@@ -565,15 +580,30 @@ object Transitous {
     /** How the last [lines] request went, for the build's log. */
     @Volatile var linesNote = ""
 
+    private data class CachedLines(val atMs: Long, val list: List<Line>)
+    private val lineCache = object : LinkedHashMap<String, CachedLines>(12, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLines>?) = size > 12
+    }
+
     suspend fun lines(south: Double, west: Double, north: Double, east: Double, zoom: Int): List<Line>? {
+        val q = { v: Double -> (kotlin.math.round(v / 0.02) * 0.02).plain() }
+        val key = "${q(south)},${q(west)},${q(north)},${q(east)}:$zoom"
+        val now = System.currentTimeMillis()
+        synchronized(lineCache) {
+            lineCache[key]?.takeIf { now - it.atMs <= 10 * 60_000L }?.let { return it.list }
+        }
         val started = System.currentTimeMillis()
-        val r = try { Http.get("$base/api/experimental/map/routes?min=${south.plain()},${west.plain()}&max=${north.plain()},${east.plain()}&zoom=$zoom", headers, client) }
+        val r = withContext(Dispatchers.IO) {
+            try { Http.get("$base/api/experimental/map/routes?min=${south.plain()},${west.plain()}&max=${north.plain()},${east.plain()}&zoom=$zoom", headers, client) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { linesNote = "${e.javaClass.simpleName}: ${e.message} after ${System.currentTimeMillis() - started} ms"; return null }
+            catch (e: Exception) { linesNote = "${e.javaClass.simpleName}: ${e.message} after ${System.currentTimeMillis() - started} ms"; null }
+        } ?: return null
         linesNote = "HTTP ${r.code}, ${r.body.size} bytes in ${System.currentTimeMillis() - started} ms" +
             if (r.code != 200) ": " + r.text.take(120) else ""
         if (r.code != 200) return null
-        return parseLines(r.body)
+        return withContext(Dispatchers.Default) { parseLines(r.body) }.also { parsed ->
+            synchronized(lineCache) { lineCache[key] = CachedLines(System.currentTimeMillis(), parsed) }
+        }
     }
 
     /** Keep consecutive in-view track segments, including a point across each edge so pans don't expose a cut. */

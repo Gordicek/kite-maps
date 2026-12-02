@@ -350,7 +350,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                     dismissOnDragFromExpanded = false, detentAnimationMillis = MAP_CARD_MOTION_MS, stablePeekContent = true, acceptsInput = active, onDismiss = { if (active) model.closePlace() },
                                     floatingAbove = if (active && detent != SheetDetent.FULL &&
                                         (model.placeIndoorPlan?.first == shown.id ||
-                                            (s.standardMap && s.activeMapboxToken != null && !s.satellite && CityBoundaryLookup.isGeographicCandidate(shown)))) {
+                                            (s.placeShowFlyover && s.standardMap && s.activeMapboxToken != null && !s.satellite && CityBoundaryLookup.isGeographicCandidate(shown)))) {
                                         {
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 if (model.placeIndoorPlan?.first == shown.id) {
@@ -367,7 +367,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                                         Text(kt("Indoor floors", "Patra uvnitř"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = primaryText)
                                                     }
                                                 }
-                                                if (s.standardMap && s.activeMapboxToken != null && !s.satellite && CityBoundaryLookup.isGeographicCandidate(shown)) {
+                                                if (s.placeShowFlyover && s.standardMap && s.activeMapboxToken != null && !s.satellite && CityBoundaryLookup.isGeographicCandidate(shown)) {
                                                     Row(
                                                         Modifier
                                                             .clip(CircleShape)

@@ -301,6 +301,7 @@ object AppSettings {
     }, { e, v -> e.putString("browseMapLook", v.name) })
     var solidMapSearch by bool("solidMapSearch", true)
     var quickCommuteChips by bool("quickCommuteChips", true)
+    var placeShowFlyover by bool("placeShowFlyover", true)
     internal var lastMapPosition by Pref("lastMapPosition",
         { p -> p.getString("lastMapPosition", null)?.let(::decodeMapPosition) },
         { e, at -> e.putString("lastMapPosition", at?.let { "${it.lat},${it.lng}" }) })

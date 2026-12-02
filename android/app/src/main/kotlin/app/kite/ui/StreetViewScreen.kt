@@ -546,24 +546,58 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
             if (showMapbox) MapboxAttribution(Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(8.dp))
-        }
-    }
-    model.streetViewPlace?.let { svPlace ->
-        androidx.activity.compose.BackHandler { model.closeStreetViewPlace() }
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            var svDetent by remember(svPlace.id) { mutableStateOf(SheetDetent.HALF) }
-            BottomSheet(
-                detent = svDetent,
-                onDetent = { svDetent = it },
-                containerHeight = maxHeight,
-                peekHeight = 140.dp,
-                opaque = true,
-                halfFraction = 0.56f,
-                dismissOnDragFromExpanded = true,
-                onDismiss = { model.closeStreetViewPlace() },
-                header = { PlaceHeader(model, svPlace) { model.closeStreetViewPlace() } },
-                content = { PlaceBody(model, svPlace) },
-            )
+
+            // Smooth bottom-anchored place card covering the exact bottom map area (works in both compact & expanded modes).
+            var shownPlace by remember { mutableStateOf<Place?>(null) }
+            LaunchedEffect(model.streetViewPlace) {
+                if (model.streetViewPlace != null) shownPlace = model.streetViewPlace
+            }
+            if (model.streetViewPlace != null) {
+                androidx.activity.compose.BackHandler { model.closeStreetViewPlace() }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = model.streetViewPlace != null,
+                enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220)) { it } +
+                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150)),
+                exit = androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(180)) { it } +
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                shownPlace?.let { svPlace ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope { while (true) awaitPointerEvent() }
+                            },
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                        color = interfaceSheet,
+                        shadowElevation = 14.dp,
+                    ) {
+                        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .tap { model.closeStreetViewPlace() }
+                                    .padding(top = 8.dp, bottom = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .width(38.dp)
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .background(secondaryText.copy(alpha = 0.35f)),
+                                )
+                            }
+                            PlaceHeader(model, svPlace) { model.closeStreetViewPlace() }
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                PlaceBody(model, svPlace)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
