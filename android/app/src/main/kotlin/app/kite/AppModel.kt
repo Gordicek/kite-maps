@@ -261,6 +261,7 @@ class AppModel {
     private var transitDeparturesJob: Job? = null
     private var transitCameraAt = 0L
     var showLayers by mutableStateOf(false)
+    var browseSearchOpen by mutableStateOf(false)
     var controlsEditorMode by mutableStateOf<MapControlMode?>(null)
     var settingsScreenName by mutableStateOf("MENU")
     var settingsTrail by mutableStateOf<List<String>>(emptyList())
@@ -1092,16 +1093,21 @@ class AppModel {
         val p = if (place.distanceMeters != null) place else userLatLng?.let {
             place.copy(distanceMeters = it.distanceTo(place.location))
         } ?: place
+        val isGeo = CityBoundaryLookup.isGeographicCandidate(p)
         val m = map?.takeIf { focus }
         val camera = m?.let { visibleCamera?.invoke() ?: it.cameraPosition }
-        val zoom = if (camera == null) 0.0 else max(MapCam.zoomFor(520.0, p.location.lat, mapWidthDp), min(camera.zoom, 19.0))
+        val zoom = if (camera == null) 0.0 else if (isGeo) {
+            min(camera.zoom.coerceAtMost(12.2), 11.2)
+        } else {
+            max(MapCam.zoomFor(520.0, p.location.lat, mapWidthDp), min(camera.zoom, 19.0))
+        }
         val duration = if (camera == null) 0 else MapCam.placeDuration(
             camera.target?.kite()?.distanceTo(p.location) ?: 0.0, zoom - camera.zoom)
         placeFocusUntil = android.os.SystemClock.elapsedRealtime() + duration
         selected = p
         boundaryJob?.cancel()
         highlightedArea = null
-        if (CityBoundaryLookup.isGeographicCandidate(p)) {
+        if (isGeo) {
             boundaryJob = scope.launch {
                 val boundary = withContext(Dispatchers.IO) {
                     CityBoundaryLookup.fetch(p.name, p.location, p.id, p.address)
@@ -1117,7 +1123,10 @@ class AppModel {
                             LatLng(boundary.bounds.s, boundary.bounds.w),
                             LatLng(boundary.bounds.n, boundary.bounds.e),
                         ),
-                        bottomFraction = if (span > 150_000.0) 0.34f else 0.45f,
+                        bottomFraction = if (span > 150_000.0) 0.36f else 0.45f,
+                        flat = true,
+                        marginZoom = 0.25,
+                        duration = 420,
                     )
                 }
             }
@@ -3610,7 +3619,7 @@ class AppModel {
             return
         }
         val b = LatLngBounds.Builder().apply { points.forEach { include(it.ml()) } }.build()
-        MapCam.fit(m, b, intArrayOf(40, topInset, 40, bottomInset), ms = duration, native = nativeCamera, pitch = pitch, marginZoom = marginZoom)
+        MapCam.fit(m, b, intArrayOf(40, topInset, 40, bottomInset), ms = duration, native = nativeCamera, pitch = pitch, marginZoom = marginZoom, widthDp = mapWidthDp, heightDp = mapHeightDp)
     }
 
     companion object {

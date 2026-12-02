@@ -79,14 +79,32 @@ class MapControlsLayoutTests {
         for ((name, palette) in MapPalette.night) {
             if (name == "Kite Standard") continue
             assertFalse("Expected custom dark theme $name to disable Horizon LUT flattening", palette.horizon)
-            assertTrue("Expected $name land to be clearly brighter than pitch black", luma(palette[MapColor.LAND]) >= 30.0)
+            val landLuma = luma(palette[MapColor.LAND])
+            assertTrue("Expected $name land ($landLuma) in calm readable dark band", landLuma in 26.0..52.0)
             val (pr, pg, pb) = rgb(palette[MapColor.PARKS])
             assertTrue("Expected $name parks to read clearly as green fields", pg > pr && pg > pb)
             assertTrue(
                 "Expected $name streets to stand out clearly from land",
-                luma(palette[MapColor.STREETS]) >= luma(palette[MapColor.LAND]) + 28.0,
+                luma(palette[MapColor.STREETS]) >= landLuma + 22.0,
             )
+            assertEquals("Expected mapboxColor to preserve exact $name land tone", palette[MapColor.LAND], palette.mapboxColor(MapColor.LAND, dark = true))
         }
+    }
+
+    @Test fun fitBoundsMathFramesViennaCenterAccurately() {
+        val vienna = MapCam.fitBoundsMath(
+            south = 48.1179069,
+            west = 16.1818310,
+            north = 48.3226679,
+            east = 16.5775132,
+            widthDp = 411f,
+            heightDp = 860f,
+            paddingDp = intArrayOf(40, 130, 40, 380),
+            marginZoom = 0.25,
+        )
+        assertEquals(48.220, vienna.center.lat, 0.01)
+        assertEquals(16.380, vienna.center.lng, 0.01)
+        assertTrue("Expected city-level zoom for Vienna, got ${vienna.zoom}", vienna.zoom in 8.0..10.5)
     }
 
     @Test fun ambientDotFadeHasStrictlyAscendingStopsForAllDensities() {

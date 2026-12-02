@@ -96,6 +96,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     var nearbyDepartures by rememberSaveable { mutableStateOf(false) }
     val hasSheet = model.selected != null || model.results.isNotEmpty()
     val idle = !hasSheet
+    SideEffect { model.browseSearchOpen = searchOpen }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val full = maxHeight
@@ -359,10 +360,6 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     BrowseSheetKind.MAP -> Unit
                 }
             }
-        }
-
-        AnimatedVisibility(idle, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-            KiteDock(model)
         }
 
         if (!hasSheet || model.detent != SheetDetent.FULL) Column(

@@ -572,7 +572,7 @@ object AppSettings {
     var czechVoiceSearch by bool("czechVoiceSearch")
     var launcherNightIcon by bool("launcherNightIcon")
     var launcherMapsName by bool("launcherMapsName")
-    var buildingShadows by bool("buildingShadows", true)
+    var buildingShadows by bool("buildingShadows", false)
     var streetLamps by bool("streetLamps", true)
     var googleMapPlaces by bool("googleMapPlaces", true)
     var openMapPlaces by bool("openMapPlaces", true)

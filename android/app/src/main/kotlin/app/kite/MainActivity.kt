@@ -21,6 +21,7 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -608,32 +609,33 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                 contentKey = { it.key },
                 transitionSpec = {
                     val instant = reducedMotion || initialState is ScreenStage.Pip || targetState is ScreenStage.Pip
+                    val silky = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
                     if (instant) {
                         (EnterTransition.None togetherWith ExitTransition.None).using(sizeTransform = null)
                     } else if (initialState.isDockTab && targetState.isDockTab) {
                         when {
                             initialState.isOpaquePage && targetState.isOpaquePage -> {
                                 val forward = targetState.tabOrder >= initialState.tabOrder
-                                val enter = fadeIn(tween(210, easing = FastOutSlowInEasing)) +
-                                    slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) {
-                                        if (forward) it / 12 else -it / 12
+                                val enter = fadeIn(tween(220, easing = silky)) +
+                                    slideInHorizontally(tween(240, easing = silky)) {
+                                        if (forward) it / 14 else -it / 14
                                     }
                                 val exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                                    slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) {
-                                        if (forward) -it / 18 else it / 18
+                                    slideOutHorizontally(tween(190, easing = silky)) {
+                                        if (forward) -it / 20 else it / 20
                                     }
                                 (enter togetherWith exit).using(sizeTransform = null)
                             }
                             targetState.isOpaquePage -> {
-                                val enter = fadeIn(tween(210, easing = FastOutSlowInEasing)) +
-                                    slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 16 }
-                                val exit = fadeOut(tween(130, easing = FastOutSlowInEasing))
+                                val enter = fadeIn(tween(210, easing = silky)) +
+                                    slideInVertically(tween(230, easing = silky)) { it / 18 }
+                                val exit = fadeOut(tween(140, easing = FastOutSlowInEasing))
                                 (enter togetherWith exit).using(sizeTransform = null)
                             }
                             else -> {
-                                val enter = fadeIn(tween(200, easing = FastOutSlowInEasing))
-                                val exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                                    slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 18 }
+                                val enter = fadeIn(tween(210, easing = silky))
+                                val exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                                    slideOutVertically(tween(190, easing = silky)) { it / 18 }
                                 (enter togetherWith exit).using(sizeTransform = null)
                             }
                         }
@@ -666,6 +668,19 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                     ScreenStage.Settings -> SettingsPage(model)
                 }
             }
+        }
+        val showDock = !inPip && (
+            stage is ScreenStage.Saved ||
+                stage is ScreenStage.Settings ||
+                (stage is ScreenStage.Browse && model.selected == null && !model.searching && model.results.isEmpty() && !model.browseSearchOpen && !model.showLayers)
+            )
+        AnimatedVisibility(
+            visible = showDock,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(180, easing = FastOutSlowInEasing)) + slideInVertically(tween(200)) { it / 2 },
+            exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(130)) + slideOutVertically(tween(150)) { it / 2 },
+        ) {
+            KiteDock(model)
         }
         AnimatedVisibility(
             visible = !inPip && panorama == null && model.measurement != null && !model.placingStop && model.stopSearch == null && model.placingEndpoint == null && model.tab == AppTab.MAP,

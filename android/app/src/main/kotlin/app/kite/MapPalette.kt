@@ -26,18 +26,7 @@ data class MapPalette(val colors: List<String>, val horizon: Boolean = false) {
     }
 
     /** Standard applies its night lighting after reading the import colors. */
-    internal fun mapboxColor(field: MapColor, dark: Boolean): String {
-        if (!dark || horizon || field == MapColor.ROUTE || this[field].equals("#000000", ignoreCase = true)) return this[field]
-        val strength = when (field) {
-            MapColor.LAND -> 0.06
-            MapColor.WATER, MapColor.PARKS -> 0.08
-            MapColor.BUILDINGS -> 0.16
-            MapColor.STREETS -> 0.16
-            MapColor.HIGHWAYS -> 0.18
-            MapColor.ROUTE -> 0.0
-        }
-        return mixMapColor(this[field], "#FFFFFF", strength)
-    }
+    internal fun mapboxColor(field: MapColor, dark: Boolean): String = this[field]
 
     internal fun sideStreetLabel(dark: Boolean): Pair<String, String> {
         val ink = mixMapColor(if (dark) "#FFFFFF" else "#162032", this[MapColor.ROUTE], 0.18)
@@ -79,16 +68,16 @@ data class MapPalette(val colors: List<String>, val horizon: Boolean = false) {
             "Coast" to palette("EBEEE9", "87C8D6", "C6DBB1", "CED4CD", "FBFDFF", "A4C8E6", "145886"),
             "Ember" to palette("F1E9DE", "A9CAD9", "C9D6B3", "D7C5B6", "FFFDF6", "E5B48C", "A3462B"),
         )
-        // Classic "Kite Standard" keeps the original Horizon LUT look. All other dark themes use brighter,
-        // high-contrast palettes with clear green fields so roads, parks, and terrain stay easy to read.
+        // Classic "Kite Standard" keeps the original Horizon LUT look. All other dark themes use calm,
+        // deep night palettes calibrated to Mapbox Standard night lighting with crisp green parks and high text contrast.
         val night = linkedMapOf(
             "Kite Standard" to horizonNight,
-            "Afterglow" to palette("252C37", "19435E", "2E5843", "343F50", "4D5D73", "7B93B5", "5EEAD4"),
-            "Moonlit" to palette("222D3F", "18466E", "2A5848", "31405A", "4E6485", "82A1CC", "7DD3FC"),
-            "Midnight" to palette("1F293B", "163F69", "285446", "2E3D57", "485F82", "7597C9", "6EB5FF"),
-            "Twilight" to palette("28263A", "1E4163", "305647", "3A3754", "59547A", "8F83BA", "C4B5FD"),
-            "Emerald" to palette("202E2C", "174654", "2D6145", "2E423F", "496862", "74A396", "34D399"),
-            "Ember" to palette("2C2827", "1D4157", "36593F", "3F3937", "615652", "9E806E", "FDBA74"),
+            "Afterglow" to palette("22272F", "15324B", "224634", "333B46", "3D4756", "58667A", "5EEAD4"),
+            "Moonlit" to palette("1C2638", "123456", "1F443A", "2C3A52", "374A68", "55719C", "7DD3FC"),
+            "Midnight" to palette("182233", "102E52", "1C4036", "27354D", "334663", "4D6994", "6EB5FF"),
+            "Twilight" to palette("232133", "183350", "23443A", "35324C", "444061", "655E8C", "C4B5FD"),
+            "Emerald" to palette("1A2726", "123642", "204D36", "293C39", "37504B", "4F746C", "34D399"),
+            "Ember" to palette("282423", "173347", "2A4730", "3A3432", "4B4340", "705E54", "FDBA74"),
         )
 
         private val originalPresets = mapOf(
@@ -100,6 +89,12 @@ data class MapPalette(val colors: List<String>, val horizon: Boolean = false) {
             horizonPalette("A0A0BD", "182C46", "243636", "EDEAFD", "4A4A66", "766E96", "C4B5FD") to night.getValue("Twilight"),
             horizonPalette("96ADA8", "12313B", "1F3E30", "E6F5F0", "3F5450", "5E8278", "34D399") to night.getValue("Emerald"),
             horizonPalette("ADA6A2", "1B2F3D", "2A3A2E", "F6F0EB", "544D4A", "877063", "FDBA74") to night.getValue("Ember"),
+            palette("252C37", "19435E", "2E5843", "343F50", "4D5D73", "7B93B5", "5EEAD4") to night.getValue("Afterglow"),
+            palette("222D3F", "18466E", "2A5848", "31405A", "4E6485", "82A1CC", "7DD3FC") to night.getValue("Moonlit"),
+            palette("1F293B", "163F69", "285446", "2E3D57", "485F82", "7597C9", "6EB5FF") to night.getValue("Midnight"),
+            palette("28263A", "1E4163", "305647", "3A3754", "59547A", "8F83BA", "C4B5FD") to night.getValue("Twilight"),
+            palette("202E2C", "174654", "2D6145", "2E423F", "496862", "74A396", "34D399") to night.getValue("Emerald"),
+            palette("2C2827", "1D4157", "36593F", "3F3937", "615652", "9E806E", "FDBA74") to night.getValue("Ember"),
             palette("11141B", "183041", "243832", "242C39", "454F60", "6F7787", "60D6CC") to night.getValue("Afterglow"),
             palette("19212C", "19394C", "263F37", "303D50", "52647A", "74859D", "6FE6CC") to night.getValue("Afterglow"),
             palette("12151B", "0F2438", "162823", "1D232E", "374254", "556A8A", "67D8FF") to night.getValue("Afterglow"),

@@ -328,7 +328,7 @@ fun SavedPage(model: AppModel) {
                         modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                         color = interfaceSurface,
                         shape = shape,
-                        border = BorderStroke(1.dp, if (list.showOnMap) swatch.copy(alpha = 0.24f) else secondaryText.copy(alpha = 0.14f)),
+                        border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.12f)),
                     ) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -339,8 +339,7 @@ fun SavedPage(model: AppModel) {
                                 Modifier
                                     .size(46.dp)
                                     .clip(RoundedCornerShape(15.dp))
-                                    .background(swatch.copy(alpha = if (list.showOnMap) 0.18f else 0.08f))
-                                    .border(1.dp, swatch.copy(alpha = if (list.showOnMap) 0.32f else 0.14f), RoundedCornerShape(15.dp)),
+                                    .background(swatch.copy(alpha = if (list.showOnMap) 0.16f else 0.08f)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
@@ -594,7 +593,6 @@ fun SavedPage(model: AppModel) {
                 }
             }
         }
-        KiteDock(model, Modifier.align(Alignment.BottomCenter))
     }
     renaming?.let { p ->
         AlertDialog(onDismissRequest = { renaming = null }, title = { Text(localizeLabel("Rename")) },
@@ -939,7 +937,6 @@ fun SettingsPage(model: AppModel) {
                 }
             }
         }
-        KiteDock(model, Modifier.align(Alignment.BottomCenter))
     }
 }
 

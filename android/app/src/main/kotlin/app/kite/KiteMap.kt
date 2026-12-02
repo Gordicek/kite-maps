@@ -1185,7 +1185,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val center = camera.target?.kite() ?: return
         val zoom = camera.zoom
         val span = if (driving) 5_500.0 else (9_000.0 / 2.0.pow(zoom - 13.5)).coerceIn(1_400.0, 9_000.0)
-        val zoomBucket = (zoom / 1.2).roundToInt()
+        val zoomBucket = (zoom / 1.8).roundToInt()
+        val poiLimit = when (AppSettings.mapPoiDensity) {
+            MapPoiDensity.LESS -> 95
+            MapPoiDensity.BALANCED -> 145
+            MapPoiDensity.MORE -> 200
+        }
         val request = PlaceArea(center, terms, driving, zoomBucket)
         val previous = googleArea
         val distance = if (driving) 1_100.0 else (span * 0.22).coerceIn(220.0, 1_050.0)
@@ -1204,7 +1209,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         googlePlacesJob = scope.launch {
             suspend fun publish(retained: List<Place>, fresh: List<Place>, settled: Boolean): List<Place> {
                 val built = withContext(Dispatchers.Default) {
-                    val visible = AmbientPlaces.merge(retained, fresh, center, radius, 260)
+                    val visible = AmbientPlaces.merge(retained, fresh, center, radius, poiLimit)
                     val feats = buildAmbientFeatures(visible)
                     val names = if (settled) AmbientPlaces.osmSuppressionNames(visible) else null
                     Triple(visible, feats, names)
@@ -1242,9 +1247,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 return@launch
             }
             val found = ArrayList<Place>()
-            var lastPublish = 0L
-            // Single prioritized parallel stream (primary first, concurrency 8) so a slow primary query
-            // never blocks secondary categories, and the very first reply paints immediately.
+            var initialPublished = false
+            // Single prioritized parallel stream so the first fast wave + final settled set cause at most 2 GeoJSON updates per pan.
             val batches = Channel<List<Place>>(terms.size)
             val gate = Semaphore(4)
             val primarySet = primaryTerms.toSet()
@@ -1263,11 +1267,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 val chunk = batches.receive()
                 if (chunk.isNotEmpty()) found += chunk
                 val finished = batch == terms.lastIndex
-                val at = now()
-                val allowInstant = lastPublish == 0L && found.isNotEmpty()
-                if (!finished && !allowInstant && (found.isEmpty() || at - lastPublish < 260)) return@repeat
+                val readyForInitial = !initialPublished && (found.size >= 15 || (batch >= 2 && found.isNotEmpty()))
+                if (!finished && !readyForInitial) return@repeat
+                if (!finished) initialPublished = true
                 shown = publish(shown, found, settled = finished)
-                lastPublish = at
             }
             // Vela-style cold-start heal: if Google returned a "slim" response stripping review counts, retry "places" once.
             val rated = found.count { it.rating != null }

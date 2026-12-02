@@ -2,6 +2,7 @@
 
 package app.kite.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -251,27 +252,65 @@ internal fun shouldDismissSheet(projectedHeight: Float, lowestVisible: Float): B
  */
 @Composable
 fun KiteDock(model: AppModel, modifier: Modifier = Modifier) {
+    val reduced = AppSettings.reducedMotion
+    val activeIndex = when (model.tab) {
+        AppTab.MAP -> 0
+        AppTab.SAVED -> 1
+        AppTab.SETTINGS -> 2
+    }
+    val slotW = 72.dp
+    val gapW = 4.dp
+    val pillX by animateDpAsState(
+        targetValue = (slotW + gapW) * activeIndex,
+        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.82f, stiffness = 420f),
+        label = "dockPill",
+    )
+    val tabs = listOf(
+        Triple(AppTab.MAP, Icons.Filled.Map, localizeLabel("Map")),
+        Triple(AppTab.SAVED, Icons.Filled.Bookmark, localizeLabel("Saved")),
+        Triple(AppTab.SETTINGS, Icons.Filled.Settings, localizeLabel("Settings")),
+    )
     Box(modifier.navigationBarsPadding().padding(bottom = 10.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Row(Modifier.height(60.dp).glass(CircleShape, solid = true).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            @Composable
-            fun item(tab: AppTab, icon: ImageVector, title: String) {
-                val on = model.tab == tab
-                val c = if (on) interfaceAccentText else secondaryText
-                Column(
-                    Modifier.size(72.dp, 60.dp).clip(CircleShape).clickable {
-                        if (tab != model.tab && model.tab == AppTab.SETTINGS) model.reloadRoutes()
-                        model.placesMenuExpanded = false
-                        model.tab = tab
-                    },
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
-                ) {
-                    Icon(icon, title, tint = c, modifier = Modifier.size(26.dp))
-                    Box(Modifier.size(5.dp).clip(CircleShape).background(if (on) c else Color.Transparent))
+        Box(
+            Modifier
+                .height(60.dp)
+                .glass(CircleShape, solid = true)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .offset(x = pillX)
+                    .size(slotW, 52.dp)
+                    .clip(CircleShape)
+                    .background(interfaceAccent.copy(alpha = 0.14f)),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(gapW), verticalAlignment = Alignment.CenterVertically) {
+                for ((tab, icon, title) in tabs) {
+                    val on = model.tab == tab
+                    val tint by animateColorAsState(
+                        targetValue = if (on) interfaceAccentText else secondaryText,
+                        animationSpec = if (reduced) snap() else tween(160, easing = FastOutSlowInEasing),
+                        label = "dockTint",
+                    )
+                    Column(
+                        Modifier
+                            .size(slotW, 52.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                if (tab != model.tab && model.tab == AppTab.SETTINGS) model.reloadRoutes()
+                                model.placesMenuExpanded = false
+                                model.browseSearchOpen = false
+                                model.tab = tab
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                    ) {
+                        Icon(icon, title, tint = tint, modifier = Modifier.size(24.dp))
+                        Box(Modifier.size(5.dp).clip(CircleShape).background(if (on) tint else Color.Transparent))
+                    }
                 }
             }
-            item(AppTab.MAP, Icons.Filled.Map, localizeLabel("Map"))
-            item(AppTab.SAVED, Icons.Filled.Bookmark, localizeLabel("Saved"))
-            item(AppTab.SETTINGS, Icons.Filled.Settings, localizeLabel("Settings"))
         }
     }
 }

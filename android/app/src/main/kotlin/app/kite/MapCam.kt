@@ -36,13 +36,72 @@ object MapCam {
         else m.animateCamera(CameraUpdateFactory.newCameraPosition(p), ms)
     }
 
-    fun fit(m: MapLibreMap, b: LatLngBounds, padding: IntArray, ms: Int = 600,
-            native: ((CameraPosition, Int) -> Boolean)? = null, pitch: Double = 0.0, marginZoom: Double = 0.0) {
-        val d = density()
-        val px = padding.map { (it * d).toInt() }
-        val pos = m.getCameraForLatLngBounds(b, intArrayOf(px[0], px[1], px[2], px[3]), 0.0, pitch) ?: return
-        val z = (min(pos.zoom, 17.5) - marginZoom).coerceAtLeast(1.0)
-        // Keep the fitted camera's insets when applying the zoom margin so the route stays in the map window.
-        animate(m, CameraPosition.Builder(pos).zoom(z).tilt(pitch).bearing(0.0).build(), ms = ms, native = native, keepPadding = true)
+    internal data class FitTarget(val center: LatLng, val zoom: Double)
+
+    /** Pure Web Mercator bounds calculation — works reliably even when the MapLibre surface is hidden/GONE. */
+    internal fun fitBoundsMath(
+        south: Double,
+        west: Double,
+        north: Double,
+        east: Double,
+        widthDp: Float,
+        heightDp: Float,
+        paddingDp: IntArray,
+        marginZoom: Double = 0.0,
+    ): FitTarget {
+        val clampedS = south.coerceIn(-85.0, 85.0)
+        val clampedN = north.coerceIn(-85.0, 85.0)
+        val loLat = min(clampedS, clampedN)
+        val hiLat = max(clampedS, clampedN)
+        val loLng = min(west, east)
+        val hiLng = max(west, east)
+
+        fun mercY(lat: Double): Double {
+            val s = sin(Math.toRadians(lat.coerceIn(-85.0, 85.0)))
+            return 0.5 - ln((1.0 + s) / (1.0 - s)) / (4.0 * PI)
+        }
+        val yLo = mercY(hiLat)
+        val yHi = mercY(loLat)
+        val midY = (yLo + yHi) * 0.5
+        val centerLat = Math.toDegrees(atan(sinh((0.5 - midY) * 2.0 * PI)))
+        val centerLng = (loLng + hiLng) * 0.5
+
+        val padL = paddingDp.getOrElse(0) { 0 }
+        val padT = paddingDp.getOrElse(1) { 0 }
+        val padR = paddingDp.getOrElse(2) { 0 }
+        val padB = paddingDp.getOrElse(3) { 0 }
+        val usableW = (widthDp - padL - padR).coerceAtLeast(80f).toDouble()
+        val usableH = (heightDp - padT - padB).coerceAtLeast(80f).toDouble()
+
+        val dLng = max(0.0005, hiLng - loLng)
+        val dY = max(1e-6, abs(yHi - yLo))
+        val zLng = log2((usableW * 360.0) / (512.0 * dLng))
+        val zLat = log2(usableH / (512.0 * dY))
+        val zoom = (min(zLng, zLat) - marginZoom).coerceIn(1.5, 17.5)
+        return FitTarget(LatLng(centerLat, centerLng), zoom)
+    }
+
+    fun fit(
+        m: MapLibreMap,
+        b: LatLngBounds,
+        padding: IntArray,
+        ms: Int = 600,
+        native: ((CameraPosition, Int) -> Boolean)? = null,
+        pitch: Double = 0.0,
+        marginZoom: Double = 0.0,
+        widthDp: Float = 0f,
+        heightDp: Float = 0f,
+    ) {
+        val dm = KiteApp.app.resources.displayMetrics
+        val wDp = if (widthDp > 0f) widthDp else dm.widthPixels / dm.density.coerceAtLeast(1f)
+        val hDp = if (heightDp > 0f) heightDp else dm.heightPixels / dm.density.coerceAtLeast(1f)
+        val fitted = fitBoundsMath(b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast, wDp, hDp, padding, marginZoom)
+        animate(
+            m,
+            CameraPosition.Builder().target(fitted.center.ml()).zoom(fitted.zoom).tilt(pitch).bearing(0.0).build(),
+            padding = padding,
+            ms = ms,
+            native = native,
+        )
     }
 }
