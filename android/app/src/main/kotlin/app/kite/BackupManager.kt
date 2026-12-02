@@ -7,7 +7,7 @@ import app.kite.core.*
  * vehicle vignette settings, and UI/map preferences as portable JSON.
  */
 object BackupManager {
-    private const val FORMAT_VERSION = 1
+    private const val FORMAT_VERSION = 2
 
     data class RestoreSummary(
         val savedPlaces: Int,
@@ -21,6 +21,7 @@ object BackupManager {
             "app" to "app.kite.driving",
             "version" to FORMAT_VERSION,
             "exportedAt" to System.currentTimeMillis(),
+            "allSettings" to s.exportAllPreferences(),
             "home" to s.home?.let(PlaceCodec::toMap),
             "work" to s.work?.let(PlaceCodec::toMap),
             "parking" to s.parking?.let(PlaceCodec::toMap),
@@ -62,6 +63,11 @@ object BackupManager {
     fun restoreJson(raw: String, s: AppSettings = AppSettings): RestoreSummary? {
         val root = runCatching { Json.parse(raw).asMap() }.getOrNull() ?: return null
         if (root["app"] != "app.kite.driving" && root["version"] == null) return null
+
+        val allSettings = root["allSettings"]?.asMap()
+        if (allSettings != null) {
+            s.importAllPreferences(allSettings)
+        }
 
         root["home"]?.asMap()?.let(PlaceCodec::fromMap)?.let { s.home = it }
         root["work"]?.asMap()?.let(PlaceCodec::fromMap)?.let { s.work = it }

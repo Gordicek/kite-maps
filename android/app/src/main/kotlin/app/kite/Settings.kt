@@ -250,14 +250,66 @@ object AppSettings {
         }
     }
 
+    private val allPrefs = mutableListOf<Pref<*>>()
+
     private class Pref<T>(val key: String, val read: (SharedPreferences) -> T, val write: (SharedPreferences.Editor, T) -> Unit) :
         ReadWriteProperty<Any?, T> {
+        init { allPrefs += this }
         private var state: androidx.compose.runtime.MutableState<T>? = null
         private fun s() = state ?: mutableStateOf(read(d)).also { state = it }
+        fun reload(p: SharedPreferences) { state?.value = read(p) }
         override fun getValue(thisRef: Any?, property: KProperty<*>): T = s().value
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
             s().value = value
             d.edit().also { write(it, value) }.apply()
+        }
+    }
+
+    private val backupExcludedKeys = setOf(
+        "mapboxPublicToken", "lastMapPosition", "pidAccessToken",
+        "home", "work", "parking", "placeShortcuts", "favoriteStops",
+        "saved", "placeFolders", "savedPlans",
+    )
+
+    fun exportAllPreferences(): Map<String, Any?> {
+        val out = linkedMapOf<String, Any?>()
+        for ((k, v) in d.all) {
+            if (k in backupExcludedKeys || v == null) continue
+            when (v) {
+                is Boolean -> out[k] = mapOf("t" to "b", "v" to v)
+                is Int -> out[k] = mapOf("t" to "i", "v" to v)
+                is Long -> out[k] = mapOf("t" to "l", "v" to v)
+                is Float -> out[k] = mapOf("t" to "f", "v" to v.toDouble())
+                is String -> out[k] = mapOf("t" to "s", "v" to v)
+                is Set<*> -> out[k] = mapOf("t" to "set", "v" to v.filterIsInstance<String>())
+            }
+        }
+        return out
+    }
+
+    fun importAllPreferences(raw: Map<String, Any?>) {
+        val editor = d.edit()
+        for ((k, entry) in raw) {
+            if (k in backupExcludedKeys) continue
+            val m = entry as? Map<*, *> ?: continue
+            val type = m["t"] as? String ?: continue
+            val v = m["v"] ?: continue
+            when (type) {
+                "b" -> (v as? Boolean)?.let { editor.putBoolean(k, it) }
+                "i" -> (v as? Number)?.toInt()?.let { editor.putInt(k, it) }
+                "l" -> (v as? Number)?.toLong()?.let { editor.putLong(k, it) }
+                "f" -> (v as? Number)?.toFloat()?.let { editor.putFloat(k, it) }
+                "s" -> (v as? String)?.let { editor.putString(k, it) }
+                "set" -> (v as? List<*>)?.filterIsInstance<String>()?.toSet()?.let { editor.putStringSet(k, it) }
+            }
+        }
+        editor.commit()
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            allPrefs.forEach { it.reload(d) }
+            // Keep onboarding completed after restoring a backup.
+            welcomed = true
+            wazeAsked = true
+            if (markerTheme !in MarkerTheme.selectable) markerTheme = MarkerTheme.MINIMAL
         }
     }
 

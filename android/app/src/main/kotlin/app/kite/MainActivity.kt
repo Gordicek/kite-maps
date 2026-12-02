@@ -538,7 +538,11 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val panorama = model.streetView
-        val targetMapPane = if (panorama == null) maxHeight else maxHeight * if (model.streetViewMapExpanded) 0.56f else 0.34f
+        val targetMapPane = if (panorama == null) maxHeight else maxHeight * when {
+            model.streetViewPlace != null -> 0.62f
+            model.streetViewMapExpanded -> 0.56f
+            else -> 0.34f
+        }
         val mapPane by androidx.compose.animation.core.animateDpAsState(
             targetValue = targetMapPane,
             animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.88f, stiffness = 420f),

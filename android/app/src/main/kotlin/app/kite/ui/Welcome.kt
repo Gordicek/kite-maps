@@ -166,7 +166,10 @@ fun WelcomeScreen() {
                 stepIndex = 0,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Image(painterResource(R.drawable.kite_logo), null, Modifier.size(62.dp).clip(RoundedCornerShape(16.dp)))
+                    Box(Modifier.size(62.dp).clip(RoundedCornerShape(16.dp))) {
+                        Image(painterResource(R.drawable.ic_launcher_bg), null, Modifier.fillMaxSize())
+                        Image(painterResource(R.drawable.ic_launcher_fg), null, Modifier.fillMaxSize())
+                    }
                     Column {
                         Text(kt("Kite Driving 1.0", "Kite Driving 1.0"), fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = primaryText)
                         Text(kt("3D navigation, transit & places", "3D navigace, MHD a místa"), fontSize = KType.subheadline, color = interfaceAccentText, fontWeight = FontWeight.SemiBold)

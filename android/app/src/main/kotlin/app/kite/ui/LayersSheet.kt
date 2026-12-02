@@ -217,11 +217,17 @@ fun LayersSheet(
                                     })
                                     add(QuickLayerTile(QuickPreviewKind.RADAR, kt("Rain radar", "Srážky"),
                                         s.rainRadar, true) { LayerPreset.set(MapLayer.RADAR, it, null) })
-                                    val alertsActive = MapLayer.SPEED_CAMERAS.shown || (!s.noGoogle && s.wazeOn && s.wazeOnMap)
+                                    val camsAvailable = !s.speedCamerasOnlyWhileNavigating
+                                    val wazeAvailable = !s.noGoogle
+                                    val alertsActive = (camsAvailable && MapLayer.SPEED_CAMERAS.shown) ||
+                                        (wazeAvailable && s.wazeOn && MapLayer.REPORTS.shown)
                                     add(QuickLayerTile(QuickPreviewKind.ALERTS, kt("Alerts & Radars", "Radary a hlášení"),
-                                        alertsActive, true) {
-                                        if (!s.speedCamerasOnlyWhileNavigating) LayerPreset.set(MapLayer.SPEED_CAMERAS, it, null)
-                                        if (!s.noGoogle) LayerPreset.set(MapLayer.REPORTS, it, null)
+                                        alertsActive, camsAvailable || wazeAvailable) { on ->
+                                        if (camsAvailable) LayerPreset.set(MapLayer.SPEED_CAMERAS, on, null)
+                                        if (wazeAvailable) {
+                                            if (on && !s.wazeOn) s.waze = true
+                                            LayerPreset.set(MapLayer.REPORTS, on, null)
+                                        }
                                     })
                                 }
                                 LayerSection(kt("Map details", "Detaily mapy")) {
@@ -430,84 +436,147 @@ private fun VisualLayerTileCard(tile: QuickLayerTile, modifier: Modifier = Modif
 
 @Composable
 private fun VisualLayerPreviewCanvas(kind: QuickPreviewKind, dark: Boolean, modifier: Modifier) {
+    val badgeIcon = when (kind) {
+        QuickPreviewKind.STREET_VIEW -> Icons.Filled.Streetview
+        QuickPreviewKind.TRAFFIC -> Icons.Filled.Traffic
+        QuickPreviewKind.TRANSIT -> Icons.Filled.DirectionsTransit
+        QuickPreviewKind.HIKING -> Icons.Filled.Hiking
+        QuickPreviewKind.CYCLING -> Icons.Filled.PedalBike
+        QuickPreviewKind.BUILDINGS_3D -> Icons.Filled.ViewInAr
+        QuickPreviewKind.RADAR -> Icons.Filled.WaterDrop
+        QuickPreviewKind.ALERTS -> Icons.Filled.Speed
+    }
+    val badgeTint = when (kind) {
+        QuickPreviewKind.STREET_VIEW -> Color(0xFF0284C7)
+        QuickPreviewKind.TRAFFIC -> Color(0xFFDC2626)
+        QuickPreviewKind.TRANSIT -> Color(0xFF2563EB)
+        QuickPreviewKind.HIKING -> Color(0xFF15803D)
+        QuickPreviewKind.CYCLING -> Color(0xFF0D9488)
+        QuickPreviewKind.BUILDINGS_3D -> Color(0xFF475569)
+        QuickPreviewKind.RADAR -> Color(0xFF0EA5E9)
+        QuickPreviewKind.ALERTS -> Color(0xFFD97706)
+    }
     Box(modifier.drawWithCache {
         val w = size.width
         val h = size.height
-        val ground = if (dark) Color(0xFF1D2430) else Color(0xFFEAF0F5)
-        val park = if (dark) Color(0xFF21362C) else Color(0xFFCDE9D4)
-        val road = if (dark) Color(0xFF333F52) else Color.White
+        val ground = if (dark) Color(0xFF1C2431) else Color(0xFFF3F6FA)
+        val block = if (dark) Color(0xFF232E3E) else Color(0xFFE7EDF4)
+        val park = if (dark) Color(0xFF1E362C) else Color(0xFFD2EED9)
+        val water = if (dark) Color(0xFF1A344D) else Color(0xFFC5E3FA)
+        val roadCasing = if (dark) Color(0xFF2B3749) else Color(0xFFD9E1EB)
+        val roadCore = if (dark) Color(0xFF39475C) else Color.White
         onDrawBehind {
             drawRect(ground)
-            // Soft park corner
-            drawRect(park, Offset(0f, 0f), androidx.compose.ui.geometry.Size(w * 0.45f, h * 0.52f))
-            // Base grid roads
-            drawLine(road, Offset(0f, h * 0.66f), Offset(w, h * 0.32f), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
-            drawLine(road, Offset(w * 0.28f, 0f), Offset(w * 0.64f, h), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
+            // Soft stylized park & water patches like Google Maps mini tiles
+            drawRoundRect(park, Offset(-w * 0.08f, -h * 0.12f), androidx.compose.ui.geometry.Size(w * 0.50f, h * 0.56f), androidx.compose.ui.geometry.CornerRadius(12.dp.toPx()))
+            drawRoundRect(block, Offset(w * 0.56f, h * 0.54f), androidx.compose.ui.geometry.Size(w * 0.36f, h * 0.36f), androidx.compose.ui.geometry.CornerRadius(6.dp.toPx()))
+            val river = Path().apply {
+                moveTo(w * 0.72f, -h * 0.05f)
+                quadraticTo(w * 0.88f, h * 0.40f, w * 0.64f, h * 1.08f)
+            }
+            drawPath(river, water, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round))
+
+            // Clean dual-layer road network
+            val mainRoad = Path().apply {
+                moveTo(-w * 0.05f, h * 0.74f)
+                quadraticTo(w * 0.45f, h * 0.58f, w * 1.05f, h * 0.24f)
+            }
+            val crossRoad = Path().apply {
+                moveTo(w * 0.26f, -h * 0.05f)
+                quadraticTo(w * 0.42f, h * 0.50f, w * 0.64f, h * 1.05f)
+            }
+            drawPath(mainRoad, roadCasing, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 5.6.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(mainRoad, roadCore, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.8.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(crossRoad, roadCasing, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4.2.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(crossRoad, roadCore, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
+
             when (kind) {
                 QuickPreviewKind.STREET_VIEW -> {
-                    drawLine(Color(0xFF38BDF8).copy(alpha = 0.35f), Offset(0f, h * 0.66f), Offset(w, h * 0.32f), strokeWidth = 8.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(Color(0xFF0EA5E9), Offset(0f, h * 0.66f), Offset(w, h * 0.32f), strokeWidth = 3.2.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(Color(0xFF0EA5E9), Offset(w * 0.28f, 0f), Offset(w * 0.64f, h), strokeWidth = 2.6.dp.toPx(), cap = StrokeCap.Round)
-                    drawCircle(Color.White, radius = 6.dp.toPx(), center = Offset(w * 0.52f, h * 0.48f))
-                    drawCircle(Color(0xFF0284C7), radius = 4.dp.toPx(), center = Offset(w * 0.52f, h * 0.48f))
+                    drawPath(mainRoad, Color(0xFF38BDF8).copy(alpha = 0.28f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(mainRoad, Color(0xFF0EA5E9), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(crossRoad, Color(0xFF0EA5E9), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round))
                 }
                 QuickPreviewKind.TRAFFIC -> {
-                    drawLine(Color(0xFF22C55E), Offset(0f, h * 0.66f), Offset(w * 0.42f, h * 0.52f), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(Color(0xFFF59E0B), Offset(w * 0.42f, h * 0.52f), Offset(w * 0.72f, h * 0.42f), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(Color(0xFFEF4444), Offset(w * 0.72f, h * 0.42f), Offset(w, h * 0.32f), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(Color(0xFF22C55E), Offset(w * 0.02f, h * 0.71f), Offset(w * 0.36f, h * 0.59f), strokeWidth = 3.8.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(Color(0xFFF59E0B), Offset(w * 0.36f, h * 0.59f), Offset(w * 0.68f, h * 0.44f), strokeWidth = 3.8.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(Color(0xFFEF4444), Offset(w * 0.68f, h * 0.44f), Offset(w * 0.98f, h * 0.28f), strokeWidth = 3.8.dp.toPx(), cap = StrokeCap.Round)
                 }
                 QuickPreviewKind.TRANSIT -> {
-                    drawLine(Color(0xFF2563EB), Offset(w * 0.10f, h * 0.78f), Offset(w * 0.88f, h * 0.22f), strokeWidth = 3.4.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(Color(0xFF16A34A), Offset(w * 0.16f, h * 0.20f), Offset(w * 0.82f, h * 0.82f), strokeWidth = 3.0.dp.toPx(), cap = StrokeCap.Round)
-                    for (pt in listOf(Offset(w * 0.32f, h * 0.62f), Offset(w * 0.52f, h * 0.48f), Offset(w * 0.72f, h * 0.34f))) {
-                        drawCircle(Color.White, 4.dp.toPx(), pt)
-                        drawCircle(Color(0xFF2563EB), 2.3.dp.toPx(), pt)
+                    drawPath(mainRoad, Color(0xFF2563EB), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(crossRoad, Color(0xFF16A34A), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
+                    for (pt in listOf(Offset(w * 0.22f, h * 0.64f), Offset(w * 0.46f, h * 0.54f), Offset(w * 0.78f, h * 0.38f))) {
+                        drawCircle(Color(0xFF2563EB), 3.6.dp.toPx(), pt)
+                        drawCircle(Color.White, 2.0.dp.toPx(), pt)
                     }
                 }
                 QuickPreviewKind.HIKING -> {
-                    drawRect(if (dark) Color(0xFF1E3629) else Color(0xFFCDE9D4))
-                    val trail = Path().apply {
-                        moveTo(w * 0.08f, h * 0.82f)
-                        quadraticTo(w * 0.45f, h * 0.22f, w * 0.92f, h * 0.30f)
-                    }
-                    drawPath(trail, Color(0xFFDC2626), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round))
-                    drawLine(Color(0xFF2563EB), Offset(w * 0.18f, h * 0.20f), Offset(w * 0.82f, h * 0.84f), strokeWidth = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                    drawRect(if (dark) Color(0xFF1A3126) else Color(0xFFD5EEDB))
+                    val c1 = Path().apply { moveTo(0f, h * 0.34f); quadraticTo(w * 0.45f, h * 0.16f, w, h * 0.40f) }
+                    val c2 = Path().apply { moveTo(0f, h * 0.64f); quadraticTo(w * 0.52f, h * 0.44f, w, h * 0.68f) }
+                    val contour = if (dark) Color(0xFF2C5440) else Color(0xFFA7D9B4)
+                    drawPath(c1, contour, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx()))
+                    drawPath(c2, contour, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx()))
+                    val trail = Path().apply { moveTo(w * 0.08f, h * 0.84f); quadraticTo(w * 0.48f, h * 0.26f, w * 0.92f, h * 0.22f) }
+                    drawPath(trail, Color(0xFFDC2626), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round))
                 }
                 QuickPreviewKind.CYCLING -> {
-                    val bike = Path().apply {
-                        moveTo(w * 0.10f, h * 0.72f)
-                        quadraticTo(w * 0.52f, h * 0.65f, w * 0.90f, h * 0.22f)
-                    }
-                    drawPath(bike, Color(0xFF9333EA), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round))
-                    drawLine(Color(0xFF06B6D4), Offset(w * 0.18f, h * 0.24f), Offset(w * 0.72f, h * 0.86f), strokeWidth = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                    drawPath(mainRoad, Color(0xFF059669), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(crossRoad, Color(0xFF0EA5E9), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 6f))))
                 }
                 QuickPreviewKind.BUILDINGS_3D -> {
-                    val roof = if (dark) Color(0xFF566882) else Color(0xFFD0DCE8)
-                    val side = if (dark) Color(0xFF39475C) else Color(0xFFA9BACD)
-                    val leftB = Path().apply {
-                        moveTo(w * 0.20f, h * 0.72f); lineTo(w * 0.20f, h * 0.32f); lineTo(w * 0.44f, h * 0.22f); lineTo(w * 0.44f, h * 0.62f); close()
+                    val shadow = if (dark) Color(0x55000000) else Color(0x280F172A)
+                    val wallL = if (dark) Color(0xFF3A4960) else Color(0xFFB5C4D6)
+                    val wallR = if (dark) Color(0xFF2B374A) else Color(0xFF9FB2C7)
+                    val roof = if (dark) Color(0xFF5A6E8A) else Color(0xFFE2EBF4)
+                    // Isometric extruded building
+                    val baseShadow = Path().apply {
+                        moveTo(w * 0.30f, h * 0.72f); lineTo(w * 0.64f, h * 0.86f); lineTo(w * 0.84f, h * 0.70f); lineTo(w * 0.50f, h * 0.56f); close()
                     }
-                    val rightB = Path().apply {
-                        moveTo(w * 0.50f, h * 0.78f); lineTo(w * 0.50f, h * 0.20f); lineTo(w * 0.78f, h * 0.30f); lineTo(w * 0.78f, h * 0.84f); close()
+                    drawPath(baseShadow, shadow)
+                    val leftFace = Path().apply {
+                        moveTo(w * 0.26f, h * 0.66f); lineTo(w * 0.26f, h * 0.32f); lineTo(w * 0.52f, h * 0.42f); lineTo(w * 0.52f, h * 0.76f); close()
                     }
-                    drawPath(leftB, side)
-                    drawPath(rightB, roof)
-                    drawCircle(Color(0xFF22C55E), 6.dp.toPx(), Offset(w * 0.22f, h * 0.24f))
+                    val rightFace = Path().apply {
+                        moveTo(w * 0.52f, h * 0.76f); lineTo(w * 0.52f, h * 0.42f); lineTo(w * 0.76f, h * 0.28f); lineTo(w * 0.76f, h * 0.62f); close()
+                    }
+                    val topFace = Path().apply {
+                        moveTo(w * 0.26f, h * 0.32f); lineTo(w * 0.50f, h * 0.18f); lineTo(w * 0.76f, h * 0.28f); lineTo(w * 0.52f, h * 0.42f); close()
+                    }
+                    drawPath(leftFace, wallL)
+                    drawPath(rightFace, wallR)
+                    drawPath(topFace, roof)
                 }
                 QuickPreviewKind.RADAR -> {
-                    drawCircle(Color(0xFF38BDF8).copy(alpha = 0.48f), w * 0.34f, Offset(w * 0.44f, h * 0.50f))
-                    drawCircle(Color(0xFF22C55E).copy(alpha = 0.52f), w * 0.22f, Offset(w * 0.50f, h * 0.48f))
-                    drawCircle(Color(0xFFFACC15).copy(alpha = 0.62f), w * 0.12f, Offset(w * 0.54f, h * 0.46f))
+                    val brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                        0.0f to Color(0xCCEC4899),
+                        0.28f to Color(0xCCF59E0B),
+                        0.58f to Color(0xB822C55E),
+                        0.85f to Color(0x8838BDF8),
+                        1.0f to Color.Transparent,
+                        center = Offset(w * 0.48f, h * 0.48f),
+                        radius = w * 0.46f,
+                    )
+                    drawCircle(brush, radius = w * 0.46f, center = Offset(w * 0.48f, h * 0.48f))
                 }
                 QuickPreviewKind.ALERTS -> {
-                    drawCircle(Color.White, 9.5.dp.toPx(), Offset(w * 0.36f, h * 0.48f))
-                    drawCircle(Color(0xFF2563EB), 7.5.dp.toPx(), Offset(w * 0.36f, h * 0.48f))
-                    drawCircle(Color.White, 9.5.dp.toPx(), Offset(w * 0.68f, h * 0.54f))
-                    drawCircle(Color(0xFFF59E0B), 7.5.dp.toPx(), Offset(w * 0.68f, h * 0.54f))
+                    drawPath(mainRoad, Color(0xFF3B82F6).copy(alpha = 0.25f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round))
                 }
             }
         }
-    })
+    }) {
+        // Crisp Google Maps-style floating circular micro-badge for instant recognition
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(5.dp)
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(if (dark) Color(0xE6141B26) else Color(0xF2FFFFFF)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(badgeIcon, null, tint = badgeTint, modifier = Modifier.size(13.5.dp))
+        }
+    }
 }
 
 private data class LayerCard(
