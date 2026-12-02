@@ -2,6 +2,7 @@
 
 package app.kite.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -66,8 +67,8 @@ fun Modifier.tap(onClick: () -> Unit): Modifier = this.clickable(onClick = onCli
  * anywhere: below full height the whole sheet moves; at full height its list scrolls, and
  * pulling down from the top of the list brings the sheet down.
  */
-internal const val MAP_CARD_MOTION_MS = 220
-internal const val MAP_CARD_HEADER_MOTION_MS = 155
+internal const val MAP_CARD_MOTION_MS = 240
+internal const val MAP_CARD_HEADER_MOTION_MS = 160
 
 @Composable
 fun BottomSheet(
@@ -109,7 +110,7 @@ fun BottomSheet(
     val target = height(effectiveDetent) - drag
     val animated = animateFloatAsState(target, when {
         dragging -> snap()
-        detentAnimationMillis != null -> tween(detentAnimationMillis)
+        detentAnimationMillis != null -> tween(detentAnimationMillis, easing = FastOutSlowInEasing)
         else -> spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 410f)
     }, label = "sheet")
     val lowestVisible = minOf(height(if (allowPeek) SheetDetent.PEEK else SheetDetent.HALF), height(SheetDetent.FULL)).coerceAtLeast(0f)
@@ -195,16 +196,6 @@ fun BottomSheet(
             .padding(horizontal = edgePad)
             .padding(bottom = edgePad)
             .fillMaxWidth()
-            .layout { child, constraints ->
-                val animatedHeight = (if (dragging) target.coerceIn(low, top) else animated.value.coerceIn(0f, containerHeight.toPx()))
-                    .roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
-                val settlingToPeek = stablePeekContent && !dragging && effectiveDetent == SheetDetent.PEEK &&
-                    animatedHeight > lowestVisible.roundToInt()
-                val baseHeight = if (settlingToPeek) maxOf(animatedHeight, height(SheetDetent.HALF).roundToInt())
-                    .coerceAtMost(constraints.maxHeight) else animatedHeight
-                val placeable = child.measure(constraints.copy(minHeight = baseHeight, maxHeight = constraints.maxHeight))
-                layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-            }
             .nestedScroll(connection),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

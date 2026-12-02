@@ -405,13 +405,22 @@ object MapIcons {
                 canvas.drawBitmap(bitmap, null, RectF(0f, 0f, 52f, 52f), Paint(Paint.FILTER_BITMAP_FLAG))
             })
         }
-        add("heading-cone", image(54f, 54f) { canvas ->
+        add("heading-cone", image(68f, 68f) { canvas ->
+            val center = 34f
             val cone = Path().apply {
-                moveTo(27f, 27f)
-                arcTo(RectF(3f, 3f, 51f, 51f), -121f, 62f, false)
+                moveTo(center, center)
+                arcTo(RectF(4f, 4f, 64f, 64f), -118f, 56f, false)
                 close()
             }
-            canvas.drawPath(cone, paint(c(0x16A8DE, 0.26f)))
+            val beamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    center, center, 30f,
+                    intArrayOf(c(0x22B8EC, 0.56f), c(0x16A8DE, 0.28f), c(0x16A8DE, 0.0f)),
+                    floatArrayOf(0.0f, 0.52f, 1.0f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawPath(cone, beamPaint)
         })
     }
 

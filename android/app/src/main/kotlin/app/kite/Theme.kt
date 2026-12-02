@@ -211,16 +211,15 @@ internal fun ColorScheme.mapArtwork(dark: Boolean): MapPalette {
         return MapPalette(listOf(tint(MapColor.LAND, 0.07), tint(MapColor.WATER, 0.06),
             tint(MapColor.PARKS, 0.10), tint(MapColor.BUILDINGS, 0.12), road, highway, accent))
     }
-    // Material 3 Expressive night map derived directly from Classic (horizonNight + Horizon LUT)
-    // so fields, parks, 3D buildings and shadows keep Classic's crisp look with the wallpaper accent.
-    val base = MapPalette.horizonNight
-    val land = mixMapColor(base[MapColor.LAND], accent, 0.08)
-    val water = mixMapColor(base[MapColor.WATER], accent, 0.11)
-    val parks = mixMapColor(base[MapColor.PARKS], hex(tertiary), 0.10)
-    val buildings = mixMapColor(base[MapColor.BUILDINGS], accent, 0.07)
-    val road = mixMapColor(base[MapColor.STREETS], accent, 0.14)
-    val highway = mixMapColor(base[MapColor.HIGHWAYS], accent, 0.24)
-    return MapPalette(listOf(land, water, parks, buildings, road, highway, accent), horizon = true)
+    // Bright, high-contrast Material 3 Expressive night palette without Horizon LUT crushing,
+    // so wallpaper primary/secondary/tertiary accents tint the map clearly alongside readable green fields.
+    val land = mixMapColor("#232935", accent, 0.16)
+    val water = mixMapColor("#1A4363", hex(secondary), 0.16)
+    val parks = mixMapColor("#2F5C44", hex(tertiary), 0.12)
+    val buildings = mixMapColor("#333D4F", accent, 0.22)
+    val road = mixMapColor("#4E5E76", accent, 0.26)
+    val highway = mixMapColor("#7A8EAD", accent, 0.44)
+    return MapPalette(listOf(land, water, parks, buildings, road, highway, accent), horizon = false)
 }
 
 private fun refineExpressiveDark(raw: ColorScheme): ColorScheme {

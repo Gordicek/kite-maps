@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import app.kite.core.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withPermit
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLngBounds
@@ -234,7 +235,11 @@ class AppModel {
     var openNowOnly by mutableStateOf(false)
     var rating4Only by mutableStateOf(false)
     var priceFilter by mutableStateOf<Int?>(null)
+    var enrichingPrices by mutableStateOf(false)
     var sort by mutableStateOf(SortMode.RELEVANCE)
+    private var priceEnrichJob: Job? = null
+    private var placePriceJob: Job? = null
+    private val priceEnrichGate = kotlinx.coroutines.sync.Semaphore(4)
     var directions by mutableStateOf<DirectionsState?>(null)
     var nav by mutableStateOf<Navigator?>(null)
         private set
@@ -631,6 +636,8 @@ class AppModel {
         query = title ?: q
         settings.addRecent(title ?: q)
         searchTask?.cancel()
+        priceEnrichJob?.cancel()
+        enrichingPrices = false
         resetPlanRequests()
         selected = null
         directions = null
@@ -716,6 +723,9 @@ class AppModel {
             resultsTitle = title ?: q
             searchFuelQuotes = emptyMap()
             results = places
+            if (places.isNotEmpty() && !offlineUsed && !settings.noGoogle) {
+                enrichDiningPrices(places)
+            }
             if (places.isNotEmpty() && !offlineUsed && (isFuel || places.any(FuelPrices::isStation))) {
                 val fuelResults = places
                 scope.launch(Dispatchers.IO) {
@@ -849,6 +859,8 @@ class AppModel {
         KiteLinks.parse(text)?.let { openKiteLink(it); return }
         if (Link(text.trim()).scheme.equals("kite", ignoreCase = true)) return
         searchTask?.cancel()
+        priceEnrichJob?.cancel()
+        enrichingPrices = false
         suggestTask?.cancel()
         suggestedQuery = null
         suggestions = SuggestParser.Result()
@@ -972,6 +984,8 @@ class AppModel {
         searchZoom = null
         canSearchHere = false
         searchTask?.cancel()
+        priceEnrichJob?.cancel()
+        enrichingPrices = false
         suggestTask?.cancel()
         suggestedQuery = null
         suggestions = SuggestParser.Result()
@@ -1120,6 +1134,96 @@ class AppModel {
             delay(100)
             settings.addRecentPlace(place)
         }
+        placePriceJob?.cancel()
+        maybeFetchPlacePrice(p)
+    }
+
+    private fun maybeFetchPlacePrice(p: Place) {
+        if (settings.noGoogle || p.featureId == null || p.priceText != null || p.priceLevel != null || !isDiningPlace(p)) return
+        val targetId = p.id
+        val fid = p.featureId
+        placePriceJob?.cancel()
+        placePriceJob = scope.launch {
+            val (text, level, avg) = withContext(Dispatchers.IO) {
+                GoogleClient.shared.placePrice(p)
+            } ?: return@launch
+            ensureActive()
+            val cur = selected ?: return@launch
+            if (cur.id == targetId || cur.featureId == fid) {
+                selected = cur.copy(
+                    priceText = text ?: cur.priceText,
+                    priceLevel = level ?: cur.priceLevel,
+                    avgPricePerPerson = avg ?: cur.avgPricePerPerson,
+                )
+            }
+        }
+    }
+
+    internal fun isDiningPlace(place: Place): Boolean {
+        if (FuelPrices.isStation(place)) return false
+        val hay = Place.fold("${place.category.orEmpty()} ${place.name}")
+        return listOf(
+            "restaurant", "restaurace", "bistro", "cafe", "kavarna", "coffee",
+            "pizza", "pizzerie", "burger", "sushi", "pub", "hospoda", "bar",
+            "bakery", "pekarna", "cukrarna", "fast food", "steak", "kebab",
+            "ramen", "thai", "indick", "cinsk", "grill", "pivovar", "tavern",
+            "diner", "eatery", "jidelna", "food", "gastro", "hostinec", "krcma",
+        ).any { it in hay }
+    }
+
+    private fun enrichDiningPrices(sourceList: List<Place>) {
+        val candidates = sourceList.filter {
+            it.featureId != null && it.priceText == null && it.priceLevel == null && isDiningPlace(it)
+        }.take(15)
+        if (candidates.isEmpty()) return
+        priceEnrichJob?.cancel()
+        enrichingPrices = true
+        priceEnrichJob = scope.launch {
+            try {
+                val updates = java.util.concurrent.ConcurrentHashMap<String, Triple<String?, Int?, Int?>>()
+                fun applyUpdates() {
+                    if (updates.isEmpty()) return
+                    val currentIds = results.mapTo(HashSet()) { it.id }
+                    if (sourceList.none { it.id in currentIds }) return
+                    results = results.map { item ->
+                        val info = updates[item.id] ?: return@map item
+                        item.copy(
+                            priceText = info.first ?: item.priceText,
+                            priceLevel = info.second ?: item.priceLevel,
+                            avgPricePerPerson = info.third ?: item.avgPricePerPerson,
+                        )
+                    }
+                    selected?.let { cur ->
+                        val info = updates[cur.id]
+                        if (info != null) {
+                            selected = cur.copy(
+                                priceText = info.first ?: cur.priceText,
+                                priceLevel = info.second ?: cur.priceLevel,
+                                avgPricePerPerson = info.third ?: cur.avgPricePerPerson,
+                            )
+                        }
+                    }
+                    mapTick++
+                }
+                val dirty = java.util.concurrent.atomic.AtomicInteger(0)
+                coroutineScope {
+                    for (place in candidates) {
+                        launch(Dispatchers.IO) {
+                            val info = priceEnrichGate.withPermit {
+                                GoogleClient.shared.placePrice(place)
+                            } ?: return@launch
+                            updates[place.id] = info
+                            if (dirty.incrementAndGet() % 3 == 0) {
+                                withContext(Dispatchers.Main) { applyUpdates() }
+                            }
+                        }
+                    }
+                }
+                applyUpdates()
+            } finally {
+                enrichingPrices = false
+            }
+        }
     }
 
     fun closePlace(restoreViewport: Boolean = true) {
@@ -1168,6 +1272,7 @@ class AppModel {
             if (pid.startsWith("tap:")) b = b.copy(location = point)
             b = b.copy(distanceMeters = userLatLng?.distanceTo(b.location))
             selected = b
+            maybeFetchPlacePrice(b)
             settings.addRecentPlace(b)
         }
     }
@@ -3134,8 +3239,8 @@ class AppModel {
         }
         val at = android.os.SystemClock.elapsedRealtime()
         val delta = if (headingOverlayDeg.isNaN()) 999.0 else Geo.diff(heading, headingOverlayDeg)
-        val minInterval = if (currentCompass) 80L else 55L
-        if (delta >= 1.5 && at - headingOverlayAt >= minInterval) {
+        val minInterval = if (currentCompass) 64L else 33L
+        if (delta >= 0.8 && at - headingOverlayAt >= minInterval) {
             headingOverlayAt = at
             headingOverlayDeg = heading
             refreshPosition?.invoke()

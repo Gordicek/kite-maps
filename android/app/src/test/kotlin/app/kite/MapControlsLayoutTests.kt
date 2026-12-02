@@ -62,9 +62,42 @@ class MapControlsLayoutTests {
         assertEquals(0.5f, ys[1], 0.001f)
     }
 
-    @Test fun allDarkMapThemesUseClassicHorizonLut() {
+    @Test fun classicDarkUsesHorizonLutAndCustomDarkThemesAreBrightAndReadable() {
+        val classic = MapPalette.night.getValue("Kite Standard")
+        assertTrue(classic.horizon)
+        assertEquals(MapPalette.horizonNight, classic)
+
+        fun rgb(hex: String): Triple<Int, Int, Int> {
+            val v = hex.removePrefix("#").toInt(16)
+            return Triple((v shr 16) and 0xFF, (v shr 8) and 0xFF, v and 0xFF)
+        }
+        fun luma(hex: String): Double {
+            val (r, g, b) = rgb(hex)
+            return (r + g + b) / 3.0
+        }
+
         for ((name, palette) in MapPalette.night) {
-            assertTrue("Expected $name to use Classic Horizon LUT", palette.horizon)
+            if (name == "Kite Standard") continue
+            assertFalse("Expected custom dark theme $name to disable Horizon LUT flattening", palette.horizon)
+            assertTrue("Expected $name land to be clearly brighter than pitch black", luma(palette[MapColor.LAND]) >= 30.0)
+            val (pr, pg, pb) = rgb(palette[MapColor.PARKS])
+            assertTrue("Expected $name parks to read clearly as green fields", pg > pr && pg > pb)
+            assertTrue(
+                "Expected $name streets to stand out clearly from land",
+                luma(palette[MapColor.STREETS]) >= luma(palette[MapColor.LAND]) + 28.0,
+            )
+        }
+    }
+
+    @Test fun ambientDotFadeHasStrictlyAscendingStopsForAllDensities() {
+        val stopRegex = Regex("""\["zoom"\],([0-9.]+),0,([0-9.]+),\["case".*?\],([0-9.]+),\["case".*?\],([0-9.]+),0\]""")
+        for (density in MapPoiDensity.entries) {
+            val expr = KiteMap.ambientDotFade(density)
+            val match = stopRegex.find(expr)
+            assertTrue("Unexpected ambientDotFade shape for $density: $expr", match != null)
+            val stops = (1..4).map { match!!.groupValues[it].toDouble() }
+            assertEquals(density.dotMinZoom, stops[0], 0.0001)
+            assertTrue("Expected strictly increasing stops for $density: $stops", stops.zipWithNext().all { (a, b) -> a < b })
         }
     }
 

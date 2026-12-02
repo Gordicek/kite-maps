@@ -7,9 +7,8 @@ import android.graphics.Rect
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
@@ -130,7 +129,6 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
         renderer.setTransition(0f, 0f, focusNdc.x, focusNdc.y)
 
         pending = scope.launch {
-            val warpAnim = Animatable(0f)
             val fetchTask = async(Dispatchers.IO) {
                 val res = when {
                     customTarget != null -> StreetView.find(customTarget, 22)
@@ -157,53 +155,33 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
                 }
             }
 
-            // Phase 1: Immediate responsive forward rush & subtle yaw alignment while next tiles decode.
             if (!reduced) {
-                val turnDelta = (((anticipatedHeading - startHeading) % 360.0 + 540.0) % 360.0) - 180.0
-                val phase1Job = launch {
-                    warpAnim.animateTo(0.45f, tween(210, easing = FastOutLinearInEasing)) {
-                        val t = value / 0.45f
-                        val hNow = startHeading + turnDelta * 0.45 * t
-                        heading = ((hNow % 360.0) + 360.0) % 360.0
-                        renderer.setViewAndTransition(heading, pitch, fov, 0f, value, focusNdc.x, focusNdc.y)
-                    }
-                }
+                // Phase 1: Native 60/120fps GL-thread forward rush & subtle yaw alignment while tiles load.
+                renderer.startAnticipation(startHeading, startPitch, anticipatedHeading, focusNdc.x, focusNdc.y)
                 val (result, prepared) = fetchTask.await()
-                phase1Job.join()
                 if (result == null || result.id == pano.id || !prepared) {
                     if (result?.id == pano.id) model.centerStreetView(pano.location)
                     if (result == null) failedStep = true
-                    warpAnim.animateTo(0f, tween(160)) {
-                        renderer.setTransition(0f, value, focusNdc.x, focusNdc.y)
-                    }
-                    renderer.setTransition(0f, 0f, 0f, -0.08f)
+                    renderer.cancelTransition()
                     changing = false
                     return@launch
                 }
 
                 visited[result.id] = result
                 if (visited.size > 16) visited.remove(visited.keys.first())
-                val finalHeading = keepHeading ?: link?.bearing ?: Geo.bearing(pano.location, result.location)
+                val finalHeading = ((keepHeading ?: link?.bearing ?: Geo.bearing(pano.location, result.location)) % 360.0 + 360.0) % 360.0
                 val finalPitch = startPitch.coerceIn(-22.0, 18.0)
-                val midHeading = heading
-                val turnRemain = (((finalHeading - midHeading) % 360.0 + 540.0) % 360.0) - 180.0
-                val startWarp = warpAnim.value.coerceAtLeast(0.25f)
 
-                // Phase 2: Smooth optical dolly-zoom morph & crossfade into next panorama.
-                val morphAnim = Animatable(0f)
-                val easeOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                morphAnim.animateTo(1f, tween(300, easing = easeOut)) {
-                    val b = value
-                    val wNow = startWarp + (1f - startWarp) * b
-                    val hNow = midHeading + turnRemain * b
-                    val pNow = startPitch + (finalPitch - startPitch) * b
-                    heading = ((hNow % 360.0) + 360.0) % 360.0
-                    pitch = pNow
-                    renderer.setViewAndTransition(heading, pNow, fov, b, wNow, focusNdc.x, focusNdc.y)
-                }
-                heading = ((finalHeading % 360.0) + 360.0) % 360.0
-                pitch = finalPitch
-                renderer.commitNext(result, heading, finalPitch, fov)
+                // Phase 2: Native GL-thread dolly-zoom morph & crossfade with atomic B->A texture swap.
+                val (committedHeading, committedPitch) = renderer.startMorphAndCommit(
+                    nextPano = result,
+                    finalHeading = finalHeading,
+                    finalPitch = finalPitch,
+                    durationMs = 270L,
+                    useWarp = true,
+                )
+                heading = committedHeading
+                pitch = committedPitch
                 pano = result
             } else {
                 val (result, prepared) = fetchTask.await()
@@ -216,15 +194,17 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
                 }
                 visited[result.id] = result
                 if (visited.size > 16) visited.remove(visited.keys.first())
-                val finalHeading = keepHeading ?: link?.bearing ?: Geo.bearing(pano.location, result.location)
+                val finalHeading = ((keepHeading ?: link?.bearing ?: Geo.bearing(pano.location, result.location)) % 360.0 + 360.0) % 360.0
                 val finalPitch = startPitch.coerceIn(-22.0, 18.0)
-                val fadeAnim = Animatable(0f)
-                fadeAnim.animateTo(1f, tween(110)) {
-                    renderer.setViewAndTransition(finalHeading, finalPitch, fov, value, 0f, 0f, 0f)
-                }
-                heading = ((finalHeading % 360.0) + 360.0) % 360.0
-                pitch = finalPitch
-                renderer.commitNext(result, heading, finalPitch, fov)
+                val (committedHeading, committedPitch) = renderer.startMorphAndCommit(
+                    nextPano = result,
+                    finalHeading = finalHeading,
+                    finalPitch = finalPitch,
+                    durationMs = 110L,
+                    useWarp = false,
+                )
+                heading = committedHeading
+                pitch = committedPitch
                 pano = result
             }
             changing = false
@@ -291,7 +271,9 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
         model.centerStreetView(pano.location, keepZoom = pano.id != req.pano.id)
     }
     val frameHeading = (heading / 2.0).roundToInt() * 2
-    LaunchedEffect(pano.id, frameHeading) { model.updateStreetViewFrame(pano, frameHeading.toDouble()) }
+    LaunchedEffect(pano.id, frameHeading, changing) {
+        if (!changing) model.updateStreetViewFrame(pano, frameHeading.toDouble())
+    }
 
     androidx.activity.compose.BackHandler(onBack = model::closeStreetView)
     Column(Modifier.fillMaxSize()) {
@@ -305,6 +287,7 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
             key(req.pano.id) {
                 AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
                     GLSurfaceView(c).apply {
+                        setZOrderMediaOverlay(true)
                         setEGLContextClientVersion(2)
                         preserveEGLContextOnPause = true
                         setRenderer(renderer)
@@ -540,6 +523,8 @@ class PanoRenderer(
     startPitch: Double = 0.0,
     startFov: Double = 80.0,
 ) : GLSurfaceView.Renderer {
+    private enum class AnimPhase { IDLE, ANTICIPATE, MORPH, CANCEL }
+
     var view: GLSurfaceView? = null
     @Volatile private var activePano = initialPano
     @Volatile private var nextPanoCandidate: StreetView.Panorama? = null
@@ -553,11 +538,37 @@ class PanoRenderer(
     @Volatile private var pendingA: Bitmap? = null
     @Volatile private var pendingB: Bitmap? = null
     @Volatile private var swapRequested = false
+    @Volatile private var prepareSignal: CompletableDeferred<Boolean>? = null
+    @Volatile private var morphSignal: CompletableDeferred<Pair<Double, Double>>? = null
+
+    private var animPhase = AnimPhase.IDLE
+    private var animStartMs = 0L
+    private var animDurationMs = 240L
+    private var animStartHeading = startHeading
+    private var animTurnDelta = 0.0
+    private var animStartPitch = startPitch
+    private var animTargetPitch = startPitch
+    private var animStartWarp = 0f
+    private var animTargetWarp = 0f
+    private var animUseWarp = true
+    private var animTargetPano: StreetView.Panorama? = null
+
     var loading by mutableStateOf(true)
         private set
     var ready by mutableStateOf(false)
         private set
     private var program = 0
+    private var locPos = -1
+    private var locSpan = -1
+    private var locYawA = -1
+    private var locYawB = -1
+    private var locPitch = -1
+    private var locBlend = -1
+    private var locWarp = -1
+    private var locWarpFocus = -1
+    private var locHasB = -1
+    private var locPanoA = -1
+    private var locPanoB = -1
     private var texA = 0
     private var texB = 0
     private var hasImageA = false
@@ -592,16 +603,31 @@ class PanoRenderer(
     fun dispose() {
         upgradeJob?.cancel()
         scope.cancel()
+        val pSig: CompletableDeferred<Boolean>?
+        val mSig: CompletableDeferred<Pair<Double, Double>>?
         synchronized(this) {
+            animPhase = AnimPhase.IDLE
+            pSig = prepareSignal.also { prepareSignal = null }
+            mSig = morphSignal.also { morphSignal = null }
             pendingA?.recycle()
             pendingA = null
             pendingB?.recycle()
             pendingB = null
         }
+        pSig?.complete(false)
+        mSig?.complete(heading to pitch)
         view = null
     }
 
+    private fun setRenderContinuous(continuous: Boolean) {
+        val v = view ?: return
+        val mode = if (continuous) GLSurfaceView.RENDERMODE_CONTINUOUSLY else GLSurfaceView.RENDERMODE_WHEN_DIRTY
+        if (v.renderMode != mode) v.renderMode = mode
+    }
+
     fun setView(newHeading: Double, newPitch: Double, newFov: Double) {
+        synchronized(this) { animPhase = AnimPhase.IDLE }
+        setRenderContinuous(false)
         heading = ((newHeading % 360.0) + 360.0) % 360.0
         pitch = newPitch.coerceIn(-80.0, 80.0)
         fov = newFov.coerceIn(30.0, 100.0)
@@ -609,6 +635,8 @@ class PanoRenderer(
     }
 
     fun setTransition(newBlend: Float, newWarp: Float, focusX: Float, focusY: Float) {
+        synchronized(this) { animPhase = AnimPhase.IDLE }
+        setRenderContinuous(false)
         blend = newBlend.coerceIn(0f, 1f)
         warp = newWarp.coerceIn(0f, 1.2f)
         warpFocusX = focusX
@@ -616,67 +644,118 @@ class PanoRenderer(
         view?.requestRender()
     }
 
-    fun setViewAndTransition(
-        newHeading: Double,
-        newPitch: Double,
-        newFov: Double,
-        newBlend: Float,
-        newWarp: Float,
+    /** Starts an immediate 60/120fps GL-thread forward rush toward [targetHeading] while Phase 2 loads. */
+    fun startAnticipation(
+        startHeading: Double,
+        startPitch: Double,
+        targetHeading: Double,
         focusX: Float,
         focusY: Float,
     ) {
-        heading = ((newHeading % 360.0) + 360.0) % 360.0
-        pitch = newPitch.coerceIn(-80.0, 80.0)
-        fov = newFov.coerceIn(30.0, 100.0)
-        blend = newBlend.coerceIn(0f, 1f)
-        warp = newWarp.coerceIn(0f, 1.2f)
-        warpFocusX = focusX
-        warpFocusY = focusY
+        val delta = (((targetHeading - startHeading) % 360.0 + 540.0) % 360.0) - 180.0
+        val prevMorph: CompletableDeferred<Pair<Double, Double>>?
+        synchronized(this) {
+            prevMorph = morphSignal.also { morphSignal = null }
+            animPhase = AnimPhase.ANTICIPATE
+            animStartMs = SystemClock.uptimeMillis()
+            animDurationMs = 190L
+            animStartHeading = ((startHeading % 360.0) + 360.0) % 360.0
+            animTurnDelta = delta * 0.42
+            animStartPitch = startPitch
+            animTargetPitch = startPitch
+            animStartWarp = warp
+            animTargetWarp = 0.42f
+            blend = 0f
+            warpFocusX = focusX
+            warpFocusY = focusY
+        }
+        prevMorph?.complete(startHeading to startPitch)
+        setRenderContinuous(true)
         view?.requestRender()
     }
 
-    /** Downloads and stitches zoom level 2 for [nextPano], staging it into texture B for morphing. */
+    /** Smoothly unwinds an incomplete transition back to idle purely on the GL thread. */
+    fun cancelTransition() {
+        synchronized(this) {
+            if (warp <= 0.01f && blend <= 0.01f) {
+                animPhase = AnimPhase.IDLE
+                warp = 0f
+                blend = 0f
+                setRenderContinuous(false)
+                view?.requestRender()
+                return
+            }
+            animPhase = AnimPhase.CANCEL
+            animStartMs = SystemClock.uptimeMillis()
+            animDurationMs = 130L
+            animStartWarp = warp
+            animTargetWarp = 0f
+            blend = 0f
+        }
+        setRenderContinuous(true)
+        view?.requestRender()
+    }
+
+    /** Downloads, stitches zoom-2 RGB_565 bitmap, and waits until texB is uploaded into VRAM. */
     suspend fun prepareNext(nextPano: StreetView.Panorama): Boolean {
         val img = stitch(nextPano, zoom = 2, complete = false) ?: return false
+        val signal = CompletableDeferred<Boolean>()
+        val prevSignal: CompletableDeferred<Boolean>?
         synchronized(this) {
             if (!scope.isActive) {
                 img.recycle()
                 return false
             }
+            prevSignal = prepareSignal.also { prepareSignal = signal }
             pendingB?.recycle()
             pendingB = img
             nextPanoCandidate = nextPano
         }
+        prevSignal?.complete(false)
         view?.requestRender()
-        return true
+        return signal.await()
     }
 
-    /** Swaps B into A cleanly after a completed transition and asynchronously loads sharp zoom-3 tiles. */
-    fun commitNext(
+    /** Runs the optical dolly-zoom crossfade on the GL thread and atomically swaps texB->texA when finished. */
+    suspend fun startMorphAndCommit(
         nextPano: StreetView.Panorama,
-        newHeading: Double,
-        newPitch: Double,
-        newFov: Double,
-    ) {
-        upgradeJob?.cancel()
+        finalHeading: Double,
+        finalPitch: Double,
+        durationMs: Long,
+        useWarp: Boolean,
+    ): Pair<Double, Double> {
+        val signal = CompletableDeferred<Pair<Double, Double>>()
+        val normFinal = ((finalHeading % 360.0) + 360.0) % 360.0
+        val clampedPitch = finalPitch.coerceIn(-80.0, 80.0)
+        val prevMorph: CompletableDeferred<Pair<Double, Double>>?
         synchronized(this) {
-            activePano = nextPano
+            prevMorph = morphSignal.also { morphSignal = null }
+            morphSignal = signal
+            animPhase = AnimPhase.MORPH
+            animStartMs = SystemClock.uptimeMillis()
+            animDurationMs = durationMs.coerceAtLeast(60L)
+            animStartHeading = heading
+            animTurnDelta = (((normFinal - heading) % 360.0 + 540.0) % 360.0) - 180.0
+            animStartPitch = pitch
+            animTargetPitch = clampedPitch
+            animStartWarp = if (useWarp) warp.coerceAtLeast(0.24f) else 0f
+            animTargetWarp = if (useWarp) 1.0f else 0f
+            animUseWarp = useWarp
+            animTargetPano = nextPano
             nextPanoCandidate = nextPano
-            swapRequested = true
-            pendingA?.recycle()
-            pendingA = null
         }
-        heading = ((newHeading % 360.0) + 360.0) % 360.0
-        pitch = newPitch.coerceIn(-80.0, 80.0)
-        fov = newFov.coerceIn(30.0, 100.0)
-        blend = 0f
-        warp = 0f
+        prevMorph?.complete(normFinal to clampedPitch)
+        setRenderContinuous(true)
         view?.requestRender()
+        return signal.await()
+    }
 
+    private fun startSharpUpgrade(targetPano: StreetView.Panorama) {
+        upgradeJob?.cancel()
         upgradeJob = scope.launch {
-            val sharp = stitch(nextPano, zoom = 3, complete = true) ?: return@launch
+            val sharp = stitch(targetPano, zoom = 3, complete = true) ?: return@launch
             synchronized(this@PanoRenderer) {
-                if (!isActive || activePano.id != nextPano.id) {
+                if (!isActive || activePano.id != targetPano.id) {
                     sharp.recycle()
                     return@launch
                 }
@@ -758,14 +837,19 @@ class PanoRenderer(
         val size = target.tileSize
         val cols = ceil(w / size.toDouble()).toInt()
         val rows = ceil(h / size.toDouble()).toInt()
+        val decodeOpts = BitmapFactory.Options().apply {
+            inPreferredConfig = if (zoom <= 2) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        }
         val tiles = (0 until rows).flatMap { y -> (0 until cols).map { x -> Triple(x, y, async {
-            Http.getOrNull(StreetView.tileUrl(target, x, y, zoom), StreetView.imageHeaders)?.takeIf { it.ok }?.body?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            Http.getOrNull(StreetView.tileUrl(target, x, y, zoom), StreetView.imageHeaders)?.takeIf { it.ok }?.body?.let {
+                BitmapFactory.decodeByteArray(it, 0, it.size, decodeOpts)
+            }
         }) } }.mapNotNull { (x, y, d) -> d.await()?.let { Triple(x, y, it) } }
         if (tiles.isEmpty() || (complete && tiles.size < rows * cols)) {
             tiles.forEach { it.third.recycle() }
             return@coroutineScope null
         }
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(w, h, if (zoom <= 2) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888)
         val cv = Canvas(out)
         cv.drawColor(android.graphics.Color.BLACK)
         for ((x, y, b) in tiles) { cv.drawBitmap(b, null, Rect(x * size, y * size, x * size + size, y * size + size), null); b.recycle() }
@@ -783,6 +867,17 @@ class PanoRenderer(
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         program = link(VERTEX, FRAGMENT)
+        locPos = GLES20.glGetAttribLocation(program, "pos")
+        locSpan = GLES20.glGetUniformLocation(program, "span")
+        locYawA = GLES20.glGetUniformLocation(program, "yawA")
+        locYawB = GLES20.glGetUniformLocation(program, "yawB")
+        locPitch = GLES20.glGetUniformLocation(program, "pitch")
+        locBlend = GLES20.glGetUniformLocation(program, "blend")
+        locWarp = GLES20.glGetUniformLocation(program, "warp")
+        locWarpFocus = GLES20.glGetUniformLocation(program, "warpFocus")
+        locHasB = GLES20.glGetUniformLocation(program, "hasB")
+        locPanoA = GLES20.glGetUniformLocation(program, "panoA")
+        locPanoB = GLES20.glGetUniformLocation(program, "panoB")
         val t = IntArray(2)
         GLES20.glGenTextures(2, t, 0)
         texA = t[0]
@@ -802,12 +897,82 @@ class PanoRenderer(
         var doSwap = false
         var uploadA: Bitmap? = null
         var uploadB: Bitmap? = null
+        var uploadedSignal: CompletableDeferred<Boolean>? = null
+        var finishedMorph: CompletableDeferred<Pair<Double, Double>>? = null
+        var finishedResult: Pair<Double, Double>? = null
+        var upgradeTarget: StreetView.Panorama? = null
+        var stopContinuous = false
+
         synchronized(this) {
             doSwap = swapRequested
             swapRequested = false
             uploadA = pendingA.also { pendingA = null }
             uploadB = pendingB.also { pendingB = null }
+            if (uploadB != null) uploadedSignal = prepareSignal.also { prepareSignal = null }
+
+            when (animPhase) {
+                AnimPhase.ANTICIPATE -> {
+                    val t = ((SystemClock.uptimeMillis() - animStartMs).toFloat() / animDurationMs.toFloat()).coerceIn(0f, 1f)
+                    val eased = t * t
+                    warp = animStartWarp + (animTargetWarp - animStartWarp) * eased
+                    heading = ((animStartHeading + animTurnDelta * eased) % 360.0 + 360.0) % 360.0
+                    blend = 0f
+                    if (t >= 1f) {
+                        animPhase = AnimPhase.IDLE
+                        stopContinuous = true
+                    }
+                }
+                AnimPhase.MORPH -> {
+                    val rawT = ((SystemClock.uptimeMillis() - animStartMs).toFloat() / animDurationMs.toFloat()).coerceIn(0f, 1f)
+                    val inv = 1f - rawT
+                    val eased = 1f - inv * inv * inv
+                    val nextHeading = ((animStartHeading + animTurnDelta * eased) % 360.0 + 360.0) % 360.0
+                    val nextPitch = animStartPitch + (animTargetPitch - animStartPitch) * eased
+                    heading = nextHeading
+                    pitch = nextPitch
+                    blend = eased
+                    warp = if (animUseWarp) animStartWarp + (animTargetWarp - animStartWarp) * eased else 0f
+                    if (rawT >= 1f) {
+                        val finalPano = animTargetPano
+                        if (finalPano != null) {
+                            activePano = finalPano
+                            nextPanoCandidate = finalPano
+                            doSwap = true
+                            upgradeTarget = finalPano
+                        }
+                        pendingA?.recycle()
+                        pendingA = null
+                        uploadA = null
+                        blend = 0f
+                        warp = 0f
+                        animPhase = AnimPhase.IDLE
+                        stopContinuous = true
+                        finishedResult = heading to pitch
+                        finishedMorph = morphSignal.also { morphSignal = null }
+                    }
+                }
+                AnimPhase.CANCEL -> {
+                    val t = ((SystemClock.uptimeMillis() - animStartMs).toFloat() / animDurationMs.toFloat()).coerceIn(0f, 1f)
+                    warp = animStartWarp * (1f - t)
+                    blend = 0f
+                    if (t >= 1f) {
+                        warp = 0f
+                        animPhase = AnimPhase.IDLE
+                        stopContinuous = true
+                    }
+                }
+                AnimPhase.IDLE -> Unit
+            }
         }
+
+        uploadB?.let { b ->
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texB)
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0)
+            b.recycle()
+            hasImageB = true
+        }
+        uploadedSignal?.complete(true)
+
         if (doSwap && hasImageB) {
             val tmp = texA
             texA = texB
@@ -821,41 +986,39 @@ class PanoRenderer(
             b.recycle()
             hasImageA = true
         }
-        uploadB?.let { b ->
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texB)
-            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0)
-            b.recycle()
-            hasImageB = true
-        }
+
+        if (stopContinuous) view?.post { setRenderContinuous(false) }
+        upgradeTarget?.let(::startSharpUpgrade)
+        if (finishedMorph != null && finishedResult != null) finishedMorph?.complete(finishedResult!!)
+
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         if (!hasImageA) return
 
         GLES20.glUseProgram(program)
-        val pos = GLES20.glGetAttribLocation(program, "pos")
-        GLES20.glEnableVertexAttribArray(pos)
-        GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 0, quad)
+        GLES20.glEnableVertexAttribArray(locPos)
+        GLES20.glVertexAttribPointer(locPos, 2, GLES20.GL_FLOAT, false, 0, quad)
 
         val t = tan(Math.toRadians(fov / 2)).toFloat()
         val tx = if (aspect >= 1) t * aspect else t
         val ty = if (aspect >= 1) t else t / aspect
         val nextHeadingDeg = nextPanoCandidate?.heading ?: activePano.heading
 
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "span"), tx, ty)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "yawA"), Math.toRadians(heading - activePano.heading).toFloat())
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "yawB"), Math.toRadians(heading - nextHeadingDeg).toFloat())
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "pitch"), Math.toRadians(pitch).toFloat())
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "blend"), blend)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "warp"), warp)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "warpFocus"), warpFocusX, warpFocusY)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "hasB"), if (hasImageB) 1 else 0)
+        GLES20.glUniform2f(locSpan, tx, ty)
+        GLES20.glUniform1f(locYawA, Math.toRadians(heading - activePano.heading).toFloat())
+        GLES20.glUniform1f(locYawB, Math.toRadians(heading - nextHeadingDeg).toFloat())
+        GLES20.glUniform1f(locPitch, Math.toRadians(pitch).toFloat())
+        GLES20.glUniform1f(locBlend, blend)
+        GLES20.glUniform1f(locWarp, warp)
+        GLES20.glUniform2f(locWarpFocus, warpFocusX, warpFocusY)
+        GLES20.glUniform1i(locHasB, if (hasImageB) 1 else 0)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texA)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "panoA"), 0)
+        GLES20.glUniform1i(locPanoA, 0)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (hasImageB) texB else texA)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "panoB"), 1)
+        GLES20.glUniform1i(locPanoB, 1)
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }

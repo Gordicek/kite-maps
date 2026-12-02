@@ -157,4 +157,50 @@ class SearchRankingTests {
         )
         assertEquals(listOf("Expensive", "Tier Only", "Cheap", "No Price"), sortedDesc.map { it.name })
     }
+
+    @Test fun priceParserParsesPreviewReviewCodesAndMedianSpend() {
+        val czCode = PlacePriceParser.parsePriceCode("E:CZK_400_TO_500", "400–500\u00A0Kč")
+        assertNotNull(czCode)
+        assertEquals("400–500\u00A0Kč", czCode!!.first)
+        assertEquals(450, czCode.second)
+        assertEquals(2, czCode.third)
+
+        val czUp = PlacePriceParser.parsePriceCode("E:CZK_1000_UP", "1\u00A0000\u00A0Kč+")
+        assertNotNull(czUp)
+        assertEquals("1\u00A0000\u00A0Kč+", czUp!!.first)
+        assertEquals(4, czUp.third)
+
+        val eurCode = PlacePriceParser.parsePriceCode("E:EUR_20_TO_30", null)
+        assertNotNull(eurCode)
+        assertEquals("20–30\u00A0€", eurCode!!.first)
+        assertEquals(2, eurCode.third)
+
+        // Nested Google /maps/preview/place root[6][175] review attribute answer fallback when p[4] omits pricing
+        val previewJson = """
+            [null,null,null,null,null,null,
+              [null,null,null,null,
+                [null,null,null,null,null,null,null,4.7,5790]
+              ]
+            ]
+        """.trimIndent()
+        val parsedDirectNull = GoogleJSON.parse(")]}'\n$previewJson")
+        assertNull(PlacePriceParser.extractFromPreview(parsedDirectNull).second)
+
+        val padded = MutableList<Any?>(176) { null }
+        padded[4] = listOf(null, null, null, null, null, null, null, 4.7, 5790)
+        padded[175] = listOf(
+            listOf(
+                listOf(
+                    listOf(listOf(null, null, listOf(null, null, null, null, null, null, listOf(listOf(null, "Cena", listOf(listOf(listOf("E:CZK_400_TO_500"), "400–500 Kč"))))))),
+                    listOf(listOf(null, null, listOf(null, null, null, null, null, null, listOf(listOf(null, "Cena", listOf(listOf(listOf("E:CZK_400_TO_500"), "400–500 Kč"))))))),
+                    listOf(listOf(null, null, listOf(null, null, null, null, null, null, listOf(listOf(null, "Cena", listOf(listOf(listOf("E:CZK_600_TO_800"), "600–800 Kč"))))))),
+                ),
+            ),
+        )
+        val previewRoot = listOf(null, null, null, null, null, null, padded)
+        val extracted = PlacePriceParser.extractFromPreview(previewRoot)
+        assertEquals("400–500 Kč", extracted.first)
+        assertEquals(2, extracted.second)
+        assertEquals(450, extracted.third)
+    }
 }

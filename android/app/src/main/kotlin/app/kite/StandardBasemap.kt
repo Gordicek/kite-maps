@@ -17,8 +17,16 @@ internal object StandardBasemap {
             put("show3dLandmarks", !indoor)
             put("showPlaceLabels", true)
             put("showRoadLabels", true)
-            put("colorRoadLabels", if (dark) "#F6F7FC" else "#26303C")
-            put("colorPlaceLabels", if (dark) "#F4F7FF" else "#26303C")
+            put("colorRoadLabels", when {
+                !dark -> "#26303C"
+                horizon -> "#DAD3C6"
+                else -> "#C8CDD4"
+            })
+            put("colorPlaceLabels", when {
+                !dark -> "#26303C"
+                horizon -> "#E4DDD0"
+                else -> "#D5D8DD"
+            })
             if (!horizon) put("showHdRoads", true)
             for (field in MapColor.entries) {
                 val key = field.styleKey ?: continue
@@ -38,12 +46,12 @@ internal object StandardBasemap {
             if (shadows) return null
             return """[{"id":"kite-ambient","type":"ambient","properties":{"color":"#B4BCE6","intensity":0.11}},{"id":"kite-sun","type":"directional","properties":{"color":"#D2DCFF","direction":[200,40],"intensity":0.06,"cast-shadows":false,"shadow-intensity":0.6}}]"""
         }
-        val ambient = if (dark) 0.28 else 0.8
-        val sunlight = if (dark) 0.28 else 0.35
-        val ambientColor = if (dark) "#DCE6F8" else "#FFF5E6"
-        val lightColor = if (dark) "#EEF4FF" else "#FFF5E6"
-        val pitch = if (dark) 58 else 48
-        return """[{"id":"kite-ambient","type":"ambient","properties":{"color":"$ambientColor","intensity":$ambient}},{"id":"kite-sun","type":"directional","properties":{"color":"$lightColor","direction":[210,$pitch],"intensity":$sunlight,"cast-shadows":$shadows,"shadow-intensity":0.42}}]"""
+        val ambient = if (dark) 0.52 else 0.8
+        val sunlight = if (dark) 0.42 else 0.35
+        val ambientColor = if (dark) "#E8ECF4" else "#FFF5E6"
+        val lightColor = if (dark) "#F2F5FA" else "#FFF5E6"
+        val pitch = if (dark) 56 else 48
+        return """[{"id":"kite-ambient","type":"ambient","properties":{"color":"$ambientColor","intensity":$ambient}},{"id":"kite-sun","type":"directional","properties":{"color":"$lightColor","direction":[210,$pitch],"intensity":$sunlight,"cast-shadows":$shadows,"shadow-intensity":0.32}}]"""
     }
 
     fun json(dark: Boolean, palette: MapPalette, buildings: Boolean, trees: Boolean, indoor: Boolean, shadows: Boolean): String {

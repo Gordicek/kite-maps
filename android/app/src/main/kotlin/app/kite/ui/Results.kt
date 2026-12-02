@@ -47,7 +47,7 @@ fun ResultsHeader(model: AppModel) {
             }
             CircleIconButton(Icons.Filled.Close, description = "Close results") { model.clearSearch() }
         }
-        val hasPriceData = model.results.any { it.priceLevel != null || !it.priceText.isNullOrBlank() }
+        val hasPriceData = model.results.any { it.priceLevel != null || !it.priceText.isNullOrBlank() } || model.enrichingPrices
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChipLabel(kt("Open now", "Otevřeno"), model.openNowOnly, menu = false) { model.openNowOnly = !model.openNowOnly; model.mapTick++ }
             var openSort by remember { mutableStateOf(false) }

@@ -2191,13 +2191,63 @@ private fun MapPinOverlay(label: String, showMapbox: Boolean, cancel: () -> Unit
 @Composable
 fun DistanceMeasure(model: AppModel, modifier: Modifier = Modifier) {
     val (a, b) = model.measurement ?: return
-    Row(modifier.padding(12.dp).glass(RoundedCornerShape(16.dp)).padding(start = 12.dp, end = 2.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Filled.Straighten, null, tint = interfaceAccentText)
-        Column(Modifier.padding(start = 8.dp)) {
-            Text(Fmt.distance(a.distanceTo(b)), fontWeight = FontWeight.Bold, color = primaryText)
-            Text(localizeLabel("Straight-line distance"), fontSize = KType.caption, color = secondaryText)
+    val meters = a.distanceTo(b)
+    val walkMinutes = kotlin.math.round(meters / (4800.0 / 60.0)).toInt().coerceAtLeast(1)
+    val subtitle = buildString {
+        append(kt("Straight-line", "Vzdušnou čarou"))
+        if (meters in 50.0..25_000.0) {
+            append(" · ")
+            append(kt("~$walkMinutes min walk", "~$walkMinutes min pěšky"))
         }
-        IconButton({ model.measurement = null }) { Icon(Icons.Filled.Close, "Clear measurement") }
+    }
+    val accent = interfaceAccent
+    Surface(
+        modifier = modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        color = interfaceSheet,
+        shape = RoundedCornerShape(24.dp),
+        shadowElevation = 10.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.18f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Straighten, null, tint = accent, modifier = Modifier.size(20.dp))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    Fmt.distance(meters),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryText,
+                    maxLines = 1,
+                )
+                Text(
+                    subtitle,
+                    fontSize = KType.caption,
+                    color = secondaryText,
+                    maxLines = 1,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(interfaceGround)
+                    .clickable { model.measurement = null },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Close, kt("Clear measurement", "Zavřít měření"), tint = secondaryText, modifier = Modifier.size(18.dp))
+            }
+        }
     }
 }

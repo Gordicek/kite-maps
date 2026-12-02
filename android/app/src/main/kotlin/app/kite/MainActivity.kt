@@ -589,6 +589,20 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         CompositionLocalProvider(
             LocalMapboxAttribution provides if (standardReady) scenery::openAttribution else null,
         ) {
+            // Keep an opaque ground layer behind Saved/Settings so switching between them never flashes the map.
+            val opaqueTabAlpha by animateFloatAsState(
+                if (stage.isOpaquePage) 1f else 0f,
+                tween(if (reducedMotion) 0 else 190, easing = FastOutSlowInEasing),
+                label = "opaqueTabBackdrop",
+            )
+            val tabBackdropColor = interfaceGround
+            if (opaqueTabAlpha > 0.005f) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .drawBehind { drawRect(tabBackdropColor, alpha = opaqueTabAlpha) },
+                )
+            }
             AnimatedContent(
                 targetState = stage,
                 contentKey = { it.key },
@@ -597,8 +611,32 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                     if (instant) {
                         (EnterTransition.None togetherWith ExitTransition.None).using(sizeTransform = null)
                     } else if (initialState.isDockTab && targetState.isDockTab) {
-                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(140, easing = FastOutSlowInEasing))).using(sizeTransform = null)
+                        when {
+                            initialState.isOpaquePage && targetState.isOpaquePage -> {
+                                val forward = targetState.tabOrder >= initialState.tabOrder
+                                val enter = fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) {
+                                        if (forward) it / 12 else -it / 12
+                                    }
+                                val exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                                    slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) {
+                                        if (forward) -it / 18 else it / 18
+                                    }
+                                (enter togetherWith exit).using(sizeTransform = null)
+                            }
+                            targetState.isOpaquePage -> {
+                                val enter = fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                                    slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 16 }
+                                val exit = fadeOut(tween(130, easing = FastOutSlowInEasing))
+                                (enter togetherWith exit).using(sizeTransform = null)
+                            }
+                            else -> {
+                                val enter = fadeIn(tween(200, easing = FastOutSlowInEasing))
+                                val exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                                    slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 18 }
+                                (enter togetherWith exit).using(sizeTransform = null)
+                            }
+                        }
                     } else {
                         val enter = fadeIn(tween(210, easing = FastOutSlowInEasing)) +
                             slideInVertically(tween(210, easing = FastOutSlowInEasing)) { it / 28 }
@@ -750,6 +788,8 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
 private sealed interface ScreenStage {
     val key: String
     val isDockTab: Boolean get() = false
+    val isOpaquePage: Boolean get() = false
+    val tabOrder: Int get() = 0
 
     data object Pip : ScreenStage { override val key = "pip" }
     data class ControlsEditor(val initialMode: MapControlMode) : ScreenStage { override val key = "controlsEditor" }
@@ -765,9 +805,9 @@ private sealed interface ScreenStage {
     data class CruiseStage(val cruise: Cruise) : ScreenStage { override val key = "cruise" }
     data object Directions : ScreenStage { override val key = "directions" }
     data class Departure(val trip: app.kite.core.TransitTrip) : ScreenStage { override val key = "departure" }
-    data object Browse : ScreenStage { override val key = "browse"; override val isDockTab = true }
-    data object Saved : ScreenStage { override val key = "saved"; override val isDockTab = true }
-    data object Settings : ScreenStage { override val key = "settings"; override val isDockTab = true }
+    data object Browse : ScreenStage { override val key = "browse"; override val isDockTab = true; override val tabOrder = 0 }
+    data object Saved : ScreenStage { override val key = "saved"; override val isDockTab = true; override val isOpaquePage = true; override val tabOrder = 1 }
+    data object Settings : ScreenStage { override val key = "settings"; override val isDockTab = true; override val isOpaquePage = true; override val tabOrder = 2 }
 }
 
 @Composable

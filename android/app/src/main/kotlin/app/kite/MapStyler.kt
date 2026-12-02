@@ -26,7 +26,7 @@ object MapStyler {
         building = c(0x1D2532), buildingOutline = c(0x273142),
         minor = c(0x2B3544), major = c(0x47556B), motorway = c(0x637694), service = c(0x212936), path = c(0x1E2530),
         casing = c(0x0D1219), motorwayCasing = c(0x0B1017), rail = c(0x28303D), airport = c(0x171E28), runway = c(0x2C3542),
-        label = c(0xECF1F8), halo = c(0x0D131C), roadLabel = c(0xF6F9FD), roadHalo = c(0x0D131C), border = c(0x5F6977),
+        label = c(0xD5D8DD), halo = c(0x16191F), roadLabel = c(0xC8CDD4), roadHalo = c(0x16191F), border = c(0x5F6977),
     )
 
     // Day: clean Classic-inspired warm ground, crisp white streets, soft golden primaries and motorways.
@@ -85,8 +85,9 @@ object MapStyler {
         val major = mixedHex(streetHex, highwayHex, if (isDark) 0.52 else 0.46)
         val streetCasing = mixedHex(landHex, if (isDark) "#04060A" else "#9AA3B0", if (isDark) 0.52 else 0.36)
         val motorwayCasing = mixedHex(highwayHex, if (isDark) "#04060A" else "#6E5A3E", if (isDark) 0.55 else 0.32)
-        val label = if (isDark) c(0xECF1F8) else c(0x363D4A)
-        val halo = mixedHex(landHex, if (isDark) "#080C12" else "#FFFFFF", if (isDark) 0.65 else 0.82)
+        val label = if (isDark) c(0xD5D8DD) else c(0x363D4A)
+        val roadLabel = if (isDark) c(0xC8CDD4) else c(0x363D4A)
+        val halo = mixedHex(landHex, if (isDark) "#16191F" else "#FFFFFF", if (isDark) 0.72 else 0.82)
         val p = Palette(
             land = land,
             water = color(MapColor.WATER),
@@ -108,7 +109,7 @@ object MapStyler {
             runway = mixed(MapColor.STREETS, MapColor.LAND, 0.30),
             label = if (isDark) label else null,
             halo = if (isDark) halo else null,
-            roadLabel = label,
+            roadLabel = roadLabel,
             roadHalo = halo,
             border = standard.border,
         )

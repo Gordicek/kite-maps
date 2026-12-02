@@ -64,8 +64,10 @@ internal class PhoneCompass(private val activity: Activity, private val changed:
             SensorManager.getRotationMatrixFromVector(matrix, event.values)
         } else if (!hasGravity || !hasMagnetic || !SensorManager.getRotationMatrix(matrix, null, gravity, magnetic)) return
         if (declinationAt == 0L || now - declinationAt > 60_000) {
-            LocationService.last?.let {
-                declination = GeomagneticField(it.lat.toFloat(), it.lng.toFloat(), it.altitude.toFloat(), System.currentTimeMillis()).declination
+            val pos = LocationService.last?.let { Triple(it.lat, it.lng, it.altitude) }
+                ?: LocationService.mapStartPosition()?.let { Triple(it.lat, it.lng, 250.0) }
+            pos?.let { (lat, lng, alt) ->
+                declination = GeomagneticField(lat.toFloat(), lng.toFloat(), alt.toFloat(), System.currentTimeMillis()).declination
                 declinationAt = now
             }
         }
@@ -80,11 +82,11 @@ internal class PhoneCompass(private val activity: Activity, private val changed:
             else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
         }
         if (!SensorManager.remapCoordinateSystem(matrix, x, y, adjusted)) return
-        val azimuth = displayAzimuth(adjusted[1], adjusted[4], -adjusted[2], -adjusted[5]) ?: return
+        val azimuth = matrixAzimuth(adjusted) ?: return
         val heading = (azimuth + declination + 360) % 360
         // Smooth continuously on every sensor frame (no stair-step deadband freeze).
         val eased = if (last.isNaN()) heading else
-            (last + NavGlide.shortestTurn(last, heading) * (1 - kotlin.math.exp(-dt / 65.0)) + 360) % 360
+            (last + NavGlide.shortestTurn(last, heading) * (1 - kotlin.math.exp(-dt / 45.0)) + 360) % 360
         last = eased
         if (lastEmitted.isNaN() || Geo.diff(lastEmitted, eased) >= 0.15) {
             lastEmitted = eased
@@ -94,6 +96,44 @@ internal class PhoneCompass(private val activity: Activity, private val changed:
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     companion object {
+        /**
+         * Resolves compass azimuth from a 3x3 row-major device-to-world ENU rotation matrix [r].
+         *
+         * Uses normalized horizontal top edge (`+Y = (r[1], r[4])`) while flat/handheld (immune to
+         * sideways wrist roll around `+Y`) and smoothly transitions to normalized line-of-sight
+         * (`-Z = (-r[2], -r[5])`) near vertical (`cos(pitch) < 0.38`, >~68 deg) so the cone never
+         * flips by 180 deg or skews under magnitude mismatch.
+         */
+        internal fun matrixAzimuth(r: FloatArray): Double? {
+            if (r.size < 9) return null
+            val topE = r[1]
+            val topN = r[4]
+            val topLen = hypot(topE, topN)
+
+            val backE = -r[2]
+            val backN = -r[5]
+            val backLen = hypot(backE, backN)
+
+            val hasTop = topLen > 0.08f
+            val hasBack = backLen > 0.08f
+            if (!hasTop && !hasBack) return null
+
+            val tE = if (hasTop) topE / topLen else 0f
+            val tN = if (hasTop) topN / topLen else 0f
+            val bE = if (hasBack) backE / backLen else tE
+            val bN = if (hasBack) backN / backLen else tN
+
+            val blend = when {
+                !hasTop -> 1f
+                !hasBack -> 0f
+                else -> ((0.38f - topLen) / 0.22f).coerceIn(0f, 1f)
+            }
+            val east = tE * (1f - blend) + bE * blend
+            val north = tN * (1f - blend) + bN * blend
+            if (hypot(east, north) < 0.0001f) return null
+            return Math.toDegrees(atan2(east.toDouble(), north.toDouble()))
+        }
+
         internal fun displayAzimuth(topEast: Float, topNorth: Float, faceEast: Float, faceNorth: Float): Double? {
             // The top edge defines heading when flat. Near vertical, use the viewing direction
             // through the back of the phone so the top edge does not flip the compass by 180°.

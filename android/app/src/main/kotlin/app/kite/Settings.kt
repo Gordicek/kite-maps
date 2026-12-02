@@ -124,9 +124,9 @@ enum class MapPoiDensity(
     val iconPadding: Double,
     val osmMinZoom: Double,
 ) {
-    LESS("Sparse", "Méně míst", 14.2, 15.8, 13.0, 15.2, 9.0, 14.5),
-    BALANCED("Balanced", "Vyvážená", 13.35, 15.0, 12.2, 14.8, 5.5, 13.6),
-    MORE("Dense (all)", "Vše (hustá)", 12.65, 13.85, 11.8, 14.45, 2.0, 13.0);
+    LESS("Sparse", "Méně míst", 14.2, 15.8, 14.0, 15.5, 9.0, 14.5),
+    BALANCED("Balanced", "Vyvážená", 13.35, 15.0, 13.4, 14.9, 5.5, 13.6),
+    MORE("Dense (all)", "Vše (hustá)", 12.65, 13.85, 12.8, 14.5, 2.0, 13.0);
 
     val displayName: String get() = kt(en, cs)
 }

@@ -78,7 +78,7 @@ class KiteMapSurface(
         try {
             scenery.setLook(look)
             standard = scenery.attach(context, token, targetFps).also { map ->
-                map.alpha = 0f
+                map.visibility = INVISIBLE
                 addView(map, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             }
         } catch (e: RuntimeException) {
@@ -149,11 +149,10 @@ class KiteMapSurface(
         if (useStandard == showStandard) return
         if (showStandard) model.map?.cameraPosition?.let(scenery::syncFromKite)
         classic.setMaximumFps(if (showStandard) 1 else targetFps)
-        classic.visibility = if (showStandard) INVISIBLE else VISIBLE
+        classic.visibility = if (showStandard) GONE else VISIBLE
         useStandard = showStandard
         updateClassicRendering()
-        standard?.alpha = if (showStandard) 1f else 0f
-        classic.alpha = if (showStandard) 0f else 1f
+        standard?.visibility = if (showStandard) VISIBLE else INVISIBLE
         kite.rendererShown(showStandard)
         kite.refreshScenery()
     }

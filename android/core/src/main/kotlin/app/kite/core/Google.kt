@@ -88,9 +88,54 @@ class GoogleClient {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BusySnapshot>?) = size > 80
     }
 
+    private data class PriceSnapshot(val info: Triple<String?, Int?, Int?>?, val expiresAt: Long)
+    private val priceCache = object : LinkedHashMap<String, PriceSnapshot>(120, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PriceSnapshot>?) = size > 120
+    }
+
     private fun previewPlaceUrl(featureId: String, at: LatLng): String {
         val pb = "!1m17!1s${featureId.replace("!", "")}!3m12!1m3!1d1000!2d${at.lng.plain()}!3d${at.lat.plain()}!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!4m2!3d${at.lat.plain()}!4d${at.lng.plain()}!12m4!2m3!1i360!2i120!4i8!13m1!1e1!16m1!1b1"
         return placeUrl("https://www.google.com/maps/preview/place?authuser=0&hl=en-GB&gl=gb") + "&pb=" + enc(pb)
+    }
+
+    private fun previewPlaceFullUrl(featureId: String, at: LatLng): String {
+        val cleanId = featureId.replace("!", "")
+        val lat = at.lat.plain()
+        val lng = at.lng.plain()
+        val pb = "!1m17!1s$cleanId!3m12!1m3!1d500!2d$lng!3d$lat!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!4m2!3d$lat!4d$lng" +
+            "!12m4!2m3!1i360!2i120!4i8!13m57!2m2!1i203!2i100!3m2!2i4!5b1!6m6!1m2!1i86!2i86!1m2!1i408!2i240" +
+            "!7m42!1m3!1e1!2b0!3e3!1m3!1e2!2b1!3e2!1m3!1e2!2b0!3e3!1m3!1e8!2b0!3e3!1m3!1e10!2b0!3e3" +
+            "!1m3!1e10!2b1!3e2!1m3!1e9!2b1!3e2!1m3!1e10!2b0!3e3!1m3!1e10!2b1!3e2!1m3!1e10!2b0!3e4!2b1!4b1!9b0" +
+            "!14m5!1s!4m1!2i5210!7e81!12e3!15m109!1m31!4e2!13m9!2b1!3b1!4b1!6i1!8b1!9b1!14b1!20b1!25b1" +
+            "!18m19!3b1!4b1!5b1!6b1!9b1!12b1!13b1!14b1!17b1!20b1!21b1!22b1!25b1!27m1!1b0!28b0!32b1!33m1!1b1" +
+            "!10m1!8e3!11m1!3e1!14m1!3b0!17b1!20m2!1e3!1e6!24b1!25b1!26b1!27b1!29b1!30m1!2b1!36b1!37b1" +
+            "!39m3!2m2!2i1!3i1!43b1!52b1!54m1!1b1!55b1!56m1!1b1!61m2!1m1!1e1!65m5!3m4!1m3!1m2!1i224!2i298" +
+            "!72m22!1m8!2b1!5b1!7b1!12m4!1b1!2b1!4m1!1e1!4b1!8m10!1m6!4m1!1e1!4m1!1e3!4m1!1e4!3sother_user_reviews" +
+            "!6m1!1e1!9b1!89b1!98m3!1b1!2b1!3b1!103b1!113b1!114m3!1b1!2m1!1b1!117b1!122m1!1b1!125b0!126b1!127b1" +
+            "!21m0!22m1!1e81!30m0!34m5!7b1!10b1!14b1!15m1!1b0!37i715"
+        return placeUrl("https://www.google.com/maps/preview/place?authuser=0&hl=en-GB&gl=gb") + "&pb=" + enc(pb)
+    }
+
+    /**
+     * Fetches restaurant price tier (`1..4`) and median per-person spend (`"400–500 Kč"`) from
+     * `/maps/preview/place`, falling back to structured review attributes (`E:CZK_...`) when
+     * Google's search list omits `p[4][1]` / `p[4][10]`.
+     */
+    suspend fun placePrice(place: Place): Triple<String?, Int?, Int?>? {
+        val fid = place.featureId ?: return null
+        val now = System.currentTimeMillis()
+        synchronized(priceCache) {
+            priceCache[fid]?.takeIf { it.expiresAt > now }?.let { return it.info }
+        }
+        val body = runCatching { get(previewPlaceFullUrl(fid, place.location), "https://www.google.com/maps/", true) }
+            .getOrElse { e -> if (e is CancellationException) throw e; return null }
+        val root = GoogleJSON.parse(body) ?: return null
+        val parsed = PlacePriceParser.extractFromPreview(root)
+        val hasPrice = parsed.first != null || parsed.second != null
+        val stored = parsed.takeIf { hasPrice }
+        val ttl = if (hasPrice) 30 * 60_000L else 5 * 60_000L
+        synchronized(priceCache) { priceCache[fid] = PriceSnapshot(stored, now + ttl) }
+        return stored
     }
 
     /** Fast direct `/maps/preview/place` + focused search for popular times, with warmed desktop Chromium fallback. */
@@ -534,6 +579,9 @@ object SearchParser {
 object PlacePriceParser {
     private val rangeRegex = Regex("""(\d[\d\s\u00A0,.]*)\s*[–\-—~]\s*(\d[\d\s\u00A0,.]*)""")
     private val singleNumberRegex = Regex("""(\d[\d\s\u00A0]*)""")
+    private val rangeCodeRegex = Regex("""^E:([A-Z]{3})_(\d+)_TO_(\d+)$""")
+    private val upCodeRegex = Regex("""^E:([A-Z]{3})_(\d+)_UP$""")
+    private val underCodeRegex = Regex("""^E:([A-Z]{3})_(?:UNDER|BELOW|TO)_(\d+)$""")
 
     private fun extractString(node: Any?): String? {
         gstr(node)?.takeIf { it.isNotBlank() }?.let { return it }
@@ -550,6 +598,60 @@ object PlacePriceParser {
 
     private fun cleanInt(token: String): Int? =
         token.replace("\u00A0", "").replace(" ", "").substringBefore(',').substringBefore('.').toIntOrNull()
+
+    private fun currencySymbol(currency: String): String = when (currency.uppercase()) {
+        "CZK" -> "Kč"
+        "EUR" -> "€"
+        "USD" -> "$"
+        "GBP" -> "£"
+        "PLN" -> "zł"
+        else -> currency
+    }
+
+    private fun formatCurrencyAmount(amount: Int, currency: String): String {
+        val grouped = if (amount >= 1000) String.format(java.util.Locale.US, "%,d", amount).replace(',', '\u00A0') else amount.toString()
+        val sym = currencySymbol(currency)
+        return when (currency.uppercase()) {
+            "USD", "GBP" -> "$sym$grouped"
+            "EUR" -> "$grouped\u00A0$sym"
+            else -> "$grouped\u00A0$sym"
+        }
+    }
+
+    /** Parses structured Google Maps review price codes like `"E:CZK_400_TO_500"` or `"E:CZK_1000_UP"`. */
+    fun parsePriceCode(code: String, rawLabel: String? = null): Triple<String, Int, Int>? {
+        val cleanCode = code.trim().uppercase()
+        val labelOverride = rawLabel?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("E:") }
+        rangeCodeRegex.matchEntire(cleanCode)?.let { m ->
+            val cur = m.groupValues[1]
+            val a = m.groupValues[2].toIntOrNull() ?: return null
+            val b = m.groupValues[3].toIntOrNull() ?: return null
+            val avg = ((a + b) / 2).coerceAtLeast(1)
+            val label = labelOverride ?: if (a <= 1) {
+                val upper = formatCurrencyAmount(b, cur)
+                if (cur == "CZK") "do $upper" else "≤ $upper"
+            } else {
+                val sym = currencySymbol(cur)
+                if (cur in setOf("USD", "GBP")) "$sym$a–$b" else "$a–$b\u00A0$sym"
+            }
+            return Triple(label, avg, inferLevelFromSpend(avg, "$label $cur"))
+        }
+        upCodeRegex.matchEntire(cleanCode)?.let { m ->
+            val cur = m.groupValues[1]
+            val a = m.groupValues[2].toIntOrNull() ?: return null
+            val avg = (a * 1.15).toInt().coerceAtLeast(1)
+            val label = labelOverride ?: "${formatCurrencyAmount(a, cur)}+"
+            return Triple(label, avg, inferLevelFromSpend(avg, "$label $cur"))
+        }
+        underCodeRegex.matchEntire(cleanCode)?.let { m ->
+            val cur = m.groupValues[1]
+            val b = m.groupValues[2].toIntOrNull() ?: return null
+            val avg = (b * 0.7).toInt().coerceAtLeast(1)
+            val label = labelOverride ?: "≤ ${formatCurrencyAmount(b, cur)}"
+            return Triple(label, avg, inferLevelFromSpend(avg, "$label $cur"))
+        }
+        return null
+    }
 
     fun parseAvgSpend(text: String?): Int? {
         val raw = text?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -583,7 +685,7 @@ object PlacePriceParser {
         val isCzk = "kč" in lower || "czk" in lower || avg >= 70
         return if (isCzk) {
             when {
-                avg <= 200 -> 1
+                avg <= 220 -> 1
                 avg <= 450 -> 2
                 avg <= 850 -> 3
                 else -> 4
@@ -612,6 +714,40 @@ object PlacePriceParser {
             ?: symbolLevel(rangeStr)
             ?: if (avg != null && preferredText != null) inferLevelFromSpend(avg, preferredText) else null
         return Triple(preferredText, level, avg)
+    }
+
+    /**
+     * Extracts price range, tier (`1..4`), and numeric avg spend from `/maps/preview/place` JSON,
+     * falling back to walking `p[175]` review attributes (`E:CZK_...`) when `p[4]` omits pricing.
+     */
+    fun extractFromPreview(root: Any?): Triple<String?, Int?, Int?> {
+        val p = at(root, 6) ?: return Triple(null, null, null)
+        val direct = parse(gstr(at(p, 4, 2)), at(p, 4, 10), gint(at(p, 4, 1)))
+        if (direct.first != null || direct.second != null) return direct
+
+        val samples = mutableListOf<Triple<String, Int, Int>>()
+        fun walk(node: Any?) {
+            val list = arr(node) ?: return
+            val code = gstr(at(list, 0, 0))
+            if (code != null && code.startsWith("E:") && code.contains('_')) {
+                val label = gstr(at(list, 1))
+                parsePriceCode(code, label)?.let(samples::add)
+                return
+            }
+            for (child in list) {
+                if (child is List<*>) walk(child)
+            }
+        }
+        walk(at(p, 175))
+        if (samples.isEmpty()) return Triple(null, null, null)
+
+        val sorted = samples.sortedBy { it.second }
+        val median = sorted[sorted.size / 2]
+        // Prefer the most frequent label among samples at/near the median bucket.
+        val chosenLabel = sorted.groupBy { it.first }.maxByOrNull { (_, group) -> group.size }?.key ?: median.first
+        val chosenAvg = median.second
+        val chosenLevel = inferLevelFromSpend(chosenAvg, chosenLabel)
+        return Triple(chosenLabel, chosenLevel, chosenAvg)
     }
 }
 

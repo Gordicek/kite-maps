@@ -284,9 +284,18 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                             val peekContent = detent == SheetDetent.PEEK
                             var showBody by remember { mutableStateOf(!peekContent) }
                             LaunchedEffect(peekContent) {
-                                if (peekContent) delay(MAP_CARD_HEADER_MOTION_MS.toLong())
-                                showBody = !peekContent
+                                if (peekContent) {
+                                    delay((MAP_CARD_MOTION_MS + 40L).coerceAtLeast(180L))
+                                    showBody = false
+                                } else {
+                                    showBody = true
+                                }
                             }
+                            val peekProgress by animateFloatAsState(
+                                targetValue = if (peekContent) 1f else 0f,
+                                animationSpec = tween(if (reducedMotion) 0 else MAP_CARD_MOTION_MS, easing = FastOutSlowInEasing),
+                                label = "placePeek",
+                            )
                             Box {
                                 val extraTop = when (s.placeActionBarStyle) {
                                     PlaceActionBarStyle.BOLD_TOP -> 40f
@@ -323,8 +332,21 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                         }
                                     } else null,
                                     header = {
-                                        Crossfade(peekContent, animationSpec = tween(MAP_CARD_HEADER_MOTION_MS, easing = FastOutSlowInEasing), label = "Place heading") { minimized ->
-                                            if (minimized) PlacePeek(model, shown) else PlaceHeader(model, shown)
+                                        Box(Modifier.fillMaxWidth()) {
+                                            if (!peekContent || showBody) {
+                                                Box(Modifier.graphicsLayer {
+                                                    alpha = (1f - peekProgress * 1.4f).coerceIn(0f, 1f)
+                                                }) {
+                                                    PlaceHeader(model, shown)
+                                                }
+                                            }
+                                            if (peekContent || peekProgress > 0.01f) {
+                                                Box(Modifier.align(Alignment.TopStart).graphicsLayer {
+                                                    alpha = ((peekProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                                                }) {
+                                                    PlacePeek(model, shown)
+                                                }
+                                            }
                                         }
                                     }, content = {
                                         if (showBody) PlaceBody(model, shown)

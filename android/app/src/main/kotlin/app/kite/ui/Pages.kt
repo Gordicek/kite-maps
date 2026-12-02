@@ -213,100 +213,355 @@ fun SavedPage(model: AppModel) {
                         SavedRow(car, Icons.Filled.LocalParking, Vela.routeBlue, distance(car), null, ::show, ::go)
                     }
                 } }
-                item("saved-lists") { Row(Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(localizeLabel("Lists"), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton({ importGpxTrackLauncher.launch(arrayOf("*/*")) }) {
-                            Icon(Icons.Filled.Route, null, Modifier.size(17.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(kt("GPX route", "Trasa GPX"))
+                item("saved-lists") {
+                    Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(localizeLabel("Lists"), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
+                                if (s.placeFolders.isNotEmpty()) {
+                                    Surface(
+                                        color = interfaceSurface,
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.14f)),
+                                    ) {
+                                        Text(
+                                            s.placeFolders.size.toString(),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            fontSize = KType.caption,
+                                            fontWeight = FontWeight.Bold,
+                                            color = secondaryText,
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    folderName = ""
+                                    folderColor = PlaceFolder.palette[s.placeFolders.size % PlaceFolder.palette.size]
+                                    folderOnMap = true
+                                    editingFolder = true
+                                },
+                                color = interfaceAccent.copy(alpha = 0.14f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.25f)),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(Icons.Filled.Add, null, tint = interfaceAccentText, modifier = Modifier.size(16.dp))
+                                    Text(localizeLabel("New list"), fontSize = KType.footnote, fontWeight = FontWeight.Bold, color = interfaceAccentText)
+                                }
+                            }
                         }
-                        TextButton({ importGpxKmlLauncher.launch(arrayOf("*/*")) }) {
-                            Icon(Icons.Filled.FileUpload, null, Modifier.size(17.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(kt("Places", "Místa"))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Surface(
+                                onClick = { importGpxTrackLauncher.launch(arrayOf("*/*")) },
+                                modifier = Modifier.weight(1f),
+                                color = interfaceSurface,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.14f)),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                ) {
+                                    Box(
+                                        Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(interfaceAccent.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Filled.Route, null, tint = interfaceAccentText, modifier = Modifier.size(17.dp))
+                                    }
+                                    Text(
+                                        kt("Import GPX route", "Import trasy GPX"),
+                                        fontSize = KType.footnote,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = primaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { importGpxKmlLauncher.launch(arrayOf("*/*")) },
+                                modifier = Modifier.weight(1f),
+                                color = interfaceSurface,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.14f)),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                ) {
+                                    Box(
+                                        Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(Vela.routeBlue.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Filled.FileUpload, null, tint = Vela.routeBlue, modifier = Modifier.size(17.dp))
+                                    }
+                                    Text(
+                                        kt("Import places", "Importovat místa"),
+                                        fontSize = KType.footnote,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = primaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
-                        TextButton({
-                            folderName = ""
-                            folderColor = PlaceFolder.palette[s.placeFolders.size % PlaceFolder.palette.size]
-                            folderOnMap = true
-                            editingFolder = true
-                        }) { Text(localizeLabel("New list")) }
                     }
-                } }
+                }
                 items(s.placeFolders, key = { "folder:${it.id}" }) { list ->
                     val swatch = parseFolderColor(list.colorHex)
-                    ListItem(
-                        headlineContent = { Text(list.name, fontWeight = FontWeight.SemiBold) },
-                        leadingContent = {
-                            Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp))
-                                .background(swatch.copy(alpha = if (list.showOnMap) 0.18f else 0.08f)),
-                                contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.FolderSpecial, null,
-                                    tint = if (list.showOnMap) swatch else secondaryText,
-                                    modifier = Modifier.size(24.dp))
-                            }
-                        },
-                        supportingContent = {
-                            val vis = if (list.showOnMap) kt("Visible on map", "Na mapě") else kt("Hidden on map", "Skryto na mapě")
-                            Text("${list.members.size} · $vis")
-                        },
-                        trailingContent = {
-                            IconButton({
-                                s.placeFolders = s.placeFolders.map {
-                                    if (it.id == list.id) it.copy(showOnMap = !it.showOnMap) else it
-                                }
-                            }) {
+                    val visLabel = if (list.showOnMap) kt("Visible on map", "Na mapě") else kt("Hidden on map", "Skryto na mapě")
+                    val shape = RoundedCornerShape(22.dp)
+                    Surface(
+                        onClick = { folderId = list.id },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        color = interfaceSurface,
+                        shape = shape,
+                        border = BorderStroke(1.dp, if (list.showOnMap) swatch.copy(alpha = 0.24f) else secondaryText.copy(alpha = 0.14f)),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .background(swatch.copy(alpha = if (list.showOnMap) 0.18f else 0.08f))
+                                    .border(1.dp, swatch.copy(alpha = if (list.showOnMap) 0.32f else 0.14f), RoundedCornerShape(15.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Icon(
-                                    if (list.showOnMap) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                                    if (list.showOnMap) kt("Hide on map", "Skrýt na mapě") else kt("Show on map", "Zobrazit na mapě"),
+                                    Icons.Filled.FolderSpecial,
+                                    null,
                                     tint = if (list.showOnMap) swatch else secondaryText,
+                                    modifier = Modifier.size(23.dp),
                                 )
                             }
-                        },
-                        modifier = Modifier.padding(bottom = 12.dp).clip(RoundedCornerShape(18.dp)).amoledBorder(RoundedCornerShape(18.dp)).tap { folderId = list.id },
-                    )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    list.name,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = primaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Text(
+                                        kt("${list.members.size} places", "${list.members.size} míst"),
+                                        fontSize = KType.caption,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = secondaryText,
+                                    )
+                                    Box(Modifier.size(6.dp).clip(CircleShape).background(if (list.showOnMap) swatch else secondaryText.copy(alpha = 0.45f)))
+                                    Text(
+                                        visLabel,
+                                        fontSize = KType.caption,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (list.showOnMap) swatch else secondaryText,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    s.placeFolders = s.placeFolders.map {
+                                        if (it.id == list.id) it.copy(showOnMap = !it.showOnMap) else it
+                                    }
+                                },
+                                color = if (list.showOnMap) swatch.copy(alpha = 0.14f) else interfaceGround,
+                                shape = CircleShape,
+                            ) {
+                                Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        if (list.showOnMap) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                        if (list.showOnMap) kt("Hide on map", "Skrýt na mapě") else kt("Show on map", "Zobrazit na mapě"),
+                                        tint = if (list.showOnMap) swatch else secondaryText,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText.copy(alpha = 0.65f), modifier = Modifier.size(20.dp))
+                        }
+                    }
                 }
                 if (s.savedPlans.isNotEmpty()) {
-                    item("saved-routes") { Text(localizeLabel("Saved routes"), Modifier.padding(bottom = 18.dp),
-                        fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText) }
+                    item("saved-routes") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(localizeLabel("Saved routes"), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
+                            Surface(
+                                color = interfaceSurface,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.14f)),
+                            ) {
+                                Text(
+                                    s.savedPlans.size.toString(),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    fontSize = KType.caption,
+                                    fontWeight = FontWeight.Bold,
+                                    color = secondaryText,
+                                )
+                            }
+                        }
+                    }
                     items(s.savedPlans, key = { "plan:${it.id}" }) { plan ->
-                        ListItem(
-                            headlineContent = { Text(plan.name) },
-                            supportingContent = {
-                                val detail = plan.transitDeparture?.let {
-                                    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
-                                        .format(java.util.Date(it))
-                                } ?: plan.points.joinToString(" → ") { it.name }
-                                Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
-                            leadingContent = { Icon(if (plan.transit) Icons.Filled.DirectionsTransit else Icons.Filled.Directions, null) },
-                            trailingContent = {
-                                Row {
+                        val isTransit = plan.transit
+                        val badgeColor = if (isTransit) Vela.routeBlue else interfaceAccentText
+                        val detail = plan.transitDeparture?.let {
+                            java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                                .format(java.util.Date(it))
+                        } ?: plan.points.joinToString(" → ") { it.name }
+                        val shape = RoundedCornerShape(22.dp)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                            color = interfaceSurface,
+                            shape = shape,
+                            border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.14f)),
+                        ) {
+                            Column {
+                                Row(
+                                    Modifier.fillMaxWidth().clickable { model.openSavedPlan(plan) }.padding(horizontal = 14.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(badgeColor.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            if (isTransit) Icons.Filled.DirectionsTransit else Icons.Filled.Route,
+                                            null,
+                                            tint = badgeColor,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            plan.name,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = primaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            detail,
+                                            fontSize = KType.footnote,
+                                            color = secondaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText.copy(alpha = 0.65f), modifier = Modifier.size(20.dp))
+                                }
+                                HorizontalDivider(color = secondaryText.copy(alpha = 0.12f))
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     if (plan.transitDeparture?.let { it > System.currentTimeMillis() } == true) {
                                         val armed = plan.reminderAt?.let { it > System.currentTimeMillis() } == true
-                                        IconButton({
-                                            if (armed || TransitReminders.canNotify(ctx)) TransitReminders.toggleDeparture(ctx, plan)
-                                            else if (android.os.Build.VERSION.SDK_INT >= 33) {
-                                                pendingReminder = plan
-                                                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                        Surface(
+                                            onClick = {
+                                                if (armed || TransitReminders.canNotify(ctx)) TransitReminders.toggleDeparture(ctx, plan)
+                                                else if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                                    pendingReminder = plan
+                                                    notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                                }
+                                            },
+                                            color = if (armed) interfaceAccent.copy(alpha = 0.16f) else interfaceGround,
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, if (armed) interfaceAccent.copy(alpha = 0.35f) else secondaryText.copy(alpha = 0.14f)),
+                                        ) {
+                                            Row(
+                                                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                Icon(
+                                                    if (armed) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                                                    if (armed) "Cancel departure reminder" else "Remind me five minutes before leaving",
+                                                    tint = if (armed) interfaceAccentText else secondaryText,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                                Text(
+                                                    kt(if (armed) "Reminded" else "Remind", if (armed) "Upozornit" else "Připomenout"),
+                                                    fontSize = KType.caption,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (armed) interfaceAccentText else primaryText,
+                                                )
                                             }
-                                        }) {
-                                            Icon(if (armed) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
-                                                if (armed) "Cancel departure reminder" else "Remind me five minutes before leaving")
                                         }
                                     }
-                                    IconButton({
-                                        pendingExportGpx = GpxKml.exportGpx(plan.name, plan.points)
-                                        val safe = plan.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "kite_route" }
-                                        exportGpxLauncher.launch("$safe.gpx")
-                                    }) { Icon(Icons.Filled.FileDownload, kt("Export GPX", "Exportovat GPX")) }
-                                    IconButton({ ctx.share(plan.shareText()) }) { Icon(Icons.Filled.Share, localizeLabel("Share route")) }
-                                    IconButton({ removePlan = plan }) { Icon(Icons.Filled.Delete, localizeLabel("Delete route")) }
+                                    Surface(
+                                        onClick = {
+                                            pendingExportGpx = GpxKml.exportGpx(plan.name, plan.points)
+                                            val safe = plan.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "kite_route" }
+                                            exportGpxLauncher.launch("$safe.gpx")
+                                        },
+                                        color = interfaceGround,
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.14f)),
+                                    ) {
+                                        Row(
+                                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Icon(Icons.Filled.FileDownload, kt("Export GPX", "Exportovat GPX"), tint = primaryText, modifier = Modifier.size(15.dp))
+                                            Text("GPX", fontSize = KType.caption, fontWeight = FontWeight.SemiBold, color = primaryText)
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = { ctx.share(plan.shareText()) },
+                                        color = interfaceGround,
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.14f)),
+                                    ) {
+                                        Row(
+                                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Icon(Icons.Filled.Share, localizeLabel("Share route"), tint = primaryText, modifier = Modifier.size(15.dp))
+                                            Text(kt("Share", "Sdílet"), fontSize = KType.caption, fontWeight = FontWeight.SemiBold, color = primaryText)
+                                        }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    Surface(
+                                        onClick = { removePlan = plan },
+                                        color = interfaceGround,
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.14f)),
+                                    ) {
+                                        Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Filled.Delete, localizeLabel("Delete route"), tint = secondaryText, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
                                 }
-                            },
-                            modifier = Modifier.padding(bottom = 18.dp).clip(RoundedCornerShape(18.dp)).tap { model.openSavedPlan(plan) })
+                            }
+                        }
                     }
                 }
             }

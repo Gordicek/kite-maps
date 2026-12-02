@@ -63,9 +63,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         fun ambientDotMaxZoom(density: MapPoiDensity = AppSettings.mapPoiDensity) = density.dotMaxZoom
         fun ambientDotFade(density: MapPoiDensity = AppSettings.mapPoiDensity): String {
             val min = density.dotMinZoom
-            val mid = (density.dotMinZoom + density.reviewedZoom) * 0.5
-            val max = density.dotMaxZoom
-            return """["interpolate",["linear"],["zoom"],$min,["case",["==",["get","reviewed"],true],0.74,0.42],$mid,["case",["==",["get","reviewed"],true],0,0.52],$max,0]"""
+            val peak = min + 0.35
+            val reviewedOut = (density.reviewedZoom + 0.15).coerceAtLeast(peak + 0.2)
+            val max = density.dotMaxZoom.coerceAtLeast(reviewedOut + 0.25)
+            return """["interpolate",["linear"],["zoom"],$min,0,$peak,["case",["==",["get","reviewed"],true],0.72,0.42],$reviewedOut,["case",["==",["get","reviewed"],true],0,0.46],$max,0]"""
         }
         fun ambientMarkerZoom(reviewed: Boolean, density: MapPoiDensity = AppSettings.mapPoiDensity) =
             if (reviewed) density.reviewedZoom else density.unreviewedZoom
@@ -628,14 +629,20 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     }
 
     private var turnArrowAccentHex: String? = null
+    private var measureAccentHex: String = "#079A9A"
 
     fun refreshTurnArrowAccent(accentHex: String?) {
         if (turnArrowAccentHex == accentHex) return
         turnArrowAccentHex = accentHex
+        measureAccentHex = accentHex ?: "#079A9A"
         lastArrowKey = ""
         lastHeadKey = ""
         val bmp = MapIcons.turnHead(RouteArrowStyle.MATERIAL3, accentHex)
-        map?.style?.takeIf { styleReady }?.addImage(RouteArrowStyle.MATERIAL3.sprite, bmp)
+        val st = map?.style?.takeIf { styleReady }
+        st?.addImage(RouteArrowStyle.MATERIAL3.sprite, bmp)
+        val measureColor = Color.parseColor(measureAccentHex)
+        (st?.getLayer("kite-measure") as? LineLayer)?.setProperties(lineColor(measureColor))
+        (st?.getLayer("kite-measure-points") as? CircleLayer)?.setProperties(circleColor(measureColor))
         render()
     }
 
@@ -794,11 +801,13 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val onMap = model.mapNavigator == null && model.cruise == null && model.streetView == null
         val at = LocationService.mapStartPosition()
         val cached = fix == null && at != null
-        val heading = model.phoneHeading?.let { kotlin.math.round(it).toDouble() }
+        val heading = model.phoneHeading?.let { kotlin.math.round(it * 2.0) / 2.0 }
             .takeIf { (onMap || model.currentCompass) && at != null }
         val coneAt = if (heading == null || at == null) null else if (onMap) at else model.glide.visualPosition ?: at
         val key = PositionDrawing(if (onMap) at else coneAt, heading, onMap, cached)
         if (key == positionKey) return
+        if (scenery?.viewportMoving == true && model.glide.mapTouched &&
+            positionKey?.at == key.at && positionKey?.onMap == key.onMap && positionKey?.cached == key.cached) return
         positionKey = key
         val shapes = buildList {
             if (at != null && onMap) add(point(at, mapOf("role" to "position", "cached" to cached)))
@@ -863,8 +872,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         (style.getLayer("vela-transit-walk") as? LineLayer)?.setProperties(lineColor(c(if (dark) 0xC8D6E6 else 0x5F6368)))
         (style.getLayer("vela-transit-edge") as? LineLayer)?.setProperties(lineColor(c(if (dark) 0x0B121C else 0xFFFFFF, 0.93f)))
         (style.getLayer("vela-rail-case") as? LineLayer)?.setProperties(lineColor(if (dark) c(0x000000, 0.9f) else c(0xFFFFFF, 0.9f)))
-        val text = if (dark) c(0xE8EAED) else c(0x202124)
-        val halo = if (dark) c(0x0B1526) else Color.WHITE
+        val text = if (dark) c(0xD5D8DD) else c(0x202124)
+        val halo = if (dark) c(0x171A20) else Color.WHITE
         for (id in listOf("kite-google-places", GOOGLE_UNREVIEWED, OpenMapStyle.POIS, TRANSIT_STOPS)) {
             (style.getLayer(id) as? SymbolLayer)?.setProperties(textColor(text), textHaloColor(halo),
                 textHaloWidth(1.2f), textHaloBlur(0.28f), textSize(raw("""["interpolate",["linear"],["zoom"],11,11.5,15,13,18,14.5]""")))
@@ -885,6 +894,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 rasterBrightnessMin(OpenMapStyle.trailBrightness(dark).toFloat()),
                 rasterSaturation(if (dark) 0.14f else 0f))
         }
+        val measureColor = Color.parseColor(measureAccentHex)
+        (style.getLayer("kite-measure-edge") as? LineLayer)?.setProperties(
+            lineColor(if (dark) c(0x0D1117, 0.72f) else c(0xFFFFFF, 0.86f)),
+        )
+        (style.getLayer("kite-measure") as? LineLayer)?.setProperties(lineColor(measureColor))
+        (style.getLayer("kite-measure-points") as? CircleLayer)?.setProperties(circleColor(measureColor))
         val routeColor = mapPalette[MapColor.ROUTE]
         (style.getLayer("vela-route-line") as? LineLayer)?.setProperties(lineColor(Color.parseColor(routeColor)))
         val rgb = Color.parseColor(routeColor)
@@ -1420,9 +1435,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         for (l in listOf(railCase, rail)) { l.minZoom = 10f; l.setProperties(visibility(Property.NONE)); insert(l) }
 
         src("kite-measure")
-        style.addLayer(line("kite-measure", "kite-measure", c(0x8C61EF), 3.3f).withProperties(lineDasharray(arrayOf(2f, 1.4f))))
+        val measureColor = Color.parseColor(measureAccentHex)
+        style.addLayer(line("kite-measure-edge", "kite-measure", if (dark) c(0x0D1117, 0.72f) else c(0xFFFFFF, 0.86f), 6.2f))
+        style.addLayer(line("kite-measure", "kite-measure", measureColor, 3.8f).withProperties(lineDasharray(arrayOf(2.2f, 1.5f))))
         style.addLayer(CircleLayer("kite-measure-points", "kite-measure").withFilter(eq(geometryType(), literal("Point")))
-            .withProperties(circleColor(c(0x8C61EF)), circleRadius(5f), circleStrokeColor(Color.WHITE), circleStrokeWidth(2f)))
+            .withProperties(circleColor(measureColor), circleRadius(6.5f), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
 
         src("vela-signals")
         style.addLayer(SymbolLayer("vela-signals", "vela-signals").withProperties(
@@ -1576,7 +1593,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         src(CURRENT_POSITION)
         style.addLayer(SymbolLayer("$CURRENT_POSITION-heading", CURRENT_POSITION).withFilter(eq(get("role"), literal("heading"))).withProperties(
             iconImage("heading-cone"), iconRotate(get("bearing")), iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT), iconAllowOverlap(true), iconIgnorePlacement(true)))
+            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP), iconAllowOverlap(true), iconIgnorePlacement(true)))
         style.addLayer(CircleLayer(CURRENT_POSITION, CURRENT_POSITION).withFilter(eq(get("role"), literal("position"))).withProperties(
             circleRadius(7f), circleColor(c(0x00A8C5)), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f),
             circleOpacity(raw(POSITION_OPACITY)), circleStrokeOpacity(raw(POSITION_OPACITY)),
