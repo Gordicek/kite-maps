@@ -211,13 +211,13 @@ internal fun ColorScheme.mapArtwork(dark: Boolean): MapPalette {
         return MapPalette(listOf(tint(MapColor.LAND, 0.07), tint(MapColor.WATER, 0.06),
             tint(MapColor.PARKS, 0.10), tint(MapColor.BUILDINGS, 0.12), road, highway, accent))
     }
-    // Deep calm night base tinted cleanly by Material You primary/secondary/tertiary without glare
-    val land = mixMapColor("#1E242E", accent, 0.11)
-    val water = mixMapColor("#14334F", hex(secondary), 0.14)
-    val parks = mixMapColor("#224835", hex(tertiary), 0.10)
-    val buildings = mixMapColor("#2F3847", accent, 0.16)
-    val road = mixMapColor("#3B4657", accent, 0.18)
-    val highway = mixMapColor("#53637A", accent, 0.34)
+    // Rich calm night base tinted cleanly by Material You primary/secondary/tertiary without glare
+    val land = mixMapColor("#1F2530", accent, 0.16)
+    val water = mixMapColor("#153C5C", hex(secondary), 0.14)
+    val parks = mixMapColor("#215237", hex(tertiary), 0.12)
+    val buildings = mixMapColor("#333D4E", accent, 0.24)
+    val road = mixMapColor("#435066", accent, 0.24)
+    val highway = mixMapColor("#647694", accent, 0.44)
     return MapPalette(listOf(land, water, parks, buildings, road, highway, accent), horizon = false)
 }
 

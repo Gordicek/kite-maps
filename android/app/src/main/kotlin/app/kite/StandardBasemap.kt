@@ -48,7 +48,7 @@ internal object StandardBasemap {
         }
         if (dark) {
             if (shadows) return null
-            return """[{"id":"kite-ambient","type":"ambient","properties":{"color":"#C8D4E8","intensity":0.18}},{"id":"kite-sun","type":"directional","properties":{"color":"#DCE6F8","direction":[210,56],"intensity":0.10,"cast-shadows":false,"shadow-intensity":0.32}}]"""
+            return """[{"id":"kite-ambient","type":"ambient","properties":{"color":"#E2E8F5","intensity":0.14}},{"id":"kite-sun","type":"directional","properties":{"color":"#EEF2FC","direction":[210,56],"intensity":0.08,"cast-shadows":false,"shadow-intensity":0.32}}]"""
         }
         return """[{"id":"kite-ambient","type":"ambient","properties":{"color":"#FFF5E6","intensity":0.8}},{"id":"kite-sun","type":"directional","properties":{"color":"#FFF5E6","direction":[210,48],"intensity":0.35,"cast-shadows":$shadows,"shadow-intensity":0.42}}]"""
     }

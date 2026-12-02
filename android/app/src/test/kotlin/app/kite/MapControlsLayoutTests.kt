@@ -87,7 +87,8 @@ class MapControlsLayoutTests {
                 "Expected $name streets to stand out clearly from land",
                 luma(palette[MapColor.STREETS]) >= landLuma + 22.0,
             )
-            assertEquals("Expected mapboxColor to preserve exact $name land tone", palette[MapColor.LAND], palette.mapboxColor(MapColor.LAND, dark = true))
+            val albedo = luma(palette.mapboxColor(MapColor.LAND, dark = true))
+            assertTrue("Expected $name Mapbox night land albedo ($albedo) to match Kite Standard brightness band", albedo in 125.0..205.0)
         }
     }
 

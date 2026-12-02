@@ -25,8 +25,12 @@ data class MapPalette(val colors: List<String>, val horizon: Boolean = false) {
         }
     }
 
-    /** Standard applies its night lighting after reading the import colors. */
-    internal fun mapboxColor(field: MapColor, dark: Boolean): String = this[field]
+    /** Calibrated surface albedo sent to Mapbox Standard so night lighting never crushes custom or Expressive dark palettes to black. */
+    internal fun mapboxColor(field: MapColor, dark: Boolean): String {
+        val raw = this[field]
+        if (!dark || horizon || field == MapColor.ROUTE) return raw
+        return calibrateNightAlbedo(field, raw)
+    }
 
     internal fun sideStreetLabel(dark: Boolean): Pair<String, String> {
         val ink = mixMapColor(if (dark) "#FFFFFF" else "#162032", this[MapColor.ROUTE], 0.18)
@@ -68,21 +72,27 @@ data class MapPalette(val colors: List<String>, val horizon: Boolean = false) {
             "Coast" to palette("EBEEE9", "87C8D6", "C6DBB1", "CED4CD", "FBFDFF", "A4C8E6", "145886"),
             "Ember" to palette("F1E9DE", "A9CAD9", "C9D6B3", "D7C5B6", "FFFDF6", "E5B48C", "A3462B"),
         )
-        // Classic "Kite Standard" keeps the original Horizon LUT look. All other dark themes use calm,
-        // deep night palettes calibrated to Mapbox Standard night lighting with crisp green parks and high text contrast.
+        // Classic "Kite Standard" keeps the original Horizon LUT look. All other dark themes store clean
+        // final screen tones for previews & OpenFreeMap, while mapboxColor() calibrates them into Standard's high-albedo night band.
         val night = linkedMapOf(
             "Kite Standard" to horizonNight,
-            "Afterglow" to palette("22272F", "15324B", "224634", "333B46", "3D4756", "58667A", "5EEAD4"),
-            "Moonlit" to palette("1C2638", "123456", "1F443A", "2C3A52", "374A68", "55719C", "7DD3FC"),
-            "Midnight" to palette("182233", "102E52", "1C4036", "27354D", "334663", "4D6994", "6EB5FF"),
-            "Twilight" to palette("232133", "183350", "23443A", "35324C", "444061", "655E8C", "C4B5FD"),
-            "Emerald" to palette("1A2726", "123642", "204D36", "293C39", "37504B", "4F746C", "34D399"),
-            "Ember" to palette("282423", "173347", "2A4730", "3A3432", "4B4340", "705E54", "FDBA74"),
+            "Afterglow" to palette("242A33", "184062", "225438", "394252", "495569", "6B7E9E", "5EEAD4"),
+            "Moonlit" to palette("1C2B45", "134272", "1F5442", "2F4770", "3E5D8F", "648FD4", "7DD3FC"),
+            "Midnight" to palette("142038", "0E3664", "1A4B3C", "243961", "324E80", "527BC4", "6EB5FF"),
+            "Twilight" to palette("29203E", "1B3F66", "235240", "423666", "544680", "846EC4", "C4B5FD"),
+            "Emerald" to palette("1A2E2A", "124656", "1E5C3B", "2B4C45", "3C665D", "5A9989", "34D399"),
+            "Ember" to palette("2F2420", "1A405A", "2C5634", "4A3A33", "614D44", "9C735B", "FDBA74"),
         )
 
         private val originalPresets = mapOf(
             palette("F3EEE2", "A5CCD1", "B0CBA4", "D7C8B5", "FFF8E8", "E7B477", "197665") to day.getValue("Meadow"),
             palette("EDF0F4", "A0C4E8", "BBD2CC", "D3DBE7", "FFFFFF", "C6BBED", "4763C7") to day.getValue("Alpine"),
+            palette("22272F", "15324B", "224634", "333B46", "3D4756", "58667A", "5EEAD4") to night.getValue("Afterglow"),
+            palette("1C2638", "123456", "1F443A", "2C3A52", "374A68", "55719C", "7DD3FC") to night.getValue("Moonlit"),
+            palette("182233", "102E52", "1C4036", "27354D", "334663", "4D6994", "6EB5FF") to night.getValue("Midnight"),
+            palette("232133", "183350", "23443A", "35324C", "444061", "655E8C", "C4B5FD") to night.getValue("Twilight"),
+            palette("1A2726", "123642", "204D36", "293C39", "37504B", "4F746C", "34D399") to night.getValue("Emerald"),
+            palette("282423", "173347", "2A4730", "3A3432", "4B4340", "705E54", "FDBA74") to night.getValue("Ember"),
             horizonPalette("9AA2AE", "162B3A", "21362E", "E9EEF5", "464D58", "6B7584", "5EEAD4") to night.getValue("Afterglow"),
             horizonPalette("A4B2C7", "15344E", "243C38", "F2F7FF", "4B5A70", "768AA8", "7DD3FC") to night.getValue("Moonlit"),
             horizonPalette("8FA1BE", "102A46", "1E3635", "DFE9FF", "3E4D66", "5E769E", "6EB5FF") to night.getValue("Midnight"),
@@ -132,6 +142,65 @@ internal fun mixMapColor(a: String, b: String, fraction: Double): String {
     }
     return "#" + value.toString(16).padStart(6, '0').uppercase(java.util.Locale.ROOT)
 }
+
+internal fun hexHslLightness(hex: String): Double {
+    val v = hex.removePrefix("#").toInt(16)
+    val r = ((v shr 16) and 255) / 255.0
+    val g = ((v shr 8) and 255) / 255.0
+    val b = (v and 255) / 255.0
+    return (maxOf(r, g, b) + minOf(r, g, b)) / 2.0
+}
+
+private fun calibrateNightAlbedo(field: MapColor, hex: String): String {
+    val v = hex.removePrefix("#").toInt(16)
+    val r = ((v shr 16) and 255) / 255.0
+    val g = ((v shr 8) and 255) / 255.0
+    val b = (v and 255) / 255.0
+    val max = maxOf(r, g, b)
+    val min = minOf(r, g, b)
+    val l = (max + min) / 2.0
+    val d = max - min
+    var h = 0.0
+    val s = if (d < 1e-6) 0.0 else d / (1.0 - kotlin.math.abs(2.0 * l - 1.0))
+    if (d >= 1e-6) {
+        h = when (max) {
+            r -> ((g - b) / d) + (if (g < b) 6.0 else 0.0)
+            g -> (b - r) / d + 2.0
+            else -> (r - g) / d + 4.0
+        } / 6.0
+    }
+    val (baseL, refL, slope, minL, maxL, sScale, minS, maxS) = when (field) {
+        MapColor.LAND -> listOf(0.68, 0.16, 0.55, 0.58, 0.78, 0.95, 0.06, 0.36)
+        MapColor.WATER -> listOf(0.49, 0.22, 0.45, 0.40, 0.60, 0.95, 0.38, 0.70)
+        MapColor.PARKS -> listOf(0.60, 0.23, 0.45, 0.50, 0.70, 0.92, 0.30, 0.52)
+        MapColor.BUILDINGS -> listOf(0.91, 0.26, 0.35, 0.84, 0.96, 0.95, 0.14, 0.72)
+        MapColor.STREETS -> listOf(0.81, 0.33, 0.40, 0.73, 0.89, 0.92, 0.10, 0.38)
+        MapColor.HIGHWAYS -> listOf(0.85, 0.46, 0.35, 0.77, 0.93, 0.98, 0.22, 0.76)
+        MapColor.ROUTE -> return hex
+    }
+    val newL = (baseL + (l - refL) * slope).coerceIn(minL, maxL)
+    val newS = if (s > 0.02) (s * sScale).coerceIn(minS, maxS) else 0.0
+    val c = (1.0 - kotlin.math.abs(2.0 * newL - 1.0)) * newS
+    val x = c * (1.0 - kotlin.math.abs((h * 6.0) % 2.0 - 1.0))
+    val m = newL - c / 2.0
+    val (r1, g1, b1) = when ((h * 6.0).toInt().coerceIn(0, 5)) {
+        0 -> Triple(c, x, 0.0)
+        1 -> Triple(x, c, 0.0)
+        2 -> Triple(0.0, c, x)
+        3 -> Triple(0.0, x, c)
+        4 -> Triple(x, 0.0, c)
+        else -> Triple(c, 0.0, x)
+    }
+    val ri = ((r1 + m) * 255.0 + 0.5).toInt().coerceIn(0, 255)
+    val gi = ((g1 + m) * 255.0 + 0.5).toInt().coerceIn(0, 255)
+    val bi = ((b1 + m) * 255.0 + 0.5).toInt().coerceIn(0, 255)
+    val rgb = (ri shl 16) or (gi shl 8) or bi
+    return "#" + rgb.toString(16).padStart(6, '0').uppercase(java.util.Locale.ROOT)
+}
+
+private operator fun List<Double>.component6() = this[5]
+private operator fun List<Double>.component7() = this[6]
+private operator fun List<Double>.component8() = this[7]
 
 internal fun indoorFill(dark: Boolean) = if (dark) {
     """["case",["==",["get","picked"],true],"#285D57",["match",["get","kind"],"footprint","#161B23","level","#171C25","corridor","#2B3441","toilets","#303651","#242C39"]]"""

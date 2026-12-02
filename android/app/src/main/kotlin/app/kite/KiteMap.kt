@@ -266,7 +266,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     "toilets" -> "osm-toilets"
                     "elevator" -> "indoor-elevator"
                     "stairs" -> "indoor-stairs"
-                    else -> if (item.category in listOf("cafe", "restaurant", "food_court")) "cat-food" else "cat-shop"
+                    else -> MapIcons.iconName(Place("indoor", label, item.center, "osm", category = item.category))
                 }
                 add(point(item.center, mapOf("role" to "label", "label" to label, "icon" to icon, "picked" to (item == view.feature))))
             }

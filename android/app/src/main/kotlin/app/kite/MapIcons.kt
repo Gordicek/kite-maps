@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
+import app.kite.core.FuelPrices
 import app.kite.core.Place
 import app.kite.core.TransitLeg.Vehicle
 import app.kite.core.WazeAlert
@@ -17,64 +18,167 @@ import org.maplibre.android.style.layers.PropertyFactory
 
 /** The images Kite's map layers draw: category pins, the red picked pin, the puck, route bubbles. */
 object MapIcons {
-    data class Kind(val name: String, val icon: ImageVector, val color: Int, val words: List<String>)
-
-    private fun c(hex: Long, a: Float = 1f) = Color.argb((a * 255).toInt(), ((hex shr 16) and 0xFF).toInt(), ((hex shr 8) and 0xFF).toInt(), (hex and 0xFF).toInt())
-
-    val kinds = listOf(
-        Kind("cat-pharmacy", Icons.Filled.LocalPharmacy, c(0x169173), listOf("pharmacy", "drugstore", "lekarna")),
-        Kind("cat-supermarket", Icons.Filled.LocalGroceryStore, c(0x347DCA), listOf("supermarket", "grocery", "potraviny")),
-        Kind("cat-bakery", Icons.Filled.BakeryDining, c(0xB65C3A), listOf("bakery", "pekarna")),
-        Kind("cat-charging", Icons.Filled.EvStation, c(0x319A83), listOf("charging", "electric vehicle")),
-        Kind("cat-water", Icons.Filled.WaterDrop, c(0x2C90BC), listOf("drinking water", "pitko", "water fountain")),
-        Kind("cat-parking", Icons.Filled.LocalParking, c(0x1A73E8), listOf("parking", "garage", "car park", "parkoviste", "parkovaci")),
-        Kind("cat-restroom", Icons.Filled.Wc, c(0x6E76C5), listOf("restroom", "toilets", "toalety")),
-        Kind("cat-stationery", Icons.Filled.Edit, c(0x6866BD), listOf("paper store", "stationery", "papirnictvi")),
-        Kind("cat-diy", Icons.Filled.Handyman, c(0xB07634), listOf("hardware", "diy", "home improvement")),
-        Kind("cat-book", Icons.Filled.MenuBook, c(0x935CA4), listOf("bookstore", "book store", "knihkupectvi")),
-        Kind("cat-clothes", Icons.Filled.Checkroom, c(0xA65381), listOf("clothing", "fashion", "obleceni")),
-        Kind("cat-repair", Icons.Filled.Build, c(0x477080), listOf("repair", "mechanic", "autoservis")),
-        Kind("cat-airport", Icons.Filled.Flight, c(0x4165A4), listOf("airport", "letiste")),
-        Kind("cat-bike", Icons.Filled.PedalBike, c(0x278566), listOf("bicycle", "bike shop", "cyklo")),
-        Kind("cat-pool", Icons.Filled.Pool, c(0x3287A6), listOf("swimming", "pool", "bazen")),
-        Kind("cat-play", Icons.Filled.ChildCare, c(0xB1752D), listOf("playground", "hriste")),
-        Kind("cat-lookout", Icons.Filled.Landscape, c(0x517D59), listOf("viewpoint", "lookout", "vyhlidka")),
-        Kind("cat-camp", Icons.Filled.Cabin, c(0x617D43), listOf("camp", "kemp")),
-        Kind("cat-worship", Icons.Filled.Church, c(0x8365A1), listOf("church", "worship", "kostel")),
-        Kind("cat-library", Icons.Filled.LocalLibrary, c(0x586F9D), listOf("library", "knihovna")),
-        Kind("cat-post", Icons.Filled.LocalPostOffice, c(0xA1783B), listOf("post office", "posta")),
-        Kind("cat-police", Icons.Filled.LocalPolice, c(0x566C9A), listOf("police", "policie")),
-        Kind("cat-coffee", Icons.Filled.LocalCafe, c(0xE8710A), listOf("coffee", "cafe", "kavarna", "pekarna", "bakery", "tea", "donut")),
-        Kind("cat-food", Icons.Filled.Restaurant, c(0xE8453C), listOf("restaurant", "restaurace", "obcerstveni", "jidelna", "food", "pizza", "sushi", "burger", "grill", "bar", "pub", "diner", "taco", "bistro", "steak", "ramen", "noodle", "kitchen", "eatery", "sandwich", "chicken")),
-        Kind("cat-gas", Icons.Filled.LocalGasStation, c(0x1A73E8), listOf("gas", "fuel", "petrol", "charging", "cerpaci stanice", "dobijeci stanice")),
-        Kind("cat-shop", Icons.Filled.ShoppingCart, c(0x1A73E8), listOf("grocery", "supermarket", "store", "shop", "market", "mall", "pharmacy", "drugstore", "potraviny", "nakupni centrum", "lekarna", "obchod")),
-        Kind("cat-hotel", Icons.Filled.Hotel, c(0xD01884), listOf("hotel", "motel", "inn", "lodging", "hostel", "resort")),
-        Kind("cat-park", Icons.Filled.Park, c(0x188038), listOf("park", "garden", "trail", "playground", "beach")),
-        Kind("cat-health", Icons.Filled.MedicalServices, c(0xC5221F), listOf("hospital", "clinic", "doctor", "dentist", "medical", "urgent", "nemocnice", "ordinace", "klinika")),
-        Kind("cat-transit", Icons.Filled.Tram, c(0x12B5A5), listOf("station", "bus", "subway", "metro", "train", "airport", "zastavka", "nadrazi")),
-        Kind("cat-money", Icons.Filled.Payments, c(0x5F6368), listOf("atm", "bank")),
+    data class Kind(
+        val name: String,
+        val icon: ImageVector,
+        val color: Int,
+        val words: List<String>,
+        val exactWords: List<String> = emptyList(),
     )
 
-    fun iconName(p: Place): String {
-        val cat = Place.fold(p.category.orEmpty()).replace('_', ' ')
-        if (("parking" in cat || "parkoviste" in cat) && ("bicycle" in cat || "bike" in cat || "kol" in cat))
-            return "cat-bike"
-        return kinds.firstOrNull { k -> k.words.any { cat.contains(it) } }?.name ?: "cat-default"
-    }
+    private fun c(hex: Long, a: Float = 1f) =
+        (((a * 255).toInt() and 0xFF) shl 24) or (hex.toInt() and 0xFFFFFF)
 
-    fun ambientName(place: Place): String {
-        val category = Place.fold(place.category.orEmpty())
-        return when {
-            listOf("school", "college", "university", "nursery", "skola", "univerzita").any(category::contains) -> "poi-edu"
-            listOf("museum", "theatre", "theater", "art gallery", "muzeum", "divadlo", "galerie").any(category::contains) -> "poi-culture"
-            listOf("stadium", "sports", "gym").any(category::contains) -> "poi-sport"
-            "town hall" in category -> "poi-civic"
-            else -> "poi-" + iconName(place).removePrefix("cat-")
+    val kinds = listOf(
+        Kind("cat-charging", Icons.Filled.EvStation, c(0x0D9488), listOf("charging", "electric vehicle", "dobijeci", "nabijeci", "supercharger", "ionity", "wallbox")),
+        Kind("cat-gas", Icons.Filled.LocalGasStation, c(0x1967D2), listOf("gas station", "fuel", "petrol", "cerpaci", "benzin", "tankovaci", "tankstelle", "pumpa", "service station", "truck stop"), listOf("gas", "lpg", "cng")),
+        Kind("cat-auto-parts", Icons.Filled.CarRepair, c(0x4E6B8A), listOf("wrecking", "salvage", "junkyard", "autovrakoviste", "vrakoviste", "auto parts", "car parts", "autodily", "nahradni dily", "vrak", "autodemont")),
+        Kind("cat-tire", Icons.Filled.TireRepair, c(0x4B6784), listOf("tire", "tyre", "pneuservis", "pneumatik")),
+        Kind("cat-carwash", Icons.Filled.LocalCarWash, c(0x0284C7), listOf("car wash", "automycka", "mycka aut", "rucni myti", "detailing")),
+        Kind("cat-repair", Icons.Filled.Build, c(0x47687D), listOf("car repair", "auto repair", "mechanic", "autoservis", "opravna", "servis aut", "auto glass", "autosklo", "body shop", "karosarna", "emise", "repair"), listOf("stk")),
+        Kind("cat-car", Icons.Filled.DirectionsCar, c(0x3B629B), listOf("car dealer", "auto dealer", "used car", "autobazar", "autosalon", "car rental", "pujcovna aut", "autopujcovna", "prodej aut", "autoprodej")),
+        Kind("cat-pharmacy", Icons.Filled.LocalPharmacy, c(0x0F8A6B), listOf("pharmacy", "apothecary", "lekarna", "apotheke")),
+        Kind("cat-supermarket", Icons.Filled.LocalGroceryStore, c(0x2563EB), listOf("supermarket", "hypermarket", "grocery", "potraviny", "samoobsluha", "velkoobchod", "discount store", "diskont")),
+        Kind("cat-bakery", Icons.Filled.BakeryDining, c(0xC26738), listOf("bakery", "pekarna", "pekarstvi", "pastry", "patisserie", "bagel", "donut", "koblih")),
+        Kind("cat-dessert", Icons.Filled.Icecream, c(0xE05A7A), listOf("ice cream", "gelato", "dessert", "cukrarna", "zmrzlina", "candy", "chocolate", "cokoladovna", "sladkosti")),
+        Kind("cat-coffee", Icons.Filled.LocalCafe, c(0xD97706), listOf("coffee", "cafe", "kavarna", "espresso", "tea house", "cajovna", "roastery", "prazirna")),
+        Kind("cat-pizza", Icons.Filled.LocalPizza, c(0xE85D2A), listOf("pizza", "pizzerie", "pizzeria")),
+        Kind("cat-fastfood", Icons.Filled.Fastfood, c(0xE85D2A), listOf("fast food", "rychle obcerstveni", "burger", "hamburger", "kebab", "gyros", "hot dog", "fried chicken", "sandwich", "bageterie", "takeaway", "takeout", "street food", "bistro")),
+        Kind("cat-salon", Icons.Filled.ContentCut, c(0xAD568C), listOf("hair salon", "barber", "hairdresser", "kadernictvi", "holicstvi", "beauty salon", "nail salon", "kosmetik", "manikur", "pedikur")),
+        Kind("cat-spa", Icons.Filled.Spa, c(0x8B5CA8), listOf("massage", "masaze", "wellness", "sauna", "solarium", "lazne"), listOf("spa")),
+        Kind("cat-bar", Icons.Filled.SportsBar, c(0xB45309), listOf("hospoda", "pivnice", "vinarna", "brewery", "pivovar", "night club", "nightclub", "cocktail", "wine bar", "beer garden", "zahradka", "lounge", "tavern", "krcma", "klub", "herne"), listOf("bar", "pub")),
+        Kind("cat-food", Icons.Filled.Restaurant, c(0xE8710A), listOf("restaurant", "restaurace", "jidelna", "obcerstveni", "sushi", "grill", "steak", "diner", "taco", "ramen", "noodle", "kitchen", "eatery", "brunch", "buffet", "canteen", "menza", "gastro", "vietnam", "indian", "chinese", "thai", "italian", "czech", "food")),
+        Kind("cat-clothes", Icons.Filled.Checkroom, c(0x9B4D8A), listOf("clothing", "fashion", "shoe", "apparel", "boutique", "obleceni", "obuv", "moda", "textil", "second hand", "sportswear")),
+        Kind("cat-diy", Icons.Filled.Handyman, c(0xA66D2E), listOf("hardware", "home improvement", "building materials", "stavebniny", "zelezarstvi", "hobby market", "naradi", "barvy laky", "garden center", "zahradnictvi"), listOf("diy")),
+        Kind("cat-electronics", Icons.Filled.Devices, c(0x3D6EB5), listOf("electronics", "computer", "mobile phone", "cell phone", "elektro", "pocitac", "mobil", "telekom", "appliance", "spotrebic")),
+        Kind("cat-furniture", Icons.Filled.Chair, c(0x7C6553), listOf("furniture", "home goods", "nabytek", "bytove doplnky", "interier", "kuchyne", "matrace", "lighting", "svitidla")),
+        Kind("cat-book", Icons.Filled.MenuBook, c(0x7E57A6), listOf("bookstore", "book store", "book shop", "knihkupectvi", "antikvariat")),
+        Kind("cat-stationery", Icons.Filled.Edit, c(0x6366B8), listOf("stationery", "paper store", "office supply", "papirnictvi", "tiskarna", "copy shop")),
+        Kind("cat-florist", Icons.Filled.LocalFlorist, c(0xC95680), listOf("florist", "flower", "kvetinarstvi", "kvetiny")),
+        Kind("cat-pet", Icons.Filled.Pets, c(0x2E8B7A), listOf("veterin", "pet store", "pet shop", "zverimex", "chovatel", "dog groom", "psi salon")),
+        Kind("cat-laundry", Icons.Filled.LocalLaundryService, c(0x3E82A8), listOf("laundry", "laundromat", "dry clean", "pradelna", "cistirna")),
+        Kind("cat-parcel", Icons.Filled.LocalShipping, c(0xB36B20), listOf("shipping", "mailing", "courier", "parcel", "locker", "zasilkovna", "balikovna", "alzabox", "z-box", "zbox", "ppl", "dpd", "gls", "dhl", "fedex", "vydejni misto", "vydejna", "logistics", "logistika", "doprava")),
+        Kind("cat-post", Icons.Filled.LocalPostOffice, c(0xC07A18), listOf("post office", "posta", "ceska posta")),
+        Kind("cat-atm", Icons.Filled.LocalAtm, c(0x3D7563), listOf("bankomat", "cash machine"), listOf("atm")),
+        Kind("cat-bank", Icons.Filled.AccountBalance, c(0x4B637A), listOf("bank", "banka", "sporitelna", "credit union", "smenarna", "currency exchange", "finance")),
+        Kind("cat-hospital", Icons.Filled.LocalHospital, c(0xD93025), listOf("hospital", "nemocnice", "emergency", "pohotovost", "urgent care")),
+        Kind("cat-health", Icons.Filled.MedicalServices, c(0xDC3545), listOf("clinic", "doctor", "dentist", "medical", "ordinace", "klinika", "poliklinika", "zubar", "stomatolog", "lekar", "fyzioterap", "optician", "optika", "health", "zdravotn", "laborator")),
+        Kind("cat-edu", Icons.Filled.School, c(0x00897B), listOf("school", "college", "university", "kindergarten", "nursery", "skola", "univerzita", "fakulta", "skolka", "gymnazium", "akademie", "autoskola", "driving school", "education", "vzdelav")),
+        Kind("cat-library", Icons.Filled.LocalLibrary, c(0x4A6EA5), listOf("library", "knihovna")),
+        Kind("cat-cinema", Icons.Filled.LocalMovies, c(0x8B3FD1), listOf("cinema", "movie theater", "kino", "multikino")),
+        Kind("cat-theater", Icons.Filled.TheaterComedy, c(0x9334E6), listOf("theatre", "theater", "divadlo", "opera", "concert hall", "koncert", "filharmonie", "amfiteatr")),
+        Kind("cat-mall", Icons.Filled.Storefront, c(0x3B82F6), listOf("shopping mall", "shopping center", "shopping centre", "department store", "nakupni centrum", "obchodni centrum", "obchodni dum", "nakupni galerie", "obchodni galerie", "retail park", "pasaz", "market", "trznice")),
+        Kind("cat-castle", Icons.Filled.Castle, c(0x8C5A3C), listOf("castle", "chateau", "fortress", "palace", "hrad", "zamek", "tvrz", "zricenina", "historic", "pamatka", "monument", "memorial", "tourist attraction", "turisticka atrakce", "landmark")),
+        Kind("cat-culture", Icons.Filled.Museum, c(0x7E3AF2), listOf("museum", "art gallery", "galerie umeni", "muzeum", "galerie", "exhibition", "vystav", "planetarium", "observatory", "hvezdarna", "cultural center", "kulturni dum")),
+        Kind("cat-worship", Icons.Filled.Church, c(0x76579C), listOf("church", "cathedral", "chapel", "worship", "synagogue", "mosque", "temple", "kostel", "katedrala", "kaple", "bazilika", "klaster", "fara", "cemetery", "hrbitov")),
+        Kind("cat-pool", Icons.Filled.Pool, c(0x0E84B5), listOf("swimming", "pool", "aquapark", "bazen", "koupaliste", "water park", "plaveck")),
+        Kind("cat-gym", Icons.Filled.FitnessCenter, c(0xD46B08), listOf("fitness", "posilovna", "crossfit", "yoga", "pilates", "workout"), listOf("gym")),
+        Kind("cat-sport", Icons.Filled.SportsSoccer, c(0xE06D00), listOf("stadium", "stadion", "sport", "tennis", "tenis", "golf", "bowling", "skating", "kluziste", "ski", "lyz", "climbing", "lezeck", "arena", "hala", "fotbal", "hokej", "squash", "badminton")),
+        Kind("cat-play", Icons.Filled.ChildCare, c(0xC97A18), listOf("playground", "detske hriste", "hriste", "herne pro deti", "amusement", "zabavni")),
+        Kind("cat-lookout", Icons.Filled.Landscape, c(0x2E7D4F), listOf("viewpoint", "lookout", "observation tower", "vyhlidka", "rozhledna", "mountain", "peak", "vrchol", "nature reserve", "prirodni")),
+        Kind("cat-camp", Icons.Filled.Cabin, c(0x4F7D3C), listOf("camp", "kemp", "autokemp", "caravan", "rv park", "chata", "chalupa", "cottage")),
+        Kind("cat-park", Icons.Filled.Park, c(0x188038), listOf("park", "garden", "zahrada", "arboretum", "botanical", "lesopark", "trail", "beach", "plaz", "forest", "lake", "jezero", "rybnik"), listOf("zoo")),
+        Kind("cat-hotel", Icons.Filled.Hotel, c(0xC2185B), listOf("hotel", "motel", "hostel", "inn", "lodging", "resort", "penzion", "guest house", "guesthouse", "ubytovani", "apartman", "bed and breakfast", "b&b")),
+        Kind("cat-parking", Icons.Filled.LocalParking, c(0x1A73E8), listOf("parking", "garage", "car park", "parkoviste", "parkovaci", "garaz", "odpocivadlo", "rest stop", "rest area")),
+        Kind("cat-bike", Icons.Filled.PedalBike, c(0x168A68), listOf("bicycle", "bike", "cyklo", "kola")),
+        Kind("cat-restroom", Icons.Filled.Wc, c(0x636BB8), listOf("restroom", "toilets", "toalety", "zachod"), listOf("wc")),
+        Kind("cat-water", Icons.Filled.WaterDrop, c(0x1E88B8), listOf("drinking water", "pitko", "water fountain", "studanka", "pramen", "pitna voda")),
+        Kind("cat-police", Icons.Filled.LocalPolice, c(0x2C5AA0), listOf("police", "policie", "straznici")),
+        Kind("cat-fire", Icons.Filled.LocalFireDepartment, c(0xC8322B), listOf("fire station", "hasici", "hasicsk")),
+        Kind("cat-airport", Icons.Filled.Flight, c(0x395FA3), listOf("airport", "letiste", "heliport", "aeroklub")),
+        Kind("cat-train", Icons.Filled.Train, c(0x12859E), listOf("train", "railway", "rail station", "nadrazi", "zeleznicni", "vlak")),
+        Kind("cat-bus", Icons.Filled.DirectionsBus, c(0x12859E), listOf("bus stop", "bus station", "autobus")),
+        Kind("cat-transit", Icons.Filled.Tram, c(0x12859E), listOf("tram", "subway", "metro", "station", "zastavka", "transit", "ferry", "privoz", "taxi")),
+        Kind("cat-shop", Icons.Filled.ShoppingBag, c(0x4F7AE8), listOf("drugstore", "drogerie", "store", "shop", "obchod", "prodejna", "boutique", "gift", "darky", "toy", "hracky", "jewelry", "zlatnictvi", "klenot", "tobacco", "trafika", "liquor", "alkohol", "convenience", "smisene", "vecerka", "bazarek", "zastavarna", "outlet", "wholesale", "prodej", "vydej"), listOf("dm")),
+        Kind("cat-civic", Icons.Filled.Business, c(0x5B6B7C), listOf("town hall", "city hall", "municipality", "courthouse", "government", "embassy", "urad", "radnice", "magistrat", "soud", "pojistovna", "insurance", "real estate", "realitni", "law firm", "advokat", "notar", "accounting", "ucetni", "travel agency", "cestovni", "office", "kancelar", "company", "firma", "service", "sluzby", "agency", "agentura", "studio", "warehouse", "sklad", "factory", "tovarna", "vyroba", "printing", "plumber", "electrician", "locksmith", "zamecnictvi")),
+    )
+
+    private val kindsByName by lazy { kinds.associateBy { it.name } }
+
+    private val nameExactHints: List<Pair<String, List<String>>> = listOf(
+        "cat-gas" to listOf("mol", "omv", "bp", "shell", "orlen", "benzina"),
+    )
+
+    private val nameHints: List<Pair<String, List<String>>> = listOf(
+        "cat-gas" to listOf("orlen", "benzina", "eurooil", "tank ono", "robin oil", "slovnaft", "pap oil", "cerpaci stanice", "benzinka"),
+        "cat-auto-parts" to listOf("autovrakoviste", "vrakoviste", "autodily", "nahradni dily"),
+        "cat-tire" to listOf("pneuservis"),
+        "cat-carwash" to listOf("automycka"),
+        "cat-repair" to listOf("autoservis", "stanice technicke"),
+        "cat-car" to listOf("autobazar", "autosalon"),
+        "cat-pharmacy" to listOf("lekarna", "dr.max", "dr max", "benu"),
+        "cat-supermarket" to listOf("kaufland", "lidl", "billa", "albert", "penny market", "tesco", "globus", "norma", "coop", "hruska", "zabka", "makro", "potraviny"),
+        "cat-bakery" to listOf("pekarna", "pekarstvi"),
+        "cat-dessert" to listOf("cukrarna", "zmrzlina"),
+        "cat-coffee" to listOf("kavarna", "starbucks", "costa coffee", "crosscafe", "tchibo", "cafe"),
+        "cat-pizza" to listOf("pizzerie", "pizzeria"),
+        "cat-fastfood" to listOf("mcdonald", "kfc", "burger king", "bageterie", "kebab"),
+        "cat-bar" to listOf("hospoda", "pivnice", "vinarna", "pivovar"),
+        "cat-food" to listOf("restaurace", "jidelna", "bistro"),
+        "cat-salon" to listOf("kadernictvi", "barber", "holicstvi"),
+        "cat-parcel" to listOf("alzabox", "z-box", "zbox", "zasilkovna", "balikovna"),
+        "cat-post" to listOf("ceska posta"),
+        "cat-atm" to listOf("bankomat"),
+        "cat-bank" to listOf("ceska sporitelna", "csob", "komercni banka", "raiffeisen", "moneta", "air bank", "fio banka", "unicredit"),
+        "cat-hospital" to listOf("nemocnice"),
+        "cat-health" to listOf("poliklinika", "ordinace", "zubni"),
+        "cat-castle" to listOf("zamek ", "hrad ", "zricenina"),
+        "cat-culture" to listOf("muzeum"),
+        "cat-cinema" to listOf("cinestar", "cinema city", "kino "),
+        "cat-theater" to listOf("divadlo"),
+        "cat-worship" to listOf("kostel ", "katedrala", "kaple "),
+        "cat-hotel" to listOf("penzion", "hotel", "hostel"),
+        "cat-pool" to listOf("aquapark", "koupaliste", "plavecky bazen"),
+        "cat-gym" to listOf("fitness", "posilovna"),
+        "cat-library" to listOf("knihovna"),
+        "cat-edu" to listOf("univerzita", "gymnazium", "zakladni skola", "stredni skola", "materska skola", "autoskola"),
+        "cat-florist" to listOf("kvetinarstvi"),
+        "cat-pet" to listOf("veterin", "zverimex"),
+        "cat-diy" to listOf("stavebniny", "hornbach", "bauhaus", "mountfield", "zelezarstvi"),
+        "cat-electronics" to listOf("datart", "alza.cz", "elektro"),
+        "cat-furniture" to listOf("ikea", "jysk", "asko", "sconto", "mobelix", "nabytek"),
+        "cat-police" to listOf("policie"),
+        "cat-fire" to listOf("hasici"),
+        "cat-parking" to listOf("parkoviste", "odpocivadlo"),
+        "cat-train" to listOf("nadrazi"),
+    )
+
+    private fun containsWholeWord(text: String, word: String): Boolean {
+        if (text.isEmpty() || word.isEmpty()) return false
+        var from = 0
+        while (true) {
+            val idx = text.indexOf(word, from)
+            if (idx < 0) return false
+            val beforeOk = idx == 0 || !text[idx - 1].isLetterOrDigit()
+            val after = idx + word.length
+            val afterOk = after == text.length || !text[after].isLetterOrDigit()
+            if (beforeOk && afterOk) return true
+            from = idx + 1
         }
     }
 
+    private fun Kind.matches(text: String): Boolean =
+        words.any { text.contains(it) } || exactWords.any { containsWholeWord(text, it) }
+
+    fun iconName(p: Place): String {
+        if (FuelPrices.isEvCharger(p)) return "cat-charging"
+        if (p.fuelStation || p.fuelPrice != null) return "cat-gas"
+        val cat = Place.fold(p.category.orEmpty()).replace('_', ' ').trim()
+        if (("parking" in cat || "parkoviste" in cat) && ("bicycle" in cat || "bike" in cat || "kol" in cat)) {
+            return "cat-bike"
+        }
+        val catMatch = if (cat.isNotEmpty()) kinds.firstOrNull { it.matches(cat) }?.name else null
+        if (catMatch != null && catMatch != "cat-shop" && catMatch != "cat-civic") return catMatch
+        val foldedName = Place.fold(p.name).replace('_', ' ')
+        val hinted = nameExactHints.firstOrNull { (_, terms) -> terms.any { containsWholeWord(foldedName, it) } }?.first
+            ?: nameHints.firstOrNull { (_, terms) -> terms.any { foldedName.contains(it) } }?.first
+        return hinted ?: catMatch ?: "cat-default"
+    }
+
+    fun ambientName(place: Place): String = "poi-" + iconName(place).removePrefix("cat-")
+
     fun categoryTint(place: Place): String {
-        val color = kinds.firstOrNull { it.name == iconName(place) }?.color ?: c(0x75849B)
+        val color = kindsByName[iconName(place)]?.color ?: c(0x5F6F82)
         return String.format(java.util.Locale.ROOT, "#%06X", color and 0xFFFFFF)
     }
 
@@ -85,48 +189,46 @@ object MapIcons {
     }
 
     private val osmIcons = mapOf(
-        "water" to (Icons.Filled.WaterDrop to 0x116A9C), "parking" to (Icons.Filled.LocalParking to 0x3659A3),
-        "toilets" to (Icons.Filled.Wc to 0x5D4688), "bike" to (Icons.Filled.PedalBike to 0x14694B),
-        "bike-repair" to (Icons.Filled.Build to 0x14694B), "outdoors" to (Icons.Filled.Park to 0x286C4E),
-        "bench" to (Icons.Filled.EventSeat to 0x795837), "viewpoint" to (Icons.Filled.Landscape to 0x286C4E),
+        "water" to (Icons.Filled.WaterDrop to 0x1E88B8), "parking" to (Icons.Filled.LocalParking to 0x1A73E8),
+        "toilets" to (Icons.Filled.Wc to 0x636BB8), "bike" to (Icons.Filled.PedalBike to 0x168A68),
+        "bike-repair" to (Icons.Filled.Build to 0x168A68), "outdoors" to (Icons.Filled.Park to 0x188038),
+        "bench" to (Icons.Filled.EventSeat to 0x795837), "viewpoint" to (Icons.Filled.Landscape to 0x2E7D4F),
         "shelter" to (Icons.Filled.Roofing to 0x795837), "picnic" to (Icons.Filled.OutdoorGrill to 0x795837),
-        "camp" to (Icons.Filled.Cabin to 0x286C4E), "food" to (Icons.Filled.Restaurant to 0x9E461E),
-        "coffee" to (Icons.Filled.LocalCafe to 0x9E461E), "bakery" to (Icons.Filled.BakeryDining to 0x9E461E),
-        "shop" to (Icons.Filled.ShoppingBasket to 0x305B99), "fuel" to (Icons.Filled.LocalGasStation to 0x305B99),
-        "charging" to (Icons.Filled.EvStation to 0x14694B), "medical" to (Icons.Filled.MedicalServices to 0xA13D4D),
-        "pharmacy" to (Icons.Filled.LocalPharmacy to 0xA13D4D), "health" to (Icons.Filled.LocalHospital to 0xA13D4D),
-        "transit" to (Icons.Filled.Tram to 0x5749A8), "bus" to (Icons.Filled.DirectionsBus to 0x5749A8),
-        "culture" to (Icons.Filled.Museum to 0x6E4593), "library" to (Icons.Filled.LocalLibrary to 0x6E4593),
-        "education" to (Icons.Filled.School to 0x6E4593), "playground" to (Icons.Filled.ChildCare to 0x98633C),
-        "fire" to (Icons.Filled.LocalFireDepartment to 0xA13D4D), "police" to (Icons.Filled.LocalPolice to 0x305B99),
-        "post" to (Icons.Filled.LocalPostOffice to 0x946320), "recycling" to (Icons.Filled.Recycling to 0x14694B),
-        "waste" to (Icons.Filled.DeleteOutline to 0x476267), "bank" to (Icons.Filled.AccountBalance to 0x476267),
-        "fountain" to (Icons.Filled.Water to 0x116A9C), "hotel" to (Icons.Filled.Hotel to 0x8B457C),
-        "more" to (Icons.Filled.Place to 0x476267),
+        "camp" to (Icons.Filled.Cabin to 0x4F7D3C), "food" to (Icons.Filled.Restaurant to 0xE8710A),
+        "coffee" to (Icons.Filled.LocalCafe to 0xD97706), "bakery" to (Icons.Filled.BakeryDining to 0xC26738),
+        "fastfood" to (Icons.Filled.Fastfood to 0xE85D2A), "bar" to (Icons.Filled.SportsBar to 0xB45309),
+        "dessert" to (Icons.Filled.Icecream to 0xE05A7A),
+        "shop" to (Icons.Filled.ShoppingBag to 0x4F7AE8), "supermarket" to (Icons.Filled.LocalGroceryStore to 0x2563EB),
+        "mall" to (Icons.Filled.Storefront to 0x3B82F6), "clothes" to (Icons.Filled.Checkroom to 0x9B4D8A),
+        "diy" to (Icons.Filled.Handyman to 0xA66D2E), "electronics" to (Icons.Filled.Devices to 0x3D6EB5),
+        "furniture" to (Icons.Filled.Chair to 0x7C6553), "book" to (Icons.Filled.MenuBook to 0x7E57A6),
+        "stationery" to (Icons.Filled.Edit to 0x6366B8),
+        "car" to (Icons.Filled.DirectionsCar to 0x3B629B), "repair" to (Icons.Filled.Build to 0x47687D),
+        "carwash" to (Icons.Filled.LocalCarWash to 0x0284C7), "salon" to (Icons.Filled.ContentCut to 0xAD568C),
+        "pet" to (Icons.Filled.Pets to 0x2E8B7A), "florist" to (Icons.Filled.LocalFlorist to 0xC95680),
+        "laundry" to (Icons.Filled.LocalLaundryService to 0x3E82A8), "parcel" to (Icons.Filled.LocalShipping to 0xB36B20),
+        "fuel" to (Icons.Filled.LocalGasStation to 0x1967D2),
+        "charging" to (Icons.Filled.EvStation to 0x0D9488), "medical" to (Icons.Filled.MedicalServices to 0xDC3545),
+        "pharmacy" to (Icons.Filled.LocalPharmacy to 0x0F8A6B), "health" to (Icons.Filled.LocalHospital to 0xD93025),
+        "transit" to (Icons.Filled.Tram to 0x12859E), "bus" to (Icons.Filled.DirectionsBus to 0x12859E),
+        "train" to (Icons.Filled.Train to 0x12859E),
+        "culture" to (Icons.Filled.Museum to 0x7E3AF2), "cinema" to (Icons.Filled.LocalMovies to 0x8B3FD1),
+        "theater" to (Icons.Filled.TheaterComedy to 0x9334E6), "castle" to (Icons.Filled.Castle to 0x8C5A3C),
+        "worship" to (Icons.Filled.Church to 0x76579C), "pool" to (Icons.Filled.Pool to 0x0E84B5),
+        "gym" to (Icons.Filled.FitnessCenter to 0xD46B08), "sport" to (Icons.Filled.SportsSoccer to 0xE06D00),
+        "library" to (Icons.Filled.LocalLibrary to 0x4A6EA5),
+        "education" to (Icons.Filled.School to 0x00897B), "playground" to (Icons.Filled.ChildCare to 0xC97A18),
+        "fire" to (Icons.Filled.LocalFireDepartment to 0xC8322B), "police" to (Icons.Filled.LocalPolice to 0x2C5AA0),
+        "post" to (Icons.Filled.LocalPostOffice to 0xC07A18), "civic" to (Icons.Filled.Business to 0x5B6B7C),
+        "recycling" to (Icons.Filled.Recycling to 0x14694B),
+        "waste" to (Icons.Filled.DeleteOutline to 0x476267), "bank" to (Icons.Filled.AccountBalance to 0x4B637A),
+        "atm" to (Icons.Filled.LocalAtm to 0x3D7563),
+        "fountain" to (Icons.Filled.Water to 0x1E88B8), "hotel" to (Icons.Filled.Hotel to 0xC2185B),
+        "more" to (Icons.Filled.FiberManualRecord to 0x5F6F82),
     )
 
-    private data class VelaGlyph(val code: Int, val color: Long)
-    private val velaFont by lazy { Typeface.createFromAsset(KiteApp.app.assets, "map-icons/vela/MaterialIcons-Regular.ttf") }
-
-    // Vela's 13 POI groups, with the same public Material Icons font and glyphs.
-    private fun velaGlyph(icon: ImageVector): VelaGlyph = when (icon.name.substringAfterLast('.')) {
-        "Restaurant", "LocalCafe", "BakeryDining", "OutdoorGrill" -> VelaGlyph(0xe56c, 0xE8710A)
-        "ShoppingCart", "ShoppingBasket", "LocalGroceryStore", "Checkroom", "MenuBook", "Edit", "Handyman" -> VelaGlyph(0xe8cc, 0x4285F4)
-        "Hotel" -> VelaGlyph(0xe53a, 0xC2185B)
-        "LocalGasStation", "EvStation" -> VelaGlyph(0xe546, 0x1967D2)
-        "LocalParking", "PedalBike" -> VelaGlyph(0xe54f, 0x1A73E8)
-        "Park", "Landscape", "ChildCare", "Cabin" -> VelaGlyph(0xea63, 0x188038)
-        "MedicalServices", "LocalHospital", "LocalPharmacy" -> VelaGlyph(0xe548, 0xD93025)
-        "School", "LocalLibrary" -> VelaGlyph(0xe80c, 0x00897B)
-        "AccountBalance", "LocalPostOffice", "LocalPolice", "Payments" -> VelaGlyph(0xe84f, 0x5F6368)
-        "Museum", "Church" -> VelaGlyph(0xea36, 0x9334E6)
-        "SportsSoccer", "Pool" -> VelaGlyph(0xeb43, 0xE37400)
-        "Tram", "Train", "Subway", "DirectionsBus", "Flight" -> VelaGlyph(0xe530, 0x1A73E8)
-        else -> VelaGlyph(0xe55f, 0x5F6368)
-    }
-
-    /** Vela PoiIcons marker and result proportions, adapted under GPL-3.0. */
-    private fun velaPlace(icon: ImageVector, size: Float, search: Boolean, satellite: Boolean = false): Bitmap =
+    /** Kite Standard teardrop POI marker adapted from Vela's PoiIcons proportions (GPL-3.0), rendering crisp category vectors directly. */
+    private fun velaPlace(icon: ImageVector, tint: Int, size: Float, search: Boolean, satellite: Boolean = false): Bitmap =
         image(size, size * (if (search) 79f / 86f else 0.92f)) { canvas ->
             val center = size / 2
             val y = center * (if (search) 79f / 86f else 0.92f)
@@ -149,15 +251,10 @@ object MapIcons {
                 maskFilter = BlurMaskFilter(size * 0.05f, BlurMaskFilter.Blur.NORMAL)
             })
             canvas.restore()
-            canvas.drawPath(backing, paint(if (satellite) Color.WHITE else c(0x9AA0A6)))
-            val glyph = velaGlyph(icon)
-            canvas.drawCircle(center, y, size * 0.304f, paint(c(if (search) 0xDB4437 else glyph.color)))
-            val text = paint(Color.WHITE).apply {
-                typeface = velaFont
-                textSize = size * 0.42f
-                textAlign = Paint.Align.CENTER
-            }
-            canvas.drawText(String(Character.toChars(glyph.code)), center, y - (text.ascent() + text.descent()) / 2f, text)
+            canvas.drawPath(backing, paint(if (satellite) Color.WHITE else Color.WHITE))
+            canvas.drawCircle(center, y, size * 0.304f, paint(if (search) c(0xDB4437) else tint))
+            val halfGlyph = if (icon == Icons.Filled.FiberManualRecord) size * 0.11f else size * 0.195f
+            drawIcon(canvas, icon, RectF(center - halfGlyph, y - halfGlyph, center + halfGlyph, y + halfGlyph), Color.WHITE)
         }
 
     private fun mixColor(base: Int, overlay: Int, overlayRatio: Float): Int {
@@ -194,7 +291,8 @@ object MapIcons {
             val glyphColor = if (emphasized) Color.WHITE else shadeColor(tint, 0.70f)
             canvas.drawRoundRect(shape, corner, corner, paint(container))
             canvas.drawRoundRect(shape, corner, corner, paint(border, Paint.Style.STROKE, size * 0.055f))
-            val halfGlyph = size * 0.255f
+            val dot = icon == Icons.Filled.FiberManualRecord
+            val halfGlyph = size * if (dot) 0.14f else 0.255f
             val center = size / 2f
             drawIcon(canvas, icon, RectF(center - halfGlyph, center - halfGlyph, center + halfGlyph, center + halfGlyph), glyphColor)
             return true
@@ -210,7 +308,8 @@ object MapIcons {
             canvas.restore()
             canvas.drawCircle(center, center, radius, paint(tint))
             canvas.drawCircle(center, center, radius, paint(Color.WHITE, Paint.Style.STROKE, size * 0.058f))
-            val halfGlyph = size * 0.24f
+            val dot = icon == Icons.Filled.FiberManualRecord
+            val halfGlyph = size * if (dot) 0.135f else 0.24f
             drawIcon(canvas, icon, RectF(center - halfGlyph, center - halfGlyph, center + halfGlyph, center + halfGlyph), Color.WHITE)
             return true
         }
@@ -232,13 +331,13 @@ object MapIcons {
         val center = size / 2f
         canvas.drawBitmap(plate, null, RectF(pad, pad, size - pad, size - pad), Paint(Paint.FILTER_BITMAP_FLAG))
         canvas.drawCircle(center, center, size * 0.32f, paint(tint).apply { alpha = 105 })
-        val glyph = size * 0.225f
+        val glyph = size * if (icon == Icons.Filled.FiberManualRecord) 0.125f else 0.225f
         drawIcon(canvas, icon, RectF(center - glyph, center - glyph, center + glyph, center + glyph), Color.WHITE)
         return true
     }
 
     private fun placeBadge(icon: ImageVector, tint: Int, search: Boolean): Bitmap {
-        if (AppSettings.markerTheme == MarkerTheme.VELA) return velaPlace(icon, if (search) 49f else 51f, search)
+        if (AppSettings.markerTheme == MarkerTheme.VELA) return velaPlace(icon, tint, if (search) 49f else 51f, search)
         return image(44f, 44f) { cv ->
             if (drawThemePlate(cv, icon, tint, 44f, emphasized = search)) return@image
             // Redesigned Kite Classic: crisp tonal gradient in pure category hue + soft blur shadow + clean rim.
@@ -357,7 +456,7 @@ object MapIcons {
                 add("open-$key", placeBadge(icon, c(tint.toLong()), search = false))
                 add("search-open-$key", placeBadge(icon, c(tint.toLong()), search = true))
             }
-            add("cat-default", dot(Icons.Filled.Place, c(0xE8453C)))
+            add("cat-default", dot(Icons.Filled.FiberManualRecord, c(0x5F6F82)))
             add("pin-selected", selectedPin())
             add("pin-origin", originDot())
             add("road-pill", bubble(c(0x2DD4BF), c(0x0F766E)))
@@ -553,7 +652,8 @@ object MapIcons {
         val r = RectF(1.5f, 1.5f, 26.5f, 26.5f)
         cv.drawOval(r, paint(color))
         cv.drawOval(r, paint(Color.WHITE, Paint.Style.STROKE, 2f))
-        drawIcon(cv, icon, RectF(7.5f, 7.5f, 20.5f, 20.5f), Color.WHITE)
+        val g = if (icon == Icons.Filled.FiberManualRecord) 3.6f else 6.5f
+        drawIcon(cv, icon, RectF(14f - g, 14f - g, 14f + g, 14f + g), Color.WHITE)
     }
 
     /** Vela-style ambient POI pins, centered at the place so the tail doesn't shift the marker. */
@@ -569,23 +669,9 @@ object MapIcons {
             placeAtlas = buildMap {
                 for (kind in kinds) {
                     val category = kind.name.removePrefix("cat-")
-                    val color = when (category) {
-                        "food" -> c(0xE8710A)
-                        "shop" -> c(0x4285F4)
-                        "hotel" -> c(0xC2185B)
-                        "gas" -> c(0x1967D2)
-                        "parking", "transit" -> c(0x1A73E8)
-                        "park" -> c(0x188038)
-                        "health" -> c(0xD93025)
-                        else -> kind.color
-                    }
-                    put("poi-$category", ambientBadge(kind.icon, color, satellite))
+                    put("poi-$category", ambientBadge(kind.icon, kind.color, satellite))
                 }
-                put("poi-edu", ambientBadge(Icons.Filled.School, c(0x00897B), satellite))
-                put("poi-civic", ambientBadge(Icons.Filled.AccountBalance, c(0x5F6368), satellite))
-                put("poi-culture", ambientBadge(Icons.Filled.Museum, c(0x9334E6), satellite))
-                put("poi-sport", ambientBadge(Icons.Filled.SportsSoccer, c(0xE37400), satellite))
-                put("poi-default", ambientBadge(Icons.Filled.Place, c(0x5F6368), satellite))
+                put("poi-default", ambientBadge(Icons.Filled.FiberManualRecord, c(0x5F6F82), satellite))
             }
             placeAtlasKey = key
         }
@@ -594,7 +680,7 @@ object MapIcons {
 
     /** Marker silhouette and proportions adapted from Vela's PoiIcons (GPL-3.0). */
     private fun ambientBadge(icon: ImageVector, categoryColor: Int, satellite: Boolean = false): Bitmap {
-        if (AppSettings.markerTheme == MarkerTheme.VELA) return velaPlace(icon, 43f, search = false, satellite = satellite)
+        if (AppSettings.markerTheme == MarkerTheme.VELA) return velaPlace(icon, categoryColor, 43f, search = false, satellite = satellite)
         return image(29f, 29f) { cv ->
             if (drawThemePlate(cv, icon, categoryColor, 29f)) return@image
             val center = 14.5f
@@ -624,7 +710,8 @@ object MapIcons {
                 shader = LinearGradient(0f, 5f, 0f, 24f, intArrayOf(topColor, categoryColor, bottomColor), null, Shader.TileMode.CLAMP)
             }
             cv.drawCircle(center, center, 8.2f, innerPaint)
-            drawIcon(cv, icon, RectF(9.1f, 9.1f, 19.9f, 19.9f), Color.WHITE)
+            val g = if (icon == Icons.Filled.FiberManualRecord) 3.1f else 5.4f
+            drawIcon(cv, icon, RectF(center - g, center - g, center + g, center + g), Color.WHITE)
         }
     }
 
