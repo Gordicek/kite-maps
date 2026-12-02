@@ -130,4 +130,33 @@ class MapControlsLayoutTests {
         assertTrue("kavárna u náměstí" in suppressed)
         assertTrue("billa" in suppressed)
     }
+
+    @Test fun laneGuideBannerAdviceFormatsEnglishAndCzechCleanly() {
+        fun lane(valid: Boolean) = app.kite.core.Lane(listOf("straight"), valid)
+        val leftOne = listOf(lane(true), lane(false), lane(false))
+        val rightTwo = listOf(lane(false), lane(true), lane(true))
+        val middleOne = listOf(lane(false), lane(true), lane(false))
+        val middleTwo = listOf(lane(false), lane(true), lane(true), lane(false))
+        val all = listOf(lane(true), lane(true))
+
+        assertEquals("Use the left lane", LaneGuide.bannerAdvice(leftOne, czech = false))
+        assertEquals("Použijte levý pruh", LaneGuide.bannerAdvice(leftOne, czech = true))
+        assertEquals("Use the 2 right lanes", LaneGuide.bannerAdvice(rightTwo, czech = false))
+        assertEquals("Použijte 2 pravé pruhy", LaneGuide.bannerAdvice(rightTwo, czech = true))
+        assertEquals("Use the middle lane", LaneGuide.bannerAdvice(middleOne, czech = false))
+        assertEquals("Použijte prostřední pruh", LaneGuide.bannerAdvice(middleOne, czech = true))
+        assertEquals("Use the middle lanes", LaneGuide.bannerAdvice(middleTwo, czech = false))
+        assertEquals("Použijte prostřední pruhy", LaneGuide.bannerAdvice(middleTwo, czech = true))
+        assertEquals("Use any lane", LaneGuide.bannerAdvice(all, czech = false))
+        assertEquals("Použijte libovolný pruh", LaneGuide.bannerAdvice(all, czech = true))
+    }
+
+    @Test fun horizonRoadAndPerspectiveStylesHaveValidLabels() {
+        assertEquals(GuidanceCardStyle.HORIZON_ROAD, GuidanceCardStyle.valueOf("HORIZON_ROAD"))
+        assertEquals(LaneArrowStyle.PERSPECTIVE, LaneArrowStyle.valueOf("PERSPECTIVE"))
+        assertTrue(GuidanceCardStyle.HORIZON_ROAD.label.isNotBlank())
+        assertTrue(GuidanceCardStyle.HORIZON_ROAD.csLabel.isNotBlank())
+        assertTrue(LaneArrowStyle.PERSPECTIVE.label.isNotBlank())
+        assertTrue(LaneArrowStyle.PERSPECTIVE.csLabel.isNotBlank())
+    }
 }

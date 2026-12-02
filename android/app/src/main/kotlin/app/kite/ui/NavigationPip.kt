@@ -59,22 +59,28 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
     val vela = style == GuidanceCardStyle.VELA
     val bold = style == GuidanceCardStyle.BOLD
     val horizon = style == GuidanceCardStyle.HORIZON
+    val horizonRoad = style == GuidanceCardStyle.HORIZON_ROAD
     val glass = style == GuidanceCardStyle.GLASS
+    val dark = LocalDark.current
+    val horizonGreen = if (dark) Color(0xFF23663E) else Color(0xFF2D7B4A)
 
-    val cardShape = RoundedCornerShape(if (slim) 12.dp else if (horizon) 18.dp else if (vela) 14.dp else 16.dp)
+    val cardShape = RoundedCornerShape(if (slim) 12.dp else if (horizon) 18.dp else if (horizonRoad) 16.dp else if (vela) 14.dp else 16.dp)
     val drivePanel = when {
+        horizonRoad -> horizonGreen
         glass -> interfaceSheet.copy(alpha = 0.80f)
         bold -> MaterialTheme.colorScheme.surfaceContainerHighest
         else -> interfaceSheet
     }
-    val drivePanelInset = if (glass) interfaceChip.copy(alpha = 0.84f) else interfaceChip
-    val drivePanelAccent = interfaceAccentText
-    val driveInk = primaryText
+    val drivePanelInset = if (horizonRoad) Color(0xFF132026) else if (glass) interfaceChip.copy(alpha = 0.84f) else interfaceChip
+    val drivePanelAccent = if (horizonRoad) Color.White else interfaceAccentText
+    val driveInk = if (horizonRoad) Color.White else primaryText
 
-    val arrowUsesAccent = arrowStyle == TurnArrowStyle.M3_PILL ||
+    val arrowUsesAccent = !horizonRoad && (arrowStyle == TurnArrowStyle.M3_PILL ||
         (arrowStyle == TurnArrowStyle.STANDARD && bold) ||
-        (arrowStyle == TurnArrowStyle.VELA_LARGE && vela)
+        (arrowStyle == TurnArrowStyle.VELA_LARGE && vela))
     val iconBackground = when {
+        horizonRoad && arrowStyle == TurnArrowStyle.M3_PILL -> Color.Black.copy(alpha = 0.22f)
+        horizonRoad -> Color.Transparent
         arrowStyle == TurnArrowStyle.MINIMAL || (arrowStyle == TurnArrowStyle.STANDARD && slim) -> Color.Transparent
         arrowUsesAccent -> interfaceAccent
         arrowStyle == TurnArrowStyle.VELA_HUGE || vela -> drivePanelInset
@@ -83,12 +89,14 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
         else -> drivePanelInset
     }
     val iconInk = when {
+        horizonRoad -> Color.White
         iconBackground == Color.Transparent -> if (vela || arrowStyle == TurnArrowStyle.MINIMAL) drivePanelAccent else guidanceInk(drivePanel)
         arrowUsesAccent -> guidanceInk(interfaceAccent)
         glass || horizon -> interfaceAccentText
         else -> guidanceInk(iconBackground)
     }
     val cardBorder = when {
+        horizonRoad -> BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
         bold || vela -> BorderStroke(1.2.dp, drivePanelAccent.copy(alpha = if (vela) 0.44f else 0.58f))
         horizon -> BorderStroke(1.dp, drivePanelAccent.copy(alpha = 0.30f))
         glass -> BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
@@ -196,13 +204,25 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
                 }
             }
             if (activeLanes != null && activeLanes.first.isNotEmpty() && maneuver != null) {
-                LaneStrip(
-                    activeLanes.first,
-                    maneuver.type,
-                    null,
-                    tileSize = 26.dp,
-                    background = drivePanel,
-                )
+                if (horizonRoad || AppSettings.laneArrowStyle == LaneArrowStyle.PERSPECTIVE) {
+                    PerspectiveLanePanel(
+                        activeLanes.first,
+                        maneuver.type,
+                        null,
+                        compact = true,
+                        edgeToEdge = false,
+                        highwayGreenHighlight = horizonRoad,
+                        showAdvice = false,
+                    )
+                } else {
+                    LaneStrip(
+                        activeLanes.first,
+                        maneuver.type,
+                        null,
+                        tileSize = 26.dp,
+                        background = drivePanel,
+                    )
+                }
             }
         }
 

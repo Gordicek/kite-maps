@@ -40,6 +40,7 @@ enum class GuidanceCardStyle(val label: String, val csLabel: String) {
     COMPACT("Compact", "Kompaktní"),
     BOLD("Bold", "Výrazná"),
     HORIZON("Horizon Split", "Horizon Split"),
+    HORIZON_ROAD("Horizon Road", "Horizon Silnice"),
     GLASS("Minimal Glass", "Minimal Glass");
 
     val displayName: String get() = kt(label, csLabel)
@@ -58,6 +59,7 @@ enum class TurnArrowStyle(val label: String, val csLabel: String) {
 enum class LaneArrowStyle(val label: String, val csLabel: String) {
     STANDARD("Kite Standard", "Kite Standard"),
     HORIZON("Horizon Pill", "Horizon Pill"),
+    PERSPECTIVE("Horizon 3D", "Horizon 3D silnice"),
     M3_TONAL("Material 3 Tonal", "Material 3 Tonal"),
     HIGHWAY("Highway Sign", "Dálniční cedule"),
     MINIMAL("Minimal", "Minimalistický");

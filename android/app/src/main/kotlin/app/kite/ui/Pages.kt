@@ -1528,29 +1528,45 @@ private fun MapIconDesignSettings() {
 private fun NavigationIconSettings() {
     val s = AppSettings
     SettingsGroup(kt("Arrow style", "Styl navigační šipky"), searchAnchor = "Arrow style") {
-        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                RouteArrowStyle.entries.forEach { style ->
-                    val selected = s.routeArrowStyle == style
-                    val label = when (style) {
-                        RouteArrowStyle.OUTLINED -> kt("Classic", "Klasická")
-                        RouteArrowStyle.SOLID -> kt("Dart", "Šipka")
-                        RouteArrowStyle.OPEN -> kt("Chevron", "Dvojitá")
-                        RouteArrowStyle.NEON -> kt("Glow", "Neonová")
-                        RouteArrowStyle.MINIMAL -> kt("Modern", "Moderní")
-                        RouteArrowStyle.MATERIAL3 -> "Material 3"
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            RouteArrowPreview(Modifier.fillMaxWidth())
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                RouteArrowStyle.entries.chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { style ->
+                            val selected = s.routeArrowStyle == style
+                            val label = when (style) {
+                                RouteArrowStyle.OUTLINED -> kt("Classic", "Klasická")
+                                RouteArrowStyle.SOLID -> kt("Dart", "Šipka")
+                                RouteArrowStyle.OPEN -> kt("Chevron", "Dvojitá")
+                                RouteArrowStyle.NEON -> kt("Glow", "Neonová")
+                                RouteArrowStyle.MINIMAL -> kt("Modern", "Moderní")
+                                RouteArrowStyle.MATERIAL3 -> "Material 3"
+                            }
+                            val tileShape = RoundedCornerShape(12.dp)
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(tileShape)
+                                    .background(if (selected) interfaceHighlight else interfaceGround)
+                                    .border(if (selected) 1.5.dp else 1.dp, if (selected) interfaceAccent else secondaryText.copy(alpha = 0.14f), tileShape)
+                                    .clickable { s.routeArrowStyle = style }
+                                    .padding(vertical = 9.dp, horizontal = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (selected) interfaceAccentText else primaryText,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
-                    FilterChip(
-                        selected = selected,
-                        onClick = { s.routeArrowStyle = style },
-                        label = { Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
-                    )
                 }
             }
-            RouteArrowPreview(Modifier.fillMaxWidth())
         }
     }
     SettingsGroup(header = kt("Position on the map", "Poloha na mapě")) {

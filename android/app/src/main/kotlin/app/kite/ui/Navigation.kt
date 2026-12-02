@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.ui.text.drawText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.outlined.Layers
 import kotlinx.coroutines.launch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -877,58 +879,409 @@ internal fun GuidanceStylePreview() {
             exitCode = null,
         )
     }
-    SettingsGroup(kt("Instruction preview", "Náhled navigačního pokynu"), searchAnchor = "Guidance card style") {
-        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(kt("Card style", "Styl karty"), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 4.dp))
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (style in GuidanceCardStyle.entries) {
-                    val selected = AppSettings.guidanceCardStyle == style
-                    FilterChip(
-                        selected = selected,
-                        onClick = { AppSettings.guidanceCardStyle = style },
-                        label = { Text(style.displayName, maxLines = 1) },
-                    )
-                }
-            }
-            Text(kt("Turn arrow style", "Šipka odbočení"), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 4.dp))
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (style in TurnArrowStyle.entries) {
-                    val selected = AppSettings.turnArrowStyle == style
-                    FilterChip(
-                        selected = selected,
-                        onClick = { AppSettings.turnArrowStyle = style },
-                        label = { Text(style.displayName, maxLines = 1) },
-                    )
-                }
-            }
-            Text(kt("Lane arrow style", "Styl šipek jízdních pruhů"), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 4.dp))
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (style in LaneArrowStyle.entries) {
-                    val selected = AppSettings.laneArrowStyle == style
-                    FilterChip(
-                        selected = selected,
-                        onClick = { AppSettings.laneArrowStyle = style },
-                        label = { Text(style.displayName, maxLines = 1) },
-                    )
-                }
-            }
-            Segmented(
-                listOf(false, true),
-                previewApproach,
-                { if (it) kt("Traffic lights & lanes", "Křižovatka s pruhy") else kt("Exit & road signs", "Odbočka s cedulí") },
-            ) { previewApproach = it }
+    SettingsGroup(kt("Guidance card studio", "Vzhled navigačních pokynů"), searchAnchor = "Guidance card style") {
+        var studioTab by rememberSaveable { mutableIntStateOf(0) }
+        val cardStyle = AppSettings.guidanceCardStyle
+        val laneStyle = AppSettings.laneArrowStyle
+        val arrowStyle = AppSettings.turnArrowStyle
+
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Live preview pinned at top so every style tap gives immediate feedback.
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))) {
                 RenderedMapPreview(mapPalette(LocalDark.current), LocalDark.current, Modifier.matchParentSize())
                 Box(Modifier.fillMaxWidth().padding(8.dp)) {
                     if (previewApproach) {
-                        DrivingBanner(farTurn, 2100.0, null, compact = false, preview = false, onSteps = null,
-                            laneApproach = intersectionApproach, approachDistance = 180.0, forcePromoteLanes = true)
+                        DrivingBanner(
+                            farTurn, 2100.0, null, compact = false, preview = false, onSteps = null,
+                            laneApproach = intersectionApproach, approachDistance = 180.0, forcePromoteLanes = true,
+                        )
                     } else {
-                        DrivingBanner(exampleSign, 340.0, following, compact = false, preview = false, onSteps = null)
+                        DrivingBanner(exampleSign, 220.0, following, compact = false, preview = false, onSteps = null)
+                    }
+                }
+            }
+
+            // Clearly labeled preview-scenario switcher (not a setting).
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        kt("Preview:", "Ukázka:"),
+                        color = secondaryText,
+                        fontSize = KType.caption2,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    listOf(
+                        false to kt("Highway exit", "Výjezd a pruhy"),
+                        true to kt("Upcoming lanes", "Řazení v pruzích"),
+                    ).forEach { (isApproach, title) ->
+                        val active = previewApproach == isApproach
+                        Surface(
+                            color = if (active) interfaceHighlight else interfaceGround,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, if (active) interfaceAccent.copy(alpha = 0.55f) else Color.Transparent),
+                            modifier = Modifier.weight(1f).clip(CircleShape).clickable { previewApproach = isApproach },
+                        ) {
+                            Text(
+                                title,
+                                color = if (active) interfaceAccentText else secondaryText,
+                                fontSize = KType.caption2,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    kt("Switches the preview example only — does not change settings.", "Přepíná jen ukázku náhledu — nemění žádné nastavení."),
+                    color = secondaryText.copy(alpha = 0.78f),
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+            }
+
+            // Sleek 3-tab studio bar replacing 3 stacked scrolling chip rows.
+            val tabs = listOf(
+                Triple(0, kt("Card", "Karta"), Icons.Filled.ViewAgenda),
+                Triple(1, kt("Lanes", "Pruhy"), Icons.AutoMirrored.Filled.AltRoute),
+                Triple(2, kt("Arrow", "Šipka"), Icons.Filled.TurnRight),
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(interfaceGround)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                tabs.forEach { (idx, label, icon) ->
+                    val active = studioTab == idx
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) interfaceSurface else Color.Transparent)
+                            .then(if (active) Modifier.border(1.dp, interfaceAccent.copy(alpha = 0.35f), RoundedCornerShape(12.dp)) else Modifier)
+                            .clickable { studioTab = idx }
+                            .padding(vertical = 8.dp, horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(icon, null, tint = if (active) interfaceAccentText else secondaryText, modifier = Modifier.size(16.dp))
+                        Text(
+                            label,
+                            color = if (active) interfaceAccentText else secondaryText,
+                            fontSize = KType.caption,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            when (studioTab) {
+                0 -> {
+                    val items = GuidanceCardStyle.entries
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                pair.forEach { style ->
+                                    val selected = cardStyle == style
+                                    val subtitle = when (style) {
+                                        GuidanceCardStyle.HORIZON_ROAD -> kt("Green sign + 3D road", "Zelená cedule + 3D silnice")
+                                        GuidanceCardStyle.HORIZON -> kt("Floating split card", "Plovoucí dělená karta")
+                                        GuidanceCardStyle.CLASSIC -> kt("Balanced Material 3", "Vyvážený Material 3")
+                                        GuidanceCardStyle.VELA -> kt("Large bold distance", "Velká výrazná vzdálenost")
+                                        GuidanceCardStyle.BOLD -> kt("High contrast accent", "Vysoký kontrast a akcent")
+                                        GuidanceCardStyle.COMPACT -> kt("Slim single strip", "Úzký kompaktní pruh")
+                                        GuidanceCardStyle.GLASS -> kt("Translucent frosted", "Průsvitné sklo")
+                                    }
+                                    StudioStyleTile(
+                                        title = style.displayName,
+                                        subtitle = subtitle,
+                                        selected = selected,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            AppSettings.guidanceCardStyle = style
+                                            if (style == GuidanceCardStyle.HORIZON_ROAD) {
+                                                AppSettings.laneArrowStyle = LaneArrowStyle.PERSPECTIVE
+                                            }
+                                        },
+                                    ) {
+                                        CardStyleMiniPreview(style)
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                1 -> {
+                    val items = LaneArrowStyle.entries
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                pair.forEach { style ->
+                                    val selected = laneStyle == style
+                                    val subtitle = when (style) {
+                                        LaneArrowStyle.PERSPECTIVE -> kt("3D asphalt perspective", "3D asfalt v perspektivě")
+                                        LaneArrowStyle.HORIZON -> kt("Dark capsule strip", "Tmavá kapsle")
+                                        LaneArrowStyle.HIGHWAY -> kt("Blue motorway sign", "Modrá dálniční cedule")
+                                        LaneArrowStyle.M3_TONAL -> kt("Soft tinted tiles", "Jemné tónované dlaždice")
+                                        LaneArrowStyle.STANDARD -> kt("Classic outlined box", "Klasický rámeček")
+                                        LaneArrowStyle.MINIMAL -> kt("Clean bare arrows", "Čisté šipky bez pozadí")
+                                    }
+                                    StudioStyleTile(
+                                        title = style.displayName,
+                                        subtitle = subtitle,
+                                        selected = selected,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { AppSettings.laneArrowStyle = style },
+                                    ) {
+                                        LaneStyleMiniPreview(style)
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    val items = TurnArrowStyle.entries
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                pair.forEach { style ->
+                                    val selected = arrowStyle == style
+                                    val subtitle = when (style) {
+                                        TurnArrowStyle.STANDARD -> kt("Balanced tile size", "Vyvážená velikost")
+                                        TurnArrowStyle.VELA_LARGE -> kt("Larger accented box", "Větší zvýrazněný blok")
+                                        TurnArrowStyle.VELA_HUGE -> kt("Extra large arrow", "Extra velká šipka")
+                                        TurnArrowStyle.M3_PILL -> kt("Rounded accent pill", "Zaoblená barevná pilulka")
+                                        TurnArrowStyle.MINIMAL -> kt("No background box", "Bez podkladového boxu")
+                                    }
+                                    StudioStyleTile(
+                                        title = style.displayName,
+                                        subtitle = subtitle,
+                                        selected = selected,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { AppSettings.turnArrowStyle = style },
+                                    ) {
+                                        TurnArrowMiniPreview(style)
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StudioStyleTile(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    thumbnail: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val bg = if (selected) interfaceHighlight else interfaceGround
+    val borderColor = if (selected) interfaceAccent else secondaryText.copy(alpha = 0.14f)
+    Column(
+        modifier
+            .clip(shape)
+            .background(bg)
+            .border(if (selected) 1.5.dp else 1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            thumbnail()
+            if (selected) {
+                Icon(Icons.Filled.CheckCircle, null, tint = interfaceAccentText, modifier = Modifier.size(16.dp))
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                title,
+                color = if (selected) interfaceAccentText else primaryText,
+                fontSize = KType.caption,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                color = secondaryText,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CardStyleMiniPreview(style: GuidanceCardStyle) {
+    val accent = interfaceAccent
+    val surface = interfaceSurface
+    val chip = interfaceChip
+    Box(Modifier.size(44.dp, 28.dp)) {
+        when (style) {
+            GuidanceCardStyle.HORIZON_ROAD -> {
+                Column(Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)).background(Color(0xFF287447))) {
+                    Box(Modifier.fillMaxWidth().height(9.dp))
+                    Box(Modifier.fillMaxWidth().weight(1f).background(Color(0xFF132026))) {
+                        Box(Modifier.fillMaxHeight().width(15.dp).padding(start = 5.dp).background(Color(0xFF3EA88A).copy(alpha = 0.78f)))
+                    }
+                    Box(Modifier.fillMaxWidth().height(4.dp).background(Color(0xFF287447)))
+                }
+            }
+            GuidanceCardStyle.HORIZON -> {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp)).background(surface).border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(6.dp)))
+                    Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(chip))
+                }
+            }
+            GuidanceCardStyle.COMPACT -> {
+                Box(Modifier.align(Alignment.Center).fillMaxWidth().height(13.dp).clip(RoundedCornerShape(5.dp)).background(surface).border(1.dp, secondaryText.copy(alpha = 0.3f), RoundedCornerShape(5.dp)))
+            }
+            GuidanceCardStyle.GLASS -> {
+                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp)).background(surface.copy(alpha = 0.55f)).border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(7.dp)))
+            }
+            GuidanceCardStyle.BOLD -> {
+                Row(Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp)).background(chip).border(1.3.dp, accent, RoundedCornerShape(7.dp)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(14.dp).clip(RoundedCornerShape(4.dp)).background(accent))
+                    Box(Modifier.weight(1f).height(6.dp).clip(CircleShape).background(primaryText.copy(alpha = 0.55f)))
+                }
+            }
+            GuidanceCardStyle.VELA -> {
+                Row(Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)).background(surface).border(1.2.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(14.dp).clip(RoundedCornerShape(4.dp)).background(chip))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(primaryText.copy(alpha = 0.7f)))
+                        Box(Modifier.fillMaxWidth(0.65f).height(3.dp).clip(CircleShape).background(secondaryText.copy(alpha = 0.5f)))
+                    }
+                }
+            }
+            GuidanceCardStyle.CLASSIC -> {
+                Row(Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp)).background(surface).border(1.dp, secondaryText.copy(alpha = 0.28f), RoundedCornerShape(7.dp)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(13.dp).clip(RoundedCornerShape(4.dp)).background(chip))
+                    Box(Modifier.weight(1f).height(5.dp).clip(CircleShape).background(primaryText.copy(alpha = 0.5f)))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LaneStyleMiniPreview(style: LaneArrowStyle) {
+    val accent = interfaceAccent
+    Box(Modifier.size(44.dp, 26.dp), contentAlignment = Alignment.Center) {
+        when (style) {
+            LaneArrowStyle.PERSPECTIVE -> {
+                Canvas(Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)).background(Color(0xFF132026))) {
+                    val w = size.width; val h = size.height
+                    val leftLane = Path().apply {
+                        moveTo(w * 0.16f, h * 0.14f); lineTo(w * 0.48f, h * 0.14f)
+                        lineTo(w * 0.44f, h * 0.88f); lineTo(w * 0.08f, h * 0.88f); close()
+                    }
+                    drawPath(leftLane, Color(0xFF3EA88A))
+                    drawLine(Color.White, Offset(w * 0.16f, h * 0.14f), Offset(w * 0.08f, h * 0.88f), strokeWidth = 1.6.dp.toPx())
+                    drawLine(Color.White, Offset(w * 0.84f, h * 0.14f), Offset(w * 0.92f, h * 0.88f), strokeWidth = 1.6.dp.toPx())
+                    drawLine(
+                        Color.White.copy(alpha = 0.85f),
+                        Offset(w * 0.50f, h * 0.14f),
+                        Offset(w * 0.50f, h * 0.88f),
+                        strokeWidth = 1.2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.5.dp.toPx())),
+                    )
+                }
+            }
+            LaneArrowStyle.HORIZON -> {
+                Row(
+                    Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp)).background(Color(0xFF171C24)).padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.ArrowUpward, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                    Icon(Icons.Filled.ArrowUpward, null, tint = Color.White.copy(alpha = 0.35f), modifier = Modifier.size(11.dp))
+                }
+            }
+            LaneArrowStyle.HIGHWAY -> {
+                Row(
+                    Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)).background(Color(0xFF0B57D0)).border(1.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(6.dp)).padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.ArrowUpward, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                    Icon(Icons.Filled.ArrowUpward, null, tint = Color.White.copy(alpha = 0.38f), modifier = Modifier.size(11.dp))
+                }
+            }
+            LaneArrowStyle.M3_TONAL -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(18.dp).clip(RoundedCornerShape(6.dp)).background(accent.copy(alpha = 0.24f)).border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.ArrowUpward, null, tint = interfaceAccentText, modifier = Modifier.size(12.dp))
+                    }
+                    Icon(Icons.Filled.ArrowUpward, null, tint = secondaryText.copy(alpha = 0.45f), modifier = Modifier.size(11.dp))
+                }
+            }
+            LaneArrowStyle.MINIMAL -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.ArrowUpward, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Filled.ArrowUpward, null, tint = secondaryText.copy(alpha = 0.35f), modifier = Modifier.size(12.dp))
+                }
+            }
+            LaneArrowStyle.STANDARD -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(18.dp).clip(RoundedCornerShape(5.dp)).background(interfaceChip).border(1.dp, primaryText.copy(alpha = 0.55f), RoundedCornerShape(5.dp)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.ArrowUpward, null, tint = primaryText, modifier = Modifier.size(12.dp))
+                    }
+                    Icon(Icons.Filled.ArrowUpward, null, tint = secondaryText.copy(alpha = 0.45f), modifier = Modifier.size(11.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TurnArrowMiniPreview(style: TurnArrowStyle) {
+    val accent = interfaceAccent
+    val boxSize = when (style) {
+        TurnArrowStyle.VELA_HUGE -> 28.dp
+        TurnArrowStyle.VELA_LARGE -> 25.dp
+        TurnArrowStyle.M3_PILL -> 24.dp
+        TurnArrowStyle.STANDARD -> 23.dp
+        TurnArrowStyle.MINIMAL -> 22.dp
+    }
+    val bg = when (style) {
+        TurnArrowStyle.M3_PILL, TurnArrowStyle.VELA_LARGE -> accent
+        TurnArrowStyle.MINIMAL -> Color.Transparent
+        else -> interfaceChip
+    }
+    val tint = when (style) {
+        TurnArrowStyle.M3_PILL, TurnArrowStyle.VELA_LARGE -> guidanceInk(accent)
+        TurnArrowStyle.MINIMAL -> interfaceAccentText
+        else -> primaryText
+    }
+    Box(
+        Modifier.size(boxSize).clip(RoundedCornerShape(if (style == TurnArrowStyle.M3_PILL) 10.dp else 7.dp)).background(bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.TurnRight, null, tint = tint, modifier = Modifier.size(boxSize * 0.76f))
     }
 }
 
@@ -967,21 +1320,33 @@ internal fun DrivingBanner(
     val vela = style == GuidanceCardStyle.VELA
     val bold = style == GuidanceCardStyle.BOLD
     val horizon = style == GuidanceCardStyle.HORIZON
+    val horizonRoad = style == GuidanceCardStyle.HORIZON_ROAD
     val glass = style == GuidanceCardStyle.GLASS
-    val shape = RoundedCornerShape(if (slim) 16.dp else if (horizon) 24.dp else if (vela) 18.dp else 22.dp)
+    val dark = LocalDark.current
+    val usePerspectiveLanes = AppSettings.laneArrowStyle == LaneArrowStyle.PERSPECTIVE
+    val shape = RoundedCornerShape(if (slim) 16.dp else if (horizon) 24.dp else if (horizonRoad) 20.dp else if (vela) 18.dp else 22.dp)
+    val horizonGreen = if (dark) Color(0xFF23663E) else Color(0xFF2D7B4A)
+    val horizonAsphalt = Color(0xFF132026)
     val drivePanel = when {
+        horizonRoad -> horizonGreen
         glass -> interfaceSheet.copy(alpha = 0.78f)
         bold -> MaterialTheme.colorScheme.surfaceContainerHighest
         else -> interfaceSheet
     }
-    val drivePanelInset = if (glass) interfaceChip.copy(alpha = 0.82f) else interfaceChip
-    val drivePanelAccent = interfaceAccentText
-    val driveInk = primaryText
-    val insetInk = guidanceInk(drivePanelInset)
-    val arrowUsesAccent = arrowStyle == TurnArrowStyle.M3_PILL ||
+    val drivePanelInset = when {
+        horizonRoad -> horizonAsphalt
+        glass -> interfaceChip.copy(alpha = 0.82f)
+        else -> interfaceChip
+    }
+    val drivePanelAccent = if (horizonRoad) Color.White else interfaceAccentText
+    val driveInk = if (horizonRoad) Color.White else primaryText
+    val insetInk = if (horizonRoad) Color.White.copy(alpha = 0.94f) else guidanceInk(drivePanelInset)
+    val arrowUsesAccent = !horizonRoad && (arrowStyle == TurnArrowStyle.M3_PILL ||
         (arrowStyle == TurnArrowStyle.STANDARD && bold) ||
-        (arrowStyle == TurnArrowStyle.VELA_LARGE && vela)
+        (arrowStyle == TurnArrowStyle.VELA_LARGE && vela))
     val iconBackground = when {
+        horizonRoad && arrowStyle == TurnArrowStyle.M3_PILL -> Color.Black.copy(alpha = 0.22f)
+        horizonRoad -> Color.Transparent
         arrowStyle == TurnArrowStyle.MINIMAL || (arrowStyle == TurnArrowStyle.STANDARD && slim) -> Color.Transparent
         arrowUsesAccent -> interfaceAccent
         arrowStyle == TurnArrowStyle.VELA_HUGE || vela -> drivePanelInset
@@ -990,12 +1355,14 @@ internal fun DrivingBanner(
         else -> drivePanelInset
     }
     val iconInk = when {
+        horizonRoad -> Color.White
         iconBackground == Color.Transparent -> if (vela || arrowStyle == TurnArrowStyle.MINIMAL) drivePanelAccent else guidanceInk(drivePanel)
         arrowUsesAccent -> guidanceInk(interfaceAccent)
         glass || horizon -> interfaceAccentText
         else -> guidanceInk(iconBackground)
     }
     val cardBorder = when {
+        horizonRoad -> BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
         bold || vela -> BorderStroke(1.2.dp, drivePanelAccent.copy(alpha = if (vela) 0.42f else 0.56f))
         horizon -> BorderStroke(1.dp, drivePanelAccent.copy(alpha = 0.30f))
         glass -> BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
@@ -1005,65 +1372,138 @@ internal fun DrivingBanner(
     AnimatedContent(promoteLanes, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) }, label = "laneFocus") { laneFocused ->
         if (laneFocused && laneApproach != null && lanes != null && approachDistance != null) {
             val laneAdvice = remember(lanes.first, czechUi) {
-                if (czechUi) LaneGuide.czechAdvice(lanes.first) else lanes.second
+                LaneGuide.bannerAdvice(lanes.first, czechUi).ifBlank { lanes.second }
             }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (horizon) 6.dp else 0.dp)) {
                 Column(
                     Modifier.fillMaxWidth().clip(shape).background(drivePanel).border(cardBorder, shape)
                         .then(if (onSteps != null) Modifier.clickable(onClickLabel = localizeLabel("Show route steps"), onClick = onSteps) else Modifier),
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (compact) 8.dp else 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Surface(color = interfaceAccent.copy(alpha = 0.16f), shape = RoundedCornerShape(9.dp)) {
-                                    Text(
-                                        Fmt.distance(approachDistance),
-                                        Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                        color = drivePanelAccent,
-                                        fontSize = if (compact) 18.sp else 22.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                    )
-                                }
+                    if (horizonRoad) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (compact) 8.dp else 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                maneuverIcon(maneuver?.type ?: ManeuverType.STRAIGHT),
+                                null,
+                                tint = Color.White,
+                                modifier = Modifier.size(if (compact) 34.dp else 44.dp),
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
-                                    kt(
-                                        "Stay in ${laneAdvice.lowercase()}",
-                                        "Držte se: ${laneAdvice.lowercase()}",
-                                    ),
-                                    color = driveInk,
+                                    Fmt.distance(approachDistance),
+                                    color = Color.White,
+                                    fontSize = if (compact) 24.sp else 32.sp,
+                                    lineHeight = if (compact) 27.sp else 35.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    road ?: instruction,
+                                    color = Color.White.copy(alpha = 0.90f),
                                     fontSize = if (compact) 14.sp else 16.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            LaneStrip(
+                        }
+                        if (usePerspectiveLanes) {
+                            PerspectiveLanePanel(
                                 lanes.first,
                                 ManeuverType.STRAIGHT,
                                 null,
-                                tileSize = if (compact) 40.dp else 48.dp,
-                                background = drivePanel,
+                                compact = compact,
+                                edgeToEdge = true,
+                                highwayGreenHighlight = true,
                             )
+                        } else {
+                            Box(
+                                Modifier.fillMaxWidth().background(horizonAsphalt).padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                LaneStrip(
+                                    lanes.first,
+                                    ManeuverType.STRAIGHT,
+                                    null,
+                                    tileSize = if (compact) 38.dp else 46.dp,
+                                    background = horizonAsphalt,
+                                )
+                            }
                         }
-                    }
-                    if (!horizon && maneuver != null && distance != null) {
-                        Row(
-                            Modifier.fillMaxWidth().background(drivePanelInset).padding(horizontal = 14.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        val progress = (1 - approachDistance / 350.0).toFloat().coerceIn(0.15f, 1f)
+                        Box(
+                            Modifier.fillMaxWidth().background(horizonGreen).padding(horizontal = 16.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Icon(maneuverIcon(maneuver.type), null, tint = insetInk, modifier = Modifier.size(18.dp))
-                            Text(
-                                "${Fmt.distance(distance)} · ${road ?: instruction}",
-                                color = insetInk,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f))) {
+                                Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(CircleShape).background(Color.White))
+                            }
+                        }
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (compact) 8.dp else 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(color = interfaceAccent.copy(alpha = 0.16f), shape = RoundedCornerShape(9.dp)) {
+                                        Text(
+                                            Fmt.distance(approachDistance),
+                                            Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            color = drivePanelAccent,
+                                            fontSize = if (compact) 18.sp else 22.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
+                                    }
+                                    Text(
+                                        laneAdvice,
+                                        color = driveInk,
+                                        fontSize = if (compact) 14.sp else 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (usePerspectiveLanes) {
+                                    PerspectiveLanePanel(
+                                        lanes.first,
+                                        ManeuverType.STRAIGHT,
+                                        null,
+                                        compact = compact,
+                                        edgeToEdge = false,
+                                        showAdvice = false,
+                                    )
+                                } else {
+                                    LaneStrip(
+                                        lanes.first,
+                                        ManeuverType.STRAIGHT,
+                                        null,
+                                        tileSize = if (compact) 40.dp else 48.dp,
+                                        background = drivePanel,
+                                    )
+                                }
+                            }
+                        }
+                        if (!horizon && maneuver != null && distance != null) {
+                            Row(
+                                Modifier.fillMaxWidth().background(drivePanelInset).padding(horizontal = 14.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(maneuverIcon(maneuver.type), null, tint = insetInk, modifier = Modifier.size(18.dp))
+                                Text(
+                                    "${Fmt.distance(distance)} · ${road ?: instruction}",
+                                    color = insetInk,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -1221,22 +1661,45 @@ internal fun DrivingBanner(
                     }
                 }
                 if (!horizon && lanes != null && maneuver != null) {
-                    Row(
-                        Modifier.fillMaxWidth().background(drivePanelInset).padding(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val turn = if (laneApproach != null) ManeuverType.STRAIGHT else maneuver.type
-                        val exit = if (laneApproach == null) maneuver.roundabout?.let { it.exits.getOrNull(it.taken) } else null
-                        if (lanes.first.isNotEmpty()) {
-                            LaneStrip(lanes.first, turn, exit, tileSize = if (compact || slim) 33.dp else 40.dp, background = drivePanelInset)
+                    val turn = if (laneApproach != null) ManeuverType.STRAIGHT else maneuver.type
+                    val exit = if (laneApproach == null) maneuver.roundabout?.let { it.exits.getOrNull(it.taken) } else null
+                    if (lanes.first.isNotEmpty() && usePerspectiveLanes) {
+                        if (horizonRoad) {
+                            PerspectiveLanePanel(
+                                lanes.first,
+                                turn,
+                                exit,
+                                compact = compact || slim,
+                                edgeToEdge = true,
+                                highwayGreenHighlight = true,
+                            )
                         } else {
-                            LaneHintText(lanes.second, insetInk)
+                            Box(Modifier.fillMaxWidth().background(drivePanelInset).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                PerspectiveLanePanel(
+                                    lanes.first,
+                                    turn,
+                                    exit,
+                                    compact = compact || slim,
+                                    edgeToEdge = false,
+                                )
+                            }
                         }
-                        if (approachDistance != null) Text(Fmt.distance(approachDistance), color = insetInk, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth().background(drivePanelInset).padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (lanes.first.isNotEmpty()) {
+                                LaneStrip(lanes.first, turn, exit, tileSize = if (compact || slim) 33.dp else 40.dp, background = drivePanelInset)
+                            } else {
+                                LaneHintText(lanes.second, insetInk)
+                            }
+                            if (approachDistance != null) Text(Fmt.distance(approachDistance), color = insetInk, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-                if (!horizon && !farAway && then != null && !bold) {
+                if (!horizon && !horizonRoad && !farAway && then != null && !bold) {
                     Row(
                         Modifier.fillMaxWidth().background(drivePanelInset).padding(horizontal = 14.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1247,10 +1710,41 @@ internal fun DrivingBanner(
                         Text(Banner.headline(then), color = insetInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (!preview && distance != null && distance < 450 && maneuver?.type != ManeuverType.ARRIVE) {
+                if (horizonRoad) {
+                    val showProgress = !preview && distance != null && distance < 450 && maneuver?.type != ManeuverType.ARRIVE
+                    val progress = if (showProgress) (1 - distance!! / 450).toFloat().coerceIn(0.08f, 1f) else 0f
+                    Box(
+                        Modifier.fillMaxWidth().background(horizonGreen).padding(horizontal = 16.dp, vertical = if (showProgress) 5.dp else 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (showProgress) {
+                            Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f))) {
+                                Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(CircleShape).background(Color.White))
+                            }
+                        }
+                    }
+                } else if (!preview && distance != null && distance < 450 && maneuver?.type != ManeuverType.ARRIVE) {
                     val progress = (1 - distance / 450).toFloat().coerceIn(0f, 1f)
                     Box(Modifier.fillMaxWidth().height(3.dp).background(drivePanelInset)) {
                         Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(drivePanelAccent))
+                    }
+                }
+            }
+            if (horizonRoad && !farAway && then != null && lanes == null) {
+                Surface(
+                    color = horizonAsphalt,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier.padding(top = 5.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(maneuverIcon(then.type), null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(18.dp))
+                        Text(localizeLabel("Then"), color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp)
+                        Text(Banner.headline(then), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1260,24 +1754,30 @@ internal fun DrivingBanner(
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (lanes != null && maneuver != null) {
-                            val turn = if (laneApproach != null) ManeuverType.STRAIGHT else maneuver.type
-                            val exit = if (laneApproach == null) maneuver.roundabout?.let { it.exits.getOrNull(it.taken) } else null
-                            if (lanes.first.isNotEmpty()) {
-                                LaneStrip(lanes.first, turn, exit, tileSize = if (compact) 33.dp else 38.dp, background = drivePanelInset)
-                            } else {
-                                LaneHintText(lanes.second, insetInk)
+                    if (lanes != null && maneuver != null && lanes.first.isNotEmpty() && usePerspectiveLanes) {
+                        val turn = if (laneApproach != null) ManeuverType.STRAIGHT else maneuver.type
+                        val exit = if (laneApproach == null) maneuver.roundabout?.let { it.exits.getOrNull(it.taken) } else null
+                        PerspectiveLanePanel(lanes.first, turn, exit, compact = compact, edgeToEdge = true)
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (lanes != null && maneuver != null) {
+                                val turn = if (laneApproach != null) ManeuverType.STRAIGHT else maneuver.type
+                                val exit = if (laneApproach == null) maneuver.roundabout?.let { it.exits.getOrNull(it.taken) } else null
+                                if (lanes.first.isNotEmpty()) {
+                                    LaneStrip(lanes.first, turn, exit, tileSize = if (compact) 33.dp else 38.dp, background = drivePanelInset)
+                                } else {
+                                    LaneHintText(lanes.second, insetInk)
+                                }
+                                if (approachDistance != null) Text(Fmt.distance(approachDistance), color = insetInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            } else if (then != null) {
+                                Icon(maneuverIcon(then.type), null, tint = insetInk, modifier = Modifier.size(18.dp))
+                                Text(localizeLabel("Then"), color = insetInk, fontSize = 13.sp)
+                                Text(Banner.headline(then), color = insetInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            if (approachDistance != null) Text(Fmt.distance(approachDistance), color = insetInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        } else if (then != null) {
-                            Icon(maneuverIcon(then.type), null, tint = insetInk, modifier = Modifier.size(18.dp))
-                            Text(localizeLabel("Then"), color = insetInk, fontSize = 13.sp)
-                            Text(Banner.headline(then), color = insetInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1364,10 +1864,17 @@ fun InstructionBanner(nav: Navigator) {
             if (lanes == null) Box(Modifier.align(Alignment.Bottom)) { ThenView(nav) }
         }
         if (lanes != null && m != null) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                LaneStrip(lanes.first, m.type, m.roundabout?.let { it.exits.getOrNull(it.taken) })
-                Text(lanes.second, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 2, modifier = Modifier.weight(1f))
-                ThenView(nav)
+            if (AppSettings.laneArrowStyle == LaneArrowStyle.PERSPECTIVE && lanes.first.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PerspectiveLanePanel(lanes.first, m.type, m.roundabout?.let { it.exits.getOrNull(it.taken) })
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { ThenView(nav) }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LaneStrip(lanes.first, m.type, m.roundabout?.let { it.exits.getOrNull(it.taken) })
+                    Text(lanes.second, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 2, modifier = Modifier.weight(1f))
+                    ThenView(nav)
+                }
             }
         }
     }
@@ -2126,35 +2633,175 @@ private val ShieldShape = GenericShape { size, _ ->
 internal fun guidanceInk(background: Color): Color =
     if (background.luminance() > 0.179f) Color.Black else Color.White
 
+private fun pickLaneIndication(lane: Lane, turn: ManeuverType, exitAngle: Double?): String {
+    if (!lane.valid || lane.indications.size <= 1) return lane.indications.firstOrNull() ?: "straight"
+    var t = turn
+    if (t == ManeuverType.ROUNDABOUT && exitAngle != null) {
+        t = if (exitAngle > 200 && exitAngle < 340) ManeuverType.TURN_LEFT else if (exitAngle > 20 && exitAngle < 160) ManeuverType.TURN_RIGHT else ManeuverType.STRAIGHT
+    }
+    val want = when (t) {
+        ManeuverType.TURN_LEFT, ManeuverType.SHARP_LEFT, ManeuverType.RAMP_LEFT -> listOf("left", "sharp left", "slight left")
+        ManeuverType.SLIGHT_LEFT, ManeuverType.FORK_LEFT, ManeuverType.KEEP_LEFT -> listOf("slight left", "left")
+        ManeuverType.TURN_RIGHT, ManeuverType.SHARP_RIGHT, ManeuverType.RAMP_RIGHT -> listOf("right", "sharp right", "slight right")
+        ManeuverType.SLIGHT_RIGHT, ManeuverType.FORK_RIGHT, ManeuverType.KEEP_RIGHT -> listOf("slight right", "right")
+        ManeuverType.UTURN -> listOf("uturn")
+        else -> listOf("straight")
+    }
+    return want.firstOrNull { it in lane.indications } ?: lane.indications.firstOrNull() ?: "straight"
+}
+
+/** Horizon-style 3D trapezoidal perspective road lane panel with glowing active lane highlights. */
+@Composable
+internal fun PerspectiveLanePanel(
+    lanes: List<Lane>,
+    turn: ManeuverType,
+    exitBearing: Double?,
+    compact: Boolean = false,
+    edgeToEdge: Boolean = false,
+    highwayGreenHighlight: Boolean = false,
+    showAdvice: Boolean = !compact,
+) {
+    val shown = lanes.take(6)
+    if (shown.isEmpty()) return
+    val accent = interfaceAccent
+    val advice = remember(shown, czechUi) { LaneGuide.bannerAdvice(shown, czechUi) }
+    val recommendedLabel = kt("Recommended lane", "Doporučený jízdní pruh")
+    val otherLabel = kt("Other lane", "Jiný jízdní pruh")
+    val panelShape = if (edgeToEdge) RectangleShape else RoundedCornerShape(14.dp)
+    val panelBg = Color(0xFF132026)
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(panelShape)
+            .background(panelBg)
+            .then(if (!edgeToEdge) Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), panelShape) else Modifier),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .height(if (compact) 48.dp else 86.dp),
+        ) {
+            val n = shown.size
+            val boxW = maxWidth
+            val boxH = maxHeight
+            val topHighlight = if (highwayGreenHighlight) Color(0xFF2B826B).copy(alpha = 0.72f)
+                else lerp(Color(0xFF2E856E), accent, 0.22f).copy(alpha = 0.68f)
+            val botHighlight = if (highwayGreenHighlight) Color(0xFF4AC2A2).copy(alpha = 0.88f)
+                else lerp(Color(0xFF49BE9E), accent, 0.22f).copy(alpha = 0.86f)
+
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val topLeft = w * 0.13f
+                val topRight = w * 0.87f
+                val botLeft = w * 0.04f
+                val botRight = w * 0.96f
+                val topY = if (compact) 4.dp.toPx() else 7.dp.toPx()
+                val botY = h - if (compact) 3.dp.toPx() else 5.dp.toPx()
+                fun xTop(t: Float) = topLeft + (topRight - topLeft) * t
+                fun xBot(t: Float) = botLeft + (botRight - botLeft) * t
+
+                val roadPath = Path().apply {
+                    moveTo(topLeft, topY)
+                    lineTo(topRight, topY)
+                    lineTo(botRight, botY)
+                    lineTo(botLeft, botY)
+                    close()
+                }
+                drawPath(
+                    roadPath,
+                    brush = Brush.verticalGradient(listOf(Color(0xFF1A2830), Color(0xFF22333D)), startY = topY, endY = botY),
+                )
+                shown.forEachIndexed { i, lane ->
+                    if (!lane.valid) return@forEachIndexed
+                    val t0 = i / n.toFloat()
+                    val t1 = (i + 1) / n.toFloat()
+                    val lanePath = Path().apply {
+                        moveTo(xTop(t0), topY)
+                        lineTo(xTop(t1), topY)
+                        lineTo(xBot(t1), botY)
+                        lineTo(xBot(t0), botY)
+                        close()
+                    }
+                    drawPath(
+                        lanePath,
+                        brush = Brush.verticalGradient(listOf(topHighlight, botHighlight), startY = topY, endY = botY),
+                    )
+                }
+                val dashPx = if (compact) 4.dp.toPx() else 6.5.dp.toPx()
+                val gapPx = if (compact) 3.5.dp.toPx() else 5.5.dp.toPx()
+                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(dashPx, gapPx), 0f)
+                val dividerWidth = if (compact) 1.3.dp.toPx() else 1.9.dp.toPx()
+                for (i in 1 until n) {
+                    val t = i / n.toFloat()
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.88f),
+                        start = Offset(xTop(t), topY),
+                        end = Offset(xBot(t), botY),
+                        strokeWidth = dividerWidth,
+                        cap = StrokeCap.Round,
+                        pathEffect = dashEffect,
+                    )
+                }
+                val edgeWidth = if (compact) 1.7.dp.toPx() else 2.5.dp.toPx()
+                drawLine(Color.White, Offset(topLeft, topY), Offset(botLeft, botY), strokeWidth = edgeWidth, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(topRight, topY), Offset(botRight, botY), strokeWidth = edgeWidth, cap = StrokeCap.Round)
+            }
+
+            val arrowSize = minOf(if (compact) 22.dp else 36.dp, (boxW * 0.76f / n) * 0.68f)
+            shown.forEachIndexed { i, lane ->
+                val centerFrac = 0.085f + 0.83f * ((i + 0.5f) / n.toFloat())
+                val xOff = boxW * centerFrac - arrowSize / 2
+                val yOff = boxH * 0.52f - arrowSize / 2
+                Box(
+                    Modifier
+                        .offset(x = xOff, y = yOff)
+                        .size(arrowSize)
+                        .semantics { contentDescription = if (lane.valid) recommendedLabel else otherLabel },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        laneIcon(pickLaneIndication(lane, turn, exitBearing)),
+                        null,
+                        tint = if (lane.valid) Color.White else Color.White.copy(alpha = 0.34f),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        if (showAdvice && advice.isNotBlank()) {
+            Text(
+                advice,
+                color = Color.White.copy(alpha = 0.94f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
 /** The bright arrow and contrasting tile both identify the recommended lanes. */
 @Composable
 fun LaneStrip(
     lanes: List<Lane>, turn: ManeuverType, exitAngle: Double?, tileSize: Dp = 42.dp,
     background: Color = Color.Unspecified,
 ) {
-    // A lane that goes several ways shows the way this turn goes when it's a good lane.
-    fun pick(lane: Lane): String {
-        if (!lane.valid || lane.indications.size <= 1) return lane.indications.firstOrNull() ?: "straight"
-        var t = turn
-        if (t == ManeuverType.ROUNDABOUT && exitAngle != null) {
-            t = if (exitAngle > 200 && exitAngle < 340) ManeuverType.TURN_LEFT else if (exitAngle > 20 && exitAngle < 160) ManeuverType.TURN_RIGHT else ManeuverType.STRAIGHT
-        }
-        val want = when (t) {
-            ManeuverType.TURN_LEFT, ManeuverType.SHARP_LEFT, ManeuverType.RAMP_LEFT -> listOf("left", "sharp left", "slight left")
-            ManeuverType.SLIGHT_LEFT, ManeuverType.FORK_LEFT, ManeuverType.KEEP_LEFT -> listOf("slight left", "left")
-            ManeuverType.TURN_RIGHT, ManeuverType.SHARP_RIGHT, ManeuverType.RAMP_RIGHT -> listOf("right", "sharp right", "slight right")
-            ManeuverType.SLIGHT_RIGHT, ManeuverType.FORK_RIGHT, ManeuverType.KEEP_RIGHT -> listOf("slight right", "right")
-            ManeuverType.UTURN -> listOf("uturn")
-            else -> listOf("straight")
-        }
-        return want.firstOrNull { it in lane.indications } ?: lane.indications.firstOrNull() ?: "straight"
-    }
+    fun pick(lane: Lane): String = pickLaneIndication(lane, turn, exitAngle)
     val base = if (background != Color.Unspecified) background else interfaceSheet
     val ink = guidanceInk(base)
     val selectedInk = ink
     val selectedFill = (if (ink == Color.White) Color(0xFF2E343C) else Color(0xFFE0E3E9))
         .copy(alpha = 0.92f).compositeOver(base)
     val style = AppSettings.laneArrowStyle
+    if (style == LaneArrowStyle.PERSPECTIVE) {
+        PerspectiveLanePanel(lanes, turn, exitAngle, compact = tileSize <= 32.dp, edgeToEdge = false)
+        return
+    }
     val accentColor = interfaceAccent
     val accentInk = interfaceAccentText
     val recommendedLabel = kt("Recommended lane", "Doporučený jízdní pruh")
@@ -2167,6 +2814,7 @@ fun LaneStrip(
         if (tile <= 0.dp) return@BoxWithConstraints
 
         when (style) {
+            LaneArrowStyle.PERSPECTIVE -> Unit
             LaneArrowStyle.HORIZON -> {
                 val pillShape = RoundedCornerShape(14.dp)
                 val capsuleBg = if (LocalDark.current) Color(0xFF151920) else Color(0xFF1E242E)

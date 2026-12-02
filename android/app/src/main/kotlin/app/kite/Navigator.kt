@@ -1391,6 +1391,30 @@ object LaneGuide {
         return ". Použijte $label."
     }
 
+    /** Clean, natural single-line lane instruction for the navigation banner (no leading dot). */
+    fun bannerAdvice(lanes: List<Lane>, czech: Boolean): String {
+        val valid = lanes.indices.filter { lanes[it].valid }
+        if (valid.isEmpty()) return ""
+        val n = lanes.size
+        val count = valid.size
+        if (count >= n) return if (czech) "Použijte libovolný pruh" else "Use any lane"
+        val first = valid.first()
+        val last = valid.last()
+        return when {
+            count == 1 && first == 0 -> if (czech) "Použijte levý pruh" else "Use the left lane"
+            count == 1 && last == n - 1 -> if (czech) "Použijte pravý pruh" else "Use the right lane"
+            count == 1 && n == 3 && first == 1 -> if (czech) "Použijte prostřední pruh" else "Use the middle lane"
+            count == 1 -> if (czech) "Použijte ${first + 1}. pruh zleva" else "Use lane ${first + 1} from left"
+            first == 0 && last == count - 1 -> if (czech) {
+                "Použijte $count ${if (count in 2..4) "levé pruhy" else "levých pruhů"}"
+            } else "Use the $count left lanes"
+            last == n - 1 && first == n - count -> if (czech) {
+                "Použijte $count ${if (count in 2..4) "pravé pruhy" else "pravých pruhů"}"
+            } else "Use the $count right lanes"
+            else -> if (czech) "Použijte prostřední pruhy" else "Use the middle lanes"
+        }
+    }
+
     fun named(lanes: List<Lane>): Pair<List<Lane>, String>? {
         val valid = lanes.indices.filter { lanes[it].valid }
         val first = valid.firstOrNull() ?: return null
