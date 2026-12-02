@@ -32,7 +32,16 @@ enum class MapColorMode(val label: String) {
     KITE("Kite Standard"), EXPRESSIVE("Material 3 Expressive"), CUSTOM("Custom map palettes")
 }
 
-enum class RoadStripStyle(val label: String) { CLASSIC("Classic"), MINIMAL("Bare line"), CONTRAST("Event cards") }
+enum class RoadStripStyle(val label: String, val csLabel: String) {
+    CLASSIC("Kite Pill", "Kite pilulka"),
+    HORIZON("Horizon Rail", "Horizon lišta"),
+    MATERIAL3("Material 3", "Material 3"),
+    TIMELINE("Timeline", "Časová osa"),
+    CONTRAST("Event Cards", "Karty událostí"),
+    MINIMAL("Bare Line", "Čistá linka");
+
+    val displayName: String get() = kt(label, csLabel)
+}
 
 enum class GuidanceCardStyle(val label: String, val csLabel: String) {
     CLASSIC("Material 3", "Material 3"),
@@ -104,6 +113,8 @@ enum class RoadStripPosition(val label: String) { BOTTOM("Bottom"), TOP("Top"), 
 enum class PlaceCardStyle(val en: String, val cs: String) {
     FULL("Full", "Plná"),
     MATERIAL3("Material 3", "Material 3"),
+    HORIZON("Horizon Glass", "Horizon Sklo"),
+    EDITORIAL("Magazine", "Magazín"),
     BOLD("Bold", "Výrazná"),
     COMPACT("Compact", "Kompaktní"),
     MINIMAL("Minimal", "Minimalistická"),
@@ -165,8 +176,11 @@ enum class RouteArrowStyle(val label: String, val sprite: String, val fill: Stri
 
 enum class DriveMarker(val label: String, val sprite: String, val top: Int? = null, val tilted: Int? = null) {
     ARROW("Arrow", "puck"),
+    MATERIAL3("Material 3", "puck-m3"),
     ALFA_147("Alfa 147", "puck-alfa", R.drawable.drive_alfa_147, R.drawable.drive_alfa_147_tilt),
     VAN("Van", "puck-van", R.drawable.drive_van, R.drawable.drive_van_tilt),
+    SPORT_GT("Sport GT", "puck-gt"),
+    SUV_EV("SUV", "puck-suv"),
 }
 
 enum class NavigationPlaceSource(val label: String) {

@@ -53,19 +53,21 @@ private const val LINE = """{"type":"LineString","coordinates":[[17.2488,49.5929
 private data class PreviewLook(
     val palette: MapPalette, val dark: Boolean, val standard: Boolean,
     val buildings: Boolean, val trees: Boolean, val shadows: Boolean,
+    val zoomOffset: Double = 0.0,
 )
 
 private data class PreviewFrame(val bitmap: Bitmap, val standard: Boolean)
-private val frames = LruCache<PreviewLook, PreviewFrame>(5)
+private val frames = LruCache<PreviewLook, PreviewFrame>(12)
 private var libertyJson: String? = null
 
 @Composable
-internal fun RenderedMapPreview(palette: MapPalette, dark: Boolean, modifier: Modifier = Modifier) {
+internal fun RenderedMapPreview(palette: MapPalette, dark: Boolean, modifier: Modifier = Modifier, zoomOffset: Double = 0.0) {
     val context = LocalContext.current.applicationContext
     val settings = AppSettings
     val token = settings.activeMapboxToken.takeIf { settings.standardMap }
     val look = PreviewLook(palette, dark, standard = token != null, buildings = settings.mapBuildings,
-        trees = !settings.lighterMap && settings.mapTrees, shadows = !settings.lighterMap && settings.buildingShadows)
+        trees = !settings.lighterMap && settings.mapTrees, shadows = !settings.lighterMap && settings.buildingShadows,
+        zoomOffset = zoomOffset)
     var frame by remember(dark) { mutableStateOf(frames[look]) }
     var pending by remember { mutableStateOf(frame == null) }
     LaunchedEffect(look, token) {
@@ -105,7 +107,7 @@ private suspend fun standardSnapshot(context: Context, look: PreviewLook, token:
     val snapshotter = runCatching {
         MapboxOptions.accessToken = token
         Snapshotter(context, MapSnapshotOptions.Builder().size(Size(WIDTH.toFloat(), HEIGHT.toFloat()))
-            .pixelRatio(1f).build())
+            .pixelRatio(2f).build())
     }.getOrNull() ?: return null
     return try {
         val style = JSONObject(StandardBasemap.json(look.dark, look.palette, look.buildings, look.trees,
@@ -114,7 +116,7 @@ private suspend fun standardSnapshot(context: Context, look: PreviewLook, token:
         style.getJSONArray("layers").put(JSONObject(
             """{"id":"$ROUTE","type":"line","source":"$ROUTE","slot":"top","layout":{"line-join":"round","line-cap":"round"},"paint":{"line-color":"${look.palette[MapColor.ROUTE]}","line-width":4}}"""
         ))
-        snapshotter.setCamera(CameraOptions.Builder().center(Point.fromLngLat(LON, LAT)).zoom(ZOOM).build())
+        snapshotter.setCamera(CameraOptions.Builder().center(Point.fromLngLat(LON, LAT)).zoom(ZOOM + look.zoomOffset).build())
         snapshotter.setStyleJson(style.toString())
         suspendCancellableCoroutine { continuation ->
             snapshotter.start { bitmap, _ ->
@@ -146,8 +148,8 @@ private suspend fun openSnapshot(context: Context, look: PreviewLook): Bitmap? {
         runCatching { org.maplibre.android.MapLibre.getInstance(context) }
         val snapshot = runCatching {
             MapSnapshotter(context, MapSnapshotter.Options(WIDTH, HEIGHT)
-                .withStyleBuilder(style).withLogo(false).withAttribution(true).withPixelRatio(1f)
-                .withCameraPosition(CameraPosition.Builder().target(LatLng(LAT, LON)).zoom(ZOOM).build()))
+                .withStyleBuilder(style).withLogo(false).withAttribution(true).withPixelRatio(2f)
+                .withCameraPosition(CameraPosition.Builder().target(LatLng(LAT, LON)).zoom(ZOOM + look.zoomOffset).build()))
         }.getOrNull() ?: return@withContext null
         try {
             suspendCancellableCoroutine { continuation ->

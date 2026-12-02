@@ -1466,11 +1466,16 @@ private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String,
             if (departureDate != today) java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(Date(departure)) else null
         }
     }
+    val dark = LocalDark.current
     val live = liveUpdates[trip.rides.firstOrNull()?.tripId]
     val shape = remember { RoundedCornerShape(18.dp) }
-    Column(Modifier.fillMaxWidth().clip(shape).background(interfaceGround)
-        .border(1.dp, if (picked) interfaceAccent else secondaryText.copy(alpha = 0.25f), shape)
-        .tap(open).padding(start = 12.dp, end = 5.dp, top = 2.dp, bottom = 11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val borderColor = if (picked) interfaceAccent else if (dark) Color.White.copy(alpha = 0.13f) else secondaryText.copy(alpha = 0.18f)
+    val cardBg = if (picked) {
+        androidx.compose.ui.graphics.lerp(interfaceSurface, interfaceAccent, if (dark) 0.09f else 0.05f)
+    } else interfaceSurface
+    Column(Modifier.fillMaxWidth().clip(shape).background(cardBg)
+        .border(if (picked) 1.5.dp else 1.dp, borderColor, shape)
+        .tap(open).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val a = trip.depart; val b = trip.arrive
             if (a != null && b != null) Text("${clock(a)} – ${clock(b)}", fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = primaryText)
@@ -1499,6 +1504,10 @@ private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String,
             }
         }
         TransitTransferNotes(trip, liveUpdates)
+        HorizontalDivider(
+            Modifier.padding(end = 8.dp),
+            color = if (dark) Color.White.copy(alpha = 0.08f) else secondaryText.copy(alpha = 0.12f),
+        )
         val transfers = when (trip.transfers) { 0 -> "Direct"; 1 -> "1 transfer"; else -> "${trip.transfers} transfers" }
         Text("$transfers · ${Fmt.duration(trip.walkSeconds)} " + kt("walking", "pěšky"), fontSize = KType.caption, color = secondaryText)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1519,14 +1528,18 @@ private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String,
 @Composable
 fun TransitSteps(trip: TransitTrip, activeLeg: Int? = null, live: Map<String, TransitLive> = emptyMap(),
                  onStep: ((TransitLeg, LatLng?) -> Unit)? = null) {
+    val dark = LocalDark.current
     fun times(t: Long?, text: String) = t?.let { "${clock(it)}  $text" } ?: text
-    Column(Modifier.padding(top = 5.dp)) {
+    Column(Modifier.padding(top = 6.dp)) {
         trip.legs.forEachIndexed { index, leg ->
             val accent = Color(0xFF000000 or leg.mapColor)
             val transfer = index > 0 && !leg.isWalk && trip.legs.take(index).any { !it.isWalk }
             var expanded by rememberSaveable(trip.id, index) { mutableStateOf(false) }
             val action = if (onStep == null) Modifier else Modifier.clickable(
                 onClickLabel = localizeLabel("Show on map"), role = Role.Button, onClick = { onStep(leg, null) })
+            val legShape = RoundedCornerShape(16.dp)
+            val legBorder = if (index == activeLeg) interfaceAccent
+            else if (dark) Color.White.copy(alpha = 0.11f) else secondaryText.copy(alpha = 0.15f)
             Row(Modifier.fillMaxWidth().then(action).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.width(28.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                     Canvas(Modifier.fillMaxSize()) {
@@ -1535,13 +1548,20 @@ fun TransitSteps(trip: TransitTrip, activeLeg: Int? = null, live: Map<String, Tr
                             androidx.compose.ui.geometry.Offset(x, size.height), strokeWidth = 3.dp.toPx(),
                             pathEffect = if (leg.isWalk) androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(5f, 6f)) else null)
                     }
-                    Box(Modifier.padding(top = 7.dp).size(27.dp).clip(CircleShape).background(accent), contentAlignment = Alignment.Center) {
+                    Box(Modifier.padding(top = 9.dp).size(27.dp).clip(CircleShape).background(accent), contentAlignment = Alignment.Center) {
                         Icon(vehicleIcon(leg.vehicle), null, Modifier.size(15.dp), tint = transitInk(leg))
                     }
                 }
-                Column(Modifier.weight(1f).padding(bottom = 9.dp).clip(RoundedCornerShape(13.dp))
-                    .background(if (index == activeLeg) interfaceGround else Color.Transparent).padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(bottom = 10.dp)
+                        .clip(legShape)
+                        .background(interfaceSurface)
+                        .border(if (index == activeLeg) 1.5.dp else 1.dp, legBorder, legShape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     if (index == activeLeg) Text(localizeLabel("Current leg"), fontSize = KType.caption, color = interfaceAccentText)
                     if (leg.isWalk) {
                         val to = leg.toName.takeUnless { it.isBlank() || it == "END" } ?: "the destination"

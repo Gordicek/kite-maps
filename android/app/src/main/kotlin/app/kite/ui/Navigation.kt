@@ -164,19 +164,26 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
         // Draw the vehicle over the camera's padded center with its heading relative to the map.
         if (model.glide.carOnScreen) {
             val marker = if (nav.route.mode == TravelMode.DRIVE) AppSettings.driveMarker else DriveMarker.ARROW
-            val tilted = marker != DriveMarker.ARROW && AppSettings.driveLook == MapLook.TILTED
-            val puck = remember(dark, marker, tilted) { MapIcons.drivePuck(marker, dark, tilted).asImageBitmap() }
+            val accentArgb = interfaceAccent.toArgb()
+            val puck = remember(dark, marker, accentArgb) { MapIcons.drivePuck(marker, dark, false, accentArgb).asImageBitmap() }
             val density = LocalDensity.current
             Box(Modifier.fillMaxWidth().offset {
                 IntOffset(0, with(density) { (model.glide.markerY(h.value).dp - 44.dp).roundToPx() })
             }, contentAlignment = Alignment.TopCenter) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Image(puck, localizeLabel("Current position"), Modifier.size(88.dp)
-                        .combinedClickable(onClick = model::tapNavigationLocation)
-                        .graphicsLayer {
-                            if (!tilted) scaleY = model.glide.carSquash
-                            rotationZ = model.glide.carTurn
-                        })
+                    // Apply screen-space foreshortening (outer) AFTER ground-plane rotation (inner) so rotating cars never skew/bend.
+                    Box(
+                        Modifier.size(88.dp)
+                            .combinedClickable(onClick = model::tapNavigationLocation)
+                            .graphicsLayer { scaleY = model.glide.carSquash },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            puck,
+                            localizeLabel("Current position"),
+                            Modifier.fillMaxSize().graphicsLayer { rotationZ = model.glide.carTurn },
+                        )
+                    }
                     nav.currentRoad?.takeUnless { nav.progress?.offRoute == true }?.let { road ->
                         Text(road, fontSize = KType.caption, fontWeight = FontWeight.Bold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis, color = primaryText,
@@ -374,7 +381,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                         MapControlId.VEHICLE_PROFILE -> MapFab(
                             Icons.Filled.Toll,
                             size = 48.dp,
-                            tint = if (AppSettings.vehicleProfile != VehicleProfile.CAR_VIGNETTE) Color(0xFFF59E0B) else null,
+                            tint = if (AppSettings.vehicleProfile != VehicleProfile.CAR_VIGNETTE) interfaceAccentText else null,
                         ) { showNavVehicleSheet = true }
                         MapControlId.FUEL_SEARCH -> MapFab(Icons.Filled.LocalGasStation, size = 48.dp) {
                             model.searchStops(kt("gas stations", "čerpací stanice"))

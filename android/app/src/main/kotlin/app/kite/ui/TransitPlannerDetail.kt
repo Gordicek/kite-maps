@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -128,12 +129,17 @@ internal fun TransitPlannerDetail(model: AppModel, original: TransitTrip, sectio
     val disrupted = trip.rides.any { it.cancelled || live[it.tripId]?.cancelled == true } ||
         trip.transferWarnings(live, AppSettings.learnedWalkingPace).any { it.kind == TransferTiming.Kind.MISSED }
 
+    val dark = LocalDark.current
+    val cardBorder = androidx.compose.foundation.BorderStroke(
+        1.dp,
+        if (dark) Color.White.copy(alpha = 0.11f) else secondaryText.copy(alpha = 0.15f),
+    )
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = itineraryScroll, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
-                Surface(color = interfaceChip, shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(color = interfaceSurface, shape = RoundedCornerShape(18.dp), border = cardBorder) {
+                    Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         TransitTimeBar(trip, live)
                         LeaveCountdownPill(trip, live)
                         trip.depart?.let {
@@ -155,7 +161,12 @@ internal fun TransitPlannerDetail(model: AppModel, original: TransitTrip, sectio
             }
             itemsIndexed(trip.legs) { index, leg ->
                 trip.boardingWait(index, live)?.takeIf { it.seconds >= 60 }?.let { wait ->
-                    Surface(color = interfaceChip, shape = RoundedCornerShape(14.dp)) {
+                    Surface(
+                        color = interfaceChip,
+                        shape = RoundedCornerShape(14.dp),
+                        border = cardBorder,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    ) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                             Icon(Icons.Filled.Schedule, null, Modifier.size(20.dp), tint = interfaceAccentText)
@@ -204,18 +215,23 @@ internal fun TransitPlannerDetail(model: AppModel, original: TransitTrip, sectio
 
 @Composable
 private fun PlannerLegRow(leg: TransitLeg, live: TransitLive?, select: () -> Unit) {
+    val dark = LocalDark.current
     val board = live?.board ?: leg.calls.firstOrNull()
     val exit = live?.exit ?: leg.calls.lastOrNull()
     val tint = if (leg.isWalk) interfaceAccentText else plannerLineColor(leg)
-    Surface(onClick = select, shape = RoundedCornerShape(18.dp), color = interfaceGround) {
+    val legBorder = androidx.compose.foundation.BorderStroke(
+        1.dp,
+        if (dark) Color.White.copy(alpha = 0.12f) else secondaryText.copy(alpha = 0.15f),
+    )
+    Surface(onClick = select, shape = RoundedCornerShape(18.dp), color = interfaceSurface, border = legBorder) {
         Row(
             Modifier.fillMaxWidth().drawBehind {
-                drawRect(tint, size = androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height))
+                drawRect(tint, size = androidx.compose.ui.geometry.Size(5.dp.toPx(), size.height))
             },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Spacer(Modifier.width(4.dp))
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Spacer(Modifier.width(5.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (leg.isWalk) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(vehicleIcon(leg.vehicle), null, Modifier.size(18.dp), tint = tint)
@@ -235,8 +251,9 @@ private fun PlannerLegRow(leg: TransitLeg, live: TransitLive?, select: () -> Uni
                         Text(subtitle, color = secondaryText, fontSize = KType.caption,
                             overflow = TextOverflow.Ellipsis, maxLines = 2)
                     }
+                    HorizontalDivider(color = if (dark) Color.White.copy(alpha = 0.08f) else secondaryText.copy(alpha = 0.12f))
                     JourneyEndpoint(leg.fromName, board?.departure ?: leg.depart, board?.platform,
-                        board?.scheduledDeparture ?: leg.scheduledDeparture, board?.departureDelay ?: leg.delayMinutes)
+                        board?.scheduledDeparture ?: leg.scheduledDeparture, board?.departureDelay ?: leg.delayMinutes, dotColor = tint)
                     val stopSummary = buildList {
                         add(Fmt.duration(leg.durationSeconds))
                         if (leg.stops > 0) add(when (leg.stops) {
@@ -245,9 +262,9 @@ private fun PlannerLegRow(leg: TransitLeg, live: TransitLive?, select: () -> Uni
                             else -> kt("${leg.stops} stops", "${leg.stops} zastávek")
                         })
                     }.joinToString(" · ")
-                    Text(stopSummary, color = secondaryText, fontSize = KType.caption, modifier = Modifier.padding(start = 53.dp))
+                    Text(stopSummary, color = secondaryText, fontSize = KType.caption, modifier = Modifier.padding(start = 65.dp))
                     JourneyEndpoint(leg.toName, exit?.arrival ?: leg.arrive, exit?.platform,
-                        exit?.scheduledArrival ?: leg.scheduledArrival, exit?.arrivalDelay)
+                        exit?.scheduledArrival ?: leg.scheduledArrival, exit?.arrivalDelay, dotColor = tint)
                     PlannerLegStatus(leg, live)
                 }
             }
@@ -257,8 +274,15 @@ private fun PlannerLegRow(leg: TransitLeg, live: TransitLive?, select: () -> Uni
 }
 
 @Composable
-private fun JourneyEndpoint(name: String, time: Long?, platform: String?, scheduled: Long? = null, delay: Int? = null) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun JourneyEndpoint(
+    name: String,
+    time: Long?,
+    platform: String?,
+    scheduled: Long? = null,
+    delay: Int? = null,
+    dotColor: Color = interfaceAccentText,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.widthIn(min = 45.dp)) {
             val changed = delay != null && delay != 0
             Text(tripTime(time), color = if (changed && delay > 0) transitAlertInk() else primaryText,
@@ -268,6 +292,9 @@ private fun JourneyEndpoint(name: String, time: Long?, platform: String?, schedu
                     textDecoration = TextDecoration.LineThrough)
             }
         }
+        Box(
+            Modifier.padding(top = 6.dp).size(7.dp).clip(CircleShape).background(dotColor),
+        )
         Column {
             Text(name, color = primaryText, fontSize = KType.subheadline)
             platform?.takeIf(String::isNotBlank)?.let {

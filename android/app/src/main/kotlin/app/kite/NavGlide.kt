@@ -30,6 +30,7 @@ class NavGlide : Choreographer.FrameCallback {
     var mapTouched = false
     var mapGestureMoved = false
     var onMapPuck: ((Feature?) -> Unit)? = null
+    var onRouteAlong: ((Double?) -> Unit)? = null
     var cameraOutput: ((CameraPosition, Boolean) -> Unit)? = null
     private var lastCamera: CameraPosition? = null
     private var cameraVerified = false
@@ -199,6 +200,30 @@ class NavGlide : Choreographer.FrameCallback {
 
         internal fun shouldReanchorAfterStartup(firstReliableFix: Boolean, distance: Double, accuracy: Double): Boolean =
             firstReliableFix && distance > max(45.0, accuracy * 2)
+
+        internal fun resolveNavigationBearing(
+            onRoute: Boolean,
+            roadHeading: Double,
+            gpsCourse: Double,
+            speedMps: Double,
+            accuracyMeters: Double,
+            currentBearing: Double,
+        ): Double = when {
+            onRoute -> roadHeading
+            gpsCourse >= 0.0 && speedMps >= 2.2 && accuracyMeters <= 30.0 -> gpsCourse
+            else -> currentBearing
+        }
+
+        internal fun stabilizedCarTurn(
+            cameraBearing: Double,
+            markerBearing: Double,
+            northBlend: Double,
+            compassActive: Boolean,
+            onRoute: Boolean,
+        ): Float {
+            val raw = shortestTurn(cameraBearing, markerBearing)
+            return if (northBlend < 0.05 && !compassActive && onRoute && abs(raw) < 1.2) 0f else raw.toFloat()
+        }
     }
 
     private var nav: Navigator? = null
@@ -211,6 +236,7 @@ class NavGlide : Choreographer.FrameCallback {
     private var fixBearing = 0.0
     private var fixSpeed = 0.0
     private var fixCourse = -1.0
+    private var fixAccuracy = 999.0
     private var awaitingAccurateFix = false
     private var onRoute = false
     private var line: List<LatLng> = emptyList()
@@ -233,6 +259,7 @@ class NavGlide : Choreographer.FrameCallback {
     var carSquash by mutableFloatStateOf(0.64f); private set
 
     private var shownAlong: Double? = null
+    val visualAlong: Double? get() = shownAlong
     private var shownCoord: LatLng? = null
     val visualPosition: LatLng? get() = shownCoord
     private var shownBearing = 0.0
@@ -281,15 +308,16 @@ class NavGlide : Choreographer.FrameCallback {
         fixAlong = p?.alongMeters ?: 0.0
         fixCoord = loc.coord
         fixSpeed = if (loc.speed > 0.5) loc.speed else 0.0
-        fixCourse = if (loc.courseKnown && loc.speed >= 1.3 && loc.accuracy <= 50.0) loc.course else -1.0
+        fixAccuracy = loc.accuracy
+        fixCourse = if (loc.courseKnown && loc.speed >= 2.0 && loc.accuracy <= 35.0) loc.course else -1.0
         fixBearing = if (fixCourse >= 0) fixCourse else (p?.routeBearing ?: shownBearing)
         targetAcross = across
         targetPitch = pitch
         if (shownCoord == null) {
             shownAlong = if (onRoute) fixAlong else null
             shownCoord = if (onRoute) coord(fixAlong) else fixCoord
-            shownBearing = if (onRoute) roadBearing(fixAlong) else fixBearing
-            markerBearing = markerTarget(shownBearing)
+            shownBearing = if (onRoute) roadBearing(fixAlong, behind = 4.0, ahead = 22.0) else fixBearing
+            markerBearing = if (onRoute) roadBearing(fixAlong, behind = 3.0, ahead = 14.0) else fixBearing
             shownAcross = across
             filteredAcross = across
             val lift = starting && n.route.mode == TravelMode.DRIVE && look == MapLook.TILTED && pitch > 1
@@ -323,6 +351,7 @@ class NavGlide : Choreographer.FrameCallback {
         phoneHeading = null
         headingOnScreen = null
         clearPuck()
+        onRouteAlong?.invoke(null)
         puckOnMap = false
         puckPushed = null
     }
@@ -374,6 +403,7 @@ class NavGlide : Choreographer.FrameCallback {
 
         val coordNow: LatLng
         var bearingTarget = fixBearing
+        var roadMarkerHeading = fixBearing
         if (onRoute && line.isNotEmpty()) {
             val want = min(fixAlong + ahead, cum.last())
             var along = shownAlong ?: want
@@ -382,7 +412,8 @@ class NavGlide : Choreographer.FrameCallback {
             along = if (next < along && along - want < 15) along else next
             shownAlong = along
             coordNow = coord(along)
-            bearingTarget = roadBearing(along)
+            bearingTarget = if (fixSpeed <= 0.5 && dt > 0.0) shownBearing else roadBearing(along, behind = 4.0, ahead = 22.0)
+            roadMarkerHeading = if (fixSpeed <= 0.5 && dt > 0.0) markerBearing else roadBearing(along, behind = 3.0, ahead = 14.0)
         } else {
             shownAlong = null
             var want = fixCoord
@@ -403,11 +434,18 @@ class NavGlide : Choreographer.FrameCallback {
             } else coordNow
         } else coordNow
         shownCoord = shown
-        val markerTarget = markerTarget(shownAlong?.let { roadBearing(it, behind = 1.0, ahead = 5.0) } ?: bearingTarget)
-        markerBearing = (markerBearing + shortestTurn(markerBearing, markerTarget) *
-            (if (dt == 0.0) 1.0 else 1 - exp(-dt / 0.16)) + 360) % 360
+        val markerGoal = resolveNavigationBearing(
+            onRoute = onRoute,
+            roadHeading = roadMarkerHeading,
+            gpsCourse = fixCourse,
+            speedMps = fixSpeed,
+            accuracyMeters = fixAccuracy,
+            currentBearing = markerBearing,
+        )
+        markerBearing = (markerBearing + shortestTurn(markerBearing, markerGoal) *
+            (if (dt == 0.0) 1.0 else 1 - exp(-dt / 0.22)) + 360) % 360
         shownBearing = (shownBearing + shortestTurn(shownBearing, bearingTarget) *
-            (if (dt == 0.0) 1.0 else 1 - exp(-dt / 0.45)) + 360) % 360
+            (if (dt == 0.0) 1.0 else 1 - exp(-dt / 0.34)) + 360) % 360
         // Double-filtered S-curve zoom glide for both automatic turn-approach zoom and manual +/- taps
         // so zoom buttons start and settle silky smooth with zero abrupt jump.
         if (dt == 0.0) {
@@ -448,8 +486,11 @@ class NavGlide : Choreographer.FrameCallback {
             val last = puckPushed
             val turned = abs(shortestTurn(puckPushedBearing, markerBearing))
             val markerStyle = if (n.route.mode == TravelMode.DRIVE) AppSettings.driveMarker else DriveMarker.ARROW
-            if (last == null || now - puckPushedAt > 1_000_000_000L ||
-                last.distanceTo(shown) > 25 || turned > 20 || puckPushedMarker != markerStyle) {
+            val puckInterval = if (cameraOutput != null) 180_000_000L else 1_000_000_000L
+            val puckDistance = if (cameraOutput != null) 4.0 else 25.0
+            val puckTurn = if (cameraOutput != null) 4.0 else 20.0
+            if (last == null || now - puckPushedAt > puckInterval ||
+                last.distanceTo(shown) > puckDistance || turned > puckTurn || puckPushedMarker != markerStyle) {
                 val marker = Feature.fromGeometry(Point.fromLngLat(shown.lng, shown.lat))
                     .apply {
                         addNumberProperty("bearing", markerBearing)
@@ -475,7 +516,7 @@ class NavGlide : Choreographer.FrameCallback {
                 (lastHeading + shortestTurn(lastHeading, wantedHeading) * (1 - exp(-dt / 0.13)) + 360) % 360
             headingOnScreen = heading.takeIf { compass != null || abs(shortestTurn(heading, wantedHeading)) >= 0.3 }
             carNorth = northBlend.toFloat()
-            carSquash = (1 - 0.36 * (shownPitch / 50.0).coerceIn(0.0, 1.0)).toFloat()
+            carSquash = (1 - 0.22 * (shownPitch / 50.0).coerceIn(0.0, 1.0)).toFloat()
             // A pitched camera sees farther than the same zoom flat: zoom in slightly closer for clearer turns.
             val effectiveAcross = (shownAcross * manualZoomShown).coerceIn(22.0, 25_000.0)
             val across = if (compactViewport) max(54.0, effectiveAcross * 0.42) else effectiveAcross
@@ -484,13 +525,14 @@ class NavGlide : Choreographer.FrameCallback {
             val bottom = if (centeredViewport) 0.0 else bottomInset(heightDp, compactViewport) * d * viewportInsetsBlend
             val camera = CameraPosition.Builder().target(shown.ml()).zoom(zoom).tilt(shownPitch).bearing(heading)
                 .padding(0.0, top, 0.0, bottom).build()
-            carTurn = shortestTurn(camera.bearing, markerBearing).toFloat()
+            carTurn = stabilizedCarTurn(camera.bearing, markerBearing, northBlend, compass != null, onRoute)
             val last = lastCamera
             if (last == null || !nearCamera(last, camera)) {
                 lastCamera = camera
                 outputCamera(camera, synchronize = last == null)
             }
         }
+        onRouteAlong?.invoke(if (onRoute) shownAlong else n.progress?.alongMeters)
     }
 
     private fun outputCamera(camera: CameraPosition, synchronize: Boolean) {
@@ -498,9 +540,6 @@ class NavGlide : Choreographer.FrameCallback {
         if (output != null) output(camera, synchronize)
         else map?.moveCamera(CameraUpdateFactory.newCameraPosition(camera))
     }
-
-    private fun markerTarget(roadHeading: Double): Double =
-        if (nav?.route?.mode == TravelMode.DRIVE && fixCourse >= 0) fixCourse else roadHeading
 
     private fun nearCamera(a: CameraPosition, b: CameraPosition): Boolean {
         val center = a.target ?: return false

@@ -474,8 +474,15 @@ fun CompassNeedle(heading: Double, onClick: () -> Unit) {
 @Composable
 fun MapLookButton(look: MapLook, size: Dp = 52.dp, onClick: () -> Unit) {
     val label = if (look == MapLook.TILTED) "3D" else "2D"
-    Box(Modifier.size(size).glass(CircleShape, solid = true).clickable(onClick = onClick)
-        .semantics { contentDescription = kt("Map view: $label", "Pohled mapy: $label") }, contentAlignment = Alignment.Center) {
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(
+        Modifier.size(size).glass(CircleShape, solid = true).clickable(
+            interactionSource = interactionSource,
+            indication = ripple(bounded = true, color = interfaceAccent),
+            onClick = onClick,
+        ).semantics { contentDescription = kt("Map view: $label", "Pohled mapy: $label") },
+        contentAlignment = Alignment.Center,
+    ) {
         Text(label, fontSize = (size.value * 0.34f).sp, fontWeight = FontWeight.Black, color = mapControlTint)
     }
 }
@@ -487,12 +494,19 @@ fun CompassButton(heading: Double, enabled: Boolean, size: Dp = 44.dp, onClick: 
 @Composable
 fun CompassButton(heading: () -> Double, enabled: Boolean, size: Dp = 44.dp, onClick: () -> Unit) {
     val gray = if (enabled) interfaceAccentText else secondaryText
-    Box(Modifier.size(size).glass(CircleShape, solid = true)
-        .then(if (enabled) Modifier.border(1.5.dp, interfaceAccent, CircleShape) else Modifier)
-        .clickable(onClick = onClick)
-        .semantics { contentDescription = if (enabled) kt("Disable phone compass", "Vypnout kompas telefonu")
-            else kt("Rotate map with phone", "Otáčet mapu podle telefonu") },
-        contentAlignment = Alignment.Center) {
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(
+        Modifier.size(size).glass(CircleShape, solid = true)
+            .then(if (enabled) Modifier.border(1.5.dp, interfaceAccent, CircleShape) else Modifier)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = interfaceAccent),
+                onClick = onClick,
+            )
+            .semantics { contentDescription = if (enabled) kt("Disable phone compass", "Vypnout kompas telefonu")
+                else kt("Rotate map with phone", "Otáčet mapu podle telefonu") },
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
             Modifier.size(9.dp, 23.dp)
                 .graphicsLayer { rotationZ = -heading().toFloat() }

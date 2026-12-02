@@ -22,6 +22,7 @@ import app.kite.core.TrafficSpan
 import androidx.compose.ui.unit.Dp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -38,6 +40,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.kite.AppSettings
 import app.kite.Navigator
 import app.kite.MapIcons
@@ -47,6 +50,11 @@ import app.kite.Fmt
 import app.kite.core.Overpass
 import app.kite.glass
 import app.kite.interfaceSurface
+import app.kite.interfaceSheet
+import app.kite.interfaceGround
+import app.kite.interfaceChip
+import app.kite.interfaceAccentText
+import app.kite.mapPalette
 import app.kite.LocalDark
 import app.kite.LocalMapChrome
 import kotlinx.coroutines.delay
@@ -110,7 +118,7 @@ fun RoadAheadStrip(nav: Navigator, modifier: Modifier = Modifier, showLabels: Bo
 }
 
 @Composable
-internal fun RoadAheadPreview(percent: Int = AppSettings.wazeStripPercent) {
+internal fun RoadAheadPreview(percent: Int = AppSettings.wazeStripPercent, showMapBackdrop: Boolean = false) {
     val dark = LocalDark.current
     val position = AppSettings.roadStripPosition
     val color = if (dark) Color(0xFFA8CBFF) else Color(0xFF29558C)
@@ -121,8 +129,33 @@ internal fun RoadAheadPreview(percent: Int = AppSettings.wazeStripPercent) {
             if (dark) Color(0xFFFFCD80) else Color(0xFF835021)),
     )
     val vertical = position == app.kite.RoadStripPosition.LEFT || position == app.kite.RoadStripPosition.RIGHT
-    RoadAheadContent(markers, listOf(TrafficSpan(2, 1450.0, 660.0)), 0.0, 3000.0,
-        Modifier, true, if (vertical) 156.dp else null, percent / 100f, {})
+    if (showMapBackdrop) {
+        val align = when (position) {
+            app.kite.RoadStripPosition.LEFT -> Alignment.CenterStart
+            app.kite.RoadStripPosition.RIGHT -> Alignment.CenterEnd
+            app.kite.RoadStripPosition.TOP -> Alignment.TopCenter
+            app.kite.RoadStripPosition.BOTTOM -> Alignment.BottomCenter
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(if (vertical) 182.dp else 132.dp)
+                .clip(RoundedCornerShape(18.dp)),
+        ) {
+            RenderedMapPreview(mapPalette(dark), dark, Modifier.matchParentSize())
+            Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = align) {
+                RoadAheadContent(
+                    markers, listOf(TrafficSpan(2, 1450.0, 660.0)), 0.0, 3000.0,
+                    Modifier, true, if (vertical) 156.dp else null, percent / 100f, {},
+                )
+            }
+        }
+    } else {
+        RoadAheadContent(
+            markers, listOf(TrafficSpan(2, 1450.0, 660.0)), 0.0, 3000.0,
+            Modifier, true, if (vertical) 156.dp else null, percent / 100f, {},
+        )
+    }
 }
 
 @Composable
@@ -179,49 +212,84 @@ private fun RoadAheadContent(
         fun event(group: List<AheadMarker>, width: Modifier) {
             val marker = group.first()
             val label = Fmt.distance(marker.distance)
-            Column(width.then(action(group)).glass(RoundedCornerShape(13.dp), solid = true).padding(5.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                val icon = 21.dp * if (marker.scalable) iconScale else 1f
-                Box {
-                    RoadGlyph(marker.icon, marker.name, icon, marker.color)
-                    if (group.size > 1) GroupCount(group.size, Modifier.align(Alignment.TopEnd).offset(x = 9.dp, y = (-3).dp))
+            val cardShape = RoundedCornerShape(14.dp)
+            Column(
+                width.then(action(group))
+                    .clip(cardShape)
+                    .background(interfaceSheet)
+                    .border(1.dp, marker.color.copy(alpha = 0.42f), cardShape),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.fillMaxWidth().height(3.dp).background(marker.color))
+                Column(Modifier.padding(horizontal = 6.dp, vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val icon = 21.dp * if (marker.scalable) iconScale else 1f
+                    Box {
+                        RoadGlyph(marker.icon, marker.name, icon, marker.color)
+                        if (group.size > 1) GroupCount(group.size, Modifier.align(Alignment.TopEnd).offset(x = 9.dp, y = (-3).dp))
+                    }
+                    Text(label, color = primaryText, fontWeight = FontWeight.Bold, fontSize = KType.caption2)
                 }
-                Text(label, color = primaryText, fontWeight = FontWeight.Bold, fontSize = KType.caption2)
             }
         }
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
             val groups = markers.take(n - 1).map { listOf(it) } + listOf(markers.drop(n - 1)).filter { it.isNotEmpty() }
-            if (vertical) groups.forEach { event(it, Modifier.width(64.dp)) }
-            else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (vertical) groups.forEach { event(it, Modifier.width(66.dp)) }
+            else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 groups.forEach { event(it, Modifier.weight(1f)) }
             }
             if (traffic.isNotEmpty() && !vertical) {
-                Canvas(Modifier.fillMaxWidth().height(5.dp)) {
-                    drawLine(railColor, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), size.height)
+                Canvas(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)) {
+                    drawLine(railColor.copy(alpha = 0.35f), Offset(0f, size.height / 2), Offset(size.width, size.height / 2), size.height, cap = StrokeCap.Round)
                     for (span in traffic) {
                         val a = ((span.startMeters - start) / range).coerceIn(0.0, 1.0).toFloat() * size.width
                         val b = ((span.startMeters + span.lengthMeters - start) / range).coerceIn(0.0, 1.0).toFloat() * size.width
-                        drawLine(trafficInk(span.level), Offset(a, size.height / 2), Offset(b, size.height / 2), size.height)
+                        drawLine(trafficInk(span.level), Offset(a, size.height / 2), Offset(b, size.height / 2), size.height, cap = StrokeCap.Round)
                     }
                 }
             }
         }
         return
     }
+
+    val isHorizon = style == RoadStripStyle.HORIZON
+    val isM3 = style == RoadStripStyle.MATERIAL3
+    val isTimeline = style == RoadStripStyle.TIMELINE
+    val isMinimal = style == RoadStripStyle.MINIMAL
     val railWidth = when (style) {
-        RoadStripStyle.MINIMAL -> 3.dp
+        RoadStripStyle.MINIMAL -> 3.5.dp
+        RoadStripStyle.TIMELINE -> 4.dp
+        RoadStripStyle.HORIZON -> 5.5.dp
+        RoadStripStyle.MATERIAL3 -> 6.dp
         RoadStripStyle.CLASSIC -> 6.dp
-        RoadStripStyle.CONTRAST -> 8.dp
+        RoadStripStyle.CONTRAST -> 7.dp
     }
-    val railEdge = if (dark) Color(0xFF1E2B41) else Color(0xFFDCE6EF)
-    val shape = RoundedCornerShape(if (vertical) 27.dp else 19.dp)
-    val stripSize = if (vertical) Modifier.width(maxOf(51.dp, 23.dp * iconScale + 20.dp)).height(requireNotNull(verticalHeight))
+    val railEdge = when {
+        isHorizon -> Color(0xFF21313B)
+        isM3 -> MaterialTheme.colorScheme.surfaceContainerHighest
+        dark -> Color(0xFF1E2B41)
+        else -> Color(0xFFDCE6EF)
+    }
+    val trackColor = when {
+        isHorizon -> Color(0xFF38BDF8)
+        isTimeline -> interfaceAccent.copy(alpha = 0.72f)
+        else -> railColor
+    }
+    val shape = RoundedCornerShape(if (vertical) 27.dp else if (isM3) 22.dp else 19.dp)
+    val stripSize = if (vertical) Modifier.width(maxOf(if (isTimeline) 60.dp else 52.dp, 23.dp * iconScale + 22.dp)).height(requireNotNull(verticalHeight))
         else Modifier.fillMaxWidth()
-    val chrome = if (style == RoadStripStyle.MINIMAL) Modifier else Modifier.glass(shape, solid = true)
-    Column(modifier.then(stripSize).then(chrome).padding(if (style == RoadStripStyle.MINIMAL) 0.dp else if (vertical) 5.dp else 8.dp)) {
-        if (showLabels && !vertical && style != RoadStripStyle.MINIMAL) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(kt("Road ahead", "Co je před vámi"), color = primaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold)
+    val chrome = when {
+        isMinimal -> Modifier
+        isHorizon -> Modifier.clip(shape).background(Color(0xFF131D24).copy(alpha = 0.94f)).border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+        isM3 -> Modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh).border(1.dp, interfaceAccent.copy(alpha = 0.24f), shape)
+        else -> Modifier.glass(shape, solid = true)
+    }
+    val headerInk = if (isHorizon) Color.White else primaryText
+    val subInk = if (isHorizon) Color.White.copy(alpha = 0.68f) else secondaryText
+
+    Column(modifier.then(stripSize).then(chrome).padding(if (isMinimal) 0.dp else if (vertical) 5.dp else 9.dp)) {
+        if (showLabels && !vertical && !isMinimal) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(kt("Road ahead", "Co je před vámi"), color = headerInk, fontSize = KType.caption, fontWeight = FontWeight.Bold)
             val incident = traffic.minByOrNull { it.startMeters }
             val label = when (incident?.level) {
                 1 -> kt("Slow traffic", "Zpomalený provoz")
@@ -229,50 +297,99 @@ private fun RoadAheadContent(
                 3 -> kt("Standstill traffic", "Stojící kolona")
                 else -> null
             }
-            Text(label?.let { if (incident != null && incident.startMeters > start)
-                "$it · ${Fmt.distance(incident.startMeters - start)}" else it } ?: Fmt.distance(range),
-                color = secondaryText, fontSize = KType.caption)
+            Text(
+                label?.let {
+                    if (incident != null && incident.startMeters > start) "$it · ${Fmt.distance(incident.startMeters - start)}" else it
+                } ?: Fmt.distance(range),
+                color = if (incident != null) trafficInk(incident.level) else subInk,
+                fontSize = KType.caption,
+                fontWeight = if (incident != null) FontWeight.SemiBold else FontWeight.Medium,
+            )
         }
         val badge = maxOf(32.dp, 23.dp * iconScale + 7.dp)
-        BoxWithConstraints(if (vertical) Modifier.fillMaxSize()
-            else Modifier.fillMaxWidth().height(if (markers.isEmpty()) 14.dp else badge + 6.dp)) {
+        val laneHeight = when {
+            markers.isEmpty() -> 14.dp
+            isTimeline -> badge + 19.dp
+            else -> badge + 6.dp
+        }
+        BoxWithConstraints(if (vertical) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(laneHeight)) {
             val length = (if (vertical) maxHeight else maxWidth) - badge
             Canvas(Modifier.fillMaxSize()) {
                 val inset = (badge / 2).toPx()
+                val railY = if (isTimeline && !vertical) (badge / 2 + 2.dp).toPx() else size.height / 2
                 fun point(distance: Double): Offset {
                     val f = (distance / range).coerceIn(0.0, 1.0).toFloat()
                     return if (vertical) Offset(size.width / 2, size.height - inset - f * (size.height - 2 * inset))
-                    else Offset(inset + f * (size.width - 2 * inset), size.height / 2)
+                    else Offset(inset + f * (size.width - 2 * inset), railY)
                 }
-                if (style != RoadStripStyle.MINIMAL)
-                    drawLine(railEdge, point(0.0), point(range), strokeWidth = (railWidth + 6.dp).toPx(), cap = StrokeCap.Round)
-                drawLine(railColor, point(0.0), point(range), strokeWidth = railWidth.toPx(), cap = StrokeCap.Round)
+                if (!isMinimal) {
+                    drawLine(railEdge, point(0.0), point(range), strokeWidth = (railWidth + 5.dp).toPx(), cap = StrokeCap.Round)
+                }
+                drawLine(trackColor, point(0.0), point(range), strokeWidth = railWidth.toPx(), cap = StrokeCap.Round)
                 for (span in traffic) {
                     val color = trafficInk(span.level)
-                    drawLine(color, point(span.startMeters - start), point(span.startMeters + span.lengthMeters - start),
-                        strokeWidth = railWidth.toPx(), cap = StrokeCap.Round)
+                    drawLine(
+                        color,
+                        point(span.startMeters - start),
+                        point(span.startMeters + span.lengthMeters - start),
+                        strokeWidth = railWidth.toPx(),
+                        cap = StrokeCap.Round,
+                    )
                 }
-                drawCircle(origin, radius = (if (style == RoadStripStyle.MINIMAL) 3.dp else 5.dp).toPx(), center = point(0.0))
+                if (isHorizon) {
+                    drawCircle(Color(0xFF38BDF8).copy(alpha = 0.28f), radius = 9.dp.toPx(), center = point(0.0))
+                    drawCircle(Color.White, radius = 4.5.dp.toPx(), center = point(0.0))
+                } else {
+                    drawCircle(origin, radius = (if (isMinimal) 3.5.dp else 5.dp).toPx(), center = point(0.0))
+                }
             }
-            val spacing = range * ((badge + 3.dp) / length.coerceAtLeast(1.dp))
+            val spacing = range * ((badge + 4.dp) / length.coerceAtLeast(1.dp))
             for (bucket in roadAheadGroups(markers.map { it.distance }, spacing)) {
                 val group = bucket.map(markers::get)
                 val marker = group.firstOrNull { it.alert != null } ?: group.first()
                 val offset = length * (group.first().distance / range).toFloat()
-                val position = if (vertical) Modifier.align(Alignment.TopCenter).offset(y = length - offset)
-                    else Modifier.align(Alignment.CenterStart).offset(x = offset)
-                val size = 23.dp * if (marker.scalable) iconScale else 1f
+                val position = when {
+                    vertical -> Modifier.align(Alignment.TopCenter).offset(y = length - offset)
+                    isTimeline -> Modifier.align(Alignment.TopStart).offset(x = offset, y = 2.dp)
+                    else -> Modifier.align(Alignment.CenterStart).offset(x = offset)
+                }
+                val size = 22.dp * if (marker.scalable) iconScale else 1f
+                val badgeShape = if (isM3) RoundedCornerShape(11.dp) else CircleShape
+                val badgeBg = when {
+                    isHorizon -> Color(0xFF1D2C36)
+                    isM3 -> marker.color.copy(alpha = if (dark) 0.22f else 0.14f)
+                    else -> interfaceSurface
+                }
                 val ring = when (style) {
                     RoadStripStyle.MINIMAL -> 0.dp
+                    RoadStripStyle.TIMELINE -> 1.5.dp
+                    RoadStripStyle.MATERIAL3 -> 1.2.dp
+                    RoadStripStyle.HORIZON -> 1.5.dp
                     RoadStripStyle.CLASSIC -> 1.5.dp
-                    RoadStripStyle.CONTRAST -> 2.5.dp
+                    RoadStripStyle.CONTRAST -> 2.dp
                 }
-                val iconInk = if (marker.color.luminance() < 0.20f && dark) Color.White else marker.color
-                val backing = if (style == RoadStripStyle.MINIMAL) Modifier else Modifier.background(interfaceSurface, CircleShape)
-                    .border(ring, marker.color.copy(alpha = 0.72f), CircleShape)
-                Box(position.size(badge).then(backing).then(action(group)), contentAlignment = Alignment.Center) {
-                    RoadGlyph(marker.icon, "${marker.name} · ${Fmt.distance(marker.distance)}", size, iconInk)
-                    if (group.size > 1) GroupCount(group.size, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp))
+                val iconInk = if (marker.color.luminance() < 0.20f && (dark || isHorizon)) Color.White else marker.color
+                val backing = if (isMinimal) Modifier else Modifier.background(badgeBg, badgeShape)
+                    .border(ring, marker.color.copy(alpha = if (isHorizon) 0.85f else 0.65f), badgeShape)
+                if (isTimeline && !vertical) {
+                    Column(position.width(badge + 8.dp).then(action(group)), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(badge).then(backing), contentAlignment = Alignment.Center) {
+                            RoadGlyph(marker.icon, "${marker.name} · ${Fmt.distance(marker.distance)}", size, iconInk)
+                            if (group.size > 1) GroupCount(group.size, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp))
+                        }
+                        Text(
+                            Fmt.distance(marker.distance),
+                            color = secondaryText,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                } else {
+                    Box(position.size(badge).then(backing).then(action(group)), contentAlignment = Alignment.Center) {
+                        RoadGlyph(marker.icon, "${marker.name} · ${Fmt.distance(marker.distance)}", size, iconInk)
+                        if (group.size > 1) GroupCount(group.size, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp))
+                    }
                 }
             }
         }

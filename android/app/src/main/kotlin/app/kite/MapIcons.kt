@@ -500,9 +500,7 @@ object MapIcons {
         for (marker in DriveMarker.entries) {
             val bitmap = drivePuck(marker, dark)
             add(marker.sprite, bitmap)
-            add(marker.mapSprite, image(52f, 52f) { canvas ->
-                canvas.drawBitmap(bitmap, null, RectF(0f, 0f, 52f, 52f), Paint(Paint.FILTER_BITMAP_FLAG))
-            })
+            add(marker.mapSprite, scaledMapPuck(bitmap))
         }
         add("heading-cone", image(68f, 68f) { canvas ->
             val center = 34f
@@ -755,14 +753,137 @@ object MapIcons {
 
     private val vehicleArt = mutableMapOf<Int, Bitmap>()
 
-    fun drivePuck(marker: DriveMarker, dark: Boolean, tilted: Boolean = false): Bitmap {
-        val artwork = (if (tilted) marker.tilted else marker.top) ?: return puck(dark)
-        return vehicleArt.getOrPut(artwork) {
-            val sprite = BitmapFactory.decodeResource(KiteApp.app.resources, artwork)
-            image(76f, 76f) { canvas ->
-                canvas.drawBitmap(sprite, null, RectF(3f, 3f, 73f, 73f), Paint(Paint.FILTER_BITMAP_FLAG))
-            }.also { sprite.recycle() }
+    fun scaledMapPuck(bitmap: Bitmap): Bitmap = image(52f, 52f) { canvas ->
+        canvas.drawBitmap(bitmap, null, RectF(0f, 0f, 52f, 52f), Paint(Paint.FILTER_BITMAP_FLAG))
+    }
+
+    fun drivePuck(marker: DriveMarker, dark: Boolean, tilted: Boolean = false, accentArgb: Int? = null): Bitmap = when (marker) {
+        DriveMarker.ARROW -> puck(dark)
+        DriveMarker.MATERIAL3 -> material3Puck(dark, accentArgb)
+        DriveMarker.SPORT_GT -> sportGtPuck(tilted)
+        DriveMarker.SUV_EV -> suvEvPuck(tilted)
+        DriveMarker.ALFA_147, DriveMarker.VAN -> {
+            val artwork = marker.top ?: return puck(dark)
+            vehicleArt.getOrPut(artwork) {
+                val sprite = BitmapFactory.decodeResource(KiteApp.app.resources, artwork)
+                image(76f, 76f) { canvas ->
+                    canvas.drawBitmap(sprite, null, RectF(3f, 3f, 73f, 73f), Paint(Paint.FILTER_BITMAP_FLAG))
+                }.also { sprite.recycle() }
+            }
         }
+    }
+
+    /** Expressive Material 3 navigation puck: tonal halo + crisp circular container + accented chevron. */
+    private fun material3Puck(dark: Boolean, accentArgb: Int?): Bitmap = image(76f, 76f) { cv ->
+        val rawAccent = accentArgb ?: runCatching {
+            AppSettings.mapUiAccent?.let(Color::parseColor)
+        }.getOrNull() ?: c(if (dark) 0x64BEFF else 0x0F766E)
+        val accent = (rawAccent and 0x00FFFFFF) or (0xFF shl 24)
+        val halo = (rawAccent and 0x00FFFFFF) or (0x3D shl 24)
+        val surface = if (dark) c(0x1E2532) else Color.WHITE
+        val ring = mixColor(accent, Color.WHITE, if (dark) 0.28f else 0.15f)
+        // Soft M3 outer tonal halo
+        cv.drawCircle(38f, 38f, 33f, paint(halo))
+        // Drop shadow under disc
+        cv.save(); cv.translate(0f, 2f)
+        cv.drawCircle(38f, 38f, 23.5f, paint(c(0x000000, 0.28f)).apply {
+            maskFilter = BlurMaskFilter(4.5f, BlurMaskFilter.Blur.NORMAL)
+        })
+        cv.restore()
+        // Crisp circular badge + tonal rim
+        cv.drawCircle(38f, 38f, 23.5f, paint(surface))
+        cv.drawCircle(38f, 38f, 23.5f, paint(ring, Paint.Style.STROKE, 3.2f))
+        // Rounded M3 directional arrow inside
+        val arrow = Path().apply {
+            moveTo(38f, 22f)
+            cubicTo(40.2f, 22f, 48.5f, 38.5f, 51.2f, 46.8f)
+            cubicTo(52.2f, 49.8f, 49.6f, 51.8f, 46.8f, 50.6f)
+            quadTo(38f, 46.8f, 29.2f, 50.6f)
+            cubicTo(26.4f, 51.8f, 23.8f, 49.8f, 24.8f, 46.8f)
+            cubicTo(27.5f, 38.5f, 35.8f, 22f, 38f, 22f)
+            close()
+        }
+        cv.drawPath(arrow, paint(accent))
+        val sheen = Path().apply {
+            moveTo(38f, 24.5f)
+            lineTo(48f, 47.2f)
+            quadTo(38f, 44f, 38f, 44f)
+            close()
+        }
+        cv.drawPath(sheen, paint(c(0xFFFFFF, 0.20f)))
+    }
+
+    /** Sleek metallic silver-cobalt top-down sports coupe. */
+    private fun sportGtPuck(@Suppress("UNUSED_PARAMETER") tilted: Boolean): Bitmap = image(76f, 76f) { cv ->
+        cv.save()
+        val bodyRect = RectF(22.5f, 10f, 53.5f, 66f)
+        // Soft contact shadow
+        cv.save(); cv.translate(0f, 3.2f)
+        cv.drawRoundRect(RectF(21.5f, 11f, 54.5f, 67f), 14f, 16f, paint(c(0x050A14, 0.36f)).apply {
+            maskFilter = BlurMaskFilter(4.5f, BlurMaskFilter.Blur.NORMAL)
+        })
+        cv.restore()
+        // Side mirrors
+        cv.drawRoundRect(RectF(18.5f, 26.5f, 23.5f, 31f), 2f, 2f, paint(c(0xCBD5E1)))
+        cv.drawRoundRect(RectF(52.5f, 26.5f, 57.5f, 31f), 2f, 2f, paint(c(0xCBD5E1)))
+        // Metallic body shell
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(22f, 10f, 54f, 66f, intArrayOf(c(0xF1F5F9), c(0x94A3B8), c(0x64748B)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        }
+        cv.drawRoundRect(bodyRect, 13.5f, 16f, bodyPaint)
+        cv.drawRoundRect(bodyRect, 13.5f, 16f, paint(c(0xFFFFFF, 0.55f), Paint.Style.STROKE, 1.2f))
+        // Hood aero creases
+        cv.drawLine(29.5f, 14.5f, 31.5f, 24.5f, paint(c(0xFFFFFF, 0.35f), Paint.Style.STROKE, 1.1f))
+        cv.drawLine(46.5f, 14.5f, 44.5f, 24.5f, paint(c(0xFFFFFF, 0.35f), Paint.Style.STROKE, 1.1f))
+        // Dark wraparound windshield + cabin + rear glass
+        val windshield = Path().apply {
+            moveTo(26.5f, 25f); quadTo(38f, 21.5f, 49.5f, 25f)
+            lineTo(47.2f, 35.5f); quadTo(38f, 33.8f, 28.8f, 35.5f); close()
+        }
+        cv.drawPath(windshield, paint(c(0x162231)))
+        val roof = RectF(28.5f, 35f, 47.5f, 50.5f)
+        cv.drawRoundRect(roof, 5f, 5f, paint(c(0x334155)))
+        val rearGlass = Path().apply {
+            moveTo(29f, 50.5f); lineTo(47f, 50.5f); lineTo(49f, 58f); quadTo(38f, 60.5f, 27f, 58f); close()
+        }
+        cv.drawPath(rearGlass, paint(c(0x162231)))
+        // Crisp LED headlights + red tailbar
+        cv.drawRoundRect(RectF(25.5f, 11.2f, 31.5f, 13.8f), 1.5f, 1.5f, paint(c(0xE0F2FE)))
+        cv.drawRoundRect(RectF(44.5f, 11.2f, 50.5f, 13.8f), 1.5f, 1.5f, paint(c(0xE0F2FE)))
+        cv.drawRoundRect(RectF(26.5f, 62.6f, 49.5f, 64.6f), 1.2f, 1.2f, paint(c(0xEF4444)))
+        cv.restore()
+    }
+
+    /** Modern pearl-white electric SUV with panoramic glass roof & LED lightbars. */
+    private fun suvEvPuck(@Suppress("UNUSED_PARAMETER") tilted: Boolean): Bitmap = image(76f, 76f) { cv ->
+        cv.save()
+        val bodyRect = RectF(20.5f, 9.5f, 55.5f, 66.5f)
+        cv.save(); cv.translate(0f, 3.2f)
+        cv.drawRoundRect(RectF(19.5f, 10.5f, 56.5f, 67.5f), 11f, 12f, paint(c(0x050A14, 0.34f)).apply {
+            maskFilter = BlurMaskFilter(4.5f, BlurMaskFilter.Blur.NORMAL)
+        })
+        cv.restore()
+        // Mirrors
+        cv.drawRoundRect(RectF(16.5f, 24.5f, 21.5f, 29.5f), 2f, 2f, paint(c(0xE2E8F0)))
+        cv.drawRoundRect(RectF(54.5f, 24.5f, 59.5f, 29.5f), 2f, 2f, paint(c(0xE2E8F0)))
+        // Pearl white body
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(20f, 10f, 56f, 66f, intArrayOf(Color.WHITE, c(0xE2E8F0), c(0xCBD5E1)), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+        }
+        cv.drawRoundRect(bodyRect, 10.5f, 11.5f, bodyPaint)
+        cv.drawRoundRect(bodyRect, 10.5f, 11.5f, paint(c(0x94A3B8, 0.65f), Paint.Style.STROKE, 1.2f))
+        // Full panoramic glass roof
+        val glass = RectF(25f, 23f, 51f, 58f)
+        cv.drawRoundRect(glass, 6f, 6f, paint(c(0x1E293B)))
+        // Subtle sky reflection on glass
+        cv.drawRoundRect(RectF(27f, 25f, 36f, 40f), 3f, 3f, paint(c(0x38BDF8, 0.16f)))
+        // Roof rails
+        cv.drawLine(24.5f, 27f, 24.5f, 56f, paint(c(0x94A3B8), Paint.Style.STROKE, 1.5f))
+        cv.drawLine(51.5f, 27f, 51.5f, 56f, paint(c(0x94A3B8), Paint.Style.STROKE, 1.5f))
+        // Full-width EV front LED lightbar & rear red bar
+        cv.drawRoundRect(RectF(23.5f, 11f, 52.5f, 13.2f), 1.2f, 1.2f, paint(c(0x7DD3FC)))
+        cv.drawRoundRect(RectF(24f, 63f, 52f, 65f), 1.2f, 1.2f, paint(c(0xF43F5E)))
+        cv.restore()
     }
 
     /** The car while navigating, in Kite's teal: just the arrow, with no disc or ring around it (the light look). */

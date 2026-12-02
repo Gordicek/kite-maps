@@ -39,6 +39,49 @@ import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
 import kotlin.math.*
 
+internal object RouteTrim {
+    fun mercatorCumulative(points: List<LatLng>): DoubleArray {
+        if (points.isEmpty()) return DoubleArray(0)
+        val out = DoubleArray(points.size)
+        var prevX = points[0].lng
+        var prevY = mercY(points[0].lat)
+        for (i in 1 until points.size) {
+            val x = points[i].lng
+            val y = mercY(points[i].lat)
+            out[i] = out[i - 1] + hypot(x - prevX, y - prevY)
+            prevX = x
+            prevY = y
+        }
+        return out
+    }
+
+    private fun mercY(lat: Double): Double =
+        ln(tan(PI / 4.0 + lat.coerceIn(-85.0, 85.0) * PI / 360.0)) * 180.0 / PI
+
+    fun trimFraction(
+        alongMeters: Double,
+        sliceStartMeters: Double,
+        sliceGeodesicCum: DoubleArray,
+        sliceMercatorCum: DoubleArray,
+    ): Double {
+        if (sliceGeodesicCum.size < 2 || sliceMercatorCum.size != sliceGeodesicCum.size) return 0.0
+        val totalMerc = sliceMercatorCum.last()
+        val totalGeo = sliceGeodesicCum.last()
+        if (totalMerc <= 1e-9 || totalGeo <= 0.1 || alongMeters <= sliceStartMeters) return 0.0
+        val target = (alongMeters - sliceStartMeters).coerceIn(0.0, totalGeo)
+        var lo = 0
+        var hi = sliceGeodesicCum.lastIndex
+        while (lo + 1 < hi) {
+            val mid = (lo + hi) ushr 1
+            if (sliceGeodesicCum[mid] <= target) lo = mid else hi = mid
+        }
+        val segGeo = sliceGeodesicCum[hi] - sliceGeodesicCum[lo]
+        val frac = if (segGeo > 1e-6) ((target - sliceGeodesicCum[lo]) / segGeo).coerceIn(0.0, 1.0) else 0.0
+        val merc = sliceMercatorCum[lo] + (sliceMercatorCum[hi] - sliceMercatorCum[lo]) * frac
+        return (merc / totalMerc).coerceIn(0.0, 0.9995)
+    }
+}
+
 /**
  * The full-screen map: OpenFreeMap Liberty painted in Kite's colors, plus Kite's own layers
  * (result pins, routes with traffic, the navigation puck, live traffic, satellite). The same
@@ -87,6 +130,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         internal const val ARROW_WIDTH = """["coalesce",["get","width"],10]"""
         internal const val ARROW_FILL = """["to-color",["coalesce",["get","fill"],"#FFFFFF"]]"""
         internal const val ARROW_EDGE = """["to-color",["coalesce",["get","edge"],"#0F766E"]]"""
+        internal const val PUCK_SCALE = """["interpolate",["linear"],["zoom"],8,0.34,11,0.46,14,0.64,16,0.80,18,0.90]"""
         const val TRANSIT_STOPS_ZOOM = 12.5
         private const val STANDBY_STYLE_JSON = """{"version":8,"sources":{},"layers":[]}"""
         const val RIDE_STOPS = "kite-ride-stops"
@@ -469,6 +513,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             model.map = m
             model.glide.cameraOutput = ::driveCamera
             model.glide.onMapPuck = { feature -> scenery?.updatePositionOverlay(NavGlide.PUCK, feature?.toJson()) }
+            model.glide.onRouteAlong = { along -> applyRouteTrim(along) }
             model.refreshPosition = ::refreshPosition
             model.glide.mapTouched = false
             model.nativeCamera = { camera, duration ->
@@ -617,6 +662,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (model.map === map) {
             model.glide.cameraOutput = null
             model.glide.onMapPuck = null
+            model.glide.onRouteAlong = null
             model.refreshPosition = null
             model.nativeCamera = null
             model.visibleCamera = null
@@ -905,9 +951,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val rgb = Color.parseColor(routeColor)
         (style.getLayer("vela-route-edge") as? LineLayer)?.setProperties(lineColor(
             Color.rgb(Color.red(rgb) / 3, Color.green(rgb) / 3, Color.blue(rgb) / 3)))
+        lastAppliedTrim = -1.0
+        applyRouteTrim(model.glide.visualAlong ?: model.mapNavigator?.progress?.alongMeters)
         lastResultsKey = ""
         lastResultPinsKey = ""
-        lastRouteKey = ""; lastRouteGeomKey = ""; lastArrowKey = ""
+        lastRouteKey = ""; lastRouteGeomKey = ""; lastTrafficKey = ""; lastArrowKey = ""
     }
 
     private fun firstSymbolLayer(style: Style): String? = style.layers.firstOrNull { it is SymbolLayer }?.id
@@ -1603,7 +1651,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_VIEWPORT), circlePitchScale(Property.CIRCLE_PITCH_SCALE_VIEWPORT)))
         src(NavGlide.PUCK)
         style.addLayer(SymbolLayer(NavGlide.PUCK, NavGlide.PUCK).withProperties(
-            iconImage(coalesce(get("icon"), literal("puck"))), iconRotate(get("bearing")), iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+            iconImage(coalesce(get("icon"), literal("puck"))), iconSize(raw(PUCK_SCALE)),
+            iconRotate(get("bearing")), iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
             iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT), iconAllowOverlap(true), iconIgnorePlacement(true)))
     }
 
@@ -2320,8 +2369,45 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private var routeDisplayShape: NavigationDrawing.RouteShape? = null
     private var routeContext = ""
     private var lastRouteGeomKey = ""
+    private var lastTrafficKey = ""
     private var lastArrowKey = ""
+    private var activeRouteSliceStart = 0.0
+    private var activeRouteSliceGeo = DoubleArray(0)
+    private var activeRouteSliceMerc = DoubleArray(0)
+    private var lastAppliedTrim = -1.0
     private var bubblesCleared = true
+
+    private fun applyRouteTrim(alongMeters: Double?) {
+        val trim = if (alongMeters == null || model.mapNavigator == null ||
+            model.navigatingStep != null || model.transitGuidance?.overviewing == true
+        ) 0.0 else RouteTrim.trimFraction(alongMeters, activeRouteSliceStart, activeRouteSliceGeo, activeRouteSliceMerc)
+        if (abs(trim - lastAppliedTrim) < 0.00015 && (trim > 0.0 || lastAppliedTrim == 0.0)) return
+        lastAppliedTrim = trim
+        scenery?.setRouteTrim(trim)
+        val st = map?.style?.takeIf { styleReady }
+        if (st != null && !standardVisible) applyMapLibreRouteTrim(st, trim)
+    }
+
+    private fun applyMapLibreRouteTrim(style: Style, trim: Double) {
+        val routeRgb = Color.parseColor(mapPalette[MapColor.ROUTE])
+        val edgeRgb = Color.rgb(Color.red(routeRgb) / 3, Color.green(routeRgb) / 3, Color.blue(routeRgb) / 3)
+        fun gradient(col: Int): Expression = if (trim <= 0.0002) {
+            interpolate(linear(), lineProgress(), stop(0.0, color(col)), stop(1.0, color(col)))
+        } else {
+            val t = trim.coerceIn(0.0005, 0.9990)
+            val t2 = (t + 0.0003).coerceAtMost(0.9998)
+            interpolate(
+                linear(),
+                lineProgress(),
+                stop(0.0, color(Color.TRANSPARENT)),
+                stop(t, color(Color.TRANSPARENT)),
+                stop(t2, color(col)),
+                stop(1.0, color(col)),
+            )
+        }
+        (style.getLayer("vela-route-line") as? LineLayer)?.setProperties(lineGradient(gradient(routeRgb)))
+        (style.getLayer("vela-route-edge") as? LineLayer)?.setProperties(lineGradient(gradient(edgeRgb)))
+    }
     private var renderedTransitPreview: TransitStepPreview? = null
     private var transitStopsKey: List<Any?>? = null
     private var visiblePathSection: Pair<String, Valhalla.PathSection>? = null
@@ -2391,14 +2477,20 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val anchorMeters = if (model.navigatingStep != null) model.navigatingStep!!.alongMeters else from
         val geomBucket = if (sliceWindow) (anchorMeters / 8_000.0).toInt() else 0
         val geomKey = "$context|$geomBucket|$sliceWindow|${traffic.hashCode()}"
+        val inJamBucket = if (n != null && model.navigatingStep == null && !overview &&
+            traffic.any { it.level > 0 && it.startMeters + it.lengthMeters > from - 30.0 && it.startMeters < from + 30.0 }
+        ) (from / 20.0).toInt() else -1
+        val trafficKey = "$geomKey|$inJamBucket"
         val arrowBucket = if (n != null) (from / if (n.route.mode == TravelMode.WALK) 10 else 25).toInt() else 0
         val arrowKey = "$turnStyle|${main?.id}|${model.plannedStep?.alongMeters}|${model.navigatingStep?.alongMeters}|$arrowBucket|${n?.paused}|${n?.nextManeuver?.alongMeters}"
         val previewGeometry = transitPreview?.let { if (it.stop == null) it else it.copy(stop = null) }
         val contextChanged = routeContext != context || renderedTransitPreview != previewGeometry
         val geomChanged = geomKey != lastRouteGeomKey || contextChanged
+        val trafficChanged = trafficKey != lastTrafficKey || geomChanged
         val arrowChanged = arrowKey != lastArrowKey || contextChanged
-        if (!geomChanged && !arrowChanged) {
+        if (!geomChanged && !trafficChanged && !arrowChanged) {
             if (n == null && d?.route != null && !viewportMoving) renderRouteBadges(style, d)
+            applyRouteTrim(if (n != null && model.navigatingStep == null && !overview) (model.glide.visualAlong ?: from) else null)
             return
         }
         if (contextChanged) {
@@ -2424,7 +2516,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val r = main
         if (r == null) {
             lastRouteGeomKey = ""
+            lastTrafficKey = ""
             lastArrowKey = ""
+            activeRouteSliceStart = 0.0
+            activeRouteSliceGeo = DoubleArray(0)
+            activeRouteSliceMerc = DoubleArray(0)
+            applyRouteTrim(null)
             lastRouteBadges = null
             bubblesCleared = true
             for (id in listOf("vela-route", "vela-route-traffic", "vela-route-bubbles", "vela-turn-arrow", "vela-turn-head", "vela-next-road")) setShape(style, id, emptyList())
@@ -2442,19 +2539,28 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val line = driveShape?.points ?: r.polyline
         val cum = driveShape?.distances ?: routeDistances
         val total = cum.lastOrNull() ?: return
+        val sliceStart = if (sliceWindow) (geomBucket * 8_000.0 - 2_000.0).coerceAtLeast(0.0) else 0.0
+        val to = if (sliceWindow) min(total, sliceStart + 36_000.0) else total
+        val googleDrive = n != null && r.source == "google" && r.mode == TravelMode.DRIVE
         if (geomChanged) {
             lastRouteGeomKey = geomKey
-            val sliceStart = if (sliceWindow) (geomBucket * 8_000.0 - 2_000.0).coerceAtLeast(0.0) else 0.0
-            val to = if (sliceWindow) min(total, sliceStart + 36_000.0) else total
             val ahead = if (sliceStart > 1 || to < total) Geo.slice(line, sliceStart, to, cum) else line
-            val googleDrive = n != null && r.source == "google" && r.mode == TravelMode.DRIVE
+            activeRouteSliceStart = sliceStart
+            activeRouteSliceGeo = Geo.cumulative(ahead)
+            activeRouteSliceMerc = RouteTrim.mercatorCumulative(ahead)
+            lastAppliedTrim = -1.0
             setShape(style, "vela-route", if (ahead.size >= 2) listOf(polyline(ahead, mapOf("googleDrive" to googleDrive))) else emptyList())
-            setShape(style, "vela-route-traffic", RouteTrafficPaint.ranges(sliceStart, to, traffic).mapNotNull { range ->
+        }
+        if (trafficChanged) {
+            lastTrafficKey = trafficKey
+            val trafficStart = if (n != null && model.navigatingStep == null && !overview) max(sliceStart, from) else sliceStart
+            setShape(style, "vela-route-traffic", RouteTrafficPaint.ranges(trafficStart, to, traffic).mapNotNull { range ->
                 if (range.level == 0) return@mapNotNull null
                 val piece = Geo.slice(line, range.from, range.to, cum)
                 if (piece.size >= 2) polyline(piece, mapOf("level" to range.level, "googleDrive" to googleDrive)) else null
             })
         }
+        applyRouteTrim(if (n != null && model.navigatingStep == null && !overview) (model.glide.visualAlong ?: from) else null)
         if (arrowChanged) {
             lastArrowKey = arrowKey
             val preview = if (n != null) model.navigatingStep else model.plannedStep

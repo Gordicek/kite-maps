@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import app.kite.AppSettings
@@ -145,13 +147,16 @@ internal fun RouteArrowPreview(modifier: Modifier = Modifier) {
 internal fun DrivingZoomPreview(zoom: MapZoom, modifier: Modifier = Modifier) {
     val dark = LocalDark.current
     val marker = AppSettings.driveMarker
-    val bitmap = remember(dark, marker) { MapIcons.drivePuck(marker, dark, tilted = false).asImageBitmap() }
-    val scale = (MapZoom.WIDER.scale / zoom.scale).toFloat()
+    val accentArgb = interfaceAccent.toArgb()
+    val bitmap = remember(dark, marker, accentArgb) { MapIcons.drivePuck(marker, dark, tilted = false, accentArgb = accentArgb).asImageBitmap() }
+    val zoomOffset = when (zoom) {
+        MapZoom.CLOSEST -> 1.15
+        MapZoom.CLOSER -> 0.55
+        MapZoom.NORMAL -> 0.0
+        MapZoom.WIDER -> -0.65
+    }
     Box(modifier.clip(RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
-        RenderedMapPreview(mapPalette(dark), dark, Modifier.fillMaxSize().graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        })
-        Image(bitmap, null, Modifier.align(Alignment.BottomCenter).size(29.dp))
+        RenderedMapPreview(mapPalette(dark), dark, Modifier.fillMaxSize(), zoomOffset = zoomOffset)
+        Image(bitmap, null, Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).size(34.dp))
     }
 }

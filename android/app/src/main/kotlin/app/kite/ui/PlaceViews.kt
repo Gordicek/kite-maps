@@ -66,6 +66,8 @@ private val PHOTO_SIZE_REGEX = Regex("=w\\d+-h\\d+")
 internal fun PlaceCardTitle(name: String, lines: Int, cardStyle: PlaceCardStyle = AppSettings.placeCardStyle) {
     val (size, lineH, weight) = when (cardStyle) {
         PlaceCardStyle.BOLD -> Triple(27.sp, 31.sp, FontWeight.Black)
+        PlaceCardStyle.EDITORIAL -> Triple(26.sp, 30.sp, FontWeight.Bold)
+        PlaceCardStyle.HORIZON -> Triple(24.sp, 28.sp, FontWeight.ExtraBold)
         PlaceCardStyle.MATERIAL3 -> Triple(23.sp, 27.sp, FontWeight.Bold)
         PlaceCardStyle.COMPACT, PlaceCardStyle.MINIMAL -> Triple(21.sp, 25.sp, FontWeight.Bold)
         PlaceCardStyle.FULL -> Triple(25.sp, 29.sp, FontWeight.ExtraBold)
@@ -86,11 +88,22 @@ internal fun PlaceActionBar(
     shareMenu: @Composable () -> Unit = {},
 ) {
     val isM3 = cardStyle == PlaceCardStyle.MATERIAL3
+    val isHorizon = cardStyle == PlaceCardStyle.HORIZON
+    val isEditorial = cardStyle == PlaceCardStyle.EDITORIAL
     val isBold = cardStyle == PlaceCardStyle.BOLD
     val isCompact = cardStyle == PlaceCardStyle.COMPACT || cardStyle == PlaceCardStyle.MINIMAL
-    val pillShape = if (isM3) RoundedCornerShape(18.dp) else CircleShape
-    val tileShape = RoundedCornerShape(16.dp)
-    val tonalBg = if (isM3) MaterialTheme.colorScheme.secondaryContainer else interfaceGround
+    val pillShape = when {
+        isM3 -> RoundedCornerShape(18.dp)
+        isHorizon -> RoundedCornerShape(14.dp)
+        else -> CircleShape
+    }
+    val tileShape = RoundedCornerShape(if (isHorizon) 14.dp else 16.dp)
+    val tonalBg = when {
+        isM3 -> MaterialTheme.colorScheme.secondaryContainer
+        isHorizon -> interfaceChip
+        isEditorial -> interfaceSurface
+        else -> interfaceGround
+    }
     val tonalInk = if (isM3) MaterialTheme.colorScheme.onSecondaryContainer else interfaceAccentText
     when (actionBarStyle) {
         PlaceActionBarStyle.HERO_PILL -> {

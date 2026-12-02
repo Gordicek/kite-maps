@@ -631,7 +631,15 @@ fun Modifier.glass(shape: Shape, solid: Boolean = false): Modifier {
 @Composable
 fun MapFab(icon: ImageVector, tint: Color? = null, size: Dp = 48.dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val ink = tint?.withContrast(interfaceSurface, primaryText) ?: mapControlTint
-    Box(modifier.size(size).glass(CircleShape, solid = true).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(
+        modifier.size(size).glass(CircleShape, solid = true).clickable(
+            interactionSource = interactionSource,
+            indication = ripple(bounded = true, color = interfaceAccent),
+            onClick = onClick,
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
         Icon(icon, null, tint = ink, modifier = Modifier.size(size * 0.46f))
     }
 }

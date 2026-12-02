@@ -1177,7 +1177,11 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     .rasterSaturation(if (look.dark) 0.14 else 0.0)
             }
             if (previous == null) MapIcons.registerImages(look.dark) { id, bitmap -> st.addImage(id, bitmap) }
-            else st.addImage("puck", MapIcons.puck(look.dark))
+            else for (marker in DriveMarker.entries) {
+                val bmp = MapIcons.drivePuck(marker, look.dark)
+                st.addImage(marker.sprite, bmp)
+                st.addImage(marker.mapSprite, MapIcons.scaledMapPuck(bmp))
+            }
         }
         val paletteChanged = previous?.palette != look.palette
         if (themeChanged || paletteChanged || previous.satellite != look.satellite || previous.indoor != look.indoor ||
@@ -1316,6 +1320,20 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .textHaloColor(if (look.dark) "#203045" else "#FFFFFF").visibility(Visibility.NONE))
     }
 
+    private var routeTrim = 0.0
+
+    fun setRouteTrim(fraction: Double) {
+        val clamped = fraction.coerceIn(0.0, 0.9995)
+        routeTrim = clamped
+        val st = style ?: return
+        if (!st.isValid()) return
+        val range = if (clamped <= 0.0001) listOf(0.0, 0.0) else listOf(0.0, clamped)
+        runCatching {
+            st.getLayerAs<LineLayer>("kite-edge")?.lineTrimOffset(range)
+            st.getLayerAs<LineLayer>("kite-route")?.lineTrimOffset(range)
+        }
+    }
+
     private fun addOverlays(st: Style) {
         for (id in overlaySources) {
             val source = GeoJsonSource.Builder(id).data(overlayData[id] ?: EMPTY)
@@ -1323,7 +1341,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                 "kite-google-places" -> source.maxzoom(16).buffer(32).tolerance(0.5)
                 "vela-mine", "vela-waze", "vela-cameras", "vela-signals", KiteMap.TRANSIT_STOPS -> source.maxzoom(16).buffer(32)
                 "vela-rail" -> source.tolerance(0.65)
-                "vela-route", "vela-route-traffic" -> source.maxzoom(16).tolerance(0.375)
+                "vela-route" -> source.lineMetrics(true).maxzoom(16).tolerance(0.375)
+                "vela-route-traffic" -> source.maxzoom(16).tolerance(0.375)
             }
             st.addSource(source.build())
         }
@@ -1335,9 +1354,11 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .heatmapColor(Expression.fromRaw("""["interpolate",["linear"],["heatmap-density"],0,"rgba(66,98,240,0)",0.2,"#5374F4",0.55,"#9259EC",1,"#EF76D9"]""")))
         st.addLayer(line("kite-alt", "vela-route-alt", 0xFF90BCD1.toInt(), 6.0))
         st.addLayer(line("kite-edge", "vela-route", 0xFF075964.toInt(), 13.0)
-            .lineWidth(Expression.fromRaw(KiteMap.routeWidth(12.0, 9.0))))
+            .lineWidth(Expression.fromRaw(KiteMap.routeWidth(12.0, 9.0)))
+            .apply { if (routeTrim > 0.0001) lineTrimOffset(listOf(0.0, routeTrim)) })
         st.addLayer(line("kite-route", "vela-route", Color.parseColor(look.palette[MapColor.ROUTE]), 8.0)
-            .lineWidth(Expression.fromRaw(KiteMap.routeWidth(8.0))))
+            .lineWidth(Expression.fromRaw(KiteMap.routeWidth(8.0)))
+            .apply { if (routeTrim > 0.0001) lineTrimOffset(listOf(0.0, routeTrim)) })
         st.addLayer(line("kite-route-congestion", "vela-route-traffic", 0xFFF59E0B.toInt(), 8.0)
             .lineCap(LineCap.BUTT).lineColor(Expression.fromRaw(KiteMap.CONGESTION_PAINT))
             .lineWidth(Expression.fromRaw(KiteMap.routeWidth(8.0))))
@@ -1412,7 +1433,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             if (source == "vela-waze-group") layer.minZoom(10.8).iconAllowOverlap(true)
             if (source == NavGlide.PUCK || source == "vela-turn-head") layer
                 .iconRotate(Expression.get("bearing")).iconRotationAlignment(IconRotationAlignment.MAP)
-            if (source == NavGlide.PUCK) layer.iconSize(1.0).iconPitchAlignment(IconPitchAlignment.VIEWPORT)
+            if (source == NavGlide.PUCK) layer.iconSize(Expression.fromRaw(KiteMap.PUCK_SCALE)).iconPitchAlignment(IconPitchAlignment.VIEWPORT)
                 .iconIgnorePlacement(true).iconEmissiveStrength(1.0)
             if (source == "vela-mine" || source == "vela-results" || source == "vela-selected") layer
                 .textField(Expression.get("label")).textSize(if (source == "vela-results") 12.5 else 12.0)

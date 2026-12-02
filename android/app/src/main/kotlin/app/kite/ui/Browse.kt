@@ -154,7 +154,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                         model.showLayers = true
                     }
                     MapControlId.DEPARTURES -> MapFab(Icons.Filled.DirectionsTransit, size = 48.dp) { nearbyDepartures = true }
-                    MapControlId.PARKING -> MapFab(Icons.Filled.LocalParking, size = 48.dp, tint = if (s.parking != null) Vela.routeBlue else null) {
+                    MapControlId.PARKING -> MapFab(Icons.Filled.LocalParking, size = 48.dp, tint = if (s.parking != null) interfaceAccentText else null) {
                         val p = s.parking
                         if (p != null) model.select(p) else model.saveParking()
                     }
@@ -168,14 +168,14 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     MapControlId.STREET_VIEW -> MapFab(
                         Icons.Filled.Streetview,
                         size = 48.dp,
-                        tint = if (s.streetViewCoverage) Vela.routeBlue else null,
+                        tint = if (s.streetViewCoverage) interfaceAccentText else null,
                     ) {
                         s.streetViewCoverage = !s.streetViewCoverage
                     }
                     MapControlId.VEHICLE_PROFILE -> MapFab(
                         Icons.Filled.Toll,
                         size = 48.dp,
-                        tint = if (s.vehicleProfile != VehicleProfile.CAR_VIGNETTE) Color(0xFFF59E0B) else null,
+                        tint = if (s.vehicleProfile != VehicleProfile.CAR_VIGNETTE) interfaceAccentText else null,
                     ) { showVehicleSheet = true }
                     MapControlId.FUEL_SEARCH -> MapFab(Icons.Filled.LocalGasStation, size = 48.dp) {
                         model.search(kt("gas stations", "čerpací stanice"), kt("Fuel", "Benzínky"))
@@ -226,20 +226,20 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     .padding(top = 122.dp)
                     .shadow(6.dp, CircleShape)
                     .clip(CircleShape)
-                    .background(Vela.routeBlue.copy(alpha = 0.94f))
+                    .background(interfaceAccent.copy(alpha = 0.95f))
                     .tap { s.streetViewCoverage = false }
                     .padding(horizontal = 14.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(Icons.Filled.Streetview, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(Icons.Filled.Streetview, null, tint = interfaceOnAccent, modifier = Modifier.size(16.dp))
                 Text(
                     kt("Street View · tap any blue line", "Street View · klepněte na modrou čáru"),
-                    color = Color.White,
+                    color = interfaceOnAccent,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                Icon(Icons.Filled.Close, kt("Turn off", "Vypnout"), tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(15.dp))
+                Icon(Icons.Filled.Close, kt("Turn off", "Vypnout"), tint = interfaceOnAccent.copy(alpha = 0.9f), modifier = Modifier.size(15.dp))
             }
         }
         if (showVehicleSheet) {
@@ -308,6 +308,8 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                     s.placePhotoStyle == PlacePhotoStyle.HIDDEN -> (if (s.placeCardStyle == PlaceCardStyle.MINIMAL) 265f else 315f) + extraTop
                                     s.placeCardStyle == PlaceCardStyle.MINIMAL -> 386f + extraTop
                                     s.placeCardStyle == PlaceCardStyle.COMPACT -> 392f + extraTop
+                                    s.placeCardStyle == PlaceCardStyle.HORIZON -> 426f + extraTop
+                                    s.placeCardStyle == PlaceCardStyle.EDITORIAL -> 448f + extraTop
                                     s.placeCardStyle == PlaceCardStyle.BOLD -> 454f + extraTop
                                     s.placePhotoStyle == PlacePhotoStyle.STRIP -> 386f + extraTop
                                     else -> 434f + extraTop
@@ -567,10 +569,19 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
 private fun LocateButton(model: AppModel, enabled: Boolean = true) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box {
-        Box(Modifier.size(48.dp).glass(CircleShape, solid = true).combinedClickable(enabled = enabled, onClick = { model.centerOnUser(ctx) }, onLongClick = { menu = true }),
-            contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.MyLocation, "Centre on me", tint = interfaceAccentText, modifier = Modifier.size(23.dp))
+        Box(
+            Modifier.size(48.dp).glass(CircleShape, solid = true).combinedClickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = interfaceAccent),
+                enabled = enabled,
+                onClick = { model.centerOnUser(ctx) },
+                onLongClick = { menu = true },
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.MyLocation, "Centre on me", tint = mapControlTint, modifier = Modifier.size(23.dp))
         }
         DropdownMenu(menu, { menu = false }) {
             model.userLatLng?.let { u ->
@@ -760,7 +771,7 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
             if (s.recentPlaces.isNotEmpty() || s.recents.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 14.dp, bottom = 4.dp)) {
                     Text(localizeLabel("Recent"), fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = secondaryText, modifier = Modifier.weight(1f))
-                    Text(localizeLabel("Clear"), fontSize = KType.subheadline, color = Vela.routeBlue, modifier = Modifier.tap { s.recents = emptyList(); s.recentPlaces = emptyList() })
+                    Text(localizeLabel("Clear"), fontSize = KType.subheadline, color = interfaceAccentText, modifier = Modifier.tap { s.recents = emptyList(); s.recentPlaces = emptyList() })
                 }
                 val shown = s.recentPlaces.take(5)
                 shown.forEach { p -> key(p.id) {

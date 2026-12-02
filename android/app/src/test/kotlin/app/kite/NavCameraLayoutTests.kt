@@ -108,4 +108,60 @@ class NavCameraLayoutTests {
             assertTrue(NavGlide.matchesArrowPosition(200.0, center.toDouble(), 400, height.toInt(), DoubleArray(4), 1.0))
         }
     }
+
+    @Test fun routeTrimComputesAccurateMercatorProgressAndClampsBounds() {
+        val line = listOf(
+            LatLng(50.000, 14.400),
+            LatLng(50.010, 14.400),
+            LatLng(50.020, 14.400),
+        )
+        val geo = app.kite.core.Geo.cumulative(line)
+        val merc = RouteTrim.mercatorCumulative(line)
+        assertEquals(0.0, RouteTrim.trimFraction(0.0, 0.0, geo, merc))
+        assertEquals(0.0, RouteTrim.trimFraction(50.0, 100.0, geo, merc))
+        val mid = RouteTrim.trimFraction(geo.last() / 2.0, 0.0, geo, merc)
+        assertTrue(mid in 0.49..0.51, "Expected ~0.5 midpoint trim, got $mid")
+        val atEnd = RouteTrim.trimFraction(geo.last() + 500.0, 0.0, geo, merc)
+        assertEquals(0.9995, atEnd, absoluteTolerance = 1e-6)
+        assertEquals(0.0, RouteTrim.trimFraction(100.0, 0.0, DoubleArray(0), DoubleArray(0)))
+        assertEquals(0.0, RouteTrim.trimFraction(100.0, 0.0, doubleArrayOf(0.0), doubleArrayOf(0.0)))
+    }
+
+    @Test fun navigationBearingTrustsRoadTangentOnRouteAndFiltersNoisyGpsOffRoute() {
+        // On route: always follow snapped road tangent, ignoring jittery GPS course
+        assertEquals(
+            84.0,
+            NavGlide.resolveNavigationBearing(
+                onRoute = true, roadHeading = 84.0, gpsCourse = 127.0, speedMps = 15.0, accuracyMeters = 5.0, currentBearing = 82.0,
+            ),
+        )
+        // Off route with reliable speed & accuracy: accept GPS course
+        assertEquals(
+            127.0,
+            NavGlide.resolveNavigationBearing(
+                onRoute = false, roadHeading = 84.0, gpsCourse = 127.0, speedMps = 6.0, accuracyMeters = 12.0, currentBearing = 82.0,
+            ),
+        )
+        // Off route while stopped or inaccurate: hold current bearing to prevent spinning
+        assertEquals(
+            82.0,
+            NavGlide.resolveNavigationBearing(
+                onRoute = false, roadHeading = 84.0, gpsCourse = 210.0, speedMps = 0.8, accuracyMeters = 10.0, currentBearing = 82.0,
+            ),
+        )
+        assertEquals(
+            82.0,
+            NavGlide.resolveNavigationBearing(
+                onRoute = false, roadHeading = 84.0, gpsCourse = 210.0, speedMps = 8.0, accuracyMeters = 45.0, currentBearing = 82.0,
+            ),
+        )
+    }
+
+    @Test fun stabilizedCarTurnRemovesMicroDriftHeadingUpAndPreservesNorthUpAngles() {
+        assertEquals(0f, NavGlide.stabilizedCarTurn(90.0, 90.9, northBlend = 0.0, compassActive = false, onRoute = true))
+        assertEquals(14f, NavGlide.stabilizedCarTurn(90.0, 104.0, northBlend = 0.0, compassActive = false, onRoute = true))
+        assertEquals(0.9f, NavGlide.stabilizedCarTurn(90.0, 90.9, northBlend = 1.0, compassActive = false, onRoute = true), 0.01f)
+        assertEquals(135f, NavGlide.stabilizedCarTurn(0.0, 135.0, northBlend = 1.0, compassActive = false, onRoute = true))
+        assertEquals(-90f, NavGlide.stabilizedCarTurn(0.0, 270.0, northBlend = 0.0, compassActive = true, onRoute = true))
+    }
 }

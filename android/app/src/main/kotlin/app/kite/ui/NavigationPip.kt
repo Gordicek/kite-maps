@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -109,21 +110,23 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
         val markerSize = if (compact) 32.dp else 42.dp
         if (nav != null && model.glide.carOnScreen) {
             val marker = if (nav.route.mode == TravelMode.DRIVE) AppSettings.driveMarker else DriveMarker.ARROW
-            val tilted = marker != DriveMarker.ARROW && AppSettings.driveLook == app.kite.core.MapLook.TILTED
             val dark = LocalDark.current
-            val puck = remember(marker, dark, tilted) { MapIcons.drivePuck(marker, dark, tilted).asImageBitmap() }
+            val accentArgb = interfaceAccent.toArgb()
+            val puck = remember(marker, dark, accentArgb) { MapIcons.drivePuck(marker, dark, false, accentArgb).asImageBitmap() }
             val density = LocalDensity.current
             val height = maxHeight.value
-            Image(
-                puck,
-                null,
+            Box(
                 Modifier.align(Alignment.TopCenter).offset {
                     IntOffset(0, with(density) { (model.glide.markerY(height, compact = true).dp - markerSize / 2).roundToPx() })
-                }.size(markerSize).graphicsLayer {
-                    rotationZ = model.glide.carTurn
-                    if (!tilted) scaleY = model.glide.carSquash
-                },
-            )
+                }.size(markerSize).graphicsLayer { scaleY = model.glide.carSquash },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    puck,
+                    null,
+                    Modifier.fillMaxSize().graphicsLayer { rotationZ = model.glide.carTurn },
+                )
+            }
         }
 
         val arrowBoxSize = when (arrowStyle) {

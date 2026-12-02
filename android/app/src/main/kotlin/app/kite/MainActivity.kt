@@ -587,6 +587,10 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                 AppTab.SETTINGS -> ScreenStage.Settings
             }
         }
+        androidx.activity.compose.BackHandler(enabled = stage is ScreenStage.Saved || stage is ScreenStage.Settings) {
+            if (stage is ScreenStage.Settings) model.reloadRoutes()
+            model.tab = AppTab.MAP
+        }
         CompositionLocalProvider(
             LocalMapboxAttribution provides if (standardReady) scenery::openAttribution else null,
         ) {
