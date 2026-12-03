@@ -116,6 +116,8 @@ internal data class SettingMatch(
 private val wordBreak = Regex("[^\\p{L}\\p{N}]+")
 
 private val searchIndex = listOf(
+    SettingMatch(SettingsScreen.ASSISTANT, "AI assistant", "AI asistent", "umělá inteligence Gemini OpenRouter Ollama API klíč smart search hlas"),
+    SettingMatch(SettingsScreen.CONTENT, "Horizon Peaks", "Vrcholy na obzoru", "kopce hory obzor horizon peaks turistika hiking", "Horizon Peaks"),
     SettingMatch(SettingsScreen.APPEARANCE, "App font", "Písmo aplikace", "font písmo typografie nunito serif mono sans", "App font"),
     SettingMatch(SettingsScreen.MAP, "Detailed layers sheet", "Podrobný panel vrstev", "vrstvy layers jednoduchý složitý náhled", "Detailed layers sheet"),
     SettingMatch(SettingsScreen.CAMERAS, "Show speed cameras during guidance", "Radary při navigaci", "radar radary speedcam kamery měření"),

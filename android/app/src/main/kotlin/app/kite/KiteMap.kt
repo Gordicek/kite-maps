@@ -379,6 +379,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         layerOptions = null
         policeHeatKey = null
         classicBadges.clear()
+        lastMineRef = null
         lastRouteBadges = null
         lastResultsKey = ""; lastResultPinsKey = ""; lastRouteKey = ""; lastRouteGeomKey = ""; lastArrowKey = ""; lastMineKey = ""; lastCameraKey = ""
         lastWazeKey = null; lastLiveKey = ""; lastSignalsKey = ""; lastHeadKey = ""; lastNextRoadKey = ""; lastPuckKey = ""
@@ -831,6 +832,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         layerOptions = null
         policeHeatKey = null
         classicBadges.clear()
+        lastMineRef = null
         lastRouteBadges = null
         lastResultsKey = ""; lastResultPinsKey = ""; lastRouteKey = ""; lastRouteGeomKey = ""; lastArrowKey = ""; lastMineKey = ""; lastPuckKey = ""; lastHeadKey = ""; lastNextRoadKey = ""; lastCameraKey = ""; lastSignalsKey = ""; lastWazeKey = null; lastLiveKey = ""
         positionKey = null
@@ -1860,6 +1862,15 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     }
 
     private var lastMineRef: List<Any?>? = null
+    private val savedSprites = mutableMapOf<String, android.graphics.Bitmap>()
+
+    private fun savedSprite(style: Style?, glyph: SavedGlyph, color: String): String {
+        val id = "kite-saved-${glyph.name.lowercase()}-${color.removePrefix("#")}"
+        val bitmap = savedSprites.getOrPut(id) { MapIcons.savedGlyph(glyph, color) }
+        if (style != null && classicBadges.add(id)) style.addImage(id, bitmap)
+        scenery?.addSavedImage(id, bitmap)
+        return id
+    }
 
     private fun renderMine(style: Style?) {
         val s = model.settings
@@ -1881,11 +1892,14 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             for (p in s.saved.take(200)) {
                 if (!seenIds.add(p.id)) continue
                 val memberOf = folderByPlace[p.id]
-                val icon = if (memberOf.isNullOrEmpty()) {
-                    "mine-saved"
-                } else {
-                    val visibleFolder = memberOf.firstOrNull { it.showOnMap } ?: continue
-                    if (visibleFolder.colorHex in validColors) MapIcons.folderSprite(visibleFolder.colorHex) else "mine-saved"
+                val visibleFolder = memberOf?.firstOrNull { it.showOnMap }
+                if (!memberOf.isNullOrEmpty() && visibleFolder == null) continue
+                val color = visibleFolder?.colorHex?.takeIf { it in validColors } ?: PlaceFolder.palette.first()
+                val glyph = SavedGlyph.find(p.savedIcon) ?: SavedGlyph.find(visibleFolder?.icon)
+                val icon = when {
+                    glyph != null -> savedSprite(style, glyph, color)
+                    visibleFolder != null -> MapIcons.folderSprite(color)
+                    else -> "mine-saved"
                 }
                 items.add(Triple(p, icon, p.name))
             }

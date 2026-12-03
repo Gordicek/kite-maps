@@ -237,8 +237,6 @@ private fun EndpointsCard(
 ) {
     val points = state.orderedPlaces()
     var edit by remember { mutableStateOf(false) }
-    val session = AssistantSettings.session
-    var askAlong by remember(session, state.route?.id) { mutableStateOf(false) }
     AnimatedContent(compact, transitionSpec = {
         (fadeIn(tween(MAP_CARD_HEADER_MOTION_MS)) togetherWith fadeOut(tween(MAP_CARD_HEADER_MOTION_MS)))
             .using(SizeTransform(clip = true) { _, _ -> tween(MAP_CARD_MOTION_MS, easing = FastOutSlowInEasing) })
@@ -276,11 +274,6 @@ private fun EndpointsCard(
                             Spacer(Modifier.width(4.dp))
                             Text(stringResource(R.string.add_stop_title))
                         }
-                        if (session != null && state.route != null && state.stops.size < 8) TextButton({ askAlong = true }) {
-                            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(kt("Along the route", "Po cestě"))
-                        }
                         if (state.stops.size >= 2 && !state.stopsOptimized) TextButton({ model.optimizeStopOrder() }) {
                             Icon(Icons.Filled.AutoFixHigh, null, Modifier.size(17.dp))
                             Spacer(Modifier.width(4.dp))
@@ -296,12 +289,6 @@ private fun EndpointsCard(
         }
     }
     if (edit) RouteEditor(model, state) { edit = false }
-    if (askAlong && session != null) {
-        AlongRouteAssistant(initial = "", limit = null, onDismiss = { askAlong = false }) { words ->
-            askAlong = false
-            model.askAlongRoute(words, null, session)
-        }
-    }
 }
 
 private fun Place?.waypointName() = this?.name ?: kt("Your location", "Moje poloha")
@@ -2027,7 +2014,11 @@ fun StopPicker(model: AppModel) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(kt("Max detour", "Max. zajížďka"), Modifier.weight(1f), color = secondaryText)
                             DetourChoices(limit) { limit = it }
-                            if (session != null) AssistantChip { hideKeyboard(); askAlong = true }
+                            if (session != null) {
+                                Spacer(Modifier.width(6.dp))
+                                AssistChip({ hideKeyboard(); askAlong = true }, { Text(kt("AI along route", "AI po cestě")) },
+                                    leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, Modifier.size(16.dp)) })
+                            }
                         }
                     }
                 }, content = {
@@ -2144,7 +2135,6 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
             .padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (search.parking) "Parking near destination" else search.query.replaceFirstChar { it.titlecase() }, modifier = Modifier.weight(1f),
                 fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (search.assisted) AssistantOffButton()
             if (!search.parking) TextButton({ model.addingStop = true }) { Text(localizeLabel("Search")) }
             IconButton({ model.closeStopSearch() }) { Icon(Icons.Filled.Close, "Close stop search") }
         }

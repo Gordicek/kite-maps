@@ -41,6 +41,7 @@ data class Place(
     var fuelPrice: String? = null,
     var fuelStation: Boolean = false,
     var popularTimes: List<BusyDay> = emptyList(),
+    val savedIcon: String? = null,
 ) {
     /** The same nearby named feature across map and search providers. */
     fun matchesNearby(other: Place): Boolean {

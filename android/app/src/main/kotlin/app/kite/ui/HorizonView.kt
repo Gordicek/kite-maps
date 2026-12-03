@@ -88,12 +88,14 @@ internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> 
                         Text(kt("Looking up peaks and elevation…", "Načítám vrcholy a výšková data…"), color = secondaryText)
                     }
                     peaks == null -> {
-                        Text(kt("Peak data is temporarily unavailable.", "Data o vrcholech teď nejsou dostupná."), color = secondaryText)
+                        Text(kt("OpenStreetMap did not return peak data. Try again with a network connection.",
+                            "OpenStreetMap neposlal data o vrcholech. Zkuste to znovu s připojením k internetu."), color = secondaryText)
                         TextButton({ attempt++ }) { Text(kt("Try again", "Zkusit znovu")) }
                     }
                     else -> {
                         if (heading != null) HorizonPlot(visible, heading!!)
                         Text(when {
+                            peaks?.isEmpty() == true -> kt("There are no named peaks in the loaded area.", "V načtené oblasti nejsou pojmenované vrcholy.")
                             heading == null -> kt("Compass unavailable. Showing nearby peaks.", "Kompas není dostupný. Zobrazuji okolní vrcholy.")
                             visible.isEmpty() -> kt("No named peaks in this direction. Turn your phone to explore.",
                                 "Tímto směrem nejsou pojmenované vrcholy. Zkuste pootočit telefon.")

@@ -37,4 +37,12 @@ class PlaceFolderTests {
         assertEquals("#0F9D58", restored!!.colorHex)
         assertTrue(restored.showOnMap)
     }
+
+    @Test fun listAndPlaceIconRoundTripIndependently() {
+        val folder = PlaceFolder("Favorites", icon = "COFFEE")
+        val place = app.kite.core.Place("example", "Cafe", app.kite.core.LatLng(49.0, 17.0), "osm", savedIcon = "STAR")
+        assertEquals("COFFEE", PlaceFolder.fromMap(folder.toMap())?.icon)
+        assertEquals("STAR", PlaceCodec.decode(PlaceCodec.encode(place))?.savedIcon)
+        assertEquals(null, PlaceFolder.fromMap(folder.toMap() - "icon")?.icon)
+    }
 }

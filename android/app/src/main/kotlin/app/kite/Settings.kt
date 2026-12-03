@@ -711,6 +711,8 @@ object AppSettings {
             ?: setOf(OpenPlaceGroup.FUEL, OpenPlaceGroup.PARKING, OpenPlaceGroup.FOOD, OpenPlaceGroup.TOILETS) },
         { e, v -> e.putStringSet("navigationPlaceGroups", v.map { it.name }.toSet()) })
     var hikingTrails by bool("hikingTrails")
+    var horizonPeaksLayer by bool("horizonPeaksLayer")
+    var horizonPeaksEnabled by bool("horizonPeaksEnabled", true)
     var bikeTrails by bool("bikeTrails")
 
     private fun pathLayer(key: String, previousKey: String) = Pref(key, { prefs ->
@@ -918,10 +920,11 @@ object AppSettings {
 
     fun isSaved(p: Place) = savedEntry(p) != null
 
-    fun savePlace(p: Place, lists: Set<String>) {
+    fun savePlace(p: Place, lists: Set<String>, icon: String? = savedEntry(p)?.savedIcon ?: p.savedIcon) {
         val existing = savedEntry(p)
         val id = existing?.id ?: p.id
-        if (existing == null) saved = listOf(p) + saved
+        if (existing == null) saved = listOf(p.copy(savedIcon = icon)) + saved
+        else if (existing.savedIcon != icon) changeSavedIcon(id, icon)
         placeFolders = placeFolders.map { folder ->
             folder.copy(members = if (folder.id in lists) folder.members + id else folder.members - id)
         }
@@ -930,6 +933,11 @@ object AppSettings {
     fun toggleSaved(p: Place) {
         val existing = savedEntry(p)
         if (existing != null) removeSaved(existing.id) else savePlace(p, emptySet())
+    }
+
+    fun changeSavedIcon(id: String, icon: String?) {
+        val key = SavedGlyph.find(icon)?.name
+        saved = saved.map { if (it.id == id) it.copy(savedIcon = key) else it }
     }
 
     fun renameSaved(id: String, name: String) {
@@ -982,7 +990,7 @@ object PlaceCodec {
         "featuredReview" to p.featuredReview, "editorialSummary" to p.editorialSummary,
         "about" to p.about.map { mapOf("title" to it.title, "items" to it.items) },
         "featureId" to p.featureId, "placeId" to p.placeId, "distanceMeters" to p.distanceMeters,
-        "streetViewId" to p.streetViewHint?.id, "streetViewYaw" to p.streetViewHint?.yaw,
+        "savedIcon" to p.savedIcon, "streetViewId" to p.streetViewHint?.id, "streetViewYaw" to p.streetViewHint?.yaw,
     ).filterValues { it != null }
 
     fun fromMap(m: Map<String, Any?>): Place? {
@@ -1000,6 +1008,7 @@ object PlaceCodec {
             featuredReview = m["featuredReview"].text(), editorialSummary = m["editorialSummary"].text(),
             about = m["about"].asMaps()?.map { AboutSection(it["title"].text() ?: "", it["items"].asList()?.filterIsInstance<String>() ?: emptyList()) } ?: emptyList(),
             featureId = m["featureId"].text(), placeId = m["placeId"].text(), distanceMeters = m["distanceMeters"].num(),
+            savedIcon = SavedGlyph.find(m["savedIcon"].text())?.name,
             streetViewHint = m["streetViewId"].text()?.takeIf(StreetView::validId)?.let { StreetView.Hint(it, m["streetViewYaw"].num()) },
         )
     }

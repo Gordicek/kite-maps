@@ -9,9 +9,17 @@ object HorizonPeaks {
     data class Landmark(val summit: Summit, val meters: Double, val bearing: Double, val angle: Double?, val screened: Boolean)
 
     suspend fun find(origin: LatLng, locale: String): List<Summit>? {
-        val around = String.format(Locale.ROOT, "%d,%.5f,%.5f", RANGE_METERS, origin.lat, origin.lng)
-        val query = """[out:json][timeout:9];node["natural"="peak"]["name"](around:$around);out 2000;"""
-        return Overpass.queryLocal(query)?.let { parse(it, locale) }
+        val wide = fetch(origin, RANGE_METERS.toDouble(), locale)
+        if (!wide.isNullOrEmpty()) return wide
+        return fetch(origin, 15_000.0, locale) ?: wide
+    }
+
+    private suspend fun fetch(origin: LatLng, radius: Double, locale: String): List<Summit>? {
+        val box = OutdoorData.bounds(origin, radius)
+        val bounds = String.format(Locale.ROOT, "%.5f,%.5f,%.5f,%.5f", box.s, box.w, box.n, box.e)
+        val query = """[out:json][timeout:10];node["natural"="peak"]["name"]($bounds);out body 3500;"""
+        val response = Overpass.queryLocal(query) ?: return null
+        return parse(response, locale).filter { origin.distanceTo(it.at) <= radius }
     }
 
     internal fun parse(data: ByteArray, locale: String): List<Summit> =

@@ -523,6 +523,9 @@ object MapIcons {
         return images
     }
 
+    internal fun savedGlyph(glyph: SavedGlyph, colorHex: String): Bitmap =
+        dot(glyph.vector, android.graphics.Color.parseColor(colorHex))
+
     fun folderSprite(colorHex: String): String = PlaceFolder.spriteId(colorHex)
 
     fun registerImages(dark: Boolean, accentArgb: Int? = null, add: (String, Bitmap) -> Unit) {

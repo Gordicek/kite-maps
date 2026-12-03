@@ -79,6 +79,13 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
 
     private val badgeImages = LinkedHashMap<String, android.graphics.Bitmap>()
 
+    private val savedImages = mutableMapOf<String, android.graphics.Bitmap>()
+
+    fun addSavedImage(id: String, bitmap: android.graphics.Bitmap) {
+        if (savedImages.put(id, bitmap) === bitmap) return
+        style?.addImage(id, bitmap)
+    }
+
     fun addBadge(id: String, bitmap: android.graphics.Bitmap) {
         if (badgeImages[id] === bitmap) return
         if (badgeImages.size >= 300) {
@@ -197,6 +204,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         val st = style ?: return
         MapIcons.registerImages(look.dark) { id, bitmap -> st.addImage(id, bitmap) }
         badgeImages.forEach { (id, bitmap) -> st.addImage(id, bitmap) }
+        savedImages.forEach { (id, bitmap) -> st.addImage(id, bitmap) }
         MapIcons.registerMapPlaces(look.satellite) { id, bitmap -> st.addImage(id, bitmap) }
     }
 
@@ -1233,6 +1241,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     refreshRadar(loaded)
                     // A badge can first be requested while the renderer has no style to receive it.
                     badgeImages.forEach { (id, bitmap) -> loaded.addImage(id, bitmap) }
+                    savedImages.forEach { (id, bitmap) -> loaded.addImage(id, bitmap) }
                     val guidanceCamera = model.glide.followingCamera
                     val latestCamera = guidanceCamera ?: submittedCamera ?: model.map?.cameraPosition
                     submittedCamera = null

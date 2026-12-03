@@ -168,11 +168,7 @@ fun SavedPage(model: AppModel) {
         ).show()
     }
     var newName by remember { mutableStateOf("") }
-    var folderName by remember { mutableStateOf("") }
-    var folderColor by remember { mutableStateOf(PlaceFolder.palette.first()) }
-    var folderOnMap by remember { mutableStateOf(true) }
-    fun parseFolderColor(hexStr: String): Color =
-        runCatching { Color(android.graphics.Color.parseColor(hexStr)) }.getOrDefault(Color(0xFF0F9D58))
+    var choosingPlaceIcon by remember { mutableStateOf<Place?>(null) }
     fun go(p: Place) { model.tab = AppTab.MAP; model.openDirections(p) }
     fun show(p: Place) { model.tab = AppTab.MAP; model.openSaved(p) }
     fun distance(p: Place) = model.userLatLng?.let { Fmt.distance(it.distanceTo(p.location)) }
@@ -193,9 +189,6 @@ fun SavedPage(model: AppModel) {
                         }) { Icon(Icons.Filled.FileDownload, kt("Export GPX", "Exportovat GPX")) }
                     }
                     IconButton({
-                        folderName = folder.name
-                        folderColor = folder.colorHex
-                        folderOnMap = folder.showOnMap
                         editingFolder = true
                     }) { Icon(Icons.Filled.Edit, kt("Edit list", "Upravit složku")) }
                     IconButton({ removingFolder = true }) { Icon(Icons.Filled.Delete, localizeLabel("Delete list")) }
@@ -241,9 +234,6 @@ fun SavedPage(model: AppModel) {
                             }
                             Surface(
                                 onClick = {
-                                    folderName = ""
-                                    folderColor = PlaceFolder.palette[s.placeFolders.size % PlaceFolder.palette.size]
-                                    folderOnMap = true
                                     editingFolder = true
                                 },
                                 color = interfaceAccent.copy(alpha = 0.14f),
@@ -324,7 +314,7 @@ fun SavedPage(model: AppModel) {
                                         Modifier.padding(start = 62.dp),
                                         color = secondaryText.copy(alpha = 0.12f),
                                     )
-                                    val swatch = parseFolderColor(list.colorHex)
+                                    val swatch = savedColor(list.colorHex)
                                     val visLabel = if (list.showOnMap) kt("On map", "Na mapě") else kt("Hidden", "Skryto")
                                     Row(
                                         Modifier
@@ -342,7 +332,7 @@ fun SavedPage(model: AppModel) {
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
-                                                Icons.Filled.Folder,
+                                                (SavedGlyph.find(list.icon) ?: SavedGlyph.FOLDER).vector,
                                                 null,
                                                 tint = if (list.showOnMap) swatch else secondaryText,
                                                 modifier = Modifier.size(19.dp),
@@ -539,15 +529,17 @@ fun SavedPage(model: AppModel) {
                     Column(Modifier.clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom))
                         .background(interfaceSurface)) {
                         if (i > 0) HorizontalDivider(Modifier.padding(start = 78.dp))
-                        val itemColor = folder?.let { parseFolderColor(it.colorHex) }
-                            ?: s.placeFolders.firstOrNull { p.id in it.members }?.let { parseFolderColor(it.colorHex) }
+                        val itemColor = folder?.let { savedColor(it.colorHex) }
+                            ?: s.placeFolders.firstOrNull { p.id in it.members }?.let { savedColor(it.colorHex) }
                             ?: hex(0xF59E0B)
-                        SavedRow(p, Icons.Filled.Bookmark, itemColor, distance(p), { action ->
+                        val glyph = SavedGlyph.find(p.savedIcon) ?: SavedGlyph.find(folder?.icon) ?: SavedGlyph.BOOKMARK
+                        SavedRow(p, glyph.vector, itemColor, distance(p), { action ->
                             when (action) {
                                 0 -> { newName = p.name; renaming = p }
                                 1 -> if (folder == null) s.removeSaved(p.id) else s.toggleFolderMember(folder.id, p.id)
                                 2 -> assigning = p
                                 3 -> model.nameNewShortcut(p)
+                                4 -> choosingPlaceIcon = p
                             }
                         }, ::show, ::go)
                     }
@@ -565,7 +557,7 @@ fun SavedPage(model: AppModel) {
             confirmButton = { TextButton({ s.renameSaved(p.id, newName); renaming = null }) { Text(localizeLabel("Save")) } },
             dismissButton = { TextButton({ renaming = null }) { Text(localizeLabel("Cancel")) } })
     }
-    assigning?.let { place ->
+    assigning?.takeUnless { editingFolder }?.let { place ->
         AlertDialog(onDismissRequest = { assigning = null }, title = { Text("Lists for ${place.name}") }, text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                 s.placeFolders.forEach { list ->
@@ -577,50 +569,28 @@ fun SavedPage(model: AppModel) {
             }
         }, confirmButton = { TextButton({ assigning = null }) { Text(localizeLabel("Done")) } },
             dismissButton = { TextButton({
-                folderName = ""
-                folderColor = PlaceFolder.palette[s.placeFolders.size % PlaceFolder.palette.size]
-                folderOnMap = true
                 editingFolder = true
             }) { Text(localizeLabel("New list")) } })
     }
-    if (editingFolder) AlertDialog(
-        onDismissRequest = { editingFolder = false },
-        title = { Text(if (folder == null || assigning != null) kt("New list", "Nová složka") else kt("Edit list", "Upravit složku")) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                OutlinedTextField(folderName, { folderName = it }, singleLine = true, label = { Text(localizeLabel("Name")) },
-                    modifier = Modifier.fillMaxWidth())
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(kt("Pin color on map", "Barva špendlíku na mapě"), fontSize = KType.caption, color = secondaryText, fontWeight = FontWeight.SemiBold)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PlaceFolder.palette.forEach { hexColor ->
-                            val selected = folderColor.equals(hexColor, ignoreCase = true)
-                            val c = parseFolderColor(hexColor)
-                            Box(Modifier.size(34.dp).clip(CircleShape).background(c)
-                                .then(if (selected) Modifier.border(2.5.dp, primaryText, CircleShape) else Modifier)
-                                .clickable { folderColor = hexColor }, contentAlignment = Alignment.Center) {
-                                if (selected) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-                Row(Modifier.fillMaxWidth().clickable { folderOnMap = !folderOnMap },
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(kt("Show pins on map", "Zobrazovat místa na mapě"), color = primaryText, fontWeight = FontWeight.Medium)
-                    Switch(folderOnMap, { folderOnMap = it })
-                }
-            }
-        },
-        confirmButton = { TextButton({
-            val assigned = assigning
-            s.placeFolders = if (folder == null || assigned != null) {
-                s.placeFolders + PlaceFolder(folderName.trim(), setOfNotNull(assigned?.id), colorHex = folderColor, showOnMap = folderOnMap)
-            } else s.placeFolders.map {
-                if (it.id == folder.id) it.copy(name = folderName.trim(), colorHex = folderColor, showOnMap = folderOnMap) else it
-            }
+    choosingPlaceIcon?.let { place ->
+        val list = folder ?: s.placeFolders.firstOrNull { place.id in it.members }
+        SavedPlaceIconEditor(place.name, place.savedIcon, SavedGlyph.find(list?.icon) ?: SavedGlyph.BOOKMARK,
+            savedColor(list?.colorHex ?: PlaceFolder.palette.first()), close = { choosingPlaceIcon = null }) { icon ->
+            s.changeSavedIcon(place.id, icon)
+            choosingPlaceIcon = null
+        }
+    }
+    if (editingFolder) {
+        val assigned = assigning
+        val existing = folder.takeIf { assigned == null }
+        SavedListEditor(existing, place = assigned?.name, defaultColor = PlaceFolder.palette[s.placeFolders.size % PlaceFolder.palette.size],
+            close = { editingFolder = false }) { edited ->
+            s.placeFolders = if (existing == null) {
+                s.placeFolders + edited.copy(members = setOfNotNull(assigned?.id))
+            } else s.placeFolders.map { if (it.id == existing.id) edited else it }
             editingFolder = false
-        }, enabled = folderName.isNotBlank()) { Text(localizeLabel("Save")) } },
-        dismissButton = { TextButton({ editingFolder = false }) { Text(localizeLabel("Cancel")) } })
+        }
+    }
     if (removingFolder && folder != null) AlertDialog(
         onDismissRequest = { removingFolder = false },
         title = { Text("Delete ${folder.name}?") },
@@ -693,6 +663,8 @@ private fun SavedRow(p: Place, icon: ImageVector, color: Color, distance: String
         }
         if (edit != null) DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem(text = { Text(localizeLabel("Rename")) }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { menu = false; edit(0) })
+            DropdownMenuItem(text = { Text(kt("Choose icon", "Vybrat ikonu")) }, leadingIcon = { Icon(Icons.Filled.Place, null) },
+                onClick = { menu = false; edit(4) })
             DropdownMenuItem(text = { Text(localizeLabel("Lists")) }, leadingIcon = { Icon(Icons.Filled.Folder, null) }, onClick = { menu = false; edit(2) })
             DropdownMenuItem(text = { Text(localizeLabel("Add shortcut")) }, leadingIcon = { Icon(Icons.Filled.AddLocationAlt, null) },
                 onClick = { menu = false; edit(3) })
@@ -2029,6 +2001,13 @@ private fun MapRenderingSettings(openProvider: () -> Unit) {
 
 @Composable
 private fun MapContentSettings() {
+    SettingsGroup(kt("Outdoors", "Turistika"), searchAnchor = "Horizon Peaks") {
+        ToggleRow(kt("Horizon Peaks", "Vrcholy na obzoru"),
+            Icons.Filled.Landscape, 0x287D65, AppSettings.horizonPeaksEnabled,
+            detail = kt("Available in detailed layers and the Hiking preset.", "Dostupné v podrobných vrstvách a předvolbě Turistika.")) {
+            AppSettings.horizonPeaksEnabled = it
+        }
+    }
     val s = AppSettings
     var editOpenPlaces by rememberSaveable { mutableStateOf(false) }
     val placeOptions = buildList {

@@ -158,6 +158,7 @@ data class PlaceFolder(
     val id: String = UUID.randomUUID().toString(),
     val colorHex: String = "#0F9D58",
     val showOnMap: Boolean = true,
+    val icon: String? = null,
 ) {
     fun toMap() = mapOf(
         "id" to id,
@@ -165,6 +166,7 @@ data class PlaceFolder(
         "members" to members.toList(),
         "colorHex" to colorHex,
         "showOnMap" to showOnMap,
+        "icon" to icon,
     )
     companion object {
         val palette = listOf(
@@ -180,6 +182,7 @@ data class PlaceFolder(
                 id = m["id"] as? String ?: return null,
                 colorHex = (m["colorHex"] as? String)?.takeIf(MapPalette::isColor) ?: "#0F9D58",
                 showOnMap = (m["showOnMap"] as? Boolean) ?: true,
+                icon = SavedGlyph.find(m["icon"] as? String)?.name,
             )
         }
     }

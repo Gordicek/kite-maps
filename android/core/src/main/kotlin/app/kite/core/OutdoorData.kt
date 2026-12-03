@@ -89,6 +89,27 @@ object OutdoorData {
             .sortedBy { it.location.distanceTo(at) }.take(if (kind == null) 300 else 35)
     }
 
+    suspend fun climbingGyms(at: LatLng, radius: Double): List<Place> = withContext(Dispatchers.Default) {
+        val box = bounds(at, radius.coerceAtMost(25_000.0))
+        val b = String.format(java.util.Locale.US, "%.5f,%.5f,%.5f,%.5f", box.s, box.w, box.n, box.e)
+        val query = """[out:json][timeout:7];(
+            nwr["sport"~"(^|;)climbing(;|$)"]["leisure"~"^(sports_centre|fitness_centre|pitch)$"]["name"]($b);
+            nwr["sport"="climbing"]["indoor"="yes"]["name"]($b);
+            nwr["climbing:boulder"="yes"]["leisure"]["name"]($b);
+        );out center 80;"""
+        val content = Overpass.queryLocal(query) ?: return@withContext emptyList()
+        Json.obj(content)?.get("elements").asMaps().orEmpty().mapNotNull { row ->
+            val tags = row["tags"].asMap().orEmpty()
+            if (tags["access"] in setOf("private", "no")) return@mapNotNull null
+            val coord = point(row["center"].asMap() ?: row) ?: return@mapNotNull null
+            if (coord.distanceTo(at) > radius) return@mapNotNull null
+            val id = row["id"].long() ?: return@mapNotNull null
+            val name = tags["name"] as? String ?: return@mapNotNull null
+            Place("osm:${(row["type"] as? String)?.firstOrNull()?.uppercaseChar() ?: 'N'}$id", name, coord, "osm",
+                category = "Rock climbing gym", website = tags["website"] as? String)
+        }
+    }
+
     fun parsePlaces(data: ByteArray): List<Place> = Json.obj(data)?.get("elements").asMaps().orEmpty().mapNotNull { row ->
         val tags = row["tags"].asMap() ?: return@mapNotNull null
         if (tags["access"] in setOf("private", "no")) return@mapNotNull null

@@ -438,7 +438,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 trailingIconContentColor = secondaryText,
             )
             val placesColors = commuteColors
-            if (idle && !showCategories && !searchOpen && model.resumeOffer == null) {
+            if (s.horizonPeaksEnabled && s.horizonPeaksLayer && idle && !showCategories && !searchOpen && model.resumeOffer == null) {
                 AssistChip(onClick = { horizonOpen = true },
                     label = { Text(kt("Horizon Peaks", "Vrcholy na obzoru")) },
                     leadingIcon = { Icon(Icons.Filled.Landscape, null, Modifier.size(18.dp)) },
@@ -638,7 +638,10 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
         }
     }
     if (nearbyDepartures) NearbyDepartures(model) { nearbyDepartures = false }
-    if (horizonOpen) HorizonView(model, horizon) { horizonOpen = false }
+    if (horizonOpen && s.horizonPeaksEnabled && s.horizonPeaksLayer) HorizonView(model, horizon) { horizonOpen = false }
+    LaunchedEffect(s.horizonPeaksEnabled, s.horizonPeaksLayer) {
+        if (!s.horizonPeaksEnabled || !s.horizonPeaksLayer) horizonOpen = false
+    }
 }
 
 /** "Centre on me", with sharing and parking on a long press. */

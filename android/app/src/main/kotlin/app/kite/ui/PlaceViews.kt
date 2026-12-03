@@ -401,11 +401,34 @@ private fun SavePlaceDialog(place: Place, close: () -> Unit, shortcut: () -> Uni
         mutableStateOf(settings.placeFolders.filter { existing?.id in it.members }.map { it.id }.toSet())
     }
     var creating by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
+    var choosingIcon by remember { mutableStateOf(false) }
+    var icon by remember(place.id) { mutableStateOf(existing?.savedIcon) }
     var pendingFolders by remember { mutableStateOf<List<PlaceFolder>>(emptyList()) }
+    val folders = settings.placeFolders + pendingFolders
+    val currentFolder = folders.firstOrNull { it.id in selected }
+    val fallback = SavedGlyph.find(currentFolder?.icon) ?: SavedGlyph.BOOKMARK
+    val swatch = savedColor(currentFolder?.colorHex ?: PlaceFolder.palette.first())
+    if (creating) {
+        SavedListEditor(null, place = place.name, defaultColor = PlaceFolder.palette[folders.size % PlaceFolder.palette.size],
+            close = { creating = false }) { folder ->
+            pendingFolders = pendingFolders + folder
+            selected = selected + folder.id
+            creating = false
+        }
+        return
+    }
+    if (choosingIcon) {
+        SavedPlaceIconEditor(place.name, icon, fallback, swatch, close = { choosingIcon = false }) {
+            icon = it
+            choosingIcon = false
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text(if (existing == null) "Save place" else "Saved lists") },
+        containerColor = interfaceSheet,
+        shape = MaterialTheme.shapes.extraLarge,
+        title = { Text(if (existing == null) kt("Save place", "Uložit místo") else kt("Saved place", "Uložené místo")) },
         text = {
             Column(Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -416,41 +439,37 @@ private fun SavePlaceDialog(place: Place, close: () -> Unit, shortcut: () -> Uni
                     Spacer(Modifier.width(8.dp))
                     Text(localizeLabel("Add shortcut"))
                 }
-                for (folder in settings.placeFolders + pendingFolders) {
+                Surface(onClick = { choosingIcon = true }, color = interfaceSurface, shape = MaterialTheme.shapes.large) {
+                    Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        SavedGlyphBadge(SavedGlyph.find(icon) ?: fallback, swatch)
+                        Text(kt("Place icon", "Ikona místa"), Modifier.weight(1f), color = primaryText)
+                        Icon(Icons.Filled.Edit, null, Modifier.size(18.dp), tint = interfaceAccentText)
+                    }
+                }
+                for (folder in folders) {
                     val checked = folder.id in selected
                     Row(Modifier.fillMaxWidth().toggleable(checked, role = androidx.compose.ui.semantics.Role.Checkbox) {
                         selected = if (it) selected + folder.id else selected - folder.id
                     }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked, onCheckedChange = null, modifier = Modifier.padding(end = 14.dp))
-                        Text(folder.name, color = primaryText)
+                        SavedGlyphBadge(SavedGlyph.find(folder.icon) ?: SavedGlyph.FOLDER, savedColor(folder.colorHex))
+                        Text(folder.name, Modifier.padding(start = 8.dp), color = primaryText)
                     }
                 }
-                if (creating) {
-                    OutlinedTextField(name, { name = it }, label = { Text(localizeLabel("List name")) }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth())
-                    Row {
-                        TextButton({ creating = false }) { Text(localizeLabel("Cancel")) }
-                        TextButton({
-                            val folder = PlaceFolder(name.trim())
-                            pendingFolders = pendingFolders + folder
-                            selected = selected + folder.id
-                            name = ""
-                            creating = false
-                        }, enabled = name.isNotBlank()) { Text(localizeLabel("Add list")) }
-                    }
-                } else TextButton({ name = ""; creating = true }) {
+                TextButton({ creating = true }) {
                     Icon(Icons.Filled.CreateNewFolder, null)
                     Spacer(Modifier.width(6.dp))
-                    Text(localizeLabel("New list"))
+                    Text(localizeLabel("Add list"))
                 }
             }
         },
         confirmButton = {
             TextButton({
                 settings.placeFolders = settings.placeFolders + pendingFolders
-                settings.savePlace(place, selected)
+                settings.savePlace(place, selected, icon)
                 close()
-            }, enabled = !creating) { Text(if (existing == null && selected.isEmpty()) "Save place" else "Save") }
+            }) { Text(localizeLabel("Save")) }
         },
         dismissButton = {
             if (existing != null) TextButton({ settings.removeSaved(existing.id); close() }) { Text(localizeLabel("Remove saved place")) }

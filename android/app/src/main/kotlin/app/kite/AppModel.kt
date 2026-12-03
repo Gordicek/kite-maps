@@ -1781,6 +1781,7 @@ class AppModel {
                     val fuel = OutdoorData.kind(q) == "fuel"
                     val sourcePlaces = if (fuel) FuelPrices.rankedStations(found, userLatLng ?: origin) else found
                     val candidates = sourcePlaces.mapNotNull { p ->
+                        if (intent?.matches(p) == false) return@mapNotNull null
                         if (p.id == destinationId || existing.any(p::matchesNearby)) return@mapNotNull null
                         if (span <= 1 || window.size < 2) {
                             val distance = origin.distanceTo(p.location)

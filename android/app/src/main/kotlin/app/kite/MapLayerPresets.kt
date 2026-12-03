@@ -12,7 +12,7 @@ internal enum class MapLayer(val setting: kotlin.reflect.KMutableProperty0<Boole
     RADAR(AppSettings::rainRadar), BUILDINGS(AppSettings::mapBuildings), TERRAIN_3D(AppSettings::terrain3D),
     HILLSHADE(AppSettings::terrain), TREES(AppSettings::mapTrees), LAMPS(AppSettings::streetLamps),
     GOOGLE_PLACES(AppSettings::googleMapPlaces), OSM_PLACES(AppSettings::openMapPlaces),
-    STREET_VIEW(AppSettings::streetViewCoverage);
+    STREET_VIEW(AppSettings::streetViewCoverage), HORIZON_PEAKS(AppSettings::horizonPeaksLayer);
 
     private val bit get() = 1 shl ordinal
     var shown: Boolean
@@ -33,7 +33,7 @@ internal enum class LayerPreset(vararg layers: MapLayer) {
     CUSTOM,
     DRIVE(MapLayer.TRAFFIC, MapLayer.REPORTS, MapLayer.SPEED_CAMERAS, MapLayer.BUILDINGS),
     CITY(MapLayer.TRANSIT, MapLayer.FOOTPATHS, MapLayer.GOOGLE_PLACES, MapLayer.OSM_PLACES, MapLayer.BUILDINGS, MapLayer.TREES),
-    HIKE(MapLayer.HIKING, MapLayer.TERRAIN_3D, MapLayer.HILLSHADE, MapLayer.RADAR),
+    HIKE(MapLayer.HIKING, MapLayer.TERRAIN_3D, MapLayer.HILLSHADE, MapLayer.RADAR, MapLayer.HORIZON_PEAKS),
     BIKE(MapLayer.CYCLING, MapLayer.CYCLEWAYS, MapLayer.HILLSHADE),
     WALK(MapLayer.FOOTPATHS, MapLayer.GOOGLE_PLACES, MapLayer.OSM_PLACES, MapLayer.BUILDINGS, MapLayer.TREES);
 

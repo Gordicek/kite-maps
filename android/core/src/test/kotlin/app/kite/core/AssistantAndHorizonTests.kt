@@ -39,6 +39,26 @@ class AssistantAndHorizonTests {
         assertNull(MapAssistant.explicitLimit("a café open for another 30 minutes"))
     }
 
+    @Test fun requestsForTheNearestShellKeepTheBrandAndSortByProximity() {
+        val raw = mapOf("terms" to listOf("fuel stations"))
+        val intent = MapAssistant.queryFromAnswer("najdi mi nejbližší Shell benzínku", raw, "cs-CZ")
+        fun place(name: String) = Place(name, name, LatLng(49.0, 17.0), "osm", category = "Fuel station")
+        assertTrue(intent.nearest)
+        assertTrue(intent.matches(place("Shell Olomouc")))
+        assertFalse(intent.matches(place("ORLEN Olomouc")))
+        assertFalse(intent.matches(place("Shellfish")))
+        assertEquals("Shell fuel station", intent.terms.first())
+    }
+
+    @Test fun aBoulderingRequestUsesLocalAndInternationalTerms() {
+        val intent = MapAssistant.queryFromAnswer("najdi mi boulder lezeckou stěnu v okolí", emptyMap(), "cs-CZ")
+        assertTrue(intent.climbingGym)
+        assertTrue("lezecká stěna" in intent.terms)
+        assertTrue("rock climbing gym" in intent.terms)
+        assertTrue(intent.matches(Place("1", "Hangar", LatLng(49.0, 17.0), "osm", category = "Rock climbing gym")))
+        assertFalse(intent.matches(Place("2", "Sport Shop", LatLng(49.0, 17.0), "osm", category = "Sporting goods")))
+    }
+
     @Test fun matrixSubtractsTheBaselineForEachCandidate() {
         val response = """{"code":"Ok","durations":[[120,2,160,1],[2,30,1,80],[0,2,90,1],[2,0,1,null]]}"""
         assertEquals(listOf(50.0, null), OSRM.parseDetours(response.toByteArray(), 2, individualEntries = true))
