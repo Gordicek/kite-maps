@@ -78,4 +78,21 @@ class AssistantAndHorizonTests {
         assertEquals(HorizonPeaks.Summit(123L, "Hora", LatLng(49.0, 17.02), 715.0),
             HorizonPeaks.parse(raw.toByteArray(), "cs-CZ").single())
     }
+
+    @Test fun cameraProjectionUsesBearingElevationAndDeclinationTogether() {
+        // Device right points east, the top points up and the rear camera points north.
+        val matrix = listOf(1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0)
+        val pose = HorizonPeaks.Pose(matrix, declination = 5.0)
+        assertEquals(HorizonPeaks.ViewPoint(.5, .5), HorizonPeaks.project(5.0, 0.0, pose, .6, .9))
+        val peak = assertNotNull(HorizonPeaks.project(15.0, 8.0, pose, .6, .9))
+        assertTrue(peak.x > .5)
+        assertTrue(peak.y < .5)
+        assertNull(HorizonPeaks.project(185.0, 0.0, pose, .6, .9))
+    }
+
+    @Test fun commonRequestsCanStartMapSearchWithoutWaitingForTheModel() {
+        assertTrue(MapAssistant.quickQuery("najdi mi boulder lezeckou stěnu v okolí", "cs")?.climbingGym == true)
+        assertEquals("Shell", MapAssistant.quickQuery("nejbližší čerpací stanice Shell", "cs")?.requiredName)
+        assertNull(MapAssistant.quickQuery("boulder centrum nebo restaurace", "cs"))
+    }
 }

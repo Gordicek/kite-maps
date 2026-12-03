@@ -30,6 +30,15 @@ object OpenMapStyle {
         val rev = refreshRevision
         return if (rev > 0) "$TILEJSON?w=${year}w${week}&r=$rev" else "$TILEJSON?w=${year}w${week}"
     }
+    const val RAIL_BASE = "kite-rail-base"
+    const val RAIL_FILTER = """["match",["get","class"],["rail","transit"],true,false]"""
+    const val RAIL_WIDTH = """["interpolate",["linear"],["zoom"],9,1.3,13,2.4,17,4.4]"""
+    fun railBasePaint(dark: Boolean) = if (dark) {
+        """["match",["get","class"],"transit","#51D1C4","#AFA0F8"]"""
+    } else {
+        """["match",["get","class"],"transit","#087E78","#6751AE"]"""
+    }
+
     const val HIKING = "kite-hiking"
     const val CYCLING = "kite-cycling"
     const val WALK_PATHS = "kite-walk-paths"

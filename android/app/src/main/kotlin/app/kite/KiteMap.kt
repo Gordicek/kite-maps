@@ -923,8 +923,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         MapIcons.swapPuck(style, dark, runCatching { turnArrowAccentHex?.let(Color::parseColor) }.getOrNull())
         (style.getLayer("vela-transit-ride") as? LineLayer)?.setProperties(lineColor(raw(transitPaint(dark))))
         (style.getLayer(RIDE_STOPS) as? CircleLayer)?.setProperties(circleColor(raw(transitPaint(dark))))
-        (style.getLayer("vela-transit-walk") as? LineLayer)?.setProperties(lineColor(c(if (dark) 0xC8D6E6 else 0x5F6368)))
+        (style.getLayer("vela-transit-walk") as? LineLayer)?.setProperties(lineColor(c(if (dark) 0xEDF6FF else 0x5F6368)))
         (style.getLayer("vela-transit-edge") as? LineLayer)?.setProperties(lineColor(c(if (dark) 0x0B121C else 0xFFFFFF, 0.93f)))
+        (style.getLayer(OpenMapStyle.RAIL_BASE) as? LineLayer)?.setProperties(lineColor(raw(OpenMapStyle.railBasePaint(dark))))
+        (style.getLayer("vela-rail") as? LineLayer)?.setProperties(lineColor(raw(transitPaint(dark))))
         (style.getLayer("vela-rail-case") as? LineLayer)?.setProperties(lineColor(if (dark) c(0x000000, 0.9f) else c(0xFFFFFF, 0.9f)))
         val text = if (dark) c(0xD5D8DD) else c(0x202124)
         val halo = if (dark) c(0x171A20) else Color.WHITE
@@ -1198,18 +1200,22 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             request == null || (time - request.at >= 1_200 &&
                 (request.center.distanceTo(center) > distance || time - request.at >= 240_000))
         val wide = camera.zoom < 14.0
-        if (s.transitLines && camera.zoom >= TRANSIT_STOPS_ZOOM && transitStopsJob?.isActive != true &&
+        if (s.transitLines && camera.zoom >= TRANSIT_STOPS_ZOOM &&
             (wide != stopRequestWide || due(stopRequest, if (wide) 1_700.0 else 850.0))) {
+            transitStopsJob?.cancel()
             val request = ViewRequest(center, time)
             stopRequest = request
             stopRequestWide = wide
             transitStopsJob = scope.launch {
-                delay(80)
-                val found = runCatching {
+                val found = try {
                     Transitous.stops(OutdoorData.bounds(center, if (wide) 3_600.0 else 2_000.0))
                         ?.let(Transitous::mapStopPlaces)?.sortedBy { it.location.distanceTo(center) }
                         ?.take(if (wide) 60 else 95)
-                }.getOrNull()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
                 if (map !== m || stopRequest != request) return@launch
                 if (found != null) {
                     transitStops = found
@@ -1302,8 +1308,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             val diskHit = if (!driving) withContext(Dispatchers.IO) {
                 AmbientPlacesCache.lookup(context, center, zoomBucket, maxDistanceMeters = maxOf(distance * 1.6, span * 0.45))
             } else null
-            var shown = publish(old, diskHit?.places ?: cached?.places.orEmpty(), settled = diskHit?.fresh == true)
-            if (diskHit != null && diskHit.fresh) {
+            val coversView = diskHit?.let { hit ->
+                hit.fresh && hit.places.asSequence().filter { it.location.distanceTo(center) <= radius * .55 }.take(8).count() >= 8
+            } == true
+            var shown = publish(old, diskHit?.places ?: cached?.places.orEmpty(), settled = coversView)
+            if (coversView) {
                 if (googleArea == request) {
                     googleRetryAt = now() + 240_000
                     googlePlacesCache[request] = PlaceBatch(shown, googleRetryAt)
@@ -1312,11 +1321,13 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             }
             val found = ArrayList<Place>()
             var initialPublished = false
-            // Single prioritized parallel stream so the first fast wave + final settled set cause at most 2 GeoJSON updates per pan.
+            var refreshPublished = false
+            var initialAt = 0L
+            // Paint the first nonempty batch. Allow one follow-up during a slow category tail.
             val batches = Channel<List<Place>>(terms.size)
-            val gate = Semaphore(2)
+            val gate = Semaphore(4)
             val primarySet = primaryTerms.toSet()
-            for (term in terms) launch(Dispatchers.IO) {
+            for (term in terms) launch(Dispatchers.IO, kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 val pageSize = if (term in primarySet) 50 else 35
                 val places = try {
                     gate.withPermit { GoogleClient.shared.searchAmbient(term, center, span, pageSize = pageSize) }
@@ -1331,12 +1342,14 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 val chunk = batches.receive()
                 if (chunk.isNotEmpty()) found += chunk
                 val finished = batch == terms.lastIndex
-                val readyForInitial = !initialPublished && (found.size >= 15 || (batch >= 2 && found.isNotEmpty()))
-                if (!finished && !readyForInitial) return@repeat
-                if (!finished) initialPublished = true
+                val first = !initialPublished && chunk.isNotEmpty()
+                val followUp = initialPublished && !refreshPublished && chunk.isNotEmpty() && now() - initialAt >= 350
+                if (!finished && !first && !followUp) return@repeat
+                if (first) { initialPublished = true; initialAt = now() }
+                if (followUp) refreshPublished = true
                 shown = publish(shown, found, settled = finished)
             }
-            // Vela-style cold-start heal: if Google returned a "slim" response stripping review counts, retry "places" once.
+            // Review-count enrichment follows the visible results and never blocks the first map paint.
             val rated = found.count { it.rating != null }
             val missingCounts = found.count { it.rating != null && (it.reviewCount ?: 0) == 0 }
             if (!driving && rated >= 6 && missingCounts * 2 > rated && googleArea == request) {
@@ -1409,6 +1422,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val openSource = if (style.getSource("openmaptiles") != null) "openmaptiles" else OpenMapStyle.SOURCE.also {
             style.addSource(VectorSource(it, OpenMapStyle.tileJsonUrl()))
         }
+        val baseRail = LineLayer(OpenMapStyle.RAIL_BASE, openSource).withSourceLayer("transportation")
+            .withFilter(raw(OpenMapStyle.RAIL_FILTER)).withProperties(
+                lineColor(raw(OpenMapStyle.railBasePaint(dark))), lineWidth(raw(OpenMapStyle.RAIL_WIDTH)),
+                lineOpacity(0.90f), lineCap(Property.LINE_CAP_ROUND), visibility(Property.NONE),
+            ).also { it.minZoom = 9f }
+        firstSymbolLayer(style)?.let { style.addLayerBelow(baseRail, it) } ?: style.addLayer(baseRail)
         style.addLayer(SymbolLayer(OpenMapStyle.POIS, openSource).withSourceLayer("poi").withProperties(
             iconImage(raw(OpenMapStyle.icon)), iconSize(0.73f), iconPadding(poiDensity.iconPadding.toFloat()), textOptional(true),
             textField(step(zoom(), literal(""), stop(15, coalesce(get("name"), literal(""))))),
@@ -1486,7 +1505,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             line("kite-path-section-fill", "kite-path-section", c(0xE56C16), 10f)).forEach { insert(it) }
 
         src("vela-transit")
-        val walk = line("vela-transit-walk", "vela-transit", c(if (dark) 0xC8D6E6 else 0x5F6368), 5f).withProperties(lineDasharray(arrayOf(0.1f, 1.8f)))
+        val walk = line("vela-transit-walk", "vela-transit", c(if (dark) 0xEDF6FF else 0x5F6368), 5.2f)
+            .withProperties(lineDasharray(arrayOf(0.6f, 1.3f)))
         walk.setFilter(eq(get("walk"), literal(1)))
         val rideEdge = line("vela-transit-edge", "vela-transit", c(if (dark) 0x0B121C else 0xFFFFFF, 0.93f), 11f)
         rideEdge.setFilter(eq(get("walk"), literal(0)))
@@ -1498,7 +1518,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
         src("vela-rail")
         val railCase = line("vela-rail-case", "vela-rail", if (dark) c(0x000000, 0.9f) else c(0xFFFFFF, 0.9f), 5.5f)
-        val rail = line("vela-rail", "vela-rail", Color.GRAY, 3.2f).withProperties(lineColor(toColor(get("color"))))
+        val rail = line("vela-rail", "vela-rail", Color.GRAY, 3.4f).withProperties(lineColor(raw(transitPaint(dark))))
         for (l in listOf(railCase, rail)) { l.minZoom = 10f; l.setProperties(visibility(Property.NONE)); insert(l) }
 
         src("kite-measure")
@@ -1771,7 +1791,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         surveillanceWasOn = s.surveillanceCameras
         visible(style, "vela-terrain", s.terrain && !s.satellite)
         visible(style, SV_COVERAGE, (s.streetViewCoverage || model.streetView != null) && !s.noGoogle && s.welcomed)
-        for (id in listOf("vela-rail", "vela-rail-case")) visible(style, id, s.transitLines && !navigating && scenery?.ready != true)
+        for (id in listOf(OpenMapStyle.RAIL_BASE, "vela-rail", "vela-rail-case")) visible(style, id, s.transitLines && !navigating && scenery?.ready != true)
         val guidance = navigating || driving
         if (styledGuidance != guidance) {
             if (!showingMapbox) repaint()
@@ -2089,9 +2109,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
     }
 
+    private var railRequestedBox: RailBox? = null
+
     /** Fetch and publish a bounded rail overlay after camera motion settles. */
     fun loadRail(m: MapLibreMap) {
-        if (!model.settings.transitLines || model.isGuiding || viewportMoving || railFetch?.isActive == true || now() < railRetryAt) return
+        if (!model.settings.transitLines || model.isGuiding || viewportMoving ) return
         val camera = model.visibleCamera?.invoke() ?: m.cameraPosition
         if (camera.zoom < 11.2) return
         val center = camera.target?.kite() ?: return
@@ -2100,15 +2122,24 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val bounds = OutdoorData.bounds(center, radiusMeters)
         val latMargin = ((bounds.n - bounds.s) * 0.5).coerceIn(0.012, 0.085)
         val lonMargin = ((bounds.e - bounds.w) * 0.5).coerceIn(0.016, 0.14)
-        railBox?.let { box ->
-            if (center.lat in (box.s + latMargin * 0.20)..(box.n - latMargin * 0.20) &&
-                center.lng in (box.w + lonMargin * 0.20)..(box.e - lonMargin * 0.20) && abs(z - box.z) < 3) return
-        }
+        fun covers(box: RailBox): Boolean =
+            center.lat in (box.s + latMargin * 0.20)..(box.n - latMargin * 0.20) &&
+                center.lng in (box.w + lonMargin * 0.20)..(box.e - lonMargin * 0.20) && abs(z - box.z) < 3
+        if (railBox?.let(::covers) == true) return
+        if (railRequestedBox?.let(::covers) == true && (railFetch?.isActive == true || now() < railRetryAt)) return
         val box = RailBox((center.lat - latMargin).coerceAtLeast(-85.0), (center.lng - lonMargin).coerceAtLeast(-180.0),
             (center.lat + latMargin).coerceAtMost(85.0), (center.lng + lonMargin).coerceAtMost(180.0), z)
         if (box.s >= box.n || box.w >= box.e) return
+        railFetch?.cancel()
+        railRequestedBox = box
         railFetch = scope.launch {
-            val lines = runCatching { Transitous.lines(box.s, box.w, box.n, box.e, z) }.getOrNull()
+            val lines = try {
+                Transitous.lines(box.s, box.w, box.n, box.e, z)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             val features = if (lines != null) withContext(Dispatchers.Default) {
                 var budget = if (z <= 12) 1_600 else 2_800
                 buildList<Feature> {
@@ -2117,20 +2148,20 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                             if (budget < 2 || size >= 90) return@buildList
                             val points = Overpass.thinTo(piece, min(budget, if (z <= 12) 32 else 56))
                             budget -= points.size
-                            if (points.size >= 2) add(polyline(points, mapOf("color" to hex(line.color))))
+                            if (points.size >= 2) add(polyline(points, mapOf("color" to hex(line.color),
+                                "colorNight" to hex(NavigationDrawing.nightTransit(line.color)))))
                         }
                     }
                 }
             } else null
-            if (map !== m || !model.settings.transitLines) return@launch
+            if (map !== m || railRequestedBox != box || !model.settings.transitLines) return@launch
             railRetryAt = now() + if (features == null) 3_500 else 1_200
             if (features != null) {
                 railBox = box
                 railFeatures = features
                 if (viewportMoving) railPublishPending = true else setShape(m.style, "vela-rail", features)
             } else {
-                delay(3_500)
-                if (map === m && model.settings.transitLines && !model.isGuiding && !viewportMoving) loadRail(m)
+                queueViewportRefresh(delayMillis = 3_600)
             }
         }
     }
@@ -2542,7 +2573,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             }
             setShape(style, "vela-transit", legs.filter { it.second.size >= 2 }.map { (leg, path, focused) ->
                 polyline(path, mapOf("walk" to if (leg.isWalk) 1 else 0, "color" to hex(leg.mapColor),
-                    "colorNight" to hex(NavigationDrawing.nightTransit(leg.mapColor)), "opacity" to if (focused) 1.0 else 0.30))
+                    "colorNight" to hex(NavigationDrawing.nightTransit(leg.mapColor)), "opacity" to if (focused) 1.0 else 0.54))
             })
         }
         val r = main

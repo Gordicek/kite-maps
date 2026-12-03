@@ -293,7 +293,11 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     }
 
     fun showTransit(show: Boolean) {
-        style?.setStyleLayerProperty("kite-rail", "visibility", Value.valueOf(if (show) "visible" else "none"))
+        val st = style ?: return
+        if (show) ensureOutdoorVectorLayers(st)
+        for (id in listOf(OpenMapStyle.RAIL_BASE, "kite-rail-case", "kite-rail")) {
+            if (st.styleLayerExists(id)) st.setStyleLayerProperty(id, "visibility", Value.valueOf(if (show) "visible" else "none"))
+        }
     }
 
     fun showAmbientPlaces(show: Boolean) {
@@ -317,7 +321,13 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         val sizes = MapPinSizes.read()
         val text = if (look.dark) "#D5D8DD" else "#192128"
         val halo = if (look.dark) "#171A20" else "#FFFFFF"
-        st.addSource(VectorSource.Builder(OpenMapStyle.SOURCE).url(OpenMapStyle.tileJsonUrl()).minzoom(12).build())
+        st.addSource(VectorSource.Builder(OpenMapStyle.SOURCE).url(OpenMapStyle.tileJsonUrl()).build())
+        val baseRail = LineLayer(OpenMapStyle.RAIL_BASE, OpenMapStyle.SOURCE).sourceLayer("transportation").slot("middle")
+            .filter(Expression.fromRaw(OpenMapStyle.RAIL_FILTER)).lineColor(Expression.fromRaw(OpenMapStyle.railBasePaint(look.dark)))
+            .lineWidth(Expression.fromRaw(OpenMapStyle.RAIL_WIDTH)).minZoom(9.0)
+            .lineOpacity(0.90).lineCap(LineCap.ROUND).lineEmissiveStrength(1.0)
+            .visibility(if (AppSettings.transitLines && !model.isGuiding) Visibility.VISIBLE else Visibility.NONE)
+        if (st.styleLayerExists("kite-rail-case")) st.addLayerBelow(baseRail, "kite-rail-case") else st.addLayer(baseRail)
         val poiLayer = SymbolLayer(OpenMapStyle.POIS, OpenMapStyle.SOURCE).sourceLayer("poi").slot("top")
             .iconPadding(density.iconPadding).textOptional(true).textAnchor(TextAnchor.TOP)
             .textOffset(listOf(0.0, 1.05))
@@ -376,7 +386,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             runCatching { st.setStyleLayerProperty(id, "visibility", Value.valueOf(if (enabled) "visible" else "none")) }
         }
         val groups = OpenMapStyle.visibleGroups(model)
-        if (groups.isNotEmpty() || s.footpaths || s.cycleways) {
+        if (groups.isNotEmpty() || s.footpaths || s.cycleways || s.transitLines) {
             ensureOutdoorVectorLayers(st)
         }
         if (s.hikingTrails) OpenMapStyle.trailLayers[OpenMapStyle.HIKING]?.let { ensureTrailLayer(st, OpenMapStyle.HIKING, it) }
@@ -1337,10 +1347,13 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             for (id in listOf("kite-guidance-places", "kite-guidance-roads")) {
                 if (st.styleLayerExists(id)) st.getLayerAs<SymbolLayer>(id)?.textColor(labelInk)?.textHaloColor(labelHalo)
             }
+            st.getLayerAs<LineLayer>(OpenMapStyle.RAIL_BASE)?.lineColor(Expression.fromRaw(OpenMapStyle.railBasePaint(look.dark)))
+            st.getLayerAs<LineLayer>("kite-rail")?.lineColor(Expression.fromRaw(KiteMap.transitPaint(look.dark)))
+            st.getLayerAs<LineLayer>("kite-rail-case")?.lineColor(if (look.dark) "#111826" else "#FFFFFF")
             st.getLayerAs<LineLayer>("kite-transit")?.lineColor(Expression.fromRaw(KiteMap.transitPaint(look.dark)))
             st.getLayerAs<CircleLayer>(KiteMap.RIDE_STOPS)?.circleColor(Expression.fromRaw(KiteMap.transitPaint(look.dark)))
             st.getLayerAs<LineLayer>("kite-transit-edge")?.lineColor(if (look.dark) "#0B121C" else "#FFFFFF")
-            st.getLayerAs<LineLayer>("kite-transit-walk")?.lineColor(if (look.dark) "#C8D6E6" else "#5F6368")
+            st.getLayerAs<LineLayer>("kite-transit-walk")?.lineColor(if (look.dark) "#EDF6FF" else "#5F6368")
             st.setStyleLayerProperty("kite-measure-edge", "line-color", Value.valueOf(if (look.dark) "#0D1117" else "#FFFFFF"))
             st.setStyleLayerProperty("kite-measure-edge", "line-opacity", Value.valueOf(if (look.dark) 0.72 else 0.86))
             if (st.styleLayerExists("kite-driving-side-streets")) {
@@ -1521,7 +1534,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         st.addLayer(line("kite-transit", "vela-transit", 0xFF377BE7.toInt(), 7.0)
             .lineColor(Expression.fromRaw(KiteMap.transitPaint(look.dark)))
             .lineOpacity(transitOpacity).filter(Expression.fromRaw("""["==",["get","walk"],0]""")))
-        st.addLayer(line("kite-transit-walk", "vela-transit", if (look.dark) 0xFFC8D6E6.toInt() else 0xFF64748B.toInt(), 5.0)
+        st.addLayer(line("kite-transit-walk", "vela-transit", if (look.dark) 0xFFEDF6FF.toInt() else 0xFF64748B.toInt(), 5.0)
             .lineDasharray(listOf(0.4, 1.5)).lineOpacity(transitOpacity).filter(Expression.fromRaw("""["==",["get","walk"],1]""")))
         st.addLayer(line("kite-measure-edge", "kite-measure", if (look.dark) 0xFF0D1117.toInt() else Color.WHITE, 6.2)
             .slot("top").lineOpacity(if (look.dark) 0.72 else 0.86).lineCap(LineCap.ROUND).lineEmissiveStrength(1.0))
@@ -1530,8 +1543,10 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         st.addLayer(CircleLayer("kite-measure-points", "kite-measure").slot("top")
             .filter(Expression.fromRaw("""["==",["geometry-type"],"Point"]""")).circleRadius(6.5)
             .circleColor(measureAccentHex).circleStrokeColor(Color.WHITE).circleStrokeWidth(2.5).circleEmissiveStrength(1.0))
-        st.addLayer(line("kite-rail", "vela-rail", 0xFF4D66BB.toInt(), 3.2)
-            .lineColor(Expression.toColor(Expression.get("color"))).minZoom(11.2)
+        st.addLayer(line("kite-rail-case", "vela-rail", if (look.dark) 0xFF111826.toInt() else Color.WHITE, 5.8)
+            .minZoom(11.2).visibility(if (AppSettings.transitLines && !model.isGuiding) Visibility.VISIBLE else Visibility.NONE))
+        st.addLayer(line("kite-rail", "vela-rail", 0xFF4D66BB.toInt(), 3.4)
+            .lineColor(Expression.fromRaw(KiteMap.transitPaint(look.dark))).minZoom(11.2)
             .visibility(if (AppSettings.transitLines && model.nav == null) Visibility.VISIBLE else Visibility.NONE))
         st.addLayer(CircleLayer(KiteMap.RIDE_STOPS, KiteMap.RIDE_STOPS).slot("top")
             .circleRadius(Expression.fromRaw(KiteMap.TRANSIT_STOP_RADIUS))

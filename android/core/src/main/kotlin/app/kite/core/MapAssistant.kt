@@ -67,6 +67,13 @@ object MapAssistant {
         check(response["ok"] == true)
     }
 
+    fun quickQuery(words: String, language: String): AssistantQuery? {
+        val folded = Place.fold(words)
+        if (Regex("""\b(and|or|a|nebo|anebo)\b""").containsMatchIn(folded)) return null
+        val parsed = queryFromAnswer(words, emptyMap(), language)
+        return parsed.takeIf { it.climbingGym || it.requiredName != null }
+    }
+
     suspend fun parse(profile: AiProfile, words: String, language: String): AssistantQuery {
         val raw = try {
             ask(profile, """

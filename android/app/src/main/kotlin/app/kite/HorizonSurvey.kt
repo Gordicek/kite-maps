@@ -1,63 +1,80 @@
 package app.kite
 
+import android.util.AtomicFile
 import app.kite.core.Geo
 import app.kite.core.HorizonPeaks
-import app.kite.core.LatLng
 import app.kite.core.Json
+import app.kite.core.LatLng
 import app.kite.core.asMaps
 import app.kite.core.long
 import app.kite.core.num
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
-/** Keeps terrain work off the UI thread and independent of the compass sample rate. */
+/** Terrain and named summits load independently. A camera turn only reprojects them. */
 internal class HorizonSurvey {
-    private data class Cache(val at: LatLng, val locale: String, val values: List<HorizonPeaks.Landmark>)
-    private var last: Cache? = null
-
-    suspend fun load(at: LatLng, locale: String): List<HorizonPeaks.Landmark>? {
-        last?.takeIf { it.locale == locale && it.at.distanceTo(at) < 400 }?.let { return it.values }
-        val values = withContext(Dispatchers.Default) {
-            val nearby = readSummits(at, locale)
-            val fresh = if (nearby?.fresh == true) null else HorizonPeaks.find(at, locale)
-            val summits = fresh?.takeIf { it.isNotEmpty() } ?: nearby?.summits ?: fresh ?: return@withContext null
-            if (!fresh.isNullOrEmpty()) saveSummits(at, locale, fresh)
-            val bySector = summits.filter { it.at.distanceTo(at) in 120.0..HorizonPeaks.RANGE_METERS.toDouble() }
-                .groupBy { (Geo.bearing(at, it.at) / 15).toInt() }
-                .values.flatMap { sector ->
-                    sector.map { it to at.distanceTo(it.at) }.sortedBy { it.second }.take(3).map { it.first } +
-                        sector.sortedByDescending {
-                            val height = it.elevation ?: 0.0
-                            height / at.distanceTo(it.at).coerceAtLeast(120.0)
-                        }.take(3)
-                }.distinctBy { it.id }
-            if (bySector.isEmpty()) return@withContext emptyList()
-            val stations = listOf(0.10, 0.20, 0.30, 0.42, 0.54, 0.66, 0.78, 0.90)
-            val samples = listOf(at) + bySector.flatMap { summit ->
-                val distance = at.distanceTo(summit.at)
-                val ray = listOf(at, summit.at)
-                stations.map { fraction -> Geo.point(ray, distance * fraction) } + summit.at
-            }
-            val heights = ElevationProfile.samplePoints(samples, zoom = 10)
-            val ground = heights.firstOrNull()?.plus(1.7)
-            bySector.mapIndexed { index, summit ->
-                val offset = 1 + index * (stations.size + 1)
-                val height = summit.elevation ?: heights[offset + stations.size]
-                val distance = at.distanceTo(summit.at)
-                val terrain = stations.mapIndexed { i, fraction -> distance * fraction to heights[offset + i] }
-                HorizonPeaks.landmark(at, ground, summit.copy(elevation = height), terrain)
-            }
-        }
-        if (values != null) last = Cache(at, locale, values)
-        return values
+    data class Ridge(val bearing: Double, val angle: Double?)
+    data class Terrain(val ground: Double, val ridge: List<Ridge>, val rays: List<List<Pair<Double, Double?>>>) {
+        fun foreground(bearing: Double, distance: Double): List<Pair<Double, Double?>> =
+            rays[(bearing / STEP).roundToInt().mod(rays.size)].takeWhile { it.first < distance * .84 }
     }
+
+    private data class CachedTerrain(val at: LatLng, val terrain: Terrain)
+    private var last: CachedTerrain? = null
+
+    suspend fun terrain(at: LatLng): Terrain? {
+        last?.takeIf { it.at.distanceTo(at) < 400 }?.let { return it.terrain }
+        val terrain = withContext(Dispatchers.Default) {
+            val distances = listOf(180.0, 360.0, 620.0, 950.0, 1450.0, 2150.0, 3200.0, 4800.0,
+                6800.0, 9500.0, 13200.0, 18100.0, 24400.0, 31500.0, 38600.0, 45000.0)
+            val directionCount = 360 / STEP
+            val points = listOf(at) + (0 until directionCount).flatMap { direction ->
+                distances.map { distance -> Geo.destination(at, (direction * STEP).toDouble(), distance) }
+            }
+            val heights = ElevationProfile.samplePoints(points, zoom = 9, tileTimeout = 3_200)
+            val ground = heights.firstOrNull()?.plus(1.7) ?: return@withContext null
+            val rays = (0 until directionCount).map { ray ->
+                distances.zip(heights.subList(1 + ray * distances.size, 1 + (ray + 1) * distances.size))
+            }
+            val outline = rays.mapIndexed { i, samples ->
+                Ridge((i * STEP).toDouble(), samples.mapNotNull { (distance, height) ->
+                    height?.let { HorizonPeaks.angle(ground, it, distance) }
+                }.maxOrNull())
+            }
+            Terrain(ground, outline, rays)
+        }
+        if (terrain != null) last = CachedTerrain(at, terrain)
+        return terrain
+    }
+
+    suspend fun summits(
+        at: LatLng, locale: String, onNearby: (List<HorizonPeaks.Summit>) -> Unit,
+    ): List<HorizonPeaks.Summit>? = withContext(Dispatchers.IO) {
+        val cached = readSummits(at, locale)
+        if (cached?.fresh == true) return@withContext cached.summits
+        if (cached != null) withContext(Dispatchers.Main) { onNearby(cached.summits) }
+        val found = HorizonPeaks.find(at, locale) { close ->
+            withContext(Dispatchers.Main) { onNearby(close) }
+        }
+        if (!found.isNullOrEmpty()) saveSummits(at, locale, found)
+        found?.takeIf { it.isNotEmpty() } ?: cached?.summits ?: found
+    }
+
+    fun landmarks(at: LatLng, terrain: Terrain?, summits: List<HorizonPeaks.Summit>): List<HorizonPeaks.Landmark> =
+        summits.mapNotNull { summit ->
+            val distance = at.distanceTo(summit.at)
+            if (distance < 120 || distance > HorizonPeaks.RANGE_METERS) return@mapNotNull null
+            val bearing = Geo.bearing(at, summit.at)
+            HorizonPeaks.landmark(at, terrain?.ground, summit, terrain?.foreground(bearing, distance).orEmpty())
+        }
+
     private data class CachedSummits(val fresh: Boolean, val summits: List<HorizonPeaks.Summit>)
-    private val cacheFile get() = File(KiteApp.app.cacheDir, "horizon-summits.json")
+    private val cacheFile get() = AtomicFile(File(KiteApp.app.cacheDir, "horizon-summits.json"))
 
     private fun readSummits(at: LatLng, locale: String): CachedSummits? = runCatching {
-        if (!cacheFile.exists()) return null
-        val data = Json.obj(cacheFile.readBytes()) ?: return null
+        val data = Json.obj(cacheFile.readFully()) ?: return null
         if (data["locale"] != locale) return null
         val source = LatLng(data["lat"].num() ?: return null, data["lng"].num() ?: return null)
         if (source.distanceTo(at) > 2500) return null
@@ -77,8 +94,17 @@ internal class HorizonSurvey {
             val payload = mapOf("locale" to locale, "lat" to at.lat, "lng" to at.lng, "time" to System.currentTimeMillis(),
                 "summits" to summits.map { mapOf("id" to it.id, "name" to it.name, "lat" to it.at.lat,
                     "lng" to it.at.lng, "ele" to it.elevation) })
-            cacheFile.writeText(Json.write(payload))
+            val file = cacheFile
+            val stream = file.startWrite()
+            try {
+                stream.write(Json.write(payload).toByteArray())
+                file.finishWrite(stream)
+            } catch (e: Exception) {
+                file.failWrite(stream)
+                throw e
+            }
         }
     }
 
+    private companion object { const val STEP = 3 }
 }

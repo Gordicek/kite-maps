@@ -18,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withPermit
 import kotlin.math.*
 
 /** Samples the same open elevation tiles as the 3D terrain. */
@@ -64,28 +65,44 @@ object ElevationProfile {
         })
     }
 
-    internal suspend fun samplePoints(points: List<LatLng>, zoom: Int): List<Double?> = withContext(Dispatchers.Default) {
-        val pixels = points.map { pixel(it, zoom) }
-        val groups = pixels.indices.groupBy { pixels[it].tile }
-        val heights = arrayOfNulls<Double>(pixels.size)
-        for (batch in groups.entries.chunked(4)) coroutineScope {
-            batch.map { (tile, indices) ->
-                async {
-                    val url = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/$zoom/${tile.x}/${tile.y}.png"
-                    val content = Http.getOrNull(url, client = client)?.takeIf { it.ok }?.body ?: return@async
-                    val bitmap = BitmapFactory.decodeByteArray(content, 0, content.size) ?: return@async
-                    try {
-                        for (i in indices) {
-                            val p = pixels[i]
-                            val rgb = bitmap.getPixel(p.x.coerceAtMost(bitmap.width - 1), p.y.coerceAtMost(bitmap.height - 1))
-                            heights[i] = (rgb shr 16 and 255) * 256.0 + (rgb shr 8 and 255) + (rgb and 255) / 256.0 - 32768.0
-                        }
-                    } finally { bitmap.recycle() }
-                }
-            }.awaitAll()
+    private val terrainTiles by lazy {
+        object : android.util.LruCache<String, ByteArray>(8 * 1024 * 1024) {
+            override fun sizeOf(key: String, value: ByteArray) = value.size
         }
-        heights.toList()
     }
+
+    internal suspend fun samplePoints(points: List<LatLng>, zoom: Int, tileTimeout: Long? = null): List<Double?> =
+        withContext(Dispatchers.Default) {
+            val pixels = points.map { pixel(it, zoom) }
+            val groups = pixels.indices.groupBy { pixels[it].tile }
+            val heights = arrayOfNulls<Double>(pixels.size)
+            val gate = kotlinx.coroutines.sync.Semaphore(6)
+            coroutineScope {
+                groups.entries.map { (tile, indices) ->
+                    async {
+                        gate.withPermit {
+                            val key = "$zoom/${tile.x}/${tile.y}"
+                            suspend fun fetch() = Http.getOrNull(
+                                "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/$key.png", client = client,
+                            )?.takeIf { it.ok }?.body
+                            val content = terrainTiles.get(key) ?: (
+                                if (tileTimeout == null) fetch() else kotlinx.coroutines.withTimeoutOrNull(tileTimeout) { fetch() }
+                            )?.also { terrainTiles.put(key, it) } ?: return@withPermit
+                            val bitmap = BitmapFactory.decodeByteArray(content, 0, content.size) ?: return@withPermit
+                            try {
+                                for (i in indices) {
+                                    val p = pixels[i]
+                                    val rgb = bitmap.getPixel(p.x.coerceAtMost(bitmap.width - 1), p.y.coerceAtMost(bitmap.height - 1))
+                                    heights[i] = (rgb shr 16 and 255) * 256.0 + (rgb shr 8 and 255) +
+                                        (rgb and 255) / 256.0 - 32768.0
+                                }
+                            } finally { bitmap.recycle() }
+                        }
+                    }
+                }.awaitAll()
+            }
+            heights.toList()
+        }
 
     private fun pixel(at: LatLng, zoom: Int): Pixel {
         val world = 256 shl zoom

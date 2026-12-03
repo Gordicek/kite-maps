@@ -68,6 +68,12 @@ class GoogleClient {
         first + more.flatten().filter { seen.add(it.id) }
     }
 
+    /** A first page for interactive search, even if the cookie warmup is still pending. */
+    suspend fun quickSearch(query: String, center: LatLng, span: Double): List<Place> {
+        kotlinx.coroutines.withTimeoutOrNull(850) { warm() }
+        return page(query, center, span, 0)
+    }
+
     /** Quietly warms the Google cookie session at startup so first POI/ETA calls don't wait. */
     suspend fun prewarm() { warm() }
 
@@ -75,7 +81,7 @@ class GoogleClient {
 
     /** Deep single-page ambient map POI search (up to 60 results per category, zoom-tracked, slim parsing to prevent OOM). */
     suspend fun searchAmbient(query: String, center: LatLng, spanMeters: Double, pageSize: Int = 60): List<Place> {
-        warm()
+        kotlinx.coroutines.withTimeoutOrNull(850) { warm() }
         val body = get(searchUrl(query, center, spanMeters, offset = 0, pageSize = pageSize, zoomTrack = true), "https://www.google.com/maps/", true)
         return ambientParseGate.withPermit {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()

@@ -31,9 +31,9 @@ import app.kite.*
 import app.kite.core.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 
 @Composable
@@ -156,6 +156,7 @@ internal fun NearbyAssistant(
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
     fun submit(input: String) {
         val request = input.trim()
         if (request.isEmpty() || job?.isActive == true) return
@@ -170,45 +171,28 @@ internal fun NearbyAssistant(
         val language = AppSettings.language.locale.toLanguageTag()
         job = scope.launch {
             try {
-                results = session.run { profile ->
-                    val intent = MapAssistant.parse(profile, request, language)
+                session.run { profile ->
+                    val intent = MapAssistant.quickQuery(request, language) ?: MapAssistant.parse(profile, request, language)
                     val radius = (viewport.second ?: 16_000.0).coerceIn(12_000.0, 25_000.0)
-                    val candidates = coroutineScope {
-                        val gyms = if (intent.climbingGym && source != SearchSource.GOOGLE)
-                            async { OutdoorData.climbingGyms(center, radius) } else null
-                        val found = intent.terms.map { term -> async {
-                            val osm = if (source != SearchSource.GOOGLE)
-                                async { OpenPlaceSearch.search(term, center, radius * 2) } else null
-                            val general = if (source == SearchSource.OSM) emptyList() else try {
-                                if (source == SearchSource.GOOGLE)
-                                    GoogleClient.shared.search(term, center, radius * 2, pages = 2)
-                                else if (intent.requiredName != null || intent.climbingGym)
-                                    PlaceSearch.namedNearby(term, center, radius * 1.35, useGoogle = true)
-                                else PlaceSearch.search(term, center, radius * 2).places
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                emptyList()
-                            }
-                            OutdoorData.combine(general, osm?.await().orEmpty())
-                        } }.awaitAll().flatten() + gyms?.await().orEmpty()
-                        val merged = OutdoorData.combine(found.filter { it.source == "google" }, found.filterNot { it.source == "google" })
-                        merged.asSequence().filter(intent::matches)
-                            .map { it.copy(distanceMeters = center.distanceTo(it.location)) }
-                            .filter { (it.distanceMeters ?: Double.MAX_VALUE) <= radius }
-                            .sortedBy { it.distanceMeters }.take(24).toList()
+                    val candidates = nearbyAssistantPlaces(intent, source, center, radius) { batch ->
+                        results = batch.take(12).map { NearbyMatch(it, null) }
                     }
-                    val ranked = try {
-                        MapAssistant.rank(profile, request, language, candidates)
+                    val ranked = if (intent.nearest) emptyList() else try {
+                        withTimeoutOrNull(2_500) { MapAssistant.rank(profile, request, language, candidates) }.orEmpty()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
                         emptyList()
                     }
                     val byId = ranked.associate { candidates[it.index].id to it.reason.takeIf(String::isNotBlank) }
-                    val ordered = if (intent.nearest || ranked.isEmpty()) candidates.take(12)
-                        else ranked.map { candidates[it.index] }
-                    ordered.map { NearbyMatch(it, byId[it.id]) }
+                    // Keep the displayed ordering stable once results are available under the user's finger.
+                    val reading = list.isScrollInProgress || list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0
+                    val ordered = if (!reading) emptyList() else results.orEmpty().map { it.place.id }.mapNotNull { id ->
+                        candidates.firstOrNull { it.id == id }
+                    }
+                    val remainder = (ranked.map { candidates[it.index] } + candidates).distinctBy(Place::id)
+                    results = (if (intent.nearest) candidates else (ordered + remainder).distinctBy(Place::id))
+                        .take(12).map { NearbyMatch(it, byId[it.id]) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -220,8 +204,7 @@ internal fun NearbyAssistant(
         }
     }
     LaunchedEffect(Unit) { if (submitOnOpen) submit(initial) }
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(results) { if (results != null) list.scrollToItem(0) }
+    LaunchedEffect(loading, results == null) { if (loading && results == null) list.scrollToItem(0) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back")) }
@@ -268,6 +251,64 @@ internal fun NearbyAssistant(
             }
         }
     }
+}
+
+private suspend fun nearbyAssistantPlaces(
+    intent: AssistantQuery, source: SearchSource, center: LatLng, radius: Double,
+    publish: (List<Place>) -> Unit,
+): List<Place> = coroutineScope {
+    val searches = buildList<suspend () -> List<Place>> {
+        if (source != SearchSource.OSM) intent.terms.forEach { term ->
+            add { GoogleClient.shared.quickSearch(term, center, radius * 2) }
+        }
+        if (source != SearchSource.GOOGLE) {
+            if (intent.climbingGym) add { OutdoorData.climbingGyms(center, radius) }
+            intent.terms.take(if (source == SearchSource.OSM) 3 else 2).forEach { term ->
+                add { OpenPlaceSearch.search(term, center, radius * 2) }
+            }
+        }
+    }
+    val batches = Channel<List<Place>>(searches.size)
+    val jobs = searches.map { search ->
+        launch {
+            val found = try {
+                withTimeoutOrNull(7_500) { search() }.orEmpty()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            batches.send(found)
+        }
+    }
+    val found = mutableListOf<Place>()
+    var current = emptyList<Place>()
+    var received = 0
+    var published = false
+    val deadline = android.os.SystemClock.elapsedRealtime() + 8_000
+    try {
+        while (received < searches.size) {
+            val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+            val wait = if (published) minOf(remaining, 1_400) else remaining
+            val batch = withTimeoutOrNull(wait.coerceAtLeast(1)) { batches.receive() } ?: break
+            received++
+            if (batch.isEmpty()) continue
+            found += batch
+            current = OutdoorData.combine(found.filter { it.source == "google" }, found.filterNot { it.source == "google" })
+                .asSequence().filter(intent::matches)
+                .map { it.copy(distanceMeters = center.distanceTo(it.location)) }
+                .filter { (it.distanceMeters ?: Double.MAX_VALUE) <= radius }
+                .sortedBy { it.distanceMeters }.take(24).toList()
+            if (!published && current.isNotEmpty()) {
+                publish(current)
+                published = true
+            }
+        }
+    } finally {
+        jobs.forEach { it.cancel() }
+        batches.cancel()
+    }
+    current
 }
 
 @Composable
