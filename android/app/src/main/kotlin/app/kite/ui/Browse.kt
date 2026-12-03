@@ -95,6 +95,8 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     }
     val showCategories = model.placesMenuExpanded
     var nearbyDepartures by rememberSaveable { mutableStateOf(false) }
+    val horizon = remember { HorizonSurvey() }
+    var horizonOpen by rememberSaveable { mutableStateOf(false) }
     val hasSheet = model.selected != null || model.results.isNotEmpty()
     val idle = !hasSheet
     SideEffect { model.browseSearchOpen = searchOpen }
@@ -436,6 +438,12 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 trailingIconContentColor = secondaryText,
             )
             val placesColors = commuteColors
+            if (idle && !showCategories && !searchOpen && model.resumeOffer == null) {
+                AssistChip(onClick = { horizonOpen = true },
+                    label = { Text(kt("Horizon Peaks", "Vrcholy na obzoru")) },
+                    leadingIcon = { Icon(Icons.Filled.Landscape, null, Modifier.size(18.dp)) },
+                    modifier = Modifier.padding(start = 16.dp), colors = commuteColors)
+            }
             @Composable
             fun CommuteChips() {
                 if (!s.quickCommuteChips) return
@@ -605,12 +613,32 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
             val finish = { keyboard?.hide(); searchOpen = false }
             Column(Modifier.fillMaxSize().background(searchBackground).systemBarsPadding().imePadding().padding(top = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SearchBar(model, editing = true, onOpen = {}, onBack = { keyboard?.hide(); dismiss() }, finish = finish)
-                SuggestionsPanel(model, Modifier.weight(1f), done = finish)
+                val session = AssistantSettings.session
+                var ask by remember(session) { mutableStateOf(false) }
+                var submitOnOpen by remember(session) { mutableStateOf(false) }
+                if (ask && session != null) {
+                    androidx.activity.compose.BackHandler { ask = false }
+                    NearbyAssistant(model, session, model.query, submitOnOpen, onBack = { ask = false }, onPlace = { place ->
+                        dismiss()
+                        model.select(place)
+                    })
+                } else {
+                    SearchBar(model, editing = true, onOpen = {}, onBack = { keyboard?.hide(); dismiss() }, finish = finish,
+                        onAssistant = if (session != null) ({ keyboard?.hide(); submitOnOpen = false; ask = true }) else null)
+                    if (session != null && MapAssistant.suggest(model.query)) {
+                        TextButton({ keyboard?.hide(); submitOnOpen = true; ask = true }, Modifier.padding(horizontal = 16.dp)) {
+                            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(kt("Ask AI", "Zeptat se AI"))
+                        }
+                    }
+                    SuggestionsPanel(model, Modifier.weight(1f), done = finish)
+                }
             }
         }
     }
     if (nearbyDepartures) NearbyDepartures(model) { nearbyDepartures = false }
+    if (horizonOpen) HorizonView(model, horizon) { horizonOpen = false }
 }
 
 /** "Centre on me", with sharing and parking on a long press. */
@@ -651,6 +679,7 @@ private fun LocateButton(model: AppModel, enabled: Boolean = true) {
 private fun SearchBar(
     model: AppModel, onOpen: () -> Unit, editing: Boolean = false,
     onBack: () -> Unit = model::backFromSearch, finish: () -> Unit = {},
+    onAssistant: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val requester = remember { FocusRequester() }
@@ -703,6 +732,7 @@ private fun SearchBar(
                 Icon(Icons.Filled.Close, localizeLabel("Clear search"), tint = secondaryText, modifier = Modifier.size(20.dp))
             }
         }
+        if (editing && onAssistant != null) AssistantChip(onAssistant)
         when {
             editing && model.query.isNotBlank() -> IconButton({ finish(); model.search() }) {
                 Icon(Icons.Filled.Search, kt("Search for ${model.query}", "Hledat ${model.query}"), tint = mapControlTint)

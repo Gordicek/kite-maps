@@ -49,38 +49,44 @@ object OSRM {
             "?overview=full&geometries=polyline6&steps=true&tidy=true&gaps=ignore&radiuses=$radii&waypoints=0;${pts.size - 1}"
     }
 
-    /** The open router forced through points sampled off [line] (Google's route), so its steps follow the same roads. */
-    /**
-     * How much longer the drive gets by stopping at each of [places] (GitHub #60, "+3 min"): from [here]
-     * to the place, then back to the route at [rejoin] (the same index), against driving straight to
-     * [rejoin]. One question to the open router for all of them. Seconds, null for a place it can't reach;
-     * null overall when the router didn't answer.
-     */
-    suspend fun detours(here: LatLng, places: List<LatLng>, rejoin: List<LatLng>): List<Double?>? {
+    /** Compares each stop between two nearby points on the planned route using the current travel mode. */
+    suspend fun detours(
+        entries: List<LatLng>, places: List<LatLng>, rejoin: List<LatLng>, mode: TravelMode,
+    ): List<Double?>? {
         val n = places.size
-        if (n == 0 || rejoin.size != n) return emptyList()
-        val coords = (listOf(here) + places + rejoin).joinToString(";") { String.format(java.util.Locale.US, "%.6f,%.6f", it.lng, it.lat) }
-        val sources = (0..n).joinToString(";")
-        val destinations = (1..2 * n).joinToString(";")
-        val url = "https://routing.openstreetmap.de/routed-car/table/v1/driving/$coords?sources=$sources&destinations=$destinations&annotations=duration"
+        if (n == 0 || entries.size != n || rejoin.size != n) return emptyList()
+        val coords = (entries + places + rejoin).joinToString(";") { "${it.lng.plain()},${it.lat.plain()}" }
+        val sources = (0 until 2 * n).joinToString(";")
+        val destinations = (n until 3 * n).joinToString(";")
+        val url = "https://routing.openstreetmap.de/${mode.osrmBackend}/table/v1/${mode.osrmProfile}/$coords" +
+            "?sources=$sources&destinations=$destinations&annotations=duration"
         return try {
-            val r = Http.get(url, mapOf("User-Agent" to userAgent))
-            if (r.code == 200) parseDetours(r.body, n) else null
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+            val r = Http.get(url, mapOf("User-Agent" to userAgent), client)
+            if (r.ok) parseDetours(r.body, n, individualEntries = true) else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
-    fun parseDetours(data: ByteArray, n: Int): List<Double?>? {
+    fun parseDetours(data: ByteArray, n: Int, individualEntries: Boolean = false): List<Double?>? {
         val root = Json.obj(data) ?: return null
         if (root["code"] != "Ok") return null
         val d = root["durations"].asList()?.map { it.asList() ?: return null } ?: return null
-        if (d.size != n + 1 || d.any { it.size != 2 * n }) return null
-        fun t(i: Int, j: Int) = d[i][j].num()
+        val entries = if (individualEntries) n else 1
+        if (d.size != n + entries || d.any { it.size != 2 * n }) return null
+        fun t(i: Int, j: Int) = d[i][j].num()?.takeIf { it.isFinite() && it >= 0 }
         return (0 until n).map { i ->
-            val toPlace = t(0, i); val back = t(i + 1, n + i); val direct = t(0, n + i)
+            val entry = if (individualEntries) i else 0
+            val toPlace = t(entry, i)
+            val back = t(i + entries, n + i)
+            val direct = t(entry, n + i)
             if (toPlace == null || back == null || direct == null) null else maxOf(0.0, toPlace + back - direct)
         }
     }
 
+    /** The open router forced through points sampled off [line] (Google's route), so its steps follow the same roads. */
     suspend fun routeVia(line: List<LatLng>, mode: TravelMode, spacing: Double = 1_500.0, maxVias: Int = 12): Route? {
         if (line.size < 2) return null
         val cum = Geo.cumulative(line)

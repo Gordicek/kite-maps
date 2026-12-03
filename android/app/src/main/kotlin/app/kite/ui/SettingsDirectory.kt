@@ -44,6 +44,7 @@ internal enum class SettingsScreen(val en: String, val cs: String) {
     PLACE_CARD_STUDIO("Place card studio", "Editor karty místa"),
     INTEGRATIONS("Links & quick search", "Odkazy a systémové hledání"),
     LANGUAGE("Language & units", "Jazyk a jednotky"),
+    ASSISTANT("AI assistant", "AI asistent"),
     PRIVACY("Data sources & privacy", "Zdroje dat a soukromí"),
     BACKUP("Backup & restore", "Záloha a obnovení"),
     ABOUT("About", "O aplikaci"),
@@ -75,6 +76,7 @@ private val menu = listOf(
     ("Personalization" to "Přizpůsobení") to listOf(
         MenuEntry(SettingsScreen.APPEARANCE, "Dark themes, fonts, Material 3 colors, motion and icon", "Tmavé motivy, písma, barvy Material 3, animace a ikona", Icons.Filled.Palette, 0x815797),
         MenuEntry(SettingsScreen.PLACES, "Search engine, Home/Work, shortcuts, place card studio & links", "Vyhledávač, Domů/Práce, zkratky, editor karty a odkazy", Icons.Filled.Search, 0x117575),
+        MenuEntry(SettingsScreen.ASSISTANT, "Gemini, OpenRouter, API key and voice search", "Gemini, OpenRouter, API klíč a hlasové hledání", Icons.Filled.AutoAwesome, 0x7251A1),
         MenuEntry(SettingsScreen.LANGUAGE, "App language, voice and units", "Jazyk aplikace, hlas a jednotky", Icons.Filled.Translate, 0x136C7C),
     ),
     ("System & data" to "Systém a data") to listOf(

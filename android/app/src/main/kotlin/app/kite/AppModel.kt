@@ -1695,11 +1695,21 @@ class AppModel {
         stopDraft = null
     }
 
-    fun searchStops(query: String, named: Boolean = false, parking: Boolean = false, draft: Boolean = false) {
+    fun searchStops(query: String, named: Boolean = false, parking: Boolean = false, draft: Boolean = false,
+                    maxDetour: Int? = null) =
+        searchStopsInternal(query, named, parking, draft, maxDetour)
+
+    internal fun askAlongRoute(query: String, maxDetour: Int?, session: AssistantSession) =
+        searchStopsInternal(query, named = false, parking = false, draft = false, maxDetour, session)
+
+    private fun searchStopsInternal(
+        query: String, named: Boolean, parking: Boolean, draft: Boolean, maxDetour: Int?,
+        assistant: AssistantSession? = null,
+    ) {
         if (!draft) navigationPlace = null
         val q = query.trim()
         if (q.isEmpty()) return
-        if (!draft && !parking) settings.addRecentStopSearch(q)
+        if (!draft && !parking && assistant == null) settings.addRecentStopSearch(q)
         val driving = nav
         val d = directions
         val route = driving?.route ?: d?.route
@@ -1713,7 +1723,9 @@ class AppModel {
         val existing = driving?.stops ?: d?.stops.orEmpty()
         val destinationId = (driving?.destination ?: d?.orderedPlaces()?.lastOrNull())?.id
         val useGoogle = settings.welcomed && !settings.noGoogle
-        val search = StopSearch(q, wasFollowing = stopSearch?.wasFollowing ?: (driving?.following == true), parking = parking)
+        val language = settings.language.locale.toLanguageTag()
+        val search = StopSearch(q, wasFollowing = stopSearch?.wasFollowing ?: (driving?.following == true),
+            parking = parking, maxDetour = maxDetour, assistantSessionId = assistant?.id)
         clearStopDraft()
         if (draft) {
             stopDraft = search
@@ -1725,111 +1737,159 @@ class AppModel {
             map?.cancelTransitions()
         }
         val job = scope.launch {
-            val results = withContext(Dispatchers.Default) {
-                if (parking && driving != null) {
-                    val target = driving.destination.location
-                    val places = coroutineScope {
-                        val osm = async {
-                            val nearby = ArrivalHelp.parking(target)?.map { park ->
-                                Place("osm:parking:${park.id}", park.name ?: "Parking", park.location, "osm",
-                                    category = "Parking", address = listOfNotNull(park.kind,
-                                        park.fee?.let { if (it) "Paid parking" else "Free parking" },
-                                        park.spaces?.let { "$it spaces" }).joinToString(" · ").ifBlank { null })
-                            }.orEmpty()
-                            nearby.ifEmpty { OutdoorData.find(OutdoorData.PARKING, target, 1400.0).orEmpty() }
-                        }
-                        val google = async { if (useGoogle) PlaceSearch.namedNearby("parking", target, 2800.0, true) else emptyList() }
-                        OutdoorData.combine(google.await(), osm.await())
-                    }
-                    return@withContext places.map { StopCandidate(it, null, target.distanceTo(it.location)) }
-                        .filter { it.offset <= 1500 && it.place.id != destinationId }.sortedBy { it.offset }.take(20)
-                }
-                val count = ceil(span / (if (driving == null) 27_000 else 14_000)).toInt()
-                    .coerceIn(1, if (draft) 3 else if (driving == null) 72 else 3)
-                val window = Geo.slice(line, start, end, cum)
-                val windowCum = Geo.cumulative(window)
-                val found = (0 until count).chunked(4).flatMap { batch ->
-                    coroutineScope {
-                        batch.map { i ->
-                            async {
-                                val center = if (span > 0) Geo.point(line, start + span * (i + 0.5) / count, cum) else origin
-                                val width = max(4_000.0, span / count * 1.65)
-                                if (named) PlaceSearch.namedNearby(q, center, width, useGoogle)
-                                else PlaceSearch.search(q, center, width, useGoogle).places
+            try {
+                val intent = assistant?.run { MapAssistant.parse(it, q, language) }
+                val terms = intent?.terms ?: listOf(q)
+                val limit = listOfNotNull(intent?.maxMinutes, maxDetour).minOrNull()
+                val results = withContext(Dispatchers.Default) {
+                    if (parking && driving != null) {
+                        val target = driving.destination.location
+                        val places = coroutineScope {
+                            val osm = async {
+                                val nearby = ArrivalHelp.parking(target)?.map { park ->
+                                    Place("osm:parking:${park.id}", park.name ?: "Parking", park.location, "osm",
+                                        category = "Parking", address = listOfNotNull(park.kind,
+                                            park.fee?.let { if (it) "Paid parking" else "Free parking" },
+                                            park.spaces?.let { "$it spaces" }).joinToString(" · ").ifBlank { null })
+                                }.orEmpty()
+                                nearby.ifEmpty { OutdoorData.find(OutdoorData.PARKING, target, 1400.0).orEmpty() }
                             }
-                        }.awaitAll().flatten()
+                            val google = async { if (useGoogle) PlaceSearch.namedNearby("parking", target, 2800.0, true) else emptyList() }
+                            OutdoorData.combine(google.await(), osm.await())
+                        }
+                        return@withContext places.map { StopCandidate(it, null, target.distanceTo(it.location)) }
+                            .filter { it.offset <= 1500 && it.place.id != destinationId }.sortedBy { it.offset }.take(20)
                     }
-                }
-                val fuel = OutdoorData.kind(q) == "fuel"
-                val sourcePlaces = if (fuel) FuelPrices.rankedStations(found, userLatLng ?: origin) else found
-                val candidates = sourcePlaces.mapNotNull { p ->
-                    if (p.id == destinationId || existing.any(p::matchesNearby)) return@mapNotNull null
-                    if (span <= 1 || window.size < 2) {
-                        val distance = origin.distanceTo(p.location)
-                        return@mapNotNull if (distance < 3500) StopCandidate(p, null, distance) else null
-                    }
-                    val at = Geo.project(p.location, window, windowCum)
-                    val corridor = if (named) 5_000.0 else 2_200.0
-                    if (at.offset > corridor || (driving != null && at.along < 30 && !named)) return@mapNotNull null
-                    StopCandidate(p, at.along, at.offset, start + at.along)
-                }
-                val ranked = if (fuel) candidates
-                    else if (driving != null || span <= 42_000) candidates.sortedBy { (it.ahead ?: 0.0) + it.offset * 3 }
-                    else {
-                        val bands = candidates.groupBy { ((it.ahead ?: 0.0) / (span / 30).coerceAtLeast(28_000.0)).toInt() }
-                        bands.values.flatMap { group -> group.sortedBy { it.offset }.take(3) }.sortedBy { it.ahead }
-                    }
-                buildList<StopCandidate> {
-                    for (p in ranked) {
-                        if (fuel || none { it.place.matchesNearby(p.place) }) add(p)
-                        if (size == 100) break
-                    }
-                }
-            }
-            if (draft) {
-                if (stopDraft === search && addingStop) stopDraft = search.copy(loading = false, results = results.take(14))
-                return@launch
-            }
-            if (stopSearch !== search) return@launch
-            if (nav !== driving || directions?.destination?.id != d?.destination?.id) {
-                closeStopSearch(restore = false)
-                return@launch
-            }
-            if (driving != null && driving.route.id != route?.id) {
-                searchStops(q, named, parking)
-                return@launch
-            }
-            stopSearch = search.copy(loading = false, results = results)
-            if (results.isNotEmpty()) {
-                val first = if (parking) driving?.destination?.location ?: origin
-                    else if (span > 0) Geo.point(line, start, cum) else origin
-                val visible = if (driving == null && span > 42_000) results else results.take(7)
-                frame(listOf(first) + visible.map { it.place.location }, bottomFraction = 0.48f, top = 125)
-            }
-            if (!parking) launch {
-                val prices = FuelPrices.ukQuotes(results.map { it.place })
-                if (prices.isNotEmpty()) stopSearch?.takeIf { it.results === results }?.let {
-                    stopSearch = it.copy(fuelQuotes = prices)
-                }
-            }
-            if (!parking && route?.mode == TravelMode.DRIVE && span > 0) {
-                val candidates = results.filter { it.routeMeters != null }.take(8)
-                if (candidates.isNotEmpty()) {
-                    val here = Geo.point(line, start, cum)
-                    val rejoin = candidates.map { Geo.point(line, min(end, requireNotNull(it.routeMeters) + 1_200), cum) }
-                    val detours = OSRM.detours(here, candidates.map { it.place.location }, rejoin)
-                    ensureActive()
-                    if (detours != null && nav === driving && (nav?.route ?: directions?.route)?.id == route.id) {
-                        stopSearch?.takeIf { it.results === results }?.let { current ->
-                            val times = candidates.zip(detours).mapNotNull { (candidate, seconds) ->
-                                seconds?.let { candidate.place.id to it }
-                            }.toMap()
-                            stopSearch = current.copy(detours = times)
+                    val biased = assistant != null || limit != null
+                    val count = ceil(span / (if (driving == null) 27_000 else 14_000)).toInt()
+                        .coerceIn(1, if (draft || driving != null) 3 else if (biased) 12 else 72)
+                    val window = Geo.slice(line, start, end, cum)
+                    val windowCum = Geo.cumulative(window)
+                    val probes = (0 until count).flatMap { i -> terms.map { term -> i to term } }
+                    val found = probes.chunked(4).flatMap { batch ->
+                        coroutineScope {
+                            batch.map { (i, term) ->
+                                async {
+                                    val center = if (span > 0) Geo.point(line, start + span * (i + 0.5) / count, cum) else origin
+                                    val width = max(4_000.0, span / count * 1.65)
+                                    if (named) PlaceSearch.namedNearby(term, center, width, useGoogle)
+                                    else PlaceSearch.search(term, center, width, useGoogle).places
+                                }
+                            }.awaitAll().flatten()
                         }
                     }
+                    val fuel = OutdoorData.kind(q) == "fuel"
+                    val sourcePlaces = if (fuel) FuelPrices.rankedStations(found, userLatLng ?: origin) else found
+                    val candidates = sourcePlaces.mapNotNull { p ->
+                        if (p.id == destinationId || existing.any(p::matchesNearby)) return@mapNotNull null
+                        if (span <= 1 || window.size < 2) {
+                            val distance = origin.distanceTo(p.location)
+                            return@mapNotNull if (distance < 3500) StopCandidate(p, null, distance) else null
+                        }
+                        val at = Geo.project(p.location, window, windowCum)
+                        val corridor = if (named) 5_000.0 else 2_200.0
+                        if (at.offset > corridor || (driving != null && at.along < 30 && !named)) return@mapNotNull null
+                        StopCandidate(p, at.along, at.offset, start + at.along)
+                    }
+                    val ranked = if (fuel) candidates
+                        else if (driving != null || span <= 42_000) candidates.sortedBy { (it.ahead ?: 0.0) + it.offset * 3 }
+                        else {
+                            val bands = candidates.groupBy { ((it.ahead ?: 0.0) / (span / 30).coerceAtLeast(28_000.0)).toInt() }
+                            bands.values.flatMap { group -> group.sortedBy { it.offset }.take(3) }.sortedBy { it.ahead }
+                        }
+                    buildList<StopCandidate> {
+                        for (p in ranked) {
+                            if (fuel || none { it.place.matchesNearby(p.place) }) add(p)
+                            if (size == 100) break
+                        }
+                    }
+                }
+                if (draft) {
+                    if (stopDraft === search && addingStop) stopDraft = search.copy(loading = false, results = results.take(14))
+                    return@launch
+                }
+                if (stopSearch !== search) return@launch
+                if (nav !== driving || directions?.destination?.id != d?.destination?.id) {
+                    closeStopSearch(restore = false)
+                    return@launch
+                }
+                if (driving != null && driving.route.id != route?.id) {
+                    searchStopsInternal(q, named, parking, draft = false, maxDetour, assistant)
+                    return@launch
+                }
+                val needTimes = assistant != null || limit != null
+                suspend fun estimateTimes(): Map<String, Double> {
+                    if (parking || route == null || span <= 0) return emptyMap()
+                    val distance = when (route.mode) {
+                        TravelMode.DRIVE -> 1_200.0
+                        TravelMode.BIKE -> 450.0
+                        TravelMode.WALK -> 180.0
+                    }
+                    val candidates = results.filter { it.routeMeters != null }.let {
+                        if (needTimes) it.sortedBy(StopCandidate::offset).take(24) else it.take(8)
+                    }
+                    val entries = candidates.map { Geo.point(line, max(start, requireNotNull(it.routeMeters) - distance), cum) }
+                    val rejoin = candidates.map { Geo.point(line, min(end, requireNotNull(it.routeMeters) + distance), cum) }
+                    val detours = OSRM.detours(entries, candidates.map { it.place.location }, rejoin, route.mode)
+                    return candidates.zip(detours.orEmpty()).mapNotNull { (candidate, seconds) ->
+                        seconds?.let { candidate.place.id to it }
+                    }.toMap()
+                }
+                val times = if (needTimes) estimateTimes() else emptyMap()
+                val eligible = results.filter { limit == null || (times[it.place.id]?.let { seconds -> seconds <= limit * 60 } == true) }
+                    .let { if (limit == null) it else it.sortedBy { candidate -> times[candidate.place.id] } }
+                val toRank = if (assistant == null) eligible else eligible.take(16)
+                val matches = if (assistant == null || toRank.isEmpty()) emptyList() else try {
+                    assistant.run { MapAssistant.rank(it, q, language, toRank.map(StopCandidate::place), times) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val ordered = matches.map { toRank[it.index] } + eligible.filterNot { candidate ->
+                    matches.any { candidate.place.id == toRank[it.index].place.id }
+                }
+                val reasons = matches.associate { toRank[it.index].place.id to it.reason }
+                ensureActive()
+                if (stopSearch !== search) return@launch
+                if (nav !== driving || (nav?.route ?: directions?.route)?.id != route?.id) {
+                    closeStopSearch(restore = false)
+                    return@launch
+                }
+                stopSearch = search.copy(loading = false, results = ordered, detours = times, maxDetour = limit, reasons = reasons,
+                    detoursUnavailable = limit != null && results.isNotEmpty() && times.isEmpty())
+                if (ordered.isNotEmpty()) {
+                    val first = if (parking) driving?.destination?.location ?: origin
+                        else if (span > 0) Geo.point(line, start, cum) else origin
+                    val visible = if (driving == null && span > 42_000) ordered else ordered.take(7)
+                    frame(listOf(first) + visible.map { it.place.location }, bottomFraction = 0.48f, top = 125)
+                }
+                if (!parking) launch {
+                    val prices = FuelPrices.ukQuotes(ordered.map { it.place })
+                    if (prices.isNotEmpty()) stopSearch?.takeIf { it.id == search.id }?.let {
+                        stopSearch = it.copy(fuelQuotes = prices)
+                    }
+                }
+                if (!needTimes && !parking) {
+                    val estimates = estimateTimes()
+                    ensureActive()
+                    if (nav === driving && (nav?.route ?: directions?.route)?.id == route?.id) {
+                        stopSearch?.takeIf { it.id == search.id }?.let { stopSearch = it.copy(detours = estimates) }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (draft && stopDraft === search) {
+                    stopDraft = search.copy(loading = false)
+                } else if (assistant != null && stopSearch?.id == search.id) {
+                    stopSearch = search.copy(loading = false, assistantFailed = true)
+                } else if (stopSearch?.id == search.id) {
+                    stopSearch = search.copy(loading = false, detoursUnavailable = maxDetour != null)
                 }
             }
         }
+        if (assistant != null) assistant.cancelWithSession(job)
         if (draft) stopDraftJob = job else stopSearchJob = job
     }
 
@@ -3792,8 +3852,14 @@ data class StopSearch(
     val selected: StopCandidate? = null,
     val detours: Map<String, Double> = emptyMap(),
     val fuelQuotes: Map<String, FuelPrices.Quote> = emptyMap(),
+    val maxDetour: Int? = null,
+    val detoursUnavailable: Boolean = false,
+    val assistantSessionId: String? = null,
+    val assistantFailed: Boolean = false,
+    val reasons: Map<String, String> = emptyMap(),
     val id: String = java.util.UUID.randomUUID().toString(),
 ) {
+    val assisted: Boolean get() = assistantSessionId != null
     companion object { const val PINS = "kite-stop-candidates" }
 }
 

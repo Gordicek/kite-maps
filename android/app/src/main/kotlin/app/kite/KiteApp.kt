@@ -21,6 +21,7 @@ class KiteApp : Application() {
         WazeCameraStore.defaultFile = File(cacheDir, "waze-cameras.json")
         org.maplibre.android.MapLibre.getInstance(this, AppSettings.activeMapboxToken,
             org.maplibre.android.WellKnownTileServer.Mapbox, org.maplibre.android.RenderingEngine.Type.OPENGL)
+        CoroutineScope(Dispatchers.Main).launch { AssistantSettings.load() }
         // Warm disk caches & Google session in the background so first map pan/POI/ETA is instant.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             AmbientPlacesCache.preload(this@KiteApp)

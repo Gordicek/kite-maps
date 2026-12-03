@@ -56,7 +56,16 @@ object ElevationProfile {
         if (length <= 0) return@withContext null
         val zoom = if (length > 35_000) 10 else 12
         val count = (length / 35).roundToInt().coerceIn(48, 180)
-        val pixels = (0..count).map { pixel(Geo.point(route.polyline, length * it / count, cum), zoom) }
+        val values = samplePoints((0..count).map { Geo.point(route.polyline, length * it / count, cum) }, zoom)
+        if (values.any { it == null }) return@withContext null
+        val heights = values.filterNotNull()
+        Result(heights.indices.map { i ->
+            if (i == 0 || i == heights.lastIndex) heights[i] else (heights[i - 1] + 2 * heights[i] + heights[i + 1]) / 4
+        })
+    }
+
+    internal suspend fun samplePoints(points: List<LatLng>, zoom: Int): List<Double?> = withContext(Dispatchers.Default) {
+        val pixels = points.map { pixel(it, zoom) }
         val groups = pixels.indices.groupBy { pixels[it].tile }
         val heights = arrayOfNulls<Double>(pixels.size)
         for (batch in groups.entries.chunked(4)) coroutineScope {
@@ -75,11 +84,7 @@ object ElevationProfile {
                 }
             }.awaitAll()
         }
-        if (heights.any { it == null }) return@withContext null
-        val values = heights.filterNotNull()
-        Result(values.indices.map { i ->
-            if (i == 0 || i == values.lastIndex) values[i] else (values[i - 1] + 2 * values[i] + values[i + 1]) / 4
-        })
+        heights.toList()
     }
 
     private fun pixel(at: LatLng, zoom: Int): Pixel {

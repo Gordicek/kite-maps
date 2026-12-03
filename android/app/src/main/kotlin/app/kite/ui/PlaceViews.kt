@@ -648,6 +648,7 @@ fun PlaceBody(model: AppModel, place: Place) {
         }
         when (selectedTab) {
             "Reviews" -> {
+                PlaceAssistantCard(mediaPlace, reviews)
                 val count = reviews.orEmpty().size
                 val canUseWeb = !webReviewsLoaded && count < 45 && count < (mediaPlace.reviewCount ?: Int.MAX_VALUE)
                 val canLoadMore = mediaId != null && reviews != null && (nextReviewPage != null || canUseWeb)
@@ -705,6 +706,7 @@ fun PlaceBody(model: AppModel, place: Place) {
                 }
                 if (!isMinimal) {
                     IndoorPlaceActions(model, place, station = TransitMapStop.isStop(place))
+                    PlaceAssistantCard(mediaPlace, reviews)
                 }
                 if (showReviews && (reviews.orEmpty().isNotEmpty() || !mediaPlace.featuredReview.isNullOrBlank())) {
                     ReviewOverview(mediaPlace, reviews, canReview) { tab = "Reviews" }

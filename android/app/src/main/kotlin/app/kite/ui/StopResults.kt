@@ -57,7 +57,8 @@ internal fun StopResultsPanel(
                         fontSize = KType.headline, fontWeight = FontWeight.ExtraBold, color = primaryText,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val count = numbered.size
-                    Text(if (count == 1) "1 result" else "$count results", fontSize = KType.caption, color = secondaryText)
+                    val limit = search.maxDetour?.let { " · ≤ +$it min" }.orEmpty()
+                    Text(kt("$count results$limit", "Výsledků: $count$limit"), fontSize = KType.caption, color = secondaryText)
                 }
                 IconButton({ setDetent(if (detent == SheetDetent.FULL) SheetDetent.HALF else SheetDetent.FULL) }) {
                     Icon(if (detent == SheetDetent.FULL) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess, "Resize results")
@@ -142,6 +143,10 @@ internal fun StopResultCard(
                     Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                         if (expanded) "Collapse details for ${place.name}" else "Expand details for ${place.name}")
                 }
+            }
+            search.reasons[place.id]?.takeIf(String::isNotBlank)?.let {
+                Text(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp), color = secondaryText,
+                    style = MaterialTheme.typography.bodyMedium)
             }
             if (expanded) StopResultDetails(place, gallery.orEmpty(), photoId != null && gallery == null,
                 price, ukQuote, showOnMap)

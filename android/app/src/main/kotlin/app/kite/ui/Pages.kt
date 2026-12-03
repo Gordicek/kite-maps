@@ -948,6 +948,7 @@ fun SettingsPage(model: AppModel) {
                                 )
                                 SettingsScreen.PLACE_CARD_STUDIO -> PlaceCardStudioSettings()
                                 SettingsScreen.INTEGRATIONS -> IntegrationsSettings()
+                                SettingsScreen.ASSISTANT -> AssistantSettingsPage()
                                 SettingsScreen.LANGUAGE -> LanguageSettings()
                                 SettingsScreen.PRIVACY -> {
                                     MapboxSettings()
