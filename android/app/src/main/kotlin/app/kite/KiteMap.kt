@@ -121,8 +121,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             """["step",["zoom"],${scale * 0.72},15,${scale * 0.85},17,${scale * 0.96}]"""
         const val GOOGLE_UNREVIEWED = "kite-google-unreviewed"
         const val TRANSIT_STOPS = "kite-transit-stops"
-        internal fun routeWidth(standard: Double, google: Double = 6.5): String =
-            """["case",["==",["get","googleDrive"],true],$google,$standard]"""
+        internal fun routeFillWidth(): String =
+            """["interpolate",["exponential",1.45],["zoom"],6,4.2,11,6.8,14,9.0,16,11.5,18,15.0,20,19.5]"""
+        internal fun routeEdgeWidth(): String =
+            """["interpolate",["exponential",1.45],["zoom"],6,6.8,11,10.5,14,13.8,16,17.2,18,22.0,20,28.0]"""
         internal const val CONGESTION_PAINT =
             """["match",["get","level"],1,"#FFAB32",2,"#EF4444",3,"#C51F36","rgba(0,0,0,0)"]"""
         internal fun transitPaint(dark: Boolean) = """["to-color",["get","color${if (dark) "Night" else ""}"]]"""
@@ -130,7 +132,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         internal const val ARROW_WIDTH = """["coalesce",["get","width"],10]"""
         internal const val ARROW_FILL = """["to-color",["coalesce",["get","fill"],"#FFFFFF"]]"""
         internal const val ARROW_EDGE = """["to-color",["coalesce",["get","edge"],"#0F766E"]]"""
-        internal const val PUCK_SCALE = """["interpolate",["linear"],["zoom"],8,0.34,11,0.46,14,0.64,16,0.80,18,0.90]"""
+        internal const val PUCK_SCALE = """["interpolate",["linear"],["zoom"],8,0.42,11,0.56,14,0.74,16,0.92,18,1.06]"""
         const val TRANSIT_STOPS_ZOOM = 12.5
         private const val STANDBY_STYLE_JSON = """{"version":8,"sources":{},"layers":[]}"""
         const val RIDE_STOPS = "kite-ride-stops"
@@ -686,6 +688,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val bmp = MapIcons.turnHead(RouteArrowStyle.MATERIAL3, accentHex)
         val st = map?.style?.takeIf { styleReady }
         st?.addImage(RouteArrowStyle.MATERIAL3.sprite, bmp)
+        val accentArgb = runCatching { accentHex?.let(Color::parseColor) }.getOrNull()
+        val m3Puck = MapIcons.drivePuck(DriveMarker.MATERIAL3, dark, accentArgb = accentArgb)
+        st?.addImage(DriveMarker.MATERIAL3.sprite, m3Puck)
+        st?.addImage(DriveMarker.MATERIAL3.mapSprite, MapIcons.scaledMapPuck(m3Puck))
         val measureColor = Color.parseColor(measureAccentHex)
         (st?.getLayer("kite-measure") as? LineLayer)?.setProperties(lineColor(measureColor))
         (st?.getLayer("kite-measure-points") as? CircleLayer)?.setProperties(circleColor(measureColor))
@@ -912,7 +918,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             }
         }
         if (!showingMapbox) MapStyler.guidanceLabels(style, model.isGuiding || model.cruise != null, dark)
-        MapIcons.swapPuck(style, dark)
+        MapIcons.swapPuck(style, dark, runCatching { turnArrowAccentHex?.let(Color::parseColor) }.getOrNull())
         (style.getLayer("vela-transit-ride") as? LineLayer)?.setProperties(lineColor(raw(transitPaint(dark))))
         (style.getLayer(RIDE_STOPS) as? CircleLayer)?.setProperties(circleColor(raw(transitPaint(dark))))
         (style.getLayer("vela-transit-walk") as? LineLayer)?.setProperties(lineColor(c(if (dark) 0xC8D6E6 else 0x5F6368)))
@@ -1456,12 +1462,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val altFill = line("vela-route-alt", "vela-route-alt", c(0x5EEAD4), 7f).withProperties(lineOpacity(0.6f))
         // The light look: one plain teal line, no darker edge and no chevrons along it.
         val edge = line("vela-route-edge", "vela-route", c(if (showingMapbox) 0x075964 else 0x0F766E), 15f)
-            .withProperties(lineOpacity(if (showingMapbox) 0.95f else 0f), lineWidth(raw(routeWidth(15.0, 9.0))))
+            .withProperties(lineOpacity(0.92f), lineWidth(raw(routeEdgeWidth())))
         val fill = line("vela-route-line", "vela-route", c(0x2DD4BF), 10f)
-            .withProperties(lineWidth(raw(routeWidth(10.0))))
+            .withProperties(lineWidth(raw(routeFillWidth())))
         val congestion = line("vela-route-congestion", "vela-route-traffic", c(0xFFAB32), 10f)
             .withProperties(lineColor(raw(CONGESTION_PAINT)), lineCap(Property.LINE_CAP_BUTT),
-                lineWidth(raw(routeWidth(10.0))))
+                lineWidth(raw(routeFillWidth())))
         val chevrons = SymbolLayer("vela-route-chevrons", "vela-route").withProperties(
             symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), symbolSpacing(70f), iconImage("route-chevron"),
             iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP), iconAllowOverlap(true), iconIgnorePlacement(true),
@@ -1661,7 +1667,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         style.addLayer(SymbolLayer(NavGlide.PUCK, NavGlide.PUCK).withProperties(
             iconImage(coalesce(get("icon"), literal("puck"))), iconSize(raw(PUCK_SCALE)),
             iconRotate(get("bearing")), iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT), iconAllowOverlap(true), iconIgnorePlacement(true)))
+            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP), iconAllowOverlap(true), iconIgnorePlacement(true)))
     }
 
     // Render
@@ -1773,9 +1779,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             if (!showingMapbox) MapStyler.drive(style, driving)
             styledDriving = driving
             for (id in listOf("vela-route-line", "vela-route-congestion")) {
-                (style.getLayer(id) as? LineLayer)?.setProperties(lineWidth(raw(routeWidth(if (navigating) 9.0 else 10.0))))
+                (style.getLayer(id) as? LineLayer)?.setProperties(lineWidth(raw(routeFillWidth())))
             }
-            (style.getLayer("vela-route-edge") as? LineLayer)?.setProperties(lineWidth(raw(routeWidth(if (navigating) 13.0 else 15.0, 9.0))))
+            (style.getLayer("vela-route-edge") as? LineLayer)?.setProperties(lineWidth(raw(routeEdgeWidth())))
             visible(style, "vela-route-chevrons", showingMapbox && navigating)
         }
         if (!showingMapbox) {
@@ -2393,7 +2399,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val trim = if (alongMeters == null || model.mapNavigator == null ||
             model.navigatingStep != null || model.transitGuidance?.overviewing == true
         ) 0.0 else RouteTrim.trimFraction(alongMeters, activeRouteSliceStart, activeRouteSliceGeo, activeRouteSliceMerc)
-        if (abs(trim - lastAppliedTrim) < 0.00015 && (trim > 0.0 || lastAppliedTrim == 0.0)) return
+        if (abs(trim - lastAppliedTrim) < 0.00003 && (trim > 0.0 || lastAppliedTrim == 0.0)) return
         lastAppliedTrim = trim
         scenery?.setRouteTrim(trim)
         val st = map?.style?.takeIf { styleReady }
@@ -2488,11 +2494,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         // Keep the full route loaded up to 60 km so panning or previewing steps never re-uploads or flickers the line.
         val anchorMeters = if (model.navigatingStep != null) model.navigatingStep!!.alongMeters else from
         val geomBucket = if (sliceWindow) (anchorMeters / 8_000.0).toInt() else 0
-        val geomKey = "$context|$geomBucket|$sliceWindow|${traffic.hashCode()}"
+        val geomKey = "$context|$geomBucket|$sliceWindow"
         val inJamBucket = if (n != null && model.navigatingStep == null && !overview &&
             traffic.any { it.level > 0 && it.startMeters + it.lengthMeters > from - 30.0 && it.startMeters < from + 30.0 }
-        ) (from / 20.0).toInt() else -1
-        val trafficKey = "$geomKey|$inJamBucket"
+        ) (from / 6.0).toInt() else -1
+        val trafficKey = "$geomKey|${traffic.hashCode()}|$inJamBucket"
         val arrowBucket = if (n != null) (from / if (n.route.mode == TravelMode.WALK) 10 else 25).toInt() else 0
         val arrowKey = "$turnStyle|${main?.id}|${model.plannedStep?.alongMeters}|${model.navigatingStep?.alongMeters}|$arrowBucket|${n?.paused}|${n?.nextManeuver?.alongMeters}"
         val previewGeometry = transitPreview?.let { if (it.stop == null) it else it.copy(stop = null) }
@@ -2631,18 +2637,41 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
     }
 
+    private var lastCruiseBearing: Double = Double.NaN
+
     private fun renderPuck(style: Style?) {
         if (model.mapNavigator != null) {
-            if (lastPuckKey.startsWith("cruise:")) setShape(style, NavGlide.PUCK, emptyList())
+            if (lastPuckKey.startsWith("cruise:")) {
+                scenery?.updatePositionOverlay(NavGlide.PUCK, null)
+                setShape(style, NavGlide.PUCK, emptyList())
+            }
             lastPuckKey = "nav"
             return
         }
         val fix = LocationService.last.takeIf { model.cruise != null }
+        if (fix == null) {
+            if (lastPuckKey.startsWith("cruise:")) {
+                scenery?.updatePositionOverlay(NavGlide.PUCK, null)
+                setShape(style, NavGlide.PUCK, emptyList())
+            }
+            lastPuckKey = ""
+            return
+        }
+        if (fix.courseKnown && fix.speed > 0.6) {
+            lastCruiseBearing = fix.course
+        } else if (lastCruiseBearing.isNaN()) {
+            lastCruiseBearing = model.visibleCamera?.invoke()?.bearing ?: map?.cameraPosition?.bearing ?: 0.0
+        }
+        val bearing = lastCruiseBearing
         val marker = AppSettings.driveMarker.mapSprite
-        val key = fix?.let { "cruise:${it.timeMillis}:$marker" }.orEmpty()
+        val key = "cruise:${fix.timeMillis}:${bearing.toInt()}:$marker"
         if (key == lastPuckKey) return
-        val points = fix?.let { listOf(point(it.coord, mapOf("icon" to marker, "bearing" to it.course.coerceAtLeast(0.0)))) }
-        setShape(style, NavGlide.PUCK, points.orEmpty())
+        val feature = point(fix.coord, mapOf("icon" to marker, "bearing" to bearing))
+        val fc = FeatureCollection.fromFeatures(listOf(feature))
+        scenery?.updatePositionOverlay(NavGlide.PUCK, fc.toJson())
+        if (!standardVisible) {
+            (style?.getSourceAs<GeoJsonSource>(NavGlide.PUCK))?.setGeoJson(fc)
+        }
         lastPuckKey = key
     }
 

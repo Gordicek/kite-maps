@@ -164,6 +164,9 @@ class MainActivity : ComponentActivity() {
         LocationService.visible = false
         LocationService.stop()
         compass.stop()
+        if (!isChangingConfigurations) {
+            LauncherAppearance.applyPendingIfNeeded(applicationContext)
+        }
     }
 
     override fun onDestroy() {

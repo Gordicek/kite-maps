@@ -61,8 +61,9 @@ class MapControlsLayoutTests {
         val aligned = messy.withAlignedColumns()
         val ys = aligned.items.map { it.y }
         assertTrue(aligned.items.all { it.x == 1f })
-        assertEquals(ys[1] - ys[0], ys[2] - ys[1], 0.001f)
-        assertEquals(0.5f, ys[1], 0.001f)
+        // Top cluster (LAYERS + COMPASS) is evenly spaced starting from top anchor, while bottom-anchored MY_LOCATION stays at the bottom.
+        assertEquals(MapControlsLayout.EQUAL_STEP_Y, ys[1] - ys[0], 0.001f)
+        assertTrue(ys[2] >= 0.76f)
     }
 
     @Test fun classicDarkUsesHorizonLutAndCustomDarkThemesAreBrightAndReadable() {

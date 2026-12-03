@@ -1386,19 +1386,44 @@ private fun AppearanceSettings() {
         MapInterfaceColors()
         ResetSettingsButton(kt("Reset appearance", "Obnovit výchozí vzhled")) { s.resetAppearance() }
     }
+    var pendingNotice by remember { mutableStateOf(LauncherAppearance.hasPending) }
     SettingsGroup(
         header = stringResource(R.string.launcher),
         footer = kt(
-            "Updates the app icon and label on your Android home screen.",
-            "Změní ikonu a název aplikace na domovské obrazovce telefonu.",
+            "Updates the app icon and label on your Android home screen automatically when you leave the app.",
+            "Změna ikony a názvu na domovské obrazovce se použije automaticky při minimalizaci aplikace.",
         ),
     ) {
         ToggleRow(stringResource(R.string.launcher_night), Icons.Filled.DarkMode, 0x6D4EB0, s.launcherNightIcon) {
             LauncherAppearance.apply(context, it, s.launcherMapsName)
+            pendingNotice = true
         }
         RowDivider()
         ToggleRow(stringResource(R.string.launcher_name_setting), Icons.Filled.Edit, 0x0F766E, s.launcherMapsName) {
             LauncherAppearance.apply(context, s.launcherNightIcon, it)
+            pendingNotice = true
+        }
+        if (pendingNotice) {
+            RowDivider()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(interfaceAccent.copy(alpha = 0.12f))
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Filled.CheckCircle, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                Text(
+                    kt(
+                        "Saved — icon and name will update automatically as soon as you minimize the app.",
+                        "Uloženo — ikona a název se aktualizují automaticky, jakmile aplikaci minimalizujete.",
+                    ),
+                    color = primaryText,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                )
+            }
         }
     }
 }

@@ -207,23 +207,58 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
     }
 
     /**
-     * Auto-aligns every control to Left (0), Center (0.5), or Right (1) and distributes controls
-     * in each column centered vertically with exact equal spacing ([stepY]).
+     * Auto-aligns every control cleanly to Left (0), Center (0.5), or Right (1) while preserving
+     * top vs. bottom anchoring and real control heights (e.g. tall SPEEDOMETER) so buttons never
+     * collide or get yanked into the vertical center.
      */
     fun withAlignedColumns(stepY: Float = EQUAL_STEP_Y): MapControlsLayout {
         if (items.isEmpty()) return this
         val left = items.filter { it.x < 0.34f }.sortedBy { it.y }
         val center = items.filter { it.x in 0.34f..0.66f }.sortedBy { it.y }
         val right = items.filter { it.x > 0.66f }.sortedBy { it.y }
+
+        fun footprint(id: MapControlId): Float = if (id == MapControlId.SPEEDOMETER) stepY * 2.05f else stepY
+
         fun layoutColumn(col: List<PlacedMapControl>, targetX: Float): List<PlacedMapControl> {
             if (col.isEmpty()) return emptyList()
-            if (col.size == 1) return listOf(col[0].copy(x = targetX, y = 0.5f))
-            val step = minOf(stepY, 0.94f / (col.size - 1))
-            val span = step * (col.size - 1)
-            val startY = ((1f - span) / 2f).coerceIn(0.02f, 0.98f)
-            return col.mapIndexed { index, item ->
-                item.copy(x = targetX, y = (startY + index * step).coerceIn(0f, 1f))
+            val topGroup = col.filter { it.y < 0.70f }
+            val bottomGroup = col.filter { it.y >= 0.70f }
+
+            val placedTop = mutableListOf<PlacedMapControl>()
+            if (topGroup.isNotEmpty()) {
+                val topAnchor = topGroup.first().y.coerceIn(0.03f, 0.28f)
+                val needed = topGroup.dropLast(1).sumOf { footprint(it.id).toDouble() }.toFloat()
+                val bottomReserve = if (bottomGroup.isEmpty()) 0.04f else {
+                    bottomGroup.drop(1).sumOf { footprint(it.id).toDouble() }.toFloat() + footprint(bottomGroup.first().id) + 0.04f
+                }
+                val maxSpan = (0.96f - topAnchor - bottomReserve).coerceAtLeast(0.10f)
+                val scale = if (needed > maxSpan && needed > 0f) maxSpan / needed else 1f
+                var y = topAnchor
+                topGroup.forEach { item ->
+                    placedTop += item.copy(x = targetX, y = y.coerceIn(0.02f, 0.96f))
+                    y += footprint(item.id) * scale
+                }
             }
+
+            val placedBottom = mutableListOf<PlacedMapControl>()
+            if (bottomGroup.isNotEmpty()) {
+                val bottomAnchor = bottomGroup.last().y.coerceIn(0.76f, 0.96f)
+                val minAllowedY = placedTop.lastOrNull()?.let { it.y + footprint(it.id) } ?: 0.04f
+                val needed = bottomGroup.dropLast(1).sumOf { footprint(it.id).toDouble() }.toFloat()
+                val avail = (bottomAnchor - minAllowedY).coerceAtLeast(0.04f)
+                val scale = if (needed > avail && needed > 0f) avail / needed else 1f
+                var y = bottomAnchor
+                for (i in bottomGroup.lastIndex downTo 0) {
+                    val item = bottomGroup[i]
+                    placedBottom += item.copy(x = targetX, y = y.coerceIn(0.02f, 0.98f))
+                    if (i > 0) {
+                        y -= footprint(bottomGroup[i - 1].id) * scale
+                    }
+                }
+                placedBottom.reverse()
+            }
+
+            return placedTop + placedBottom
         }
         return copy(items = layoutColumn(left, 0f) + layoutColumn(center, 0.5f) + layoutColumn(right, 1f))
     }
@@ -235,6 +270,9 @@ data class MapControlsLayout(val items: List<PlacedMapControl>) {
     companion object {
         /** Calibrated for a real full-screen ~540dp travel height: ~58dp center-to-center = 10dp edge gap. */
         const val EQUAL_STEP_Y = 0.112f
+
+        fun defaultFor(mode: MapControlMode, swapped: Boolean = false): MapControlsLayout =
+            if (mode == MapControlMode.BROWSE) defaultBrowse() else defaultNavigation(mode, swapped)
 
         fun defaultBrowse(): MapControlsLayout = MapControlsLayout(
             listOf(

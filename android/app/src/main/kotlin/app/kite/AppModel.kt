@@ -1329,6 +1329,30 @@ class AppModel {
     }
 
     private fun frameSearchResults(places: List<Place>) {
+        val anchor = searchCenter
+        val nearestToAnchor = if (anchor != null) places.minOfOrNull { anchor.distanceTo(it.location) } ?: Double.MAX_VALUE else Double.MAX_VALUE
+        if (anchor != null && places.size > 1 && nearestToAnchor <= 35_000.0) {
+            val byAnchor = places.sortedBy { anchor.distanceTo(it.location) }
+            val tight = byAnchor.take(6).filter { anchor.distanceTo(it.location) <= 8_000.0 }
+            val cluster = when {
+                tight.size >= 2 -> tight
+                else -> byAnchor.take(6).filter { anchor.distanceTo(it.location) <= 18_000.0 }
+                    .ifEmpty { byAnchor.take(3) }
+            }
+            // Mirror every point across the user's pre-search center so MapCam.fit zooms out symmetrically
+            // from where the user was looking instead of jumping away to a remote cluster midpoint.
+            val symmetric = buildList(cluster.size * 2 + 1) {
+                add(anchor)
+                for (p in cluster) {
+                    add(p.location)
+                    val mirrorLat = (2.0 * anchor.lat - p.location.lat).coerceIn(-85.0, 85.0)
+                    val mirrorLng = ((2.0 * anchor.lng - p.location.lng + 540.0) % 360.0) - 180.0
+                    add(LatLng(mirrorLat, mirrorLng))
+                }
+            }
+            frame(symmetric, flat = true)
+            return
+        }
         val first = places.firstOrNull()?.location ?: return
         val tight = places.take(6).filter { first.distanceTo(it.location) <= 8_000.0 }
         val cluster = if (tight.size >= 2 || places.size == 1) tight
@@ -3419,16 +3443,28 @@ class AppModel {
         if (!entering && (selected != null || results.isNotEmpty() || directions != null || indoorView != null || glide.mapTouched)) return
         val current = visibleCamera?.invoke() ?: m.cameraPosition
         val compassActive = !settings.browseNorthUp
-        val course = if (settings.browseNorthUp) 0.0 else if (entering) (phoneHeading ?: f.course.takeIf { f.courseKnown } ?: current.bearing) else current.bearing
+        val inCruise = cruise != null
+        val course = when {
+            settings.browseNorthUp -> 0.0
+            inCruise -> if (f.courseKnown && f.speed > 1.2) f.course
+                else if (entering) (phoneHeading ?: f.course.takeIf { f.courseKnown } ?: current.bearing)
+                else current.bearing
+            entering -> phoneHeading ?: f.course.takeIf { f.courseKnown } ?: current.bearing
+            else -> current.bearing
+        }
         val meters = if (closer) 72.0 else if (browseLook == MapLook.TILTED) 700.0 else 950.0
         val zoom = if (entering) max(current.zoom, MapCam.zoomFor(meters, f.lat, mapWidthDp)) else current.zoom
         val movedMeters = current.target?.kite()?.distanceTo(f.coord) ?: Double.MAX_VALUE
         if (!entering) {
-            if (compassActive && movedMeters < 12.0) return
-            if (!compassActive && movedMeters < 9.0 && Geo.diff(current.bearing, course) < 4.0) return
+            if (inCruise) {
+                if (movedMeters < 3.0 && Geo.diff(current.bearing, course) < 3.0) return
+            } else {
+                if (compassActive && movedMeters < 12.0) return
+                if (!compassActive && movedMeters < 9.0 && Geo.diff(current.bearing, course) < 4.0) return
+            }
         }
         val pos = CameraPosition.Builder().target(f.coord.ml()).zoom(zoom).tilt(browsePitch).bearing(course).build()
-        MapCam.animate(m, pos, ms = if (entering) 300 else if (compassActive) 160 else 260, native = nativeCamera)
+        MapCam.animate(m, pos, ms = if (entering) 300 else if (inCruise) 220 else if (compassActive) 160 else 260, native = nativeCamera)
     }
 
     // Map

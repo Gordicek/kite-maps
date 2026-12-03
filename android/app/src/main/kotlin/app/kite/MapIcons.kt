@@ -525,10 +525,10 @@ object MapIcons {
 
     fun folderSprite(colorHex: String): String = PlaceFolder.spriteId(colorHex)
 
-    fun registerImages(dark: Boolean, add: (String, Bitmap) -> Unit) {
+    fun registerImages(dark: Boolean, accentArgb: Int? = null, add: (String, Bitmap) -> Unit) {
         overlayImages().forEach { (id, asset) -> add(id, asset) }
         for (marker in DriveMarker.entries) {
-            val bitmap = drivePuck(marker, dark)
+            val bitmap = drivePuck(marker, dark, accentArgb = accentArgb)
             add(marker.sprite, bitmap)
             add(marker.mapSprite, scaledMapPuck(bitmap))
         }
@@ -783,8 +783,8 @@ object MapIcons {
 
     private val vehicleArt = mutableMapOf<Int, Bitmap>()
 
-    fun scaledMapPuck(bitmap: Bitmap): Bitmap = image(52f, 52f) { canvas ->
-        canvas.drawBitmap(bitmap, null, RectF(0f, 0f, 52f, 52f), Paint(Paint.FILTER_BITMAP_FLAG))
+    fun scaledMapPuck(bitmap: Bitmap): Bitmap = image(72f, 72f) { canvas ->
+        canvas.drawBitmap(bitmap, null, RectF(0f, 0f, 72f, 72f), Paint(Paint.FILTER_BITMAP_FLAG))
     }
 
     fun drivePuck(marker: DriveMarker, dark: Boolean, tilted: Boolean = false, accentArgb: Int? = null): Bitmap = when (marker) {
@@ -1012,8 +1012,14 @@ object MapIcons {
         cv.drawRoundRect(r, 12f, 12f, paint(stroke, Paint.Style.STROKE, 1.5f))
     }
 
-    /** The puck again, for after a light/dark switch. */
-    fun swapPuck(style: Style, dark: Boolean) { style.addImage("puck", puck(dark)) }
+    /** Refresh all vehicle puck sprites after a light/dark or accent switch. */
+    fun swapPuck(style: Style, dark: Boolean, accentArgb: Int? = null) {
+        for (marker in DriveMarker.entries) {
+            val bmp = drivePuck(marker, dark, accentArgb = accentArgb)
+            style.addImage(marker.sprite, bmp)
+            style.addImage(marker.mapSprite, scaledMapPuck(bmp))
+        }
+    }
 
     @Suppress("unused") private val keep = PropertyFactory::class
 }

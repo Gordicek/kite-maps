@@ -391,7 +391,7 @@ class NavGlide : Choreographer.FrameCallback {
                 abs(shownAcross - targetAcross) < 1 &&
                 abs(manualZoomShown - manualZoomTarget) < 0.001
             val choreographer = Choreographer.getInstance()
-            if (stationary || nav?.following == false) choreographer.postFrameCallbackDelayed(this, 48L)
+            if (stationary) choreographer.postFrameCallbackDelayed(this, 48L)
             else choreographer.postFrameCallback(this)
         }
     }
@@ -486,9 +486,9 @@ class NavGlide : Choreographer.FrameCallback {
             val last = puckPushed
             val turned = abs(shortestTurn(puckPushedBearing, markerBearing))
             val markerStyle = if (n.route.mode == TravelMode.DRIVE) AppSettings.driveMarker else DriveMarker.ARROW
-            val puckInterval = if (cameraOutput != null) 180_000_000L else 1_000_000_000L
-            val puckDistance = if (cameraOutput != null) 4.0 else 25.0
-            val puckTurn = if (cameraOutput != null) 4.0 else 20.0
+            val puckInterval = if (cameraOutput != null) 33_000_000L else 80_000_000L
+            val puckDistance = if (cameraOutput != null) 0.5 else 1.5
+            val puckTurn = if (cameraOutput != null) 1.0 else 2.5
             if (last == null || now - puckPushedAt > puckInterval ||
                 last.distanceTo(shown) > puckDistance || turned > puckTurn || puckPushedMarker != markerStyle) {
                 val marker = Feature.fromGeometry(Point.fromLngLat(shown.lng, shown.lat))

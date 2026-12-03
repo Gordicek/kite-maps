@@ -1707,16 +1707,20 @@ internal fun DrivingBanner(
                     }
                 }
                 if (horizon && maneuver != null && distance != null) {
-                    Surface(color = drivePanelInset, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))) {
+                    val amoledDark = LocalDark.current && AppSettings.amoledDark
+                    val splitBg = if (amoledDark) Color.Black else drivePanelInset
+                    val splitInk = guidanceInk(splitBg)
+                    val splitBorder = Color.White.copy(alpha = if (amoledDark) 0.22f else 0.14f)
+                    Surface(color = splitBg, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, splitBorder)) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(maneuverIcon(maneuver.type), null, tint = insetInk, modifier = Modifier.size(18.dp))
+                            Icon(maneuverIcon(maneuver.type), null, tint = splitInk, modifier = Modifier.size(18.dp))
                             Text(
                                 "${Fmt.distance(distance)} · ${road ?: instruction}",
-                                color = insetInk,
+                                color = splitInk,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -1948,10 +1952,32 @@ internal fun DrivingBanner(
                 }
             }
             if (horizon && ((lanes != null && maneuver != null) || (!farAway && then != null))) {
+                val amoledDark = LocalDark.current && AppSettings.amoledDark
+                val laneStyle = AppSettings.laneArrowStyle
+                val showingLanes = lanes != null && maneuver != null
+                val (splitBg, splitBorder) = if (showingLanes) {
+                    when (laneStyle) {
+                        LaneArrowStyle.STANDARD, LaneArrowStyle.MINIMAL ->
+                            (if (amoledDark) Color.Black else drivePanelInset) to Color.White.copy(alpha = if (amoledDark) 0.22f else 0.16f)
+                        LaneArrowStyle.M3_TONAL ->
+                            (if (amoledDark) interfaceAccent.copy(alpha = 0.18f).compositeOver(Color.Black)
+                            else interfaceAccent.copy(alpha = 0.20f).compositeOver(drivePanel)) to interfaceAccent.copy(alpha = 0.45f)
+                        LaneArrowStyle.HORIZON ->
+                            (if (amoledDark) Color.Black else if (LocalDark.current) Color(0xFF151920) else Color(0xFF1E242E)) to
+                                Color.White.copy(alpha = if (amoledDark) 0.22f else 0.16f)
+                        LaneArrowStyle.HIGHWAY ->
+                            Color(0xFF0B57D0) to Color.White.copy(alpha = 0.85f)
+                        LaneArrowStyle.PERSPECTIVE ->
+                            (if (amoledDark) Color.Black else Color(0xFF132026)) to Color.White.copy(alpha = if (amoledDark) 0.22f else 0.16f)
+                    }
+                } else {
+                    (if (amoledDark) Color.Black else drivePanelInset) to Color.White.copy(alpha = if (amoledDark) 0.22f else 0.16f)
+                }
+                val splitInk = guidanceInk(splitBg)
                 Surface(
-                    color = drivePanelInset,
+                    color = splitBg,
                     shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    border = BorderStroke(1.dp, splitBorder),
                 ) {
                     if (lanes != null && maneuver != null && lanes.first.isNotEmpty() && usePerspectiveLanes) {
                         val turn = if (laneApproach != null) ManeuverType.STRAIGHT else maneuver.type
@@ -1967,15 +1993,15 @@ internal fun DrivingBanner(
                                 val turn = if (laneApproach != null) ManeuverType.STRAIGHT else maneuver.type
                                 val exit = if (laneApproach == null) maneuver.roundabout?.let { it.exits.getOrNull(it.taken) } else null
                                 if (lanes.first.isNotEmpty()) {
-                                    LaneStrip(lanes.first, turn, exit, tileSize = if (compact) 33.dp else 38.dp, background = drivePanelInset)
+                                    LaneStrip(lanes.first, turn, exit, tileSize = if (compact) 33.dp else 38.dp, background = splitBg, edgeToEdge = true)
                                 } else {
-                                    LaneHintText(lanes.second, insetInk)
+                                    LaneHintText(lanes.second, splitInk)
                                 }
-                                if (approachDistance != null) Text(Fmt.distance(approachDistance), color = insetInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                if (approachDistance != null) Text(Fmt.distance(approachDistance), color = splitInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             } else if (then != null) {
-                                Icon(maneuverIcon(then.type), null, tint = insetInk, modifier = Modifier.size(18.dp))
-                                Text(localizeLabel("Then"), color = insetInk, fontSize = 13.sp)
-                                Text(Banner.headline(then), color = insetInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(maneuverIcon(then.type), null, tint = splitInk, modifier = Modifier.size(18.dp))
+                                Text(localizeLabel("Then"), color = splitInk, fontSize = 13.sp)
+                                Text(Banner.headline(then), color = splitInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -2868,7 +2894,9 @@ internal fun PerspectiveLanePanel(
     val recommendedLabel = kt("Recommended lane", "Doporučený jízdní pruh")
     val otherLabel = kt("Other lane", "Jiný jízdní pruh")
     val panelShape = if (edgeToEdge) RectangleShape else RoundedCornerShape(14.dp)
-    val panelBg = Color(0xFF132026)
+    val amoledDark = LocalDark.current && AppSettings.amoledDark
+    val panelBg = if (amoledDark) Color.Black else Color(0xFF132026)
+    val roadColors = if (amoledDark) listOf(Color(0xFF0A0F13), Color(0xFF131C22)) else listOf(Color(0xFF1A2830), Color(0xFF22333D))
 
     Column(
         Modifier
@@ -2912,7 +2940,7 @@ internal fun PerspectiveLanePanel(
                 }
                 drawPath(
                     roadPath,
-                    brush = Brush.verticalGradient(listOf(Color(0xFF1A2830), Color(0xFF22333D)), startY = topY, endY = botY),
+                    brush = Brush.verticalGradient(roadColors, startY = topY, endY = botY),
                 )
                 shown.forEachIndexed { i, lane ->
                     if (!lane.valid) return@forEachIndexed
@@ -2990,6 +3018,7 @@ internal fun PerspectiveLanePanel(
 fun LaneStrip(
     lanes: List<Lane>, turn: ManeuverType, exitAngle: Double?, tileSize: Dp = 42.dp,
     background: Color = Color.Unspecified,
+    edgeToEdge: Boolean = false,
 ) {
     fun pick(lane: Lane): String = pickLaneIndication(lane, turn, exitAngle)
     val base = if (background != Color.Unspecified) background else interfaceSheet
@@ -3017,13 +3046,19 @@ fun LaneStrip(
             LaneArrowStyle.PERSPECTIVE -> Unit
             LaneArrowStyle.HORIZON -> {
                 val pillShape = RoundedCornerShape(14.dp)
-                val capsuleBg = if (LocalDark.current) Color(0xFF151920) else Color(0xFF1E242E)
-                Row(
+                val amoledDark = LocalDark.current && AppSettings.amoledDark
+                val capsuleBg = if (amoledDark) Color.Black else if (LocalDark.current) Color(0xFF151920) else Color(0xFF1E242E)
+                val rowMod = if (edgeToEdge) {
+                    Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
+                } else {
                     Modifier
                         .clip(pillShape)
                         .background(capsuleBg)
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), pillShape)
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .border(1.dp, Color.White.copy(alpha = if (amoledDark) 0.22f else 0.14f), pillShape)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                }
+                Row(
+                    rowMod,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     shown.forEachIndexed { idx, lane ->
@@ -3050,12 +3085,17 @@ fun LaneStrip(
             LaneArrowStyle.HIGHWAY -> {
                 val signBlue = Color(0xFF0B57D0)
                 val signShape = RoundedCornerShape(10.dp)
-                Row(
+                val rowMod = if (edgeToEdge) {
+                    Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
+                } else {
                     Modifier
                         .clip(signShape)
                         .background(signBlue)
                         .border(1.5.dp, Color.White.copy(alpha = 0.88f), signShape)
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                }
+                Row(
+                    rowMod,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     shown.forEachIndexed { idx, lane ->

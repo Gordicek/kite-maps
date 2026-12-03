@@ -8,7 +8,22 @@ import android.os.Build
 object LauncherAppearance {
     private val names = listOf("LauncherDefault", "LauncherMaps", "LauncherNight", "LauncherNightMaps")
 
+    @Volatile
+    private var pendingChange = false
+
+    val hasPending: Boolean get() = pendingChange
+
+    private fun desiredComponent(
+        context: Context,
+        night: Boolean = AppSettings.launcherNightIcon,
+        maps: Boolean = AppSettings.launcherMapsName,
+    ): ComponentName {
+        val active = (if (night) 2 else 0) + (if (maps) 1 else 0)
+        return ComponentName(context.packageName, "app.kite.${names[active]}")
+    }
+
     fun activeComponent(context: Context): ComponentName {
+        if (pendingChange) return desiredComponent(context)
         val launcherIntent = android.content.Intent(android.content.Intent.ACTION_MAIN)
             .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
             .setPackage(context.packageName)
@@ -24,27 +39,56 @@ object LauncherAppearance {
         resolved.firstOrNull()?.activityInfo?.let {
             return ComponentName(it.packageName, it.name)
         }
-        val active = (if (AppSettings.launcherNightIcon) 2 else 0) + (if (AppSettings.launcherMapsName) 1 else 0)
-        return ComponentName(context.packageName, "app.kite.${names[active]}")
+        return desiredComponent(context)
     }
 
+    /**
+     * Persists the desired launcher icon/label and schedules the PackageManager alias swap for when
+     * the app moves to the background (onStop). Disabling the currently running CATEGORY_LAUNCHER
+     * alias while foregrounded causes Android to force-finish / SIGKILL the process even with
+     * DONT_KILL_APP, so deferring to background guarantees zero crashes.
+     */
     fun apply(context: Context, night: Boolean, maps: Boolean) {
-        val active = (if (night) 2 else 0) + (if (maps) 1 else 0)
+        val appCtx = context.applicationContext
+        AppSettings.launcherNightIcon = night
+        AppSettings.launcherMapsName = maps
+        pendingChange = true
+        runCatching {
+            QuickLaunch.sync(
+                appCtx,
+                AppSettings.placeShortcuts,
+                AppSettings.home,
+                AppSettings.work,
+                AppSettings.parking,
+            )
+        }
+    }
+
+    fun applyPendingIfNeeded(context: Context) {
+        if (!pendingChange) return
+        pendingChange = false
         val appCtx = context.applicationContext
         val manager = appCtx.packageManager
+        val active = (if (AppSettings.launcherNightIcon) 2 else 0) + (if (AppSettings.launcherMapsName) 1 else 0)
         val newComponent = ComponentName(appCtx.packageName, "app.kite.${names[active]}")
         val others = names.mapIndexedNotNull { index, name ->
             if (index == active) null else ComponentName(appCtx.packageName, "app.kite.$name")
         }
-        AppSettings.launcherNightIcon = night
-        AppSettings.launcherMapsName = maps
-        // 1. Enable the target alias FIRST so it is immediately launchable.
         runCatching {
             manager.setComponentEnabledSetting(
                 newComponent,
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                 PackageManager.DONT_KILL_APP,
             )
+        }
+        others.forEach { other ->
+            runCatching {
+                manager.setComponentEnabledSetting(
+                    other,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP,
+                )
+            }
         }
         runCatching {
             QuickLaunch.sync(
@@ -55,23 +99,5 @@ object LauncherAppearance {
                 AppSettings.parking,
             )
         }
-        // 2. Relaunch onto the newly enabled alias so the task root migrates before old aliases are disabled.
-        runCatching {
-            val restart = android.content.Intent.makeRestartActivityTask(newComponent)
-            restart.addFlags(android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            appCtx.startActivity(restart)
-        }
-        // 3. Disable previous aliases shortly after task migration so Android doesn't SIGKILL the process.
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            others.forEach { other ->
-                runCatching {
-                    manager.setComponentEnabledSetting(
-                        other,
-                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                        PackageManager.DONT_KILL_APP,
-                    )
-                }
-            }
-        }, 220L)
     }
 }

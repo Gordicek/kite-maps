@@ -86,14 +86,48 @@ internal fun MapControlsEditorScreen(
     var draggingRoadAhead by remember { mutableStateOf(false) }
     var roadAheadPreviewY by remember { mutableFloatStateOf(s.roadAheadSideY(initialMode)) }
     var trayOpen by remember { mutableStateOf(true) }
+    var snapEnabled by remember { mutableStateOf(true) }
+    var confirmDiscard by remember { mutableStateOf(false) }
     var liveStepY by remember { mutableFloatStateOf(MapControlsLayout.EQUAL_STEP_Y) }
 
-    val layout = s.controlsLayout(mode)
-    var undoStack by remember(mode) { mutableStateOf<List<MapControlsLayout>>(emptyList()) }
+    // Draft state: all edits stay in memory until the user explicitly taps Save.
+    val draftLayouts = remember {
+        mutableStateMapOf<MapControlMode, MapControlsLayout>().apply {
+            MapControlMode.entries.forEach { put(it, s.controlsLayout(it)) }
+        }
+    }
+    val draftRoadAheadOn = remember {
+        mutableStateMapOf<MapControlMode, Boolean>().apply {
+            MapControlMode.entries.forEach { put(it, s.roadAheadEnabled(it)) }
+        }
+    }
+    val draftRoadAheadPos = remember {
+        mutableStateMapOf<MapControlMode, RoadStripPosition>().apply {
+            MapControlMode.entries.forEach { put(it, s.roadAheadPos(it)) }
+        }
+    }
+    val draftRoadAheadY = remember {
+        mutableStateMapOf<MapControlMode, Float>().apply {
+            MapControlMode.entries.forEach { put(it, s.roadAheadSideY(it)) }
+        }
+    }
+    val undoStacks = remember { mutableStateMapOf<MapControlMode, List<MapControlsLayout>>() }
+
+    val layout = draftLayouts[mode] ?: s.controlsLayout(mode)
+    val undoStack = undoStacks[mode].orEmpty()
     val available = remember(mode) { MapControlId.forMode(mode) }
-    val roadAheadOn = s.roadAheadEnabled(mode)
-    val roadAheadPos = s.roadAheadPos(mode)
-    val savedRoadAheadY = s.roadAheadSideY(mode)
+    val roadAheadOn = draftRoadAheadOn[mode] ?: s.roadAheadEnabled(mode)
+    val roadAheadPos = draftRoadAheadPos[mode] ?: s.roadAheadPos(mode)
+    val savedRoadAheadY = draftRoadAheadY[mode] ?: s.roadAheadSideY(mode)
+
+    val hasUnsavedChanges = MapControlMode.entries.any { m ->
+        (draftLayouts[m] ?: s.controlsLayout(m)) != s.controlsLayout(m) ||
+            (m.isNav && (
+                (draftRoadAheadOn[m] ?: s.roadAheadEnabled(m)) != s.roadAheadEnabled(m) ||
+                    (draftRoadAheadPos[m] ?: s.roadAheadPos(m)) != s.roadAheadPos(m) ||
+                    abs((draftRoadAheadY[m] ?: s.roadAheadSideY(m)) - s.roadAheadSideY(m)) > 0.001f
+                ))
+    }
 
     LaunchedEffect(mode, savedRoadAheadY) {
         if (!draggingRoadAhead) roadAheadPreviewY = savedRoadAheadY
@@ -108,21 +142,35 @@ internal fun MapControlsEditorScreen(
         draggingRoadAhead = false
     }
 
-    androidx.activity.compose.BackHandler(onBack = onClose)
-
-    fun applyLayoutRaw(next: MapControlsLayout) {
-        s.setControlsLayout(mode, next)
-        if (mode == MapControlMode.BROWSE) {
-            s.parkingButton = MapControlId.PARKING in next
-            s.nearbyDeparturesButton = MapControlId.DEPARTURES in next
-        }
+    fun requestClose() {
+        if (hasUnsavedChanges) confirmDiscard = true else onClose()
     }
 
-    fun updateLayout(next: MapControlsLayout) {
-        if (next != layout) {
-            undoStack = (undoStack + layout).takeLast(25)
+    fun saveAllAndClose() {
+        MapControlMode.entries.forEach { m ->
+            val targetLayout = draftLayouts[m] ?: return@forEach
+            s.setControlsLayout(m, targetLayout)
+            if (m == MapControlMode.BROWSE) {
+                s.parkingButton = MapControlId.PARKING in targetLayout
+                s.nearbyDeparturesButton = MapControlId.DEPARTURES in targetLayout
+            } else {
+                draftRoadAheadOn[m]?.let { s.setRoadAheadEnabled(m, it) }
+                draftRoadAheadPos[m]?.let { s.setRoadAheadPos(m, it) }
+                draftRoadAheadY[m]?.let { s.setRoadAheadSideY(m, it) }
+            }
         }
-        applyLayoutRaw(next)
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        onClose()
+    }
+
+    androidx.activity.compose.BackHandler(onBack = ::requestClose)
+
+    fun updateLayout(next: MapControlsLayout) {
+        val current = draftLayouts[mode] ?: s.controlsLayout(mode)
+        if (next != current) {
+            undoStacks[mode] = (undoStacks[mode].orEmpty() + current).takeLast(25)
+            draftLayouts[mode] = next
+        }
     }
 
     // Real sample maneuver for authentic live-looking DrivingBanner preview in navigation modes
@@ -181,6 +229,7 @@ internal fun MapControlsEditorScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(top = 156.dp, bottom = 86.dp, start = 16.dp, end = 16.dp),
+                    canvasKey = mode,
                     layout = layout,
                     selected = selected,
                     draggingId = draggingId,
@@ -199,15 +248,29 @@ internal fun MapControlsEditorScreen(
                         dragPreviewY = y
                     },
                     onDragSnap = { id, rawX, rawY, step ->
-                        val snap = layout.snapPosition(id, rawX, rawY, step)
-                        dragPreviewX = snap.x
-                        dragPreviewY = snap.y
-                        activeGuideX = snap.guideX
-                        activeGuideY = snap.guideY
-                        activeSpacedFromY = snap.spacedFromY
+                        val current = draftLayouts[mode] ?: s.controlsLayout(mode)
+                        if (snapEnabled) {
+                            val snap = current.snapPosition(id, rawX, rawY, step)
+                            dragPreviewX = snap.x
+                            dragPreviewY = snap.y
+                            activeGuideX = snap.guideX
+                            activeGuideY = snap.guideY
+                            activeSpacedFromY = snap.spacedFromY
+                            snap.x to snap.y
+                        } else {
+                            val cx = rawX.coerceIn(0f, 1f)
+                            val cy = rawY.coerceIn(0f, 1f)
+                            dragPreviewX = cx
+                            dragPreviewY = cy
+                            activeGuideX = null
+                            activeGuideY = null
+                            activeSpacedFromY = null
+                            cx to cy
+                        }
                     },
-                    onDragEnd = { id, step ->
-                        val moved = layout.withMoved(id, dragPreviewX, dragPreviewY, snapEdges = true, stepY = step)
+                    onDragEnd = { id, finalX, finalY, step ->
+                        val current = draftLayouts[mode] ?: s.controlsLayout(mode)
+                        val moved = current.withMoved(id, finalX, finalY, snapEdges = snapEnabled, stepY = step)
                         updateLayout(moved)
                         draggingId = null
                         activeGuideX = null
@@ -231,7 +294,7 @@ internal fun MapControlsEditorScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // Authentic real DrivingBanner right below the compact top mode pill
-                Box(Modifier.padding(top = 54.dp, start = 12.dp, end = 12.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(Modifier.padding(top = 96.dp, start = 12.dp, end = 12.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     DrivingBanner(sampleTurn, 340.0, null, compact = true, preview = false, onSteps = null)
                 }
 
@@ -242,7 +305,7 @@ internal fun MapControlsEditorScreen(
                         modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth(),
                         onTap = {
                             val next = RoadStripPosition.entries[(roadAheadPos.ordinal + 1) % RoadStripPosition.entries.size]
-                            s.setRoadAheadPos(mode, next)
+                            draftRoadAheadPos[mode] = next
                         },
                     )
                 }
@@ -284,7 +347,7 @@ internal fun MapControlsEditorScreen(
                                             roadAheadPreviewY = rawY
                                         },
                                         onDragEnd = {
-                                            s.setRoadAheadSideY(mode, roadAheadPreviewY)
+                                            draftRoadAheadY[mode] = roadAheadPreviewY
                                             draggingRoadAhead = false
                                         },
                                         onDragCancel = { draggingRoadAhead = false },
@@ -304,10 +367,10 @@ internal fun MapControlsEditorScreen(
                             onTap = {
                                 // Quick tap centers the side bar or cycles position if already centered
                                 if (abs(savedRoadAheadY - 0.5f) > 0.02f) {
-                                    s.setRoadAheadSideY(mode, 0.5f)
+                                    draftRoadAheadY[mode] = 0.5f
                                 } else {
                                     val next = RoadStripPosition.entries[(roadAheadPos.ordinal + 1) % RoadStripPosition.entries.size]
-                                    s.setRoadAheadPos(mode, next)
+                                    draftRoadAheadPos[mode] = next
                                 }
                             },
                         )
@@ -315,6 +378,7 @@ internal fun MapControlsEditorScreen(
 
                     EditorDragCanvas(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp),
+                        canvasKey = mode,
                         layout = layout,
                         selected = selected,
                         draggingId = draggingId,
@@ -333,15 +397,29 @@ internal fun MapControlsEditorScreen(
                             dragPreviewY = y
                         },
                         onDragSnap = { id, rawX, rawY, step ->
-                            val snap = layout.snapPosition(id, rawX, rawY, step)
-                            dragPreviewX = snap.x
-                            dragPreviewY = snap.y
-                            activeGuideX = snap.guideX
-                            activeGuideY = snap.guideY
-                            activeSpacedFromY = snap.spacedFromY
+                            val current = draftLayouts[mode] ?: s.controlsLayout(mode)
+                            if (snapEnabled) {
+                                val snap = current.snapPosition(id, rawX, rawY, step)
+                                dragPreviewX = snap.x
+                                dragPreviewY = snap.y
+                                activeGuideX = snap.guideX
+                                activeGuideY = snap.guideY
+                                activeSpacedFromY = snap.spacedFromY
+                                snap.x to snap.y
+                            } else {
+                                val cx = rawX.coerceIn(0f, 1f)
+                                val cy = rawY.coerceIn(0f, 1f)
+                                dragPreviewX = cx
+                                dragPreviewY = cy
+                                activeGuideX = null
+                                activeGuideY = null
+                                activeSpacedFromY = null
+                                cx to cy
+                            }
                         },
-                        onDragEnd = { id, step ->
-                            val moved = layout.withMoved(id, dragPreviewX, dragPreviewY, snapEdges = true, stepY = step)
+                        onDragEnd = { id, finalX, finalY, step ->
+                            val current = draftLayouts[mode] ?: s.controlsLayout(mode)
+                            val moved = current.withMoved(id, finalX, finalY, snapEdges = snapEnabled, stepY = step)
                             updateLayout(moved)
                             draggingId = null
                             activeGuideX = null
@@ -364,7 +442,7 @@ internal fun MapControlsEditorScreen(
                         modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth(),
                         onTap = {
                             val next = RoadStripPosition.entries[(roadAheadPos.ordinal + 1) % RoadStripPosition.entries.size]
-                            s.setRoadAheadPos(mode, next)
+                            draftRoadAheadPos[mode] = next
                         },
                     )
                 }
@@ -388,7 +466,7 @@ internal fun MapControlsEditorScreen(
             }
         }
 
-        // Floating compact top studio toolbar
+        // Floating M3 two-tier studio toolbar with explicit Save button
         Column(
             Modifier
                 .align(Alignment.TopCenter)
@@ -400,16 +478,16 @@ internal fun MapControlsEditorScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .shadow(6.dp, CircleShape)
+                    .shadow(8.dp, CircleShape)
                     .clip(CircleShape)
-                    .background(interfaceSheet.copy(alpha = 0.96f))
+                    .background(interfaceSheet.copy(alpha = 0.97f))
                     .border(1.dp, secondaryText.copy(alpha = 0.18f), CircleShape)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                IconButton(onClick = onClose, modifier = Modifier.size(38.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, kt("Done", "Hotovo"), tint = primaryText, modifier = Modifier.size(22.dp))
+                IconButton(onClick = ::requestClose, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, kt("Close", "Zavřít"), tint = primaryText, modifier = Modifier.size(21.dp))
                 }
                 Row(
                     Modifier.weight(1f).horizontalScroll(rememberScrollState()),
@@ -423,7 +501,7 @@ internal fun MapControlsEditorScreen(
                                 .clip(CircleShape)
                                 .background(if (active) interfaceAccent else interfaceChip)
                                 .clickable { mode = m }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .padding(horizontal = 11.dp, vertical = 7.dp),
                         ) {
                             Text(
                                 m.title,
@@ -435,50 +513,135 @@ internal fun MapControlsEditorScreen(
                         }
                     }
                 }
-                IconButton(
-                    onClick = {
-                        val prev = undoStack.lastOrNull() ?: return@IconButton
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        undoStack = undoStack.dropLast(1)
-                        applyLayoutRaw(prev)
-                        selected = null
-                    },
-                    enabled = undoStack.isNotEmpty(),
-                    modifier = Modifier.size(36.dp),
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(if (hasUnsavedChanges) interfaceAccent else interfaceChip)
+                        .clickable { saveAllAndClose() }
+                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Check,
+                        null,
+                        tint = if (hasUnsavedChanges) interfaceOnAccent else primaryText,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        kt("Save", "Uložit"),
+                        color = if (hasUnsavedChanges) interfaceOnAccent else primaryText,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            // Compact secondary studio actions: Undo, Snap ON/OFF, Smart Align Edges, Reset
+            Row(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .shadow(6.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(interfaceSheet.copy(alpha = 0.95f))
+                    .border(1.dp, secondaryText.copy(alpha = 0.16f), CircleShape)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(if (undoStack.isNotEmpty()) interfaceChip else Color.Transparent)
+                        .clickable(enabled = undoStack.isNotEmpty()) {
+                            val prev = undoStack.lastOrNull() ?: return@clickable
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            undoStacks[mode] = undoStack.dropLast(1)
+                            draftLayouts[mode] = prev
+                            selected = null
+                        }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.Undo,
                         kt("Undo", "Zpět"),
                         tint = if (undoStack.isNotEmpty()) primaryText else secondaryText.copy(alpha = 0.36f),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        kt("Undo", "Zpět"),
+                        color = if (undoStack.isNotEmpty()) primaryText else secondaryText.copy(alpha = 0.36f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        updateLayout(layout.withAlignedColumns(liveStepY))
-                        if (mode.isNav) s.setRoadAheadSideY(mode, 0.5f)
-                    },
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(Icons.Filled.AutoFixHigh, kt("Align & center", "Zarovnat a vycentrovat"), tint = interfaceAccentText, modifier = Modifier.size(20.dp))
-                }
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        undoStack = (undoStack + layout).takeLast(25)
-                        s.resetControlsLayout(mode)
-                        if (mode == MapControlMode.BROWSE) {
-                            s.parkingButton = true
-                            s.nearbyDeparturesButton = true
-                        } else {
-                            s.setRoadAheadSideY(mode, 0.5f)
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(if (snapEnabled) interfaceAccent.copy(alpha = 0.16f) else interfaceChip)
+                        .border(
+                            1.dp,
+                            if (snapEnabled) interfaceAccent.copy(alpha = 0.55f) else Color.Transparent,
+                            CircleShape,
+                        )
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            snapEnabled = !snapEnabled
                         }
-                        selected = null
-                    },
-                    modifier = Modifier.size(36.dp),
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(Icons.Filled.RestartAlt, kt("Reset", "Obnovit"), tint = secondaryText, modifier = Modifier.size(20.dp))
+                    Icon(
+                        if (snapEnabled) Icons.Filled.GridOn else Icons.Filled.GridOff,
+                        null,
+                        tint = if (snapEnabled) interfaceAccentText else secondaryText,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        if (snapEnabled) kt("Snap", "Magnet") else kt("Free", "Volně"),
+                        color = if (snapEnabled) interfaceAccentText else secondaryText,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(interfaceChip)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            updateLayout(layout.withAlignedColumns(liveStepY))
+                        }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Filled.AutoFixHigh, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
+                    Text(kt("Align", "Zarovnat"), color = primaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(interfaceChip)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val def = MapControlsLayout.defaultFor(mode)
+                            updateLayout(def)
+                            if (mode.isNav) {
+                                draftRoadAheadY[mode] = 0.5f
+                            }
+                            selected = null
+                        }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Filled.RestartAlt, null, tint = secondaryText, modifier = Modifier.size(16.dp))
+                    Text(kt("Reset", "Výchozí"), color = secondaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -604,7 +767,7 @@ internal fun MapControlsEditorScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = secondaryText,
                                 )
-                                QuickSideChip(kt("Off", "Skrytá"), !roadAheadOn) { s.setRoadAheadEnabled(mode, false) }
+                                QuickSideChip(kt("Off", "Skrytá"), !roadAheadOn) { draftRoadAheadOn[mode] = false }
                                 listOf(
                                     RoadStripPosition.BOTTOM to kt("Bottom", "Dole"),
                                     RoadStripPosition.TOP to kt("Top", "Nahoře"),
@@ -612,8 +775,8 @@ internal fun MapControlsEditorScreen(
                                     RoadStripPosition.RIGHT to kt("Right", "Vpravo"),
                                 ).forEach { (pos, label) ->
                                     QuickSideChip(label, roadAheadOn && roadAheadPos == pos) {
-                                        s.setRoadAheadEnabled(mode, true)
-                                        s.setRoadAheadPos(mode, pos)
+                                        draftRoadAheadOn[mode] = true
+                                        draftRoadAheadPos[mode] = pos
                                     }
                                 }
                             }
@@ -633,12 +796,12 @@ internal fun MapControlsEditorScreen(
                                         value = savedRoadAheadY,
                                         onValueChange = { raw ->
                                             val snapped = if (abs(raw - 0.5f) <= 0.04f) 0.5f else raw
-                                            s.setRoadAheadSideY(mode, snapped)
+                                            draftRoadAheadY[mode] = snapped
                                         },
                                         modifier = Modifier.weight(1f).height(26.dp),
                                     )
                                     QuickSideChip(kt("Center", "Střed"), abs(savedRoadAheadY - 0.5f) < 0.02f) {
-                                        s.setRoadAheadSideY(mode, 0.5f)
+                                        draftRoadAheadY[mode] = 0.5f
                                     }
                                 }
                             }
@@ -670,7 +833,6 @@ internal fun MapControlsEditorScreen(
                         if (mode.isNav) {
                             FilledTonalButton(
                                 onClick = {
-                                    s.swapNavigationSides = !s.swapNavigationSides
                                     updateLayout(MapControlsLayout(layout.items.map { item -> item.copy(x = 1f - item.x) }))
                                 },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -766,6 +928,52 @@ internal fun MapControlsEditorScreen(
                 }
             }
         }
+        if (confirmDiscard) {
+            AlertDialog(
+                onDismissRequest = { confirmDiscard = false },
+                containerColor = interfaceSheet,
+                title = {
+                    Text(
+                        kt("Save layout changes?", "Uložit změny rozložení?"),
+                        color = primaryText,
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
+                text = {
+                    Text(
+                        kt(
+                            "You have unsaved button layout changes. Would you like to save them before leaving?",
+                            "Máte neuložené úpravy tlačítek na mapě. Chcete je před odchodem uložit?",
+                        ),
+                        color = secondaryText,
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            confirmDiscard = false
+                            saveAllAndClose()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = interfaceAccent,
+                            contentColor = interfaceOnAccent,
+                        ),
+                    ) {
+                        Text(kt("Save", "Uložit"), fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            confirmDiscard = false
+                            onClose()
+                        },
+                    ) {
+                        Text(kt("Discard", "Zahodit"), color = Vela.closed, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -824,6 +1032,7 @@ private fun RoadAheadGhostBar(
 @Composable
 private fun EditorDragCanvas(
     modifier: Modifier,
+    canvasKey: Any,
     layout: MapControlsLayout,
     selected: MapControlId?,
     draggingId: MapControlId?,
@@ -835,8 +1044,8 @@ private fun EditorDragCanvas(
     onStepY: (Float) -> Unit,
     onSelect: (MapControlId) -> Unit,
     onDragStart: (MapControlId, Float, Float) -> Unit,
-    onDragSnap: (MapControlId, Float, Float, Float) -> Unit,
-    onDragEnd: (MapControlId, Float) -> Unit,
+    onDragSnap: (MapControlId, Float, Float, Float) -> Pair<Float, Float>,
+    onDragEnd: (MapControlId, Float, Float, Float) -> Unit,
     onDragCancel: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -890,15 +1099,21 @@ private fun EditorDragCanvas(
         val latestLayout by rememberUpdatedState(layout)
         val latestSelected by rememberUpdatedState(selected)
         val latestStepY by rememberUpdatedState(stepY)
+        val latestOnSelect by rememberUpdatedState(onSelect)
+        val latestOnDragStart by rememberUpdatedState(onDragStart)
+        val latestOnDragSnap by rememberUpdatedState(onDragSnap)
+        val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+        val latestOnDragCancel by rememberUpdatedState(onDragCancel)
         val canvasWidth = constraints.maxWidth
         val canvasHeight = constraints.maxHeight
         val touchSlopPx = with(density) { 6.dp.toPx() }
 
-        // Parent-space pointer gesture: dragging NEVER shifts the pointer coordinate origin!
+        // Parent-space pointer gesture: dragging NEVER shifts the pointer coordinate origin,
+        // and all callbacks go through rememberUpdatedState so edits NEVER revert to stale state!
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(canvasWidth, canvasHeight) {
+                .pointerInput(canvasKey, canvasWidth, canvasHeight) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val items = latestLayout.items
@@ -924,16 +1139,21 @@ private fun EditorDragCanvas(
                         val hitTravelY = (canvasHeight - hitSz.height).toFloat().coerceAtLeast(1f)
                         val startX = hit.x
                         val startY = hit.y
+                        var curX = startX
+                        var curY = startY
                         val downPos = down.position
                         var moved = false
                         down.consume()
 
                         while (true) {
                             val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: run {
+                                if (moved) latestOnDragCancel()
+                                break
+                            }
                             if (!change.pressed) {
                                 change.consume()
-                                if (moved) onDragEnd(hit.id, latestStepY) else onSelect(hit.id)
+                                if (moved) latestOnDragEnd(hit.id, curX, curY, latestStepY) else latestOnSelect(hit.id)
                                 break
                             }
                             val dx = change.position.x - downPos.x
@@ -941,13 +1161,15 @@ private fun EditorDragCanvas(
                             if (!moved && kotlin.math.hypot(dx.toDouble(), dy.toDouble()) >= touchSlopPx) {
                                 moved = true
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onDragStart(hit.id, startX, startY)
+                                latestOnDragStart(hit.id, startX, startY)
                             }
                             if (moved) {
                                 change.consume()
                                 val rawX = (startX + dx / hitTravelX).coerceIn(0f, 1f)
                                 val rawY = (startY + dy / hitTravelY).coerceIn(0f, 1f)
-                                onDragSnap(hit.id, rawX, rawY, latestStepY)
+                                val (sx, sy) = latestOnDragSnap(hit.id, rawX, rawY, latestStepY)
+                                curX = sx
+                                curY = sy
                             }
                         }
                     }
