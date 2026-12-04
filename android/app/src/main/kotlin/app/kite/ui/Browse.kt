@@ -90,6 +90,18 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
         model.typed("")
         searchOpen = true
     }
+    val assistant = AssistantSettings.session
+    var voiceQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    val (listening, dictate) = rememberInlineDictation(
+        onWords = { words ->
+            if (AssistantSettings.session != null) {
+                openSearch()
+                voiceQuery = words
+            }
+        },
+        onError = { model.notice = kt("Speech not recognised. Check microphone access or try again.",
+            "Řeč se nepodařilo rozpoznat. Zkontrolujte přístup k mikrofonu nebo to zkuste znovu.") },
+    )
     LaunchedEffect(model.searchPrompt) {
         if (model.consumeSearchPrompt()) openSearch()
     }
@@ -139,6 +151,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 if (s.parkingButton || s.parking != null || MapControlId.PARKING in s.browseControlsLayout) add(MapControlId.PARKING)
                 if (showRisk) add(MapControlId.POLICE_RISK)
                 add(MapControlId.MY_LOCATION)
+                if (assistant != null) add(MapControlId.ASK_AI_VOICE)
             }
             FloatingMapControlsLayer(
                 layout = effectiveLayout,
@@ -152,6 +165,11 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 controlSize = 48.dp,
             ) { placed ->
                 when (placed.id) {
+                    MapControlId.ASK_AI_VOICE -> MapFab(if (listening) Icons.Filled.Stop else Icons.Filled.Mic,
+                        size = 48.dp, tint = if (listening) interfaceAccentText else null,
+                        modifier = Modifier.semantics {
+                            contentDescription = if (listening) kt("Stop listening", "Ukončit poslech") else MapControlId.ASK_AI_VOICE.label
+                        }, onClick = dictate)
                     MapControlId.LAYERS -> MapFab(Icons.Outlined.Layers, size = 48.dp) {
                         model.placesMenuExpanded = false
                         model.showLayers = true
@@ -586,6 +604,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     }
     if (searchOpen) {
         fun dismiss() {
+            voiceQuery = null
             model.query = if (model.results.isNotEmpty()) previousQuery else ""
             model.typed("")
             searchOpen = false
@@ -610,18 +629,19 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 onDispose { }
             }
             val keyboard = LocalSoftwareKeyboardController.current
-            val finish = { keyboard?.hide(); searchOpen = false }
+            val finish = { keyboard?.hide(); searchOpen = false; voiceQuery = null }
             Column(Modifier.fillMaxSize().background(searchBackground).systemBarsPadding().imePadding().padding(top = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val session = AssistantSettings.session
                 var ask by remember(session) { mutableStateOf(false) }
                 var submitOnOpen by remember(session) { mutableStateOf(false) }
-                if (ask && session != null) {
-                    androidx.activity.compose.BackHandler { ask = false }
-                    NearbyAssistant(model, session, model.query, submitOnOpen, onBack = { ask = false }, onPlace = { place ->
-                        dismiss()
-                        model.select(place)
-                    })
+                if ((ask || voiceQuery != null) && session != null) {
+                    val back = { ask = false; voiceQuery = null }
+                    androidx.activity.compose.BackHandler(onBack = back)
+                    key(voiceQuery) {
+                        NearbyAssistant(model, session, voiceQuery ?: model.query, submitOnOpen || voiceQuery != null, onBack = back,
+                            onPlace = { place -> voiceQuery = null; dismiss(); model.select(place) })
+                    }
                 } else {
                     SearchBar(model, editing = true, onOpen = {}, onBack = { keyboard?.hide(); dismiss() }, finish = finish,
                         onAssistant = if (session != null) ({ keyboard?.hide(); submitOnOpen = false; ask = true }) else null)

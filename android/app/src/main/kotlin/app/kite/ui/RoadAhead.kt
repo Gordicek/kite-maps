@@ -13,6 +13,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.Pets
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.CarCrash
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Construction
@@ -50,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
@@ -84,6 +88,25 @@ import app.kite.interfaceOnAccent
 
 private data class AheadMarker(val distance: Double, val name: String, val icon: ImageVector, val color: Color, val alert: WazeAlert? = null, val scalable: Boolean = alert != null)
 
+internal fun warningSignLabel(kind: Overpass.ControlKind): String = when (kind) {
+    Overpass.ControlKind.WILDLIFE -> kt("Wildlife", "Zvěř")
+    Overpass.ControlKind.ANIMALS -> kt("Animals", "Zvířata")
+    Overpass.ControlKind.ROADWORKS -> kt("Roadworks", "Práce na silnici")
+    Overpass.ControlKind.SLIPPERY -> kt("Slippery road", "Nebezpečí smyku")
+    Overpass.ControlKind.BUMP -> kt("Speed bump", "Zpomalovací práh")
+    Overpass.ControlKind.CHILDREN -> kt("Children", "Děti")
+    Overpass.ControlKind.NARROW -> kt("Road narrows", "Zúžená vozovka")
+    else -> kt("Road warning", "Dopravní upozornění")
+}
+
+internal fun warningSignIcon(kind: Overpass.ControlKind): ImageVector = when (kind) {
+    Overpass.ControlKind.WILDLIFE, Overpass.ControlKind.ANIMALS -> Icons.Filled.Pets
+    Overpass.ControlKind.ROADWORKS -> Icons.Filled.Construction
+    Overpass.ControlKind.SLIPPERY -> Icons.Filled.CarCrash
+    Overpass.ControlKind.CHILDREN -> Icons.Filled.ChildCare
+    else -> Icons.Filled.WarningAmber
+}
+
 @Composable
 fun RoadAheadStrip(nav: Navigator, modifier: Modifier = Modifier, showLabels: Boolean = true,
                    verticalHeight: androidx.compose.ui.unit.Dp? = null, onAlert: (WazeAlert) -> Unit = {}) {
@@ -106,6 +129,9 @@ fun RoadAheadStrip(nav: Navigator, modifier: Modifier = Modifier, showLabels: Bo
                 if (dark) Color(0xFF98D9F0) else Color(0xFF126782))
             Overpass.ControlKind.RAIL -> AheadMarker(distance, localizeLabel("Railroad crossing"), Icons.Filled.Train,
                 if (dark) Color(0xFFFFCD80) else Color(0xFF835021))
+            else -> AheadMarker(distance,
+                warningSignLabel(it.kind) + it.sectionMeters?.let { meters -> " · ${Fmt.distance(meters)}" }.orEmpty(), warningSignIcon(it.kind),
+                if (dark) Color(0xFFFFCB8C) else Color(0xFF92400E))
         }
     }
     val cameras = nav.routeCameras.asSequence().filter { (if (walking) AppSettings.walkingCameras else AppSettings.aheadCameras) && it.along in start..end && !it.camera.quiet }
@@ -211,6 +237,7 @@ private fun RoadAheadContent(
     val vertical = verticalHeight != null
     val dark = LocalDark.current
     val style = AppSettings.roadStripStyle
+    val beside = AppSettings.roadStripIconsBeside && markers.isNotEmpty()
     val railColor = interfaceAccent
     val origin = LocalMapChrome.current?.accent ?: if (dark) Color(0xFF82E6D8) else Color(0xFF0B8074)
     var opened by remember { mutableStateOf<List<AheadMarker>?>(null) }
@@ -309,7 +336,8 @@ private fun RoadAheadContent(
         else -> railColor
     }
     val shape = RoundedCornerShape(if (vertical) 27.dp else if (isM3) 22.dp else 19.dp)
-    val stripSize = if (vertical) Modifier.width(maxOf(if (isTimeline) 60.dp else 52.dp, 23.dp * iconScale + 22.dp)).height(requireNotNull(verticalHeight))
+    val stripSize = if (vertical) Modifier.width(maxOf(if (isTimeline) 60.dp else 52.dp, 23.dp * iconScale + 22.dp) +
+        if (beside) 12.dp else 0.dp).height(requireNotNull(verticalHeight))
         else Modifier.fillMaxWidth()
     val chrome = when {
         isMinimal -> Modifier
@@ -343,6 +371,7 @@ private fun RoadAheadContent(
         val badge = maxOf(32.dp, 23.dp * iconScale + 7.dp)
         val laneHeight = when {
             markers.isEmpty() -> 14.dp
+            beside -> badge + if (isTimeline) 30.dp else 15.dp
             isTimeline -> badge + 19.dp
             else -> badge + 6.dp
         }
@@ -350,10 +379,15 @@ private fun RoadAheadContent(
             val length = (if (vertical) maxHeight else maxWidth) - badge
             Canvas(Modifier.fillMaxSize()) {
                 val inset = (badge / 2).toPx()
-                val railY = if (isTimeline && !vertical) (badge / 2 + 2.dp).toPx() else size.height / 2
+                val railY = when {
+                    beside -> size.height - 6.dp.toPx()
+                    isTimeline && !vertical -> (badge / 2 + 2.dp).toPx()
+                    else -> size.height / 2
+                }
+                val railX = if (beside) 6.dp.toPx() else size.width / 2
                 fun point(distance: Double): Offset {
                     val f = (distance / range).coerceIn(0.0, 1.0).toFloat()
-                    return if (vertical) Offset(size.width / 2, size.height - inset - f * (size.height - 2 * inset))
+                    return if (vertical) Offset(railX, size.height - inset - f * (size.height - 2 * inset))
                     else Offset(inset + f * (size.width - 2 * inset), railY)
                 }
                 if (!isMinimal) {
@@ -383,8 +417,9 @@ private fun RoadAheadContent(
                 val marker = group.firstOrNull { it.alert != null } ?: group.first()
                 val offset = length * (group.first().distance / range).toFloat()
                 val position = when {
+                    vertical && beside -> Modifier.align(Alignment.TopEnd).offset(y = length - offset)
                     vertical -> Modifier.align(Alignment.TopCenter).offset(y = length - offset)
-                    isTimeline -> Modifier.align(Alignment.TopStart).offset(x = offset, y = 2.dp)
+                    beside || isTimeline -> Modifier.align(Alignment.TopStart).offset(x = offset, y = 2.dp)
                     else -> Modifier.align(Alignment.CenterStart).offset(x = offset)
                 }
                 val size = 19.dp * if (marker.scalable) iconScale else 1f
@@ -442,7 +477,7 @@ private fun trafficInk(level: Int): Color = when (level) {
 
 @Composable
 private fun GroupCount(count: Int, modifier: Modifier) {
-    Text(count.toString(), modifier.background(interfaceAccent, CircleShape).padding(horizontal = 4.dp, vertical = 1.dp),
+    Text(count.toString(), modifier.background(interfaceAccent.compositeOver(interfaceSheet.copy(alpha = 1f)), CircleShape).padding(horizontal = 4.dp, vertical = 1.dp),
         color = interfaceOnAccent, fontSize = KType.caption2, fontWeight = FontWeight.ExtraBold)
 }
 

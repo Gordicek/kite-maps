@@ -49,6 +49,13 @@ class NavCameraLayoutTests {
         assertTrue(NavGlide.carY(height, north = 1f) < NavGlide.carY(height))
     }
 
+    @Test fun animatedNavigationStartsAtGuidanceScale() {
+        assertEquals(320.0, NavGlide.entryAcross(320.0, progress = 1.0))
+        assertEquals(368.0, NavGlide.entryAcross(320.0, progress = 0.0))
+        assertEquals(344.0, NavGlide.entryAcross(320.0, progress = 0.5))
+        assertEquals(765.0, NavGlide.entryAcross(700.0, progress = 0.0))
+    }
+
     @Test fun startupRejectsAnOldPreviewCenterOrZoom() {
         val fix = LatLng(49.592, 17.252)
         val routeOverview = LatLng(49.604, 17.285)

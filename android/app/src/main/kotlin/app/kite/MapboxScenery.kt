@@ -274,11 +274,13 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     }
 
     private fun applyPinSizes(st: Style) {
-        val waze = AppSettings.wazeMapPercent.coerceIn(60, 160) / 100.0
+        val navScale = if (model.isGuiding) AppSettings.navigationIconPercent.coerceIn(60, 200) / 100.0 else 1.0
+        val waze = (AppSettings.wazeMapPercent.coerceIn(60, 160) / 100.0 * navScale).coerceAtMost(2.2)
+        st.setStyleLayerProperty("kite-vela-signals", "icon-size", Value.valueOf(1.17 * navScale))
         for (id in listOf("kite-vela-waze", "kite-vela-waze-group", "kite-vela-cameras")) {
             st.setStyleLayerProperty(id, "icon-size", Value.valueOf(1.17 * waze))
         }
-        val sizes = MapPinSizes.read()
+        val sizes = MapPinSizes.read(model.isGuiding)
         Value.fromJson(KiteMap.ambientIconSize(sizes.google)).value?.let { size ->
             for (id in listOf(GOOGLE_PLACES, KiteMap.GOOGLE_UNREVIEWED))
                 st.setStyleLayerProperty(id, "icon-size", size)
@@ -288,6 +290,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         }
         st.setStyleLayerProperty("kite-vela-results", "icon-size", Value.valueOf(0.72 * sizes.search))
         st.setStyleLayerProperty("kite-search-hit", "circle-radius", Value.valueOf(14.0 * sizes.search))
+        st.setStyleLayerProperty(StopSearch.PINS, "icon-size", Value.valueOf(0.93 * sizes.search))
         Value.fromJson("[0,${1.15 * sizes.search}]").value?.let { st.setStyleLayerProperty("kite-vela-results", "text-offset", it) }
     }
 
@@ -317,7 +320,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     private fun ensureOutdoorVectorLayers(st: Style) {
         if (st.styleSourceExists(OpenMapStyle.SOURCE)) return
         val density = AppSettings.mapPoiDensity
-        val sizes = MapPinSizes.read()
+        val sizes = MapPinSizes.read(model.isGuiding)
         val text = if (look.dark) "#D5D8DD" else "#192128"
         val halo = if (look.dark) "#171A20" else "#FFFFFF"
         st.addSource(VectorSource.Builder(OpenMapStyle.SOURCE).url(OpenMapStyle.tileJsonUrl()).build())
@@ -523,7 +526,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                 val pad = 13.0 * context.resources.displayMetrics.density
                 val hitbox = ScreenBox(ScreenCoordinate(pixel.x - pad, pixel.y - pad), ScreenCoordinate(pixel.x + pad, pixel.y + pad))
                 map.queryRenderedFeatures(RenderedQueryGeometry(hitbox), RenderedQueryOptions(listOf(StopSearch.PINS), null)) { result ->
-                    if (search != null && model.stopSearch?.results === search.results) model.selectStopPin(
+                    if (search != null && model.stopSearch?.results === search.results) kite.selectStopSearchPin(
                         result.value?.firstOrNull()?.queriedFeature?.feature?.getStringProperty("id"))
                 }
                 true
@@ -1500,14 +1503,14 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .heatmapRadius(Expression.fromRaw("""["interpolate",["linear"],["zoom"],5,13,13,32,17,42]"""))
             .heatmapIntensity(1.3).heatmapOpacity(0.75)
             .heatmapColor(Expression.fromRaw("""["interpolate",["linear"],["heatmap-density"],0,"rgba(66,98,240,0)",0.2,"#5374F4",0.55,"#9259EC",1,"#EF76D9"]""")))
-        st.addLayer(line("kite-alt", "vela-route-alt", 0xFF90BCD1.toInt(), 6.0))
-        st.addLayer(line("kite-edge", "vela-route", 0xFF075964.toInt(), 13.0)
+        st.addLayer(line("kite-alt", "vela-route-alt", 0xFF90BCD1.toInt(), 6.0).slot("top"))
+        st.addLayer(line("kite-edge", "vela-route", 0xFF075964.toInt(), 13.0).slot("top")
             .lineWidth(Expression.fromRaw(KiteMap.routeEdgeWidth()))
             .apply { if (routeTrim > 0.0001) lineTrimOffset(listOf(0.0, routeTrim)) })
-        st.addLayer(line("kite-route", "vela-route", Color.parseColor(look.palette[MapColor.ROUTE]), 8.0)
+        st.addLayer(line("kite-route", "vela-route", Color.parseColor(look.palette[MapColor.ROUTE]), 8.0).slot("top")
             .lineWidth(Expression.fromRaw(KiteMap.routeFillWidth()))
             .apply { if (routeTrim > 0.0001) lineTrimOffset(listOf(0.0, routeTrim)) })
-        st.addLayer(line("kite-route-congestion", "vela-route-traffic", 0xFFF59E0B.toInt(), 8.0)
+        st.addLayer(line("kite-route-congestion", "vela-route-traffic", 0xFFF59E0B.toInt(), 8.0).slot("top")
             .lineCap(LineCap.BUTT).lineColor(Expression.fromRaw(KiteMap.CONGESTION_PAINT))
             .lineWidth(Expression.fromRaw(KiteMap.routeFillWidth())))
         st.addLayer(SymbolLayer(CROSS_STREETS, CROSS_STREETS).slot("top")
@@ -1521,8 +1524,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .fillColor(0xFFE11D48.toInt()).fillOpacity(0.11).fillEmissiveStrength(0.6))
         st.addLayer(line("kite-city-boundary-line", "kite-city-boundary", 0xFFE11D48.toInt(), 2.8)
             .lineDasharray(listOf(2.4, 1.4)))
-        st.addLayer(line("kite-path-section-edge", "kite-path-section", Color.WHITE, 15.0))
-        st.addLayer(line("kite-path-section-fill", "kite-path-section", 0xFFE56C16.toInt(), 9.0))
+        st.addLayer(line("kite-path-section-edge", "kite-path-section", Color.WHITE, 15.0).slot("top"))
+        st.addLayer(line("kite-path-section-fill", "kite-path-section", 0xFFE56C16.toInt(), 9.0).slot("top"))
         st.addLayer(SymbolLayer("kite-current-road-name", "vela-road-name").slot("top")
             .symbolPlacement(SymbolPlacement.LINE_CENTER).textField(Expression.get("label"))
             .textSize(17.0).textColor(Color.WHITE).textHaloColor(0xFF163242.toInt()).textHaloWidth(1.6).textEmissiveStrength(1.0))
@@ -1613,7 +1616,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .textHaloColor(if (look.dark) 0xFF171A20.toInt() else Color.WHITE).textHaloWidth(0.8).textHaloBlur(0.0).minZoom(density.osmMinZoom)
         fun googleMarker(id: String, reviewed: Boolean) = marker(id, "kite-google-places")
             .minZoom(KiteMap.ambientMarkerZoom(reviewed, density)).iconImage(Expression.get("icon"))
-            .iconSize(Expression.fromRaw(KiteMap.ambientIconSize(MapPinSizes.read().google)))
+            .iconSize(Expression.fromRaw(KiteMap.ambientIconSize(MapPinSizes.read(model.isGuiding).google)))
             .iconAllowOverlap(false)
             .symbolSortKey(Expression.get("priority")).iconPadding(density.iconPadding).textPadding(2.0).textMaxWidth(13.0)
             .iconEmissiveStrength(1.0).textEmissiveStrength(1.0)

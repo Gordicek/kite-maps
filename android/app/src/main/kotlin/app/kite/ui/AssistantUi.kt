@@ -141,6 +141,22 @@ internal fun AssistantSettingsPage() {
     }
 }
 
+@Composable
+internal fun AssistantResultReason(reason: String) {
+    if (reason.isBlank()) return
+    Surface(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+        shape = MaterialTheme.shapes.medium, color = interfaceAccent.copy(alpha = 0.11f)) {
+        Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(16.dp), tint = interfaceAccentText)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(kt("AI suggestion", "Návrh AI"), color = interfaceAccentText,
+                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text(reason, color = primaryText, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
 private data class NearbyMatch(val place: Place, val reason: String?)
 
 @Composable
@@ -244,8 +260,7 @@ internal fun NearbyAssistant(
                         PlaceResultSummary(match.place, onOpen = { onPlace(match.place) }) {
                             Icon(Icons.Filled.ArrowForward, null, Modifier.size(18.dp), tint = interfaceAccentText)
                         }
-                        match.reason?.let { Text(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                            color = secondaryText, style = MaterialTheme.typography.bodyMedium) }
+                        match.reason?.let { AssistantResultReason(it) }
                     }
                 }
             }

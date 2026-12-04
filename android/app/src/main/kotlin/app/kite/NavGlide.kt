@@ -27,20 +27,7 @@ class NavGlide : Choreographer.FrameCallback {
             if (value == null && cameraOutput == null) pauseFrames()
             else if (nav != null) start()
         }
-    private var entryCamera: CameraPosition? = null
-    private var entryStartedAt = 0L
-    val isEnteringGuidance: Boolean get() = entryCamera != null
-
-    fun enterFrom(camera: CameraPosition?) {
-        entryCamera = camera?.takeIf { it.target != null }
-        entryStartedAt = System.nanoTime()
-    }
-
     var mapTouched = false
-        set(value) {
-            field = value
-            if (value) entryCamera = null
-        }
     var mapGestureMoved = false
     var onMapPuck: ((Feature?) -> Unit)? = null
     var onRouteAlong: ((Double?) -> Unit)? = null
@@ -49,6 +36,7 @@ class NavGlide : Choreographer.FrameCallback {
     private var cameraVerified = false
     private var centeredViewport = false
     private var waitingForCameraAnchor = false
+    private var zoomEntryAt = 0L
     private var viewportInsetsBlend by mutableFloatStateOf(1f)
     private var surfaceVisible = false
 
@@ -120,12 +108,6 @@ class NavGlide : Choreographer.FrameCallback {
     val followingCamera: CameraPosition?
         get() = lastCamera.takeIf { nav?.following == true }
 
-    fun resumeFollowing() {
-        mapTouched = false
-        mapGestureMoved = false
-        if (nav != null) start()
-    }
-
     fun resize(width: Float, height: Float) {
         if (widthDp == width && heightDp == height) return
         widthDp = width
@@ -144,11 +126,7 @@ class NavGlide : Choreographer.FrameCallback {
     }
 
     fun recenter() {
-        entryCamera = null
-        resetCameraAnchor()
-    }
-
-    private fun resetCameraAnchor() {
+        zoomEntryAt = 0L
         mapTouched = false
         mapGestureMoved = false
         lastCamera = null
@@ -203,6 +181,12 @@ class NavGlide : Choreographer.FrameCallback {
             val bottom = padding?.getOrNull(3) ?: 0.0
             return abs(x - (width + left - right) / 2) <= tolerance &&
                 abs(y - (height + top - bottom) / 2) <= tolerance
+        }
+
+        /** The first frame always uses navigation scale at GPS, regardless of the previous map. */
+        internal fun entryAcross(targetAcross: Double, progress: Double): Double {
+            val t = progress.coerceIn(0.0, 1.0)
+            return targetAcross + min(65.0, targetAcross * 0.15) * (1 - t * t * (3 - 2 * t))
         }
 
         internal fun easePitch(current: Double, target: Double, dt: Double, takingOff: Boolean): Double {
@@ -286,7 +270,7 @@ class NavGlide : Choreographer.FrameCallback {
     private var shownPitch = 50.0
 
     /** Called on every GPS fix while navigating. */
-    fun fix(n: Navigator, loc: Fix, across: Double, pitch: Double) {
+    fun fix(n: Navigator, loc: Fix, across: Double, pitch: Double, animateEntry: Boolean = true) {
         val starting = nav !== n
         val reliable = reliableFix(loc.ageMs, loc.accuracy)
         val newlyLocated = !starting && shownCoord?.let {
@@ -300,10 +284,7 @@ class NavGlide : Choreographer.FrameCallback {
         }
         else if (reliable) awaitingAccurateFix = false
         if (starting || newlyLocated) {
-            if (n.following) {
-                if (newlyLocated) entryCamera = null
-                resetCameraAnchor()
-            }
+            if (n.following) recenter()
             shownCoord = null
             shownAlong = null
             puckPushed = null
@@ -341,8 +322,9 @@ class NavGlide : Choreographer.FrameCallback {
             markerBearing = if (onRoute) roadBearing(fixAlong, behind = 3.0, ahead = 14.0) else fixBearing
             shownAcross = across
             filteredAcross = across
-            val lift = starting && n.route.mode == TravelMode.DRIVE && look == MapLook.TILTED && pitch > 1
-            shownPitch = if (starting || lift) 0.0 else pitch
+            if (starting && animateEntry) zoomEntryAt = System.nanoTime()
+            val lift = starting && animateEntry && look == MapLook.TILTED && pitch > 1
+            shownPitch = if (lift) 0.0 else pitch
             takeoffUntil = if (lift) System.nanoTime() + 1_500_000_000L else 0L
             northBlend = if (look == MapLook.NORTH) 1.0 else 0.0
         }
@@ -361,7 +343,7 @@ class NavGlide : Choreographer.FrameCallback {
     fun stop() {
         pauseFrames()
         nav = null
-        entryCamera = null
+        zoomEntryAt = 0L
         shownAlong = null
         shownCoord = null
         takeoffUntil = 0L
@@ -540,14 +522,15 @@ class NavGlide : Choreographer.FrameCallback {
             carNorth = northBlend.toFloat()
             carSquash = (1 - 0.22 * (shownPitch / 50.0).coerceIn(0.0, 1.0)).toFloat()
             // A pitched camera sees farther than the same zoom flat: zoom in slightly closer for clearer turns.
-            val effectiveAcross = (shownAcross * manualZoomShown).coerceIn(22.0, 25_000.0)
+            val zoomProgress = if (zoomEntryAt == 0L) 1.0 else (System.nanoTime() - zoomEntryAt) / 550_000_000.0
+            if (zoomProgress >= 1.0) zoomEntryAt = 0L
+            val effectiveAcross = (entryAcross(shownAcross, zoomProgress) * manualZoomShown).coerceIn(22.0, 25_000.0)
             val across = if (compactViewport) max(54.0, effectiveAcross * 0.42) else effectiveAcross
             val zoom = (MapCam.zoomFor(across, shown.lat, widthDp) + 0.45).coerceAtMost(21.5)
             val top = if (centeredViewport) 0.0 else topInset(heightDp, compactViewport) * (if (compactViewport) 1.0 else 1 - northBlend) * d * viewportInsetsBlend
             val bottom = if (centeredViewport) 0.0 else bottomInset(heightDp, compactViewport) * d * viewportInsetsBlend
-            val target = CameraPosition.Builder().target(shown.ml()).zoom(zoom).tilt(shownPitch).bearing(heading)
+            val camera = CameraPosition.Builder().target(shown.ml()).zoom(zoom).tilt(shownPitch).bearing(heading)
                 .padding(0.0, top, 0.0, bottom).build()
-            val camera = entryPerspective(target)
             carTurn = stabilizedCarTurn(camera.bearing, markerBearing, northBlend, compass != null, onRoute)
             val last = lastCamera
             if (last == null || !nearCamera(last, camera)) {
@@ -556,33 +539,6 @@ class NavGlide : Choreographer.FrameCallback {
             }
         }
         onRouteAlong?.invoke(if (onRoute) shownAlong else n.progress?.alongMeters)
-    }
-
-    /** A single transition driven by the same camera owner as the follow loop. */
-    private fun entryPerspective(target: CameraPosition): CameraPosition {
-        val start = entryCamera ?: return target
-        val from = start.target ?: return target
-        val to = target.target ?: return target
-        val distance = from.kite().distanceTo(to.kite())
-        val duration = if (distance > 1200) 820_000_000.0 else 540_000_000.0
-        val time = ((System.nanoTime() - entryStartedAt) / duration).coerceIn(0.0, 1.0)
-        if (time == 1.0 || distance < 10 && abs(start.zoom - target.zoom) < 0.2) {
-            entryCamera = null
-            return target
-        }
-        val ease = time * time * (3 - 2 * time)
-        fun blend(a: Double, b: Double) = a + (b - a) * ease
-        val lng = (from.longitude + shortestTurn(from.longitude, to.longitude) * ease + 540) % 360 - 180
-        val zoomOut = if (distance > 1200) ln(distance / 1200).coerceAtMost(5.5) * sin(PI * ease) else 0.0
-        val a = start.padding ?: DoubleArray(4)
-        val b = target.padding ?: DoubleArray(4)
-        return CameraPosition.Builder()
-            .target(LatLng(blend(from.latitude, to.latitude), lng).ml())
-            .zoom((blend(start.zoom, target.zoom) - zoomOut).coerceAtLeast(1.0))
-            .tilt(blend(start.tilt, target.tilt))
-            .bearing(start.bearing + shortestTurn(start.bearing, target.bearing) * ease)
-            .padding(blend(a[0], b[0]), blend(a[1], b[1]), blend(a[2], b[2]), blend(a[3], b[3]))
-            .build()
     }
 
     private fun outputCamera(camera: CameraPosition, synchronize: Boolean) {

@@ -204,7 +204,7 @@ fun SavedPage(model: AppModel) {
                 } }
                 s.parking?.let { car -> item("saved-parking") {
                     Box(Modifier.padding(bottom = 18.dp).clip(RoundedCornerShape(24.dp)).background(interfaceSurface).amoledBorder(RoundedCornerShape(24.dp))) {
-                        SavedRow(car, Icons.Filled.LocalParking, Vela.routeBlue, distance(car), null, ::show, ::go)
+                        SavedRow(car, SavedGlyph.PARKING, Vela.routeBlue, distance(car), null, ::show, ::go)
                     }
                 } }
                 item("saved-lists") {
@@ -331,12 +331,8 @@ fun SavedPage(model: AppModel) {
                                                 .background(if (list.showOnMap) swatch.copy(alpha = 0.14f) else interfaceGround),
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            Icon(
-                                                (SavedGlyph.find(list.icon) ?: SavedGlyph.FOLDER).vector,
-                                                null,
-                                                tint = if (list.showOnMap) swatch else secondaryText,
-                                                modifier = Modifier.size(19.dp),
-                                            )
+                                            SavedIcon(SavedGlyph.find(list.icon) ?: SavedGlyph.FOLDER, 19.dp,
+                                                if (list.showOnMap) swatch else secondaryText)
                                         }
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
@@ -533,7 +529,7 @@ fun SavedPage(model: AppModel) {
                             ?: s.placeFolders.firstOrNull { p.id in it.members }?.let { savedColor(it.colorHex) }
                             ?: hex(0xF59E0B)
                         val glyph = SavedGlyph.find(p.savedIcon) ?: SavedGlyph.find(folder?.icon) ?: SavedGlyph.BOOKMARK
-                        SavedRow(p, glyph.vector, itemColor, distance(p), { action ->
+                        SavedRow(p, glyph, itemColor, distance(p), { action ->
                             when (action) {
                                 0 -> { newName = p.name; renaming = p }
                                 1 -> if (folder == null) s.removeSaved(p.id) else s.toggleFolderMember(folder.id, p.id)
@@ -641,7 +637,7 @@ private fun RowScope.MineTile(model: AppModel, icon: ImageVector, color: Color, 
 
 /** [edit]: rename, remove, manage lists, or add a shortcut. */
 @Composable
-private fun SavedRow(p: Place, icon: ImageVector, color: Color, distance: String?, edit: ((Int) -> Unit)?, show: (Place) -> Unit, go: (Place) -> Unit) {
+private fun SavedRow(p: Place, icon: SavedGlyph, color: Color, distance: String?, edit: ((Int) -> Unit)?, show: (Place) -> Unit, go: (Place) -> Unit) {
     val dark = LocalDark.current
     var menu by remember { mutableStateOf(false) }
     Box {
@@ -650,7 +646,7 @@ private fun SavedRow(p: Place, icon: ImageVector, color: Color, distance: String
             Row(Modifier.weight(1f).combinedClickable(onClick = { show(p) }, onLongClick = { if (edit != null) menu = true }),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Box(Modifier.size(48.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                    SavedIcon(icon, 24.dp, Color.White)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(p.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1649,6 +1645,9 @@ private fun MapIconDesignSettings() {
         PinSizeRow("Search results", s.resultIconPercent, MapIcons.Sample.SEARCH) { s.resultIconPercent = it }
         RowDivider()
         PinSizeRow("Waze icons on the map", s.wazeMapPercent, MapIcons.Sample.WAZE) { s.wazeMapPercent = it }
+        RowDivider()
+        PinSizeRow(kt("Map icons during navigation", "Ikony na mapě při navigaci"),
+            s.navigationIconPercent, MapIcons.Sample.GOOGLE, maxPercent = 200) { s.navigationIconPercent = it }
     }
 }
 
@@ -2189,6 +2188,19 @@ private fun NavigationSettings(
                     "Výchozí je portrétní okno na výšku. Zapni pro široké okno na šířku.",
                 ),
             ) { s.widePip = it }
+            RowDivider()
+            ToggleRow(kt("Minimal picture-in-picture", "Minimální obraz v obraze"), Icons.Filled.Minimize, 0x2563EB, s.pipMinimal,
+                detail = kt("Map, next turn and distance.", "Mapa, příští odbočení a vzdálenost.")) { s.pipMinimal = it }
+            if (!s.pipMinimal) {
+                RowDivider()
+                ToggleRow(kt("Turn instructions", "Text pokynu"), Icons.Filled.TurnRight, 0x2563EB, s.pipTurnText) { s.pipTurnText = it }
+                RowDivider()
+                ToggleRow(kt("Lane guidance", "Doporučené jízdní pruhy"), Icons.Filled.AltRoute, 0x2563EB, s.pipShowLanes) { s.pipShowLanes = it }
+                RowDivider()
+                ToggleRow(kt("Arrival time", "Čas příjezdu"), Icons.Filled.Schedule, 0x2563EB, s.pipShowEta) { s.pipShowEta = it }
+                RowDivider()
+                ToggleRow(kt("Current speed", "Aktuální rychlost"), Icons.Filled.Speed, 0x2563EB, s.pipShowSpeed) { s.pipShowSpeed = it }
+            }
         }
         RowDivider()
         ToggleRow("Hold anywhere to add a stop", Icons.Filled.AddLocationAlt, 0x0F766E, s.navigationHoldAnywhere,
@@ -2367,6 +2379,10 @@ private fun RoadAheadPageSettings() {
         RowDivider()
         MapSettingLink("Road ahead and map alerts", Icons.Filled.Tune, 0xAD362C) { editRoadAhead = true }
     }
+    SettingsGroup(kt("Road-ahead icons", "Ikony na liště událostí")) {
+        ToggleRow(kt("Place icons beside the line", "Zobrazovat ikony vedle čáry"), Icons.Filled.ViewStream, 0x0F766E,
+            s.roadStripIconsBeside) { s.roadStripIconsBeside = it }
+    }
     RoadStripDesignSettings()
     if (editRoadAhead) TripSheet("Road ahead and map", "Done", { editRoadAhead = false }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
@@ -2391,6 +2407,16 @@ private fun RoadAheadPageSettings() {
                 RowDivider()
                 ToggleRow("Cameras on the route", Icons.Filled.PhotoCamera, 0x6D4EB0, s.aheadCameras) { s.aheadCameras = it }
             }
+            SettingsGroup(kt("Mapped warning signs", "Zmapované výstražné značky"),
+                footer = kt("Shows signs available in OpenStreetMap for your direction of travel.",
+                    "Zobrazuje značky, které jsou v OpenStreetMap dostupné pro váš směr jízdy.")) {
+                Overpass.ControlKind.entries.filter { it.warning }.forEachIndexed { index, kind ->
+                    if (index > 0) RowDivider()
+                    ToggleRow(warningSignLabel(kind), warningSignIcon(kind), 0xA95515, kind in s.roadWarningSigns) { on ->
+                        s.roadWarningSigns = if (on) s.roadWarningSigns + kind else s.roadWarningSigns - kind
+                    }
+                }
+            }
         }
     }
     if (editRoadReports) TripSheet(kt("Waze road reports", "Hlášení Waze na trase"), kt("Done", "Hotovo"), { editRoadReports = false }) {
@@ -2412,12 +2438,16 @@ private fun RoadAheadPageSettings() {
 }
 
 @Composable
-private fun PinSizeRow(title: String, percent: Int, sample: MapIcons.Sample? = null, roadStrip: Boolean = false, save: (Int) -> Unit) {
-    var value by remember(percent) { mutableFloatStateOf(percent.coerceIn(60, 160).toFloat()) }
+private fun PinSizeRow(title: String, percent: Int, sample: MapIcons.Sample? = null,
+                       roadStrip: Boolean = false, maxPercent: Int = 160, save: (Int) -> Unit) {
+    var value by remember(percent) { mutableFloatStateOf(percent.coerceIn(60, maxPercent).toFloat()) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(localizeLabel(title), modifier = Modifier.weight(1f), color = primaryText)
-            Text("${value.toInt()}%", color = secondaryText)
+            Surface(color = interfaceChip, shape = RoundedCornerShape(12.dp)) {
+                Text("${value.toInt()}%", modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    color = interfaceAccentText, fontWeight = FontWeight.SemiBold, fontSize = KType.caption)
+            }
             if (sample != null) {
                 Spacer(Modifier.width(10.dp))
                 val shape = RoundedCornerShape(13.dp)
@@ -2426,7 +2456,10 @@ private fun PinSizeRow(title: String, percent: Int, sample: MapIcons.Sample? = n
                 }
             }
         }
-        Slider(value, { value = it }, valueRange = 60f..160f, steps = 9, onValueChangeFinished = { save(value.toInt()) },
+        Slider(value, { value = it }, valueRange = 60f..maxPercent.toFloat(), steps = (maxPercent - 60) / 10 - 1,
+            onValueChangeFinished = { save(value.toInt()) },
+            colors = SliderDefaults.colors(thumbColor = interfaceAccentText, activeTrackColor = interfaceAccentText,
+                inactiveTrackColor = interfaceChip, activeTickColor = interfaceOnAccent, inactiveTickColor = secondaryText.copy(alpha = 0.55f)),
             modifier = Modifier.semantics { contentDescription = title })
         if (roadStrip) {
             val position = AppSettings.roadStripPosition

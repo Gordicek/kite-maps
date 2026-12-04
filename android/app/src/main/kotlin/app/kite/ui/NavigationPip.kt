@@ -54,7 +54,8 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
     }
     val eta = progress?.takeUnless { nav?.paused == true }?.remainingSeconds?.let(Fmt::arrival)
 
-    val style = AppSettings.guidanceCardStyle
+    val minimal = AppSettings.pipMinimal
+    val style = if (minimal) GuidanceCardStyle.COMPACT else AppSettings.guidanceCardStyle
     val arrowStyle = AppSettings.turnArrowStyle
     val slim = style == GuidanceCardStyle.COMPACT
     val vela = style == GuidanceCardStyle.VELA
@@ -143,7 +144,7 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
                 else -> if (bold || horizon || vela) 12.dp else 10.dp
             },
         )
-        val activeLanes = if (portrait && !compact && maneuver != null &&
+        val activeLanes = if (!minimal && AppSettings.pipShowLanes && maxHeight >= 110.dp && maxWidth >= 120.dp && maneuver != null &&
             (nav?.progress?.distanceToNext ?: Double.MAX_VALUE) < 1_500.0
         ) {
             LaneGuide.lanes(maneuver, leftTraffic)
@@ -184,26 +185,24 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
                         Icon(icon, null, tint = iconInk, modifier = Modifier.size(arrowBoxSize * 0.72f))
                     }
                 }
-                Column(Modifier.weight(1f)) {
-                    if (distance != null) {
-                        Text(
-                            distance,
-                            color = if (vela || bold) drivePanelAccent else driveInk,
-                            fontSize = if (compact || slim) 19.sp else 23.sp,
-                            lineHeight = if (compact || slim) 21.sp else 25.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                        )
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    val fontSize = distance?.let { label ->
+                        val room = (maxWidth.value / (label.length.coerceAtLeast(1) * 0.64f)).coerceAtLeast(10f)
+                        minOf(if (compact || slim) 19f else 23f, room).sp
+                    } ?: 16.sp
+                    val instructionLines = if (maxWidth >= 64.dp) 2 else 1
+                    Column {
+                        if (distance != null) {
+                            Text(distance, color = if (vela || bold) drivePanelAccent else driveInk,
+                                fontSize = fontSize, lineHeight = (fontSize.value + 2).sp,
+                                fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                        }
+                        if ((!minimal && AppSettings.pipTurnText) || distance == null) {
+                            Text(instruction, color = driveInk, fontSize = if (compact || slim) 12.sp else 14.sp,
+                                lineHeight = if (compact || slim) 14.sp else 16.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = instructionLines, overflow = TextOverflow.Ellipsis)
+                        }
                     }
-                    Text(
-                        instruction,
-                        color = driveInk,
-                        fontSize = if (compact || slim) 12.sp else 14.sp,
-                        lineHeight = if (compact || slim) 14.sp else 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = if (portrait && !compact) 2 else 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
             if (activeLanes != null && activeLanes.first.isNotEmpty() && maneuver != null) {
@@ -236,7 +235,15 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
         ) {
             if (showMapbox) MapboxAttribution(compact = true)
             Spacer(Modifier.weight(1f))
-            if (eta != null) {
+            if (!minimal && AppSettings.pipShowSpeed && nav != null && !nav.gpsLost && progress != null) {
+                val speed = kotlin.math.round(nav.speedMps * (if (Fmt.metric) 3.6 else 2.23694)).toInt()
+                val unit = if (Fmt.metric) "km/h" else "mph"
+                Surface(color = drivePanel, shape = cardShape, border = cardBorder) {
+                    Text("$speed $unit", color = driveInk, fontSize = if (compact) 9.sp else 11.sp,
+                        maxLines = 1, modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp))
+                }
+            }
+            if (!minimal && AppSettings.pipShowEta && eta != null) {
                 val etaShape = RoundedCornerShape(if (horizon) 12.dp else 10.dp)
                 Surface(
                     color = drivePanel,

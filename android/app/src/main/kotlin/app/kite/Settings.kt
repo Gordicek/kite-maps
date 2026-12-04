@@ -404,6 +404,13 @@ object AppSettings {
     var satelliteSource by Pref("satelliteSource",
         { p -> SatelliteSource.entries.firstOrNull { it.name == p.getString("satelliteSource", null) } ?: SatelliteSource.GOOGLE_HD },
         { e, src -> e.putString("satelliteSource", src.name) })
+    var roadStripIconsBeside by bool("roadStripIconsBeside")
+    var pipMinimal by bool("pipMinimal")
+    var pipTurnText by bool("pipTurnText", true)
+    var pipShowEta by bool("pipShowEta", true)
+    var pipShowLanes by bool("pipShowLanes", true)
+    var pipShowSpeed by bool("pipShowSpeed")
+    var navigationIconPercent by int("navigationIconPercent", 100)
     var roadStripStyle by Pref("roadStripStyle",
         { p -> RoadStripStyle.entries.firstOrNull { it.name == p.getString("roadStripStyle", null) } ?: RoadStripStyle.CLASSIC },
         { e, v -> e.putString("roadStripStyle", v.name) })
@@ -630,6 +637,7 @@ object AppSettings {
         Overpass.ControlKind.STOP -> walkingStops
         Overpass.ControlKind.RAIL -> walkingRail
         Overpass.ControlKind.CROSSING -> walkingCrossings
+        else -> false
     }
 
     var layersAppearanceExpanded by bool("layersAppearanceExpanded")
@@ -741,11 +749,16 @@ object AppSettings {
     var aheadCameras by bool("aheadCameras", true)
     var aheadTraffic by bool("aheadTraffic", true)
 
+    var roadWarningSigns by Pref("roadWarningSigns",
+        { p -> p.getStringSet("roadWarningSigns", setOf(Overpass.ControlKind.WILDLIFE.name)).orEmpty()
+            .mapNotNull { name -> Overpass.ControlKind.entries.firstOrNull { it.warning && it.name == name } }.toSet() },
+        { e, v -> e.putStringSet("roadWarningSigns", v.map { it.name }.toSet()) })
     fun showsControl(kind: Overpass.ControlKind) = when (kind) {
         Overpass.ControlKind.SIGNAL -> aheadSignals
         Overpass.ControlKind.STOP -> aheadStops
         Overpass.ControlKind.RAIL -> aheadRail
         Overpass.ControlKind.CROSSING -> aheadCrossings
+        else -> kind in roadWarningSigns
     }
     var mapboxPublicToken by Pref("mapboxPublicToken", { it.getString("mapboxPublicToken", "").orEmpty() },
         { e, token -> e.putString("mapboxPublicToken", token) })
@@ -1029,11 +1042,14 @@ object PlaceCodec {
 
 internal data class MapPinSizes(val google: Double, val osm: Double, val search: Double) {
     companion object {
-        fun read() = MapPinSizes(
-            AppSettings.googleIconPercent.coerceIn(60, 160) / 100.0,
-            AppSettings.osmIconPercent.coerceIn(60, 160) / 100.0,
-            AppSettings.resultIconPercent.coerceIn(60, 160) / 100.0,
-        )
+        fun read(navigating: Boolean = false): MapPinSizes {
+            val scale = if (navigating) AppSettings.navigationIconPercent.coerceIn(60, 200) / 100.0 else 1.0
+            return MapPinSizes(
+                AppSettings.googleIconPercent.coerceIn(60, 160) / 100.0 * scale,
+                AppSettings.osmIconPercent.coerceIn(60, 160) / 100.0 * scale,
+                AppSettings.resultIconPercent.coerceIn(60, 160) / 100.0 * scale,
+            )
+        }
     }
 }
 

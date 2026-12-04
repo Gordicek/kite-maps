@@ -52,6 +52,17 @@ data class Place(
         return location.distanceTo(other.location) <= 150
     }
 
+    /** Same search result from different providers, or a duplicate feature at the same entrance. */
+    fun sameResult(other: Place): Boolean {
+        if (id == other.id || !featureId.isNullOrBlank() && featureId == other.featureId) return true
+        if (!matchesNearby(other)) return false
+        val distance = location.distanceTo(other.location)
+        if (distance <= 25) return true
+        val addr = address?.trim()?.takeIf(String::isNotBlank)?.let(::fold)
+        return distance <= 85 && addr != null && addr == other.address?.trim()?.let(::fold) &&
+            (source != other.source || placeId != null && placeId == other.placeId)
+    }
+
     val priceSymbols: String?
         get() = priceLevel?.coerceIn(1, 4)?.let { "$".repeat(it) }
 

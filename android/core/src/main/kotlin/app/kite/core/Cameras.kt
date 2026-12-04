@@ -79,16 +79,52 @@ object Overpass {
 
     data class SignalNode(val id: Long, val at: LatLng)
 
-    enum class ControlKind { SIGNAL, STOP, RAIL, CROSSING }
-    data class RoadControl(val kind: ControlKind, val along: Double, val at: LatLng? = null)
+    enum class ControlKind(val warning: Boolean = false) {
+        SIGNAL, STOP, RAIL, CROSSING,
+        WILDLIFE(true), ANIMALS(true), ROADWORKS(true), SLIPPERY(true), BUMP(true), CHILDREN(true), NARROW(true),
+    }
+    data class RoadControl(val kind: ControlKind, val along: Double, val at: LatLng? = null,
+                           val sectionMeters: Double? = null)
     data class ControlWay(val line: List<LatLng>, val oneWay: Int)
     data class RoadsideNode(val kind: ControlKind, val at: LatLng, val direction: String? = null,
-                            val roads: List<ControlWay> = emptyList(), val signOnly: Boolean = false)
+                            val roads: List<ControlWay> = emptyList(), val signOnly: Boolean = false,
+                            val sectionMeters: Double? = null)
 
     private const val STOP_SIGN_TAG = "(^|[;,]) *(CZ:P0?6|stop) *(\$|[;,])"
     private val stopSignTag = Regex(STOP_SIGN_TAG, RegexOption.IGNORE_CASE)
     private fun stopNodes(filter: String) =
         """node["highway"="stop"]$filter;node["traffic_sign"~"$STOP_SIGN_TAG",i]$filter;"""
+
+    private const val WARNING_TAG = """(^|[;,]) *(CZ:A(6[abc]|7b|8|12b|13|14|15))($|[;,]|\[)"""
+    private val warningTag = Regex(WARNING_TAG, RegexOption.IGNORE_CASE)
+
+    private val sectionPanel = Regex("""(?:^|[;,])\s*CZ:E4\[\s*(\d+(?:[.,]\d+)?)\s*(km|m)\s*\]""", RegexOption.IGNORE_CASE)
+
+    private fun warningLength(signs: String): Double? {
+        val panel = sectionPanel.find(signs) ?: return null
+        val length = panel.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
+        return (length * if (panel.groupValues[2].equals("km", true)) 1000 else 1).takeIf { it > 0 }
+    }
+
+    private fun warningNodes(filter: String): String {
+        val pattern = WARNING_TAG.replace("\\", "\\\\")
+        return listOf("traffic_sign", "traffic_sign:forward", "traffic_sign:backward").joinToString("") { key ->
+            """node["$key"~"$pattern",i]$filter;"""
+        }
+    }
+
+    private fun warningKind(signs: String): ControlKind? = when (
+        warningTag.find(signs)?.groups?.get(2)?.value?.uppercase(java.util.Locale.ROOT)
+    ) {
+        "CZ:A14" -> ControlKind.WILDLIFE
+        "CZ:A13" -> ControlKind.ANIMALS
+        "CZ:A15" -> ControlKind.ROADWORKS
+        "CZ:A8" -> ControlKind.SLIPPERY
+        "CZ:A7B" -> ControlKind.BUMP
+        "CZ:A12B" -> ControlKind.CHILDREN
+        "CZ:A6A", "CZ:A6B", "CZ:A6C" -> ControlKind.NARROW
+        else -> null
+    }
 
     suspend fun controlsInBox(box: Box): List<RoadsideNode>? {
         val filter = "(${box.s.plain()},${box.w.plain()},${box.n.plain()},${box.e.plain()})"
@@ -107,7 +143,7 @@ object Overpass {
 
     private suspend fun controlsQuery(signals: String, others: String, walking: Boolean = false, withWays: Boolean = false): ByteArray? {
         val tags = if (walking) """node["highway"="crossing"]$others;node["railway"="crossing"]$others;"""
-        else """node["highway"="traffic_signals"]$signals;${stopNodes(others)}node["railway"="level_crossing"]$others;"""
+        else """node["highway"="traffic_signals"]$signals;${stopNodes(others)}${warningNodes(others)}node["railway"="level_crossing"]$others;"""
         val roads = if (withWays) """way(bn.controls)["highway"];out geom 180;""" else ""
         return withTimeoutOrNull(if (withWays) 7_000 else 5_000) {
             firstAnswer("""[out:json][timeout:8];($tags)->.controls;.controls out body 900;$roads""",
@@ -126,6 +162,7 @@ object Overpass {
             val radius = when (node.kind) {
                 ControlKind.SIGNAL, ControlKind.STOP -> 4.0
                 ControlKind.RAIL, ControlKind.CROSSING -> 5.0
+                else -> 4.0
             }
             if (hit.offset > 15) return@mapNotNull null
             val relative = when (node.direction?.lowercase()?.trim()) {
@@ -133,22 +170,25 @@ object Overpass {
                 "backward" -> -1
                 else -> 0
             }
-            val directional = node.kind == ControlKind.SIGNAL || node.kind == ControlKind.STOP
+            val directional = node.kind == ControlKind.SIGNAL || node.kind == ControlKind.STOP || node.kind.warning
             val approach = Geo.point(line, hit.along - 12, cum)
             val signal = Geo.point(line, hit.along, cum)
             val heading = if (approach.distanceTo(signal) >= 3) Geo.bearing(approach, signal)
                 else Geo.bearing(signal, Geo.point(line, hit.along + 12, cum))
-            if (RoadCamera.bearings(node.direction)?.none { Geo.diff(it, heading) <= 65 } == true)
-                return@mapNotNull null
+            val bearings = RoadCamera.bearings(node.direction)
+            // A standalone sign is tagged by the direction its face points, toward approaching drivers.
+            val signApproach = if (node.signOnly && node.roads.isEmpty()) (heading + 180) % 360 else heading
+            if (bearings?.none { Geo.diff(it, signApproach) <= 65 } == true) return@mapNotNull null
             val verifiedWay = if (directional) node.roads.any {
                 controlApproachMatches(it, node.at, relative, line, cum, hit)
             } else false
+            val hasRoadContext = verifiedWay || node.kind.warning && node.roads.isEmpty() && bearings != null && hit.offset <= 10
             if (directional && !fromRouter &&
-                ((node.roads.isNotEmpty() || relative != 0) && !verifiedWay || hit.offset > radius && !verifiedWay))
+                ((node.roads.isNotEmpty() || relative != 0) && !hasRoadContext || hit.offset > radius && !hasRoadContext))
                 return@mapNotNull null
-            if (node.signOnly && !verifiedWay && hit.offset > 3) return@mapNotNull null
+            if (node.signOnly && !hasRoadContext && hit.offset > 3) return@mapNotNull null
             if (!directional && hit.offset > radius && !fromRouter) return@mapNotNull null
-            RoadControl(node.kind, hit.along, Geo.point(line, hit.along, cum))
+            RoadControl(node.kind, hit.along, Geo.point(line, hit.along, cum), node.sectionMeters)
         }
         return projected.groupBy { it.kind }.values.flatMap { group ->
             buildList<RoadControl> {
@@ -281,7 +321,7 @@ object Overpass {
         if (plate) parts.add("node[\"surveillance:type\"=\"ALPR\"](around:150,$c);")
         if (limits) parts.add("way[\"highway\"][\"maxspeed\"](around:12,$c);")
         if (speed) parts.add("relation[\"enforcement\"=\"average_speed\"](around:200,$c);")
-        val controls = """(node["highway"="traffic_signals"](around:30,$c);${stopNodes("(around:22,$c)")}node["railway"="level_crossing"](around:22,$c);)->.controls;"""
+        val controls = """(node["highway"="traffic_signals"](around:30,$c);${stopNodes("(around:22,$c)")}${warningNodes("(around:22,$c)")}node["railway"="level_crossing"](around:22,$c);)->.controls;"""
         val q = "[out:json][timeout:40];$controls(" + parts.joinToString("") +
             ".controls;way(bn.controls)[highway];);out body geom 8000;"
         return firstAnswer(q) { parse(it) != null }
@@ -369,25 +409,39 @@ object Overpass {
                 roads.getOrPut(id) { mutableListOf() }.add(way)
             }
         }
-        return elements.mapNotNull { e ->
-            val tags = e.tags()
-            val isStop = tags["highway"] == "stop"
-            val kind = when {
-                tags["highway"] == "traffic_signals" -> ControlKind.SIGNAL
-                isStop || stopSignTag.containsMatchIn(tags["traffic_sign"].orEmpty()) -> ControlKind.STOP
-                tags["railway"] == "level_crossing" -> ControlKind.RAIL
-                tags["highway"] == "crossing" || tags["railway"] == "crossing" -> ControlKind.CROSSING
-                else -> return@mapNotNull null
+        return buildList {
+            for (element in elements) {
+                val lat = element["lat"].num() ?: continue
+                val lng = element["lon"].num() ?: continue
+                val at = LatLng(lat, lng)
+                val tags = element.tags()
+                val ways = roads[element["id"].long()].orEmpty()
+                val direction = tags["traffic_sign:direction"] ?: tags["direction"]
+                val sign = tags["traffic_sign"].orEmpty()
+                val isStop = tags["highway"] == "stop"
+                val kind = when {
+                    tags["highway"] == "traffic_signals" -> ControlKind.SIGNAL
+                    isStop || stopSignTag.containsMatchIn(sign) -> ControlKind.STOP
+                    tags["railway"] == "level_crossing" -> ControlKind.RAIL
+                    tags["highway"] == "crossing" || tags["railway"] == "crossing" -> ControlKind.CROSSING
+                    else -> warningKind(sign)
+                }
+                if (kind != null) {
+                    val controlDirection = when (kind) {
+                        ControlKind.SIGNAL -> tags["traffic_signals:direction"]
+                        ControlKind.STOP -> tags["stop:direction"]
+                        else -> null
+                    } ?: direction
+                    add(RoadsideNode(kind, at, controlDirection, ways,
+                        signOnly = kind.warning || kind == ControlKind.STOP && !isStop,
+                        sectionMeters = if (kind.warning) warningLength(sign) else null))
+                }
+                for (relative in listOf("forward", "backward")) {
+                    val directionalSign = tags["traffic_sign:$relative"] ?: continue
+                    val warning = warningKind(directionalSign) ?: continue
+                    add(RoadsideNode(warning, at, relative, ways, signOnly = true, sectionMeters = warningLength(directionalSign)))
+                }
             }
-            val lat = e["lat"].num() ?: return@mapNotNull null
-            val lng = e["lon"].num() ?: return@mapNotNull null
-            val direction = when (kind) {
-                ControlKind.SIGNAL -> tags["traffic_signals:direction"]
-                ControlKind.STOP -> tags["stop:direction"]
-                else -> null
-            } ?: tags["direction"]
-            RoadsideNode(kind, LatLng(lat, lng), direction, roads[e["id"].long()].orEmpty(),
-                signOnly = kind == ControlKind.STOP && !isStop)
         }
     }
 

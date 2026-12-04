@@ -201,10 +201,6 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             verifyingFollowing = false
             val surface = view ?: return
             val expected = model.glide.followingCamera ?: return
-            if (model.glide.isEnteringGuidance) {
-                followingMisses = 0
-                return
-            }
             if (!model.glide.mapTouched) {
                 val native = visibleScenery()
                 if (followingCameraIsReady(native, expected)) {
@@ -401,8 +397,22 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     }
 
     fun openSearchResult(id: String?): Boolean {
+        if (openResultCluster(id, stopResults = false)) return true
         val place = model.visibleResults.firstOrNull { it.id == id } ?: return false
         model.select(place)
+        return true
+    }
+
+    fun selectStopSearchPin(id: String?) {
+        if (!openResultCluster(id, stopResults = true)) model.selectStopPin(id)
+    }
+
+    private fun openResultCluster(id: String?, stopResults: Boolean): Boolean {
+        val clusters = if (stopResults) stopPinClusters else browsePinClusters
+        val points = clusters[id] ?: return false
+        model.nav?.following = false
+        model.frame(points, bottomFraction = if (stopResults) .38f else .43f,
+            top = if (stopResults) 170 else 138, flat = true, marginZoom = 0.3, singlePointZoom = 16.8)
         return true
     }
 
@@ -485,7 +495,31 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private data class ViewRequest(val center: LatLng, val at: Long)
     private var stopRequest: ViewRequest? = null
     private var stopRequestWide = false
-    private var shownStopPins: Triple<List<StopCandidate>, String?, Int>? = null
+    private var shownStopPins: StopPinKey? = null
+    private data class StopPinKey(val results: List<StopCandidate>, val selected: String?,
+                                  val fuelQuotes: Map<String, FuelPrices.Quote>, val zoom: Int)
+    private val browsePinClusters = mutableMapOf<String, List<LatLng>>()
+    private val stopPinClusters = mutableMapOf<String, List<LatLng>>()
+
+    private fun resultPinZoom(): Int =
+        (model.visibleCamera?.invoke()?.zoom ?: map?.cameraPosition?.zoom ?: 15.0).toInt().coerceIn(0, 15)
+
+    private fun resultClusterFeatures(
+        style: Style?, points: List<LatLng>, zoom: Int, keepVisible: Int,
+        members: MutableMap<String, List<LatLng>>,
+    ): Pair<List<Feature>, Set<Int>> {
+        members.clear()
+        val hidden = mutableSetOf<Int>()
+        val features = ResultPinClusters.group(points, zoom, keepVisible).map { group ->
+            val id = "result-cluster:" + group.indices.first()
+            val count = group.indices.size.toString()
+            members[id] = group.indices.map(points::get)
+            hidden += group.indices
+            point(group.center, mapOf("id" to id, "icon" to badge(style, count, true, numbered = true),
+                "label" to "", "rank" to -100, "priority" to -100))
+        }
+        return features to hidden
+    }
     private var googlePlacesJob: Job? = null
     private data class PlaceArea(val center: LatLng, val terms: List<String>, val driving: Boolean, val zoomBucket: Int = 14)
     private data class PlaceBatch(val places: List<Place>, val expiresAt: Long)
@@ -1159,19 +1193,23 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     }
 
     private fun applyPinSizes(style: Style) {
-        val waze = AppSettings.wazeMapPercent.coerceIn(60, 160) / 100f
+        val navScale = if (model.isGuiding) AppSettings.navigationIconPercent.coerceIn(60, 200) / 100f else 1f
+        val waze = (AppSettings.wazeMapPercent.coerceIn(60, 160) / 100f * navScale).coerceAtMost(2.2f)
+        (style.getLayer("vela-signals") as? SymbolLayer)?.setProperties(
+            iconSize(interpolate(linear(), zoom(), stop(14, 1.05f * navScale), stop(17, 1.25f * navScale))))
         for (id in listOf("vela-waze", "vela-waze-group")) {
             (style.getLayer(id) as? SymbolLayer)?.setProperties(iconSize(
                 interpolate(linear(), zoom(), stop(11, 0.62f * waze), stop(15, 0.95f * waze))))
         }
         (style.getLayer("vela-cameras") as? SymbolLayer)?.setProperties(iconSize(
             interpolate(linear(), zoom(), stop(6, 0.6f * waze), stop(9, 0.7f * waze), stop(13, 0.9f * waze), stop(16, 1.05f * waze))))
-        val sizes = MapPinSizes.read()
+        val sizes = MapPinSizes.read(model.isGuiding)
         for (id in listOf("kite-google-places", GOOGLE_UNREVIEWED))
             (style.getLayer(id) as? SymbolLayer)?.setProperties(iconSize(raw(ambientIconSize(sizes.google))))
         (style.getLayer(OpenMapStyle.POIS) as? SymbolLayer)?.setProperties(iconSize((0.55 * sizes.osm).toFloat()))
         (style.getLayer("vela-results") as? SymbolLayer)?.setProperties(iconSize((0.72 * sizes.search).toFloat()),
             textOffset(arrayOf((1.45 * sizes.search).toFloat(), 0f)))
+        (style.getLayer(StopSearch.PINS) as? SymbolLayer)?.setProperties(iconSize((0.93 * sizes.search).toFloat()))
         (style.getLayer("kite-search-hit") as? CircleLayer)?.setProperties(circleRadius((14 * sizes.search).toFloat()))
     }
 
@@ -1401,7 +1439,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 minZoom = poiDensity.dotMinZoom.toFloat(); maxZoom = poiDensity.dotMaxZoom.toFloat()
             })
         fun googleMarkers(id: String, reviewed: Boolean) = SymbolLayer(id, "kite-google-places").withProperties(
-            iconImage(get("icon")), iconSize(raw(ambientIconSize(MapPinSizes.read().google))),
+            iconImage(get("icon")), iconSize(raw(ambientIconSize(MapPinSizes.read(model.isGuiding).google))),
             symbolSortKey(get("priority")), iconPadding(poiDensity.iconPadding.toFloat()), textPadding(2f), textMaxWidth(13f),
             textOptional(true), textField(raw(ambientLabel(reviewed, poiDensity))), textFont(overlayFont),
             textSize(12f), textColor(c(if (dark) 0xE8EAED else 0x202124)),
@@ -1500,7 +1538,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), symbolSpacing(70f), iconImage("route-chevron"),
             iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP), iconAllowOverlap(true), iconIgnorePlacement(true),
             iconKeepUpright(false), iconOpacity(0.55f), visibility(Property.NONE)).apply { minZoom = 13f }
-        listOf(altEdge, altFill, edge, fill, congestion, chevrons).forEach { insert(it) }
+        listOf(altEdge, altFill, edge, fill, congestion, chevrons).forEach(style::addLayer)
         src("kite-city-boundary")
         FillLayer("kite-city-boundary-fill", "kite-city-boundary").withProperties(
             fillColor(c(0xE11D48)),
@@ -1509,7 +1547,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         insert(line("kite-city-boundary-line", "kite-city-boundary", c(0xE11D48), 2.8f).withProperties(lineDasharray(arrayOf(2.4f, 1.4f))))
         src("kite-path-section")
         listOf(line("kite-path-section-edge", "kite-path-section", Color.WHITE, 16f),
-            line("kite-path-section-fill", "kite-path-section", c(0xE56C16), 10f)).forEach { insert(it) }
+            line("kite-path-section-fill", "kite-path-section", c(0xE56C16), 10f)).forEach(style::addLayer)
 
         src("vela-transit")
         val walk = line("vela-transit-walk", "vela-transit", c(if (dark) 0xEDF6FF else 0x5F6368), 5.2f)
@@ -2015,6 +2053,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 Overpass.ControlKind.STOP -> "road-stop"
                 Overpass.ControlKind.RAIL -> "road-crossing"
                 Overpass.ControlKind.CROSSING -> "pedestrian-crossing"
+                else -> "warning-sign-${kind.name}"
             }
             point(at, mapOf("icon" to icon))
         })
@@ -2306,11 +2345,15 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val results = search?.results.orEmpty()
         val selected = search?.selected?.place?.id
         val fuelQuotes = search?.fuelQuotes.orEmpty()
-        val isFuel = search != null && OutdoorData.kind(search.query) == "fuel"
-        val key = Triple(results, selected, fuelQuotes.size)
-        if (shownStopPins == key) return
+        val isFuel = search != null && (OutdoorData.kind(search.query) == "fuel" || FuelStopAccess.isFuelRequest(search.query))
+        val zoom = resultPinZoom()
+        val key = StopPinKey(results, selected, fuelQuotes, zoom)
+        if (shownStopPins == key || viewportMoving && results.isNotEmpty()) return
         shownStopPins = key
-        val features = results.mapIndexed { index, (place) ->
+        val (clusters, hidden) = resultClusterFeatures(style, results.map { it.place.location }, zoom,
+            results.indexOfFirst { it.place.id == selected }, stopPinClusters)
+        val features = results.mapIndexedNotNull { index, (place) ->
+            if (index in hidden) return@mapIndexedNotNull null
             val active = place.id == selected || (selected == null && index == 0)
             val price = if (isFuel) fuelBubblePrice(place, fuelQuotes) else null
             val icon = if (price != null) badge(style, price, active, numbered = false)
@@ -2318,7 +2361,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             point(place.location, mapOf("id" to place.id, "rank" to index + 1, "priority" to if (active) results.size else -index,
                 "selected" to active, "icon" to icon))
         }
-        setShape(style, StopSearch.PINS, features)
+        setShape(style, StopSearch.PINS, clusters + features)
     }
 
     private fun renderResults(style: Style?) {
@@ -2338,10 +2381,14 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val numbered = OutdoorData.kind(model.query) == "fuel"
         val fuelQuotes = model.searchFuelQuotes
         val pickedResult = target?.id?.takeIf { pickedPlace && model.streetView == null && list.any { p -> p.id == it } }
-        val pinsKey = "$numbered|${fuelQuotes.size}|${list.joinToString(",") { "${it.id}:${it.fuelPrice}" }}|$pickedResult|$pickedPlace"
+        val zoom = resultPinZoom()
+        val pinsKey = "$zoom|$numbered|${fuelQuotes.size}|${list.joinToString(",") { "${it.id}:${it.fuelPrice}" }}|$pickedResult|$pickedPlace"
         if (lastResultPinsKey != pinsKey && (!viewportMoving || list.isEmpty())) {
             lastResultPinsKey = pinsKey
-            setShape(style, "vela-results", list.mapIndexedNotNull { i, p ->
+            val (clusters, hidden) = resultClusterFeatures(style, list.map(Place::location), zoom,
+                list.indexOfFirst { it.id == pickedResult }, browsePinClusters)
+            setShape(style, "vela-results", clusters + list.mapIndexedNotNull { i, p ->
+                if (i in hidden) return@mapIndexedNotNull null
                 val active = pickedPlace && model.streetView == null && p.id == target.id
                 if (active && !numbered) return@mapIndexedNotNull null
                 val rating = p.rating?.let { String.format(java.util.Locale.US, "%.1f", it) }
@@ -2812,7 +2859,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (model.streetViewMapTapped(at.kite()) || model.positionEndpointPin(at.kite())) return true
         if (model.stopSearch != null) {
             val pin = m.queryRenderedFeatures(box(m, at), StopSearch.PINS).firstOrNull()
-            model.selectStopPin(pin?.let { str(it, "id") })
+            selectStopSearchPin(pin?.let { str(it, "id") })
             return true
         }
         if (model.placingStop || now() - pinDroppedAt < 280) return false
@@ -2895,8 +2942,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             str(f, "id")?.let { model.myPlace(it) }?.let { model.select(it); return true }
         }
         m.queryRenderedFeatures(box, "vela-results", "kite-search-hit").firstOrNull()?.let { f ->
-            val id = str(f, "id")
-            model.results.firstOrNull { it.id == id }?.let { model.select(it); return true }
+            if (openSearchResult(str(f, "id"))) return true
         }
         val selectedId = model.selected?.id
         if (selectedId != null && m.queryRenderedFeatures(box, "vela-selected")

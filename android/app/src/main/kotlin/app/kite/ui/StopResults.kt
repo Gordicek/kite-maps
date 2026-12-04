@@ -152,10 +152,7 @@ internal fun StopResultCard(
                         if (expanded) "Collapse details for ${place.name}" else "Expand details for ${place.name}")
                 }
             }
-            search.reasons[place.id]?.takeIf(String::isNotBlank)?.let {
-                Text(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp), color = secondaryText,
-                    style = MaterialTheme.typography.bodyMedium)
-            }
+            search.reasons[place.id]?.let { AssistantResultReason(it) }
             if (expanded) StopResultDetails(place, gallery.orEmpty(), photoId != null && gallery == null,
                 price, ukQuote, showOnMap)
             footer?.invoke()

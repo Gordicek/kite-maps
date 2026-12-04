@@ -495,6 +495,9 @@ object MapIcons {
             add("cam-surveillance", badge(c(0x22863A)) { cv, _ -> drawIcon(cv, Icons.Filled.Videocam, RectF(12f, 12f, 34f, 34f), Color.WHITE) })
             add("traffic-light", trafficLight())
             add("road-stop", dot(Icons.Filled.StopCircle, c(0xC32E43)))
+            app.kite.core.Overpass.ControlKind.entries.filter { it.warning }.forEach { kind ->
+                add("warning-sign-${kind.name}", dot(app.kite.ui.warningSignIcon(kind), c(0xAB5917)))
+            }
             add("road-crossing", dot(Icons.Filled.Train, c(0x91602C)))
             add("pedestrian-crossing", dot(Icons.AutoMirrored.Filled.DirectionsWalk, c(0x126782)))
             add("osm-drinking_water", dot(Icons.Filled.WaterDrop, c(0x227FA8)))
@@ -523,8 +526,26 @@ object MapIcons {
         return images
     }
 
-    internal fun savedGlyph(glyph: SavedGlyph, colorHex: String): Bitmap =
-        dot(glyph.vector, android.graphics.Color.parseColor(colorHex))
+    private val savedIconFont by lazy { androidx.core.content.res.ResourcesCompat.getFont(KiteApp.app, R.font.material_icons) }
+
+    internal fun savedGlyph(glyph: SavedGlyph, colorHex: String): Bitmap {
+        val color = android.graphics.Color.parseColor(colorHex)
+        glyph.vector?.let { return dot(it, color) }
+        val symbol = glyph.symbol ?: return dot(Icons.Filled.Bookmark, color)
+        return image(28f, 28f) { canvas ->
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+            canvas.drawCircle(14f, 14f, 12.5f, fill)
+            val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.WHITE
+                typeface = savedIconFont
+                textSize = 17f
+                textAlign = Paint.Align.CENTER
+            }
+            val bounds = Rect()
+            ink.getTextBounds(symbol, 0, symbol.length, bounds)
+            canvas.drawText(symbol, 14f, 14f - bounds.exactCenterY(), ink)
+        }
+    }
 
     fun folderSprite(colorHex: String): String = PlaceFolder.spriteId(colorHex)
 

@@ -150,7 +150,11 @@ object PlaceSearch {
             terms.isNotEmpty() && terms.all { term -> label.any { it == term || term.length >= 3 && it.startsWith(term) } }
         }
         val merged = (results + matching.filter { suggestion -> results.none(suggestion::matchesNearby) }).distinctBy { it.id }
-        val ranked = rank(query, center, merged)
+        val ranked = buildList<Place> {
+            for (place in rank(query, center, merged)) {
+                if (none(place::sameResult)) add(place)
+            }
+        }
 
         val exactGeo = ranked.firstOrNull {
             CityBoundaryLookup.isGeographicCandidate(it) && Place.fold(it.name.substringBefore(",")) == foldedQuery

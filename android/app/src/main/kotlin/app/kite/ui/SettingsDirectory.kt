@@ -127,6 +127,8 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.CAMERAS, "License plate cameras", "Kamery na SPZ", "spz anpr číslo"),
     SettingMatch(SettingsScreen.CAMERAS, "Live cameras", "Živé kamery", "webkamery fotografie cctv"),
     SettingMatch(SettingsScreen.PLACE_CARD_STUDIO, "Place card studio", "Editor karty místa", "karta místa fotky karusel mřížka minimalistický vzhled styl tlačítka", "Place card studio"),
+    SettingMatch(SettingsScreen.ROAD_AHEAD, "Mapped warning signs", "Výstražné dopravní značky", "zvěř zvířata práce smyk zúžení děti zpomalovací práh", "Road ahead and map alerts"),
+    SettingMatch(SettingsScreen.ROAD_AHEAD, "Icons beside the line", "Ikony vedle čáry", "lišta road ahead události čísla"),
     SettingMatch(SettingsScreen.ROAD_AHEAD, "Road ahead strip", "Lišta událostí před vámi", "ahead bar lišta události semafory radary"),
     SettingMatch(SettingsScreen.ROAD_AHEAD, "Road ahead and map alerts", "Události na trase a upozornění", "semafory stopky přejezdy přechody hlášení"),
     SettingMatch(SettingsScreen.ROAD_AHEAD, "Road ahead design", "Vzhled lišty událostí", "pás lajna karta"),

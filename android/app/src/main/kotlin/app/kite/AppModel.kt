@@ -1809,7 +1809,7 @@ class AppModel {
                         }
                     buildList<StopCandidate> {
                         for (p in ranked) {
-                            if (fuel || none { it.place.matchesNearby(p.place) }) add(p)
+                            if (fuel || none { it.place.sameResult(p.place) }) add(p)
                             if (size == 100) break
                         }
                     }
@@ -3105,9 +3105,6 @@ class AppModel {
         navigationCameraUntil = android.os.SystemClock.elapsedRealtime() + 10_000L
         guidanceCompass = false
         glide.recenter()
-        if (settings.animateNavigationEntry && KiteApp.app.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode != true) {
-            glide.enterFrom(visibleCamera?.invoke() ?: map?.cameraPosition)
-        }
         n.following = true
         nav = n
         n.onFinished = { if (nav === n) endNavigation() }
@@ -3125,6 +3122,7 @@ class AppModel {
         followCamera(n, fix)
         rememberTrip(n)
         location.setNavigating(true)
+        location.requestGuidanceFix()
         scope.launch {
             delay(220)
             if (nav === n) {
@@ -3148,7 +3146,7 @@ class AppModel {
     }
 
     private fun centerForNavigationStart(fix: Fix) {
-        if (mapNavigator?.following == true || settings.animateNavigationEntry) return
+        if (mapNavigator?.following == true) return
         val m = map ?: return
         browseFollowing = false
         val mode = directions?.mode
@@ -3488,7 +3486,7 @@ class AppModel {
         val across = if (n.route.mode == TravelMode.DRIVE && android.os.SystemClock.elapsedRealtime() < navigationCameraUntil)
             min(view.across, 350.0 * settings.mapZoom.scale) else view.across
         glide.setManualZoomScale(1.0 / 1.24.pow(navZoomSteps))
-        glide.fix(n, f, across, view.pitch)
+        glide.fix(n, f, across, view.pitch, animateEntry = settings.animateNavigationEntry && !settings.reducedMotion)
     }
 
     /** 2D or 3D perspective, saved for the next drive. */
@@ -3496,10 +3494,8 @@ class AppModel {
         settings.driveLook = if (settings.driveLook == MapLook.TILTED) MapLook.FLAT else MapLook.TILTED
         browseLook = settings.driveLook
         settings.browseMapLook = browseLook
-        val n = mapNavigator ?: return
-        n.following = true
-        glide.resumeFollowing()
-        (navigationFix ?: location.last)?.let { followCamera(n, it) }
+        settings.driveNorthUp = false
+        recenterNav()
     }
 
     var guidanceCompass by mutableStateOf(false); private set
@@ -3941,7 +3937,7 @@ class AppModel {
     }
 
     fun frame(points: List<LatLng>, bottomFraction: Float = 0.45f, top: Int = 130, flat: Boolean = false,
-              marginZoom: Double = 0.0, duration: Int = 360) {
+              marginZoom: Double = 0.0, duration: Int = 360, singlePointZoom: Double? = null) {
         if (mapNavigator?.following == true) return
         val m = map ?: return
         val first = points.firstOrNull() ?: return
@@ -3951,7 +3947,7 @@ class AppModel {
         val topInset = top.coerceAtMost((mapHeightDp * 0.35f).toInt())
         val bottomInset = (mapHeightDp * bottomFraction + 20).toInt().coerceAtMost((mapHeightDp * 0.55f).toInt())
         if (points.all { it == first }) {
-            MapCam.animate(m, CameraPosition.Builder().target(first.ml()).zoom(MapCam.zoomFor(1200.0, first.lat, mapWidthDp))
+            MapCam.animate(m, CameraPosition.Builder().target(first.ml()).zoom(singlePointZoom ?: MapCam.zoomFor(1200.0, first.lat, mapWidthDp))
                 .tilt(pitch).bearing(0.0).build(), padding = intArrayOf(0, topInset, 0, bottomInset), ms = 300, native = nativeCamera)
             return
         }

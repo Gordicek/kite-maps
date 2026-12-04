@@ -1,0 +1,36 @@
+package app.kite.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class MapResultAndWarningTests {
+    @Test fun resultGroupsSplitWhenZoomedAndKeepSelectedPinVisible() {
+        val points = listOf(LatLng(49.0, 17.0), LatLng(49.0, 17.0004), LatLng(49.0, 17.001))
+        assertEquals(listOf(0, 2), ResultPinClusters.group(points, 12, keepVisible = 1).single().indices)
+        assertTrue(ResultPinClusters.group(points, 15).isEmpty())
+    }
+
+    @Test fun nearbyDifferentForecourtsRemainSeparateResults() {
+        val east = Place("east", "Shell", LatLng(49.0, 17.0), "google")
+        val west = east.copy(id = "west", location = LatLng(49.0, 17.0008))
+        val same = east.copy(id = "osm", source = "osm", location = LatLng(49.0, 17.0001))
+        assertFalse(east.sameResult(west))
+        assertTrue(east.sameResult(same))
+    }
+
+    @Test fun wildlifeWarningUsesTheMappedDirectionAndLength() {
+        val data = """
+            {"elements":[
+              {"type":"node","id":10,"lat":49,"lon":17.001,"tags":{"traffic_sign":"CZ:A14;CZ:E4[3 km]","direction":"270"}}
+            ]}
+        """.trimIndent().encodeToByteArray()
+        val signs = Overpass.parseRoadControls(data)
+        val route = listOf(LatLng(49.0, 17.0), LatLng(49.0, 17.002))
+        val warning = Overpass.projectControls(signs, route).single()
+        assertEquals(Overpass.ControlKind.WILDLIFE, warning.kind)
+        assertEquals(3_000.0, warning.sectionMeters)
+        assertTrue(Overpass.projectControls(signs, route.asReversed()).isEmpty())
+    }
+}

@@ -95,6 +95,12 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                       transitWalk: TransitGuidance? = null, onTransitTrip: (() -> Unit)? = null) {
     val dark = LocalDark.current
     val ctx = LocalContext.current
+    val assistant = AssistantSettings.session
+    val (listening, dictate) = rememberInlineDictation(
+        onWords = { words -> AssistantSettings.session?.let { model.askAlongRoute(words, null, it) } },
+        onError = { model.notice = kt("Speech not recognised. Check microphone access or try again.",
+            "Řeč se nepodařilo rozpoznat. Zkontrolujte přístup k mikrofonu nebo to zkuste znovu.") },
+    )
     var showSteps by remember { mutableStateOf(false) }
     var showAltRoutes by remember { mutableStateOf(false) }
     var showVoicePicker by remember(nav) { mutableStateOf(false) }
@@ -249,7 +255,6 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                             }
                         }, onSteps = { if (onTransitTrip != null) onTransitTrip() else showSteps = true })
                 }
-                if (showMapbox) MapboxAttribution(Modifier.align(Alignment.End))
                 // One warning at a time; the others wait in the pill under it.
                 when (mainAlert) {
                     NavAlert.CAMERA -> nav.cameraAhead?.let { CameraCard(it, nav.speedMps * 3.6, nav.speedLimitKmh) }
@@ -258,6 +263,9 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                     NavAlert.AIRCRAFT -> nav.aircraftNear?.let { AircraftCard(it.aircraft, it.meters) }
                     null -> {}
                 }
+                if (showMapbox) MapboxAttribution(Modifier.align(Alignment.End))
+                if (listening) AssistChip(onClick = dictate, label = { Text(kt("Listening…", "Poslouchám…")) },
+                    leadingIcon = { Icon(Icons.Filled.Mic, null, Modifier.size(18.dp)) })
                 if (others.isNotEmpty()) AlsoAheadPill(nav, others) { peek = others.first() }
                 // On a short phone with a warning card and lane arrows up there's no room for a third
                 // row: the card matters more, and the GPS and rerouting notes come back once it's gone.
@@ -320,6 +328,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                         add(MapControlId.ZOOM_IN)
                         add(MapControlId.ZOOM_OUT)
                         add(MapControlId.ADD_STOP)
+                        if (assistant != null && nav === model.nav) add(MapControlId.ASK_AI_VOICE)
                         add(MapControlId.SHARE_ETA)
                         add(MapControlId.ROUTE_OVERVIEW)
                         if (nav === model.nav) add(MapControlId.PAUSE_NAV)
@@ -356,6 +365,12 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                             modifier = Modifier.semantics { contentDescription = localizeLabel("Zoom out") }) { model.zoomNavigation(-1) }
                         MapControlId.ZOOM_IN -> MapFab(Icons.Filled.Add, size = 48.dp,
                             modifier = Modifier.semantics { contentDescription = localizeLabel("Zoom in") }) { model.zoomNavigation(1) }
+                        MapControlId.ASK_AI_VOICE -> MapFab(if (listening) Icons.Filled.Stop else Icons.Filled.Mic,
+                            size = 48.dp, tint = if (listening) interfaceAccentText else null,
+                            modifier = Modifier.semantics {
+                                contentDescription = if (listening) kt("Stop listening", "Ukončit poslech") else MapControlId.ASK_AI_VOICE.label
+                            },
+                            onClick = dictate)
                         MapControlId.ADD_STOP -> MapFab(Icons.Filled.AddLocationAlt, size = 48.dp,
                             modifier = Modifier.semantics { contentDescription = localizeLabel("Add stop") }) { model.addingStop = true }
                         MapControlId.MAP_LOOK -> MapLookButton(AppSettings.driveLook, size = 48.dp) {

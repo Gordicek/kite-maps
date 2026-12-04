@@ -54,6 +54,7 @@ enum class MapControlId(
     SATELLITE("Satellite", "Satelit", Icons.Filled.SatelliteAlt, MapControlMode.ALL),
     NIGHT_MAP("Dark map", "Tmavá mapa", Icons.Filled.DarkMode, MapControlMode.ALL),
     VOICE("Voice", "Hlas", Icons.AutoMirrored.Filled.VolumeUp, MapControlMode.ALL_NAV),
+    ASK_AI_VOICE("Ask AI by voice", "Zeptat se AI hlasem", Icons.Filled.Mic, MapControlMode.ALL),
     ADD_STOP("Add stop", "Zastávka", Icons.Filled.AddLocationAlt, MapControlMode.ALL_NAV),
     SHARE_ETA("Share ETA", "Sdílet ETA", Icons.Filled.ShareLocation, MapControlMode.ALL_NAV),
     ROUTE_OVERVIEW("Overview", "Přehled trasy", Icons.Filled.ZoomOutMap, MapControlMode.ALL_NAV),
