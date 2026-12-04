@@ -351,6 +351,14 @@ object AppSettings {
     var browseMapLook by Pref("browseMapLook", { p ->
         MapLook.entries.firstOrNull { it.name == p.getString("browseMapLook", null) } ?: MapLook.NORTH
     }, { e, v -> e.putString("browseMapLook", v.name) })
+    var defaultBrowseLook by Pref("defaultBrowseLook",
+        { p -> MapLook.entries.firstOrNull { it.name == p.getString("defaultBrowseLook", null) } ?: MapLook.NORTH },
+        { e, v -> e.putString("defaultBrowseLook", v.name) })
+    var defaultGuidanceLook by Pref("defaultGuidanceLook",
+        { p -> MapLook.of(p.getString("defaultGuidanceLook", null)) },
+        { e, v -> e.putString("defaultGuidanceLook", v.name) })
+    var tiltPlacePreview by bool("tiltPlacePreview")
+    var animateNavigationEntry by bool("animateNavigationEntry", true)
     var solidMapSearch by bool("solidMapSearch", true)
     var quickCommuteChips by bool("quickCommuteChips", true)
     var placeShowFlyover by bool("placeShowFlyover", true)

@@ -58,7 +58,7 @@ object MapAssistant {
 
     fun suggest(text: String): Boolean = word.findAll(text).take(4).count() >= 4
 
-    internal fun explicitLimit(text: String): Int? =
+    fun explicitLimit(text: String): Int? =
         minutes.findAll(Place.fold(text)).mapNotNull { it.groupValues[1].toIntOrNull()?.takeIf { n -> n in 0..120 } }.minOrNull()
     class ProviderError(val status: Int) : Exception()
 
@@ -71,7 +71,7 @@ object MapAssistant {
         val folded = Place.fold(words)
         if (Regex("""\b(and|or|a|nebo|anebo)\b""").containsMatchIn(folded)) return null
         val parsed = queryFromAnswer(words, emptyMap(), language)
-        return parsed.takeIf { it.climbingGym || it.requiredName != null }
+        return parsed.takeIf { it.climbingGym || it.requiredName != null || FuelStopAccess.isFuelRequest(words) }
     }
 
     suspend fun parse(profile: AiProfile, words: String, language: String): AssistantQuery {
@@ -103,7 +103,7 @@ object MapAssistant {
         val climbing = raw["climbingGym"] == true || Regex("""boulder|(?:lezeck.{0,6}\s+sten)|climbing gym|kletterhalle""").containsMatchIn(request)
         val knownFuel = listOf("Shell", "OMV", "Orlen", "MOL", "Benzina", "EuroOil", "Aral", "Esso", "Q8")
             .firstOrNull { brand -> Regex("""\b${Place.fold(brand)}\b""").containsMatchIn(request) }
-            ?.takeIf { listOf("benz", "paliv", "cerpac", "tankov", "fuel", "petrol", "gas station").any(request::contains) }
+            ?.takeIf { FuelStopAccess.isFuelRequest(words) || listOf("paliv", "tankov").any(request::contains) }
         val modelName = (raw["requiredName"] as? String)?.trim()?.takeIf {
             it.length in 2..40 && Place.fold(it) in request
         }
@@ -112,6 +112,7 @@ object MapAssistant {
             .map { it.trim().take(100) }.filter { it.isNotBlank() }
         val specific = when {
             knownFuel != null -> listOf("$knownFuel fuel station", knownFuel)
+            FuelStopAccess.isFuelRequest(words) -> listOf(if (language.startsWith("cs")) "benzínka" else "gas station")
             climbing && language.startsWith("cs") -> listOf("boulder centrum", "lezecká stěna", "rock climbing gym")
             climbing -> listOf("bouldering gym", "rock climbing gym")
             else -> emptyList()

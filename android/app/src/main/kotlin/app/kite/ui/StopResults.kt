@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kite.*
 import app.kite.core.FuelPrices
+import app.kite.core.FuelStopAccess
 import app.kite.core.GoogleClient
 import app.kite.core.Place
 import kotlinx.coroutines.CancellationException
@@ -108,9 +109,16 @@ internal fun StopResultCard(
             emptyList()
         }
     }
-    val distance = if (search.parking) "${Fmt.distance(candidate.offset)} from destination"
-        else candidate.ahead?.let { "${Fmt.distance(it)} ahead" }
-    val detour = search.detours[place.id]?.let(::detourShort)
+    val fuel = FuelStopAccess.isFuelRequest(search.query) && FuelPrices.isStation(place)
+    val distance = when {
+        search.parking -> "${Fmt.distance(candidate.offset)} from destination"
+        fuel -> candidate.ahead?.let { kt("Near your route", "Poblíž trasy") }
+        else -> candidate.ahead?.let { "${Fmt.distance(it)} ahead" }
+    }
+    val detour = search.detours[place.id]?.let { seconds ->
+        if (fuel) kt("Est. +${kotlin.math.ceil(seconds / 60).toInt()} min", "Odhad +${kotlin.math.ceil(seconds / 60).toInt()} min")
+        else detourShort(seconds)
+    }
     val ukQuote = search.fuelQuotes[place.id]
     val price = ukQuote?.labels?.firstOrNull() ?: place.fuelPrice.takeUnless { AppSettings.noGoogle }
     Surface(

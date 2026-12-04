@@ -27,7 +27,20 @@ class NavGlide : Choreographer.FrameCallback {
             if (value == null && cameraOutput == null) pauseFrames()
             else if (nav != null) start()
         }
+    private var entryCamera: CameraPosition? = null
+    private var entryStartedAt = 0L
+    val isEnteringGuidance: Boolean get() = entryCamera != null
+
+    fun enterFrom(camera: CameraPosition?) {
+        entryCamera = camera?.takeIf { it.target != null }
+        entryStartedAt = System.nanoTime()
+    }
+
     var mapTouched = false
+        set(value) {
+            field = value
+            if (value) entryCamera = null
+        }
     var mapGestureMoved = false
     var onMapPuck: ((Feature?) -> Unit)? = null
     var onRouteAlong: ((Double?) -> Unit)? = null
@@ -131,6 +144,11 @@ class NavGlide : Choreographer.FrameCallback {
     }
 
     fun recenter() {
+        entryCamera = null
+        resetCameraAnchor()
+    }
+
+    private fun resetCameraAnchor() {
         mapTouched = false
         mapGestureMoved = false
         lastCamera = null
@@ -282,7 +300,10 @@ class NavGlide : Choreographer.FrameCallback {
         }
         else if (reliable) awaitingAccurateFix = false
         if (starting || newlyLocated) {
-            if (n.following) recenter()
+            if (n.following) {
+                if (newlyLocated) entryCamera = null
+                resetCameraAnchor()
+            }
             shownCoord = null
             shownAlong = null
             puckPushed = null
@@ -340,6 +361,7 @@ class NavGlide : Choreographer.FrameCallback {
     fun stop() {
         pauseFrames()
         nav = null
+        entryCamera = null
         shownAlong = null
         shownCoord = null
         takeoffUntil = 0L
@@ -523,8 +545,9 @@ class NavGlide : Choreographer.FrameCallback {
             val zoom = (MapCam.zoomFor(across, shown.lat, widthDp) + 0.45).coerceAtMost(21.5)
             val top = if (centeredViewport) 0.0 else topInset(heightDp, compactViewport) * (if (compactViewport) 1.0 else 1 - northBlend) * d * viewportInsetsBlend
             val bottom = if (centeredViewport) 0.0 else bottomInset(heightDp, compactViewport) * d * viewportInsetsBlend
-            val camera = CameraPosition.Builder().target(shown.ml()).zoom(zoom).tilt(shownPitch).bearing(heading)
+            val target = CameraPosition.Builder().target(shown.ml()).zoom(zoom).tilt(shownPitch).bearing(heading)
                 .padding(0.0, top, 0.0, bottom).build()
+            val camera = entryPerspective(target)
             carTurn = stabilizedCarTurn(camera.bearing, markerBearing, northBlend, compass != null, onRoute)
             val last = lastCamera
             if (last == null || !nearCamera(last, camera)) {
@@ -533,6 +556,33 @@ class NavGlide : Choreographer.FrameCallback {
             }
         }
         onRouteAlong?.invoke(if (onRoute) shownAlong else n.progress?.alongMeters)
+    }
+
+    /** A single transition driven by the same camera owner as the follow loop. */
+    private fun entryPerspective(target: CameraPosition): CameraPosition {
+        val start = entryCamera ?: return target
+        val from = start.target ?: return target
+        val to = target.target ?: return target
+        val distance = from.kite().distanceTo(to.kite())
+        val duration = if (distance > 1200) 820_000_000.0 else 540_000_000.0
+        val time = ((System.nanoTime() - entryStartedAt) / duration).coerceIn(0.0, 1.0)
+        if (time == 1.0 || distance < 10 && abs(start.zoom - target.zoom) < 0.2) {
+            entryCamera = null
+            return target
+        }
+        val ease = time * time * (3 - 2 * time)
+        fun blend(a: Double, b: Double) = a + (b - a) * ease
+        val lng = (from.longitude + shortestTurn(from.longitude, to.longitude) * ease + 540) % 360 - 180
+        val zoomOut = if (distance > 1200) ln(distance / 1200).coerceAtMost(5.5) * sin(PI * ease) else 0.0
+        val a = start.padding ?: DoubleArray(4)
+        val b = target.padding ?: DoubleArray(4)
+        return CameraPosition.Builder()
+            .target(LatLng(blend(from.latitude, to.latitude), lng).ml())
+            .zoom((blend(start.zoom, target.zoom) - zoomOut).coerceAtLeast(1.0))
+            .tilt(blend(start.tilt, target.tilt))
+            .bearing(start.bearing + shortestTurn(start.bearing, target.bearing) * ease)
+            .padding(blend(a[0], b[0]), blend(a[1], b[1]), blend(a[2], b[2]), blend(a[3], b[3]))
+            .build()
     }
 
     private fun outputCamera(camera: CameraPosition, synchronize: Boolean) {

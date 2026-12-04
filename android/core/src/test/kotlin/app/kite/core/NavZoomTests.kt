@@ -71,4 +71,13 @@ class NavZoomTests {
         assertEquals(469.5, NavZoom.limitHeadsUp(31.3), 0.1)
         assertEquals(200.0, NavZoom.limitHeadsUp(5.0), 0.0)
     }
+
+    @Test fun postedEndOfLimitSurvivesMergingAndKnownIncreasesAreShown() {
+        val posted = listOf(SpeedLimit(0.0, 50.0), SpeedLimit(50.0, 80.0), SpeedLimit(100.0, null, unrestricted = true))
+        val merged = RoadSpeedLimits.merge(posted, listOf(SpeedLimit(0.0, 100.0)))
+        val route = Route(TravelMode.DRIVE, emptyList(), 200.0, 12.0, null, null, mutableListOf(), speedLimits = merged, source = "osm")
+        assertEquals(80.0, route.nextSpeedChange(25.0, 60.0)?.kmh)
+        assertTrue(route.nextSpeedChange(75.0, 50.0)?.unrestricted == true)
+        assertEquals(null, route.speedLimit(110.0))
+    }
 }

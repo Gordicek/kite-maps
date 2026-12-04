@@ -2130,13 +2130,18 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
     }
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
         val height = maxHeight
-        if (showMapbox) MapboxAttribution(Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 62.dp))
-        Row(Modifier.align(Alignment.TopCenter).padding(12.dp).fillMaxWidth().glass(RoundedCornerShape(22.dp))
-            .padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (search.parking) "Parking near destination" else search.query.replaceFirstChar { it.titlecase() }, modifier = Modifier.weight(1f),
-                fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!search.parking) TextButton({ model.addingStop = true }) { Text(localizeLabel("Search")) }
-            IconButton({ model.closeStopSearch() }) { Icon(Icons.Filled.Close, "Close stop search") }
+        Column(Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            model.nav?.let { InstructionBanner(it) }
+            Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(start = 14.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(if (search.parking) "Parking near destination" else search.query.replaceFirstChar { it.titlecase() },
+                    modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = primaryText,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!search.parking) TextButton({ model.addingStop = true }) { Text(localizeLabel("Search")) }
+                IconButton({ model.closeStopSearch() }) { Icon(Icons.Filled.Close, "Close stop search") }
+            }
+            if (showMapbox) MapboxAttribution(Modifier.padding(start = 4.dp))
         }
         val selected = search.selected
         if (panel != StopPanel.MAP && !search.loading && search.results.isNotEmpty()) {
@@ -2158,7 +2163,9 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
             LaunchedEffect(pager, selected.place.id, ordered) {
                 if (pager.settledPage != selectedIndex) pager.scrollToPage(selectedIndex)
                 snapshotFlow { pager.settledPage }.drop(1).collect { page ->
-                    ordered.getOrNull(page)?.let(model::showStopPin)
+                    ordered.getOrNull(page)?.let {
+                        if (model.nav?.following == true) model.selectStopPin(it.place.id) else model.showStopPin(it)
+                    }
                 }
             }
             HorizontalPager(pager, Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding(),
@@ -2173,6 +2180,9 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 9.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(::expandList) { Text(stringResource(R.string.all_results)) }
+                                IconButton(model::showStopOverview, Modifier.size(36.dp)) {
+                                    Icon(Icons.Filled.Map, kt("Route on map", "Trasa na mapě"))
+                                }
                                 if (ordered.size > 1) Text("${page + 1}/${ordered.size}", color = secondaryText, fontSize = KType.caption2)
                                 Button({ model.acceptStop(candidate) }) { Text(if (search.parking) "Drive here" else "Add stop") }
                             }

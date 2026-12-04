@@ -173,8 +173,8 @@ fun LayersSheet(
                         item("type") {
                             LayerSection(kt("Map type", "Typ mapy")) {
                                 Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    BasemapCard("Default", false, !s.satellite, Modifier.weight(1f)) { s.satellite = false }
-                                    BasemapCard("Satellite", true, s.satellite, Modifier.weight(1f)) { s.satellite = true }
+                                    BasemapCard("Default", false, !s.satellite, Modifier.weight(1f), simple = !s.advancedLayersSheet) { s.satellite = false }
+                                    BasemapCard("Satellite", true, s.satellite, Modifier.weight(1f), simple = !s.advancedLayersSheet) { s.satellite = true }
                                 }
                                 if (s.satellite) {
                                     FlowRow(
@@ -466,19 +466,19 @@ private fun VisualLayerPreviewCanvas(kind: QuickPreviewKind, dark: Boolean, modi
         val park = if (dark) Color(0xFF1E362C) else Color(0xFFD2EED9)
         val water = if (dark) Color(0xFF1A344D) else Color(0xFFC5E3FA)
         val roadCasing = if (dark) Color(0xFF2B3749) else Color(0xFFD9E1EB)
-        val roadCore = if (dark) Color(0xFF39475C) else Color.White
-        onDrawBehind {
-            drawRect(ground)
-            // Soft stylized park & water patches like Google Maps mini tiles
-            drawRoundRect(park, Offset(-w * 0.08f, -h * 0.12f), androidx.compose.ui.geometry.Size(w * 0.50f, h * 0.56f), androidx.compose.ui.geometry.CornerRadius(12.dp.toPx()))
-            drawRoundRect(block, Offset(w * 0.56f, h * 0.54f), androidx.compose.ui.geometry.Size(w * 0.36f, h * 0.36f), androidx.compose.ui.geometry.CornerRadius(6.dp.toPx()))
-            val river = Path().apply {
+        val roadCore = if (dark) Color(0xFF566478) else Color(0xFFFFFBF2)
+        val green = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(w * .52f, 0f)
+            lineTo(w * .48f, h * .19f)
+            lineTo(w * .27f, h * .45f)
+            lineTo(0f, h * .6f)
+            close()
+        }
+        val river = Path().apply {
                 moveTo(w * 0.72f, -h * 0.05f)
                 quadraticTo(w * 0.88f, h * 0.40f, w * 0.64f, h * 1.08f)
             }
-            drawPath(river, water, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round))
-
-            // Clean dual-layer road network
             val mainRoad = Path().apply {
                 moveTo(-w * 0.05f, h * 0.74f)
                 quadraticTo(w * 0.45f, h * 0.58f, w * 1.05f, h * 0.24f)
@@ -487,6 +487,13 @@ private fun VisualLayerPreviewCanvas(kind: QuickPreviewKind, dark: Boolean, modi
                 moveTo(w * 0.26f, -h * 0.05f)
                 quadraticTo(w * 0.42f, h * 0.50f, w * 0.64f, h * 1.05f)
             }
+        onDrawBehind {
+            drawRect(ground)
+            drawPath(green, park)
+            drawRoundRect(block, Offset(w * 0.42f, h * 0.40f),
+                androidx.compose.ui.geometry.Size(w * 0.58f, h * 0.62f), androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
+            drawPath(river, water, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round))
+            drawLine(roadCasing, Offset(w * .04f, h * .44f), Offset(w * .94f, h * .91f), 1.4.dp.toPx())
             drawPath(mainRoad, roadCasing, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 5.6.dp.toPx(), cap = StrokeCap.Round))
             drawPath(mainRoad, roadCore, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.8.dp.toPx(), cap = StrokeCap.Round))
             drawPath(crossRoad, roadCasing, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4.2.dp.toPx(), cap = StrokeCap.Round))
@@ -566,17 +573,17 @@ private fun VisualLayerPreviewCanvas(kind: QuickPreviewKind, dark: Boolean, modi
             }
         }
     }) {
-        // Crisp Google Maps-style floating circular micro-badge for instant recognition
         Box(
             Modifier
                 .align(Alignment.BottomStart)
                 .padding(5.dp)
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(if (dark) Color(0xE6141B26) else Color(0xF2FFFFFF)),
+                .size(24.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(badgeTint)
+                .border(1.dp, Color.White.copy(alpha = .73f), RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(badgeIcon, null, tint = badgeTint, modifier = Modifier.size(13.5.dp))
+            Icon(badgeIcon, null, tint = Color.White, modifier = Modifier.size(15.dp))
         }
     }
 }
@@ -654,12 +661,14 @@ private fun LayerSection(title: String, active: Int? = null, count: Int? = null,
 }
 
 @Composable
-private fun BasemapCard(title: String, satellite: Boolean, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun BasemapCard(title: String, satellite: Boolean, selected: Boolean, modifier: Modifier,
+                        simple: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(17.dp)
     val color = if (selected) interfaceAccent else secondaryText.copy(alpha = 0.18f)
     Column(modifier.clip(shape).background(interfaceGround).border(if (selected) 1.5.dp else 1.dp, color, shape)
         .selectable(selected, role = Role.RadioButton, onClick = onClick)) {
-        BasemapPreview(satellite, Modifier.fillMaxWidth().height(65.dp))
+        if (simple) SimpleBasemapPreview(satellite, Modifier.fillMaxWidth().height(76.dp))
+        else BasemapPreview(satellite, Modifier.fillMaxWidth().height(65.dp))
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(localizeLabel(title), color = primaryText, fontSize = KType.subheadline,
@@ -667,6 +676,64 @@ private fun BasemapCard(title: String, satellite: Boolean, selected: Boolean, mo
             LayerCheck(selected)
         }
     }
+}
+
+@Composable
+private fun SimpleBasemapPreview(satellite: Boolean, modifier: Modifier) {
+    val dark = LocalDark.current
+    val land = if (satellite) Color(0xFF606345) else if (dark) Color(0xFF2C3947) else Color(0xFFF0E8DC)
+    val town = if (satellite) Color(0xFF817666) else if (dark) Color(0xFF374453) else Color(0xFFE0D4C1)
+    val woodland = if (satellite) Color(0xFF314838) else if (dark) Color(0xFF254842) else Color(0xFFB4CFAB)
+    val sea = if (satellite) Color(0xFF244556) else if (dark) Color(0xFF27536E) else Color(0xFF9DCDD9)
+    val street = if (satellite) Color(0xFFBBAB88) else if (dark) Color(0xFF87959D) else Color(0xFFFBF9F3)
+    val highway = if (satellite) Color(0xFFE0CDA1) else if (dark) Color(0xFFDAB982) else Color(0xFFE6AD71)
+    Box(modifier.drawWithCache {
+        val w = size.width
+        val h = size.height
+        val bay = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(.57f * w, 0f)
+            cubicTo(.46f * w, .29f * h, .24f * w, .25f * h, .28f * w, .55f * h)
+            cubicTo(.32f * w, .84f * h, .18f * w, .83f * h, .13f * w, h)
+            lineTo(0f, h)
+            close()
+        }
+        val forest = Path().apply {
+            moveTo(.75f * w, 0f)
+            lineTo(w, 0f)
+            lineTo(w, .74f * h)
+            cubicTo(.92f * w, .62f * h, .92f * w, .38f * h, .75f * w, .31f * h)
+            close()
+        }
+        val arterial = Path().apply {
+            moveTo(.26f * w, h)
+            cubicTo(.56f * w, .82f * h, .57f * w, .58f * h, .69f * w, .36f * h)
+            quadraticTo(.78f * w, .14f * h, w, .11f * h)
+        }
+        val streets = Path().apply {
+            moveTo(.36f * w, .86f * h)
+            lineTo(.36f * w, .57f * h)
+            lineTo(.49f * w, .36f * h)
+            lineTo(.72f * w, .5f * h)
+            lineTo(w, .92f * h)
+            moveTo(.47f * w, h)
+            lineTo(.56f * w, .34f * h)
+            lineTo(.72f * w, .12f * h)
+            moveTo(.36f * w, .57f * h)
+            lineTo(.58f * w, .73f * h)
+            lineTo(.84f * w, .73f * h)
+        }
+        val major = androidx.compose.ui.graphics.drawscope.Stroke(5.dp.toPx(), cap = StrokeCap.Round)
+        val minor = androidx.compose.ui.graphics.drawscope.Stroke(1.7.dp.toPx(), cap = StrokeCap.Round)
+        onDrawBehind {
+            drawRect(land)
+            drawOval(town, Offset(w * .3f, h * .26f), androidx.compose.ui.geometry.Size(w * .51f, h * .85f))
+            drawPath(forest, woodland)
+            drawPath(bay, sea)
+            drawPath(streets, street, style = minor)
+            drawPath(arterial, highway, style = major)
+        }
+    })
 }
 
 @Composable

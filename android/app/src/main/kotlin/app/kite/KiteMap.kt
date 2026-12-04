@@ -201,6 +201,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             verifyingFollowing = false
             val surface = view ?: return
             val expected = model.glide.followingCamera ?: return
+            if (model.glide.isEnteringGuidance) {
+                followingMisses = 0
+                return
+            }
             if (!model.glide.mapTouched) {
                 val native = visibleScenery()
                 if (followingCameraIsReady(native, expected)) {
@@ -1247,15 +1251,18 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val primaryTerms = if (driving) OpenMapStyle.navigationGoogleQueries() else listOf(
             "places", "restaurants", "coffee", "shops",
         )
-        val secondaryTerms = if (driving) emptyList() else listOf(
-            "grocery store", "gas stations", "fast food", "bar", "pharmacy", "bakery", "park", "school", "hotel", "services",
-        )
+        val secondaryTerms = when {
+            driving -> emptyList()
+            camera.zoom < 14.5 && AppSettings.mapPoiDensity != MapPoiDensity.MORE ->
+                listOf("grocery store", "gas stations", "pharmacy", "park")
+            else -> listOf("grocery store", "gas stations", "fast food", "bar", "pharmacy", "bakery", "park", "school", "hotel", "services")
+        }
         val terms = primaryTerms + secondaryTerms
         if (terms.isEmpty()) return
         val center = camera.target?.kite() ?: return
         val zoom = camera.zoom
         val span = if (driving) 5_500.0 else (9_000.0 / 2.0.pow(zoom - 13.5)).coerceIn(1_400.0, 9_000.0)
-        val zoomBucket = (zoom / 1.8).roundToInt()
+        val zoomBucket = AmbientPlacesCache.zoomBucket(zoom)
         val poiLimit = when (AppSettings.mapPoiDensity) {
             MapPoiDensity.LESS -> 95
             MapPoiDensity.BALANCED -> 145
@@ -1352,7 +1359,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             // Review-count enrichment follows the visible results and never blocks the first map paint.
             val rated = found.count { it.rating != null }
             val missingCounts = found.count { it.rating != null && (it.reviewCount ?: 0) == 0 }
-            if (!driving && rated >= 6 && missingCounts * 2 > rated && googleArea == request) {
+            if (!driving && rated >= 6 && missingCounts * 2 > rated && googleArea == request && !viewportMoving) {
                 delay(1_100)
                 val healed = try {
                     withContext(Dispatchers.IO) { GoogleClient.shared.searchAmbient("places", center, span, pageSize = 60) }

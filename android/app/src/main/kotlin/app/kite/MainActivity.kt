@@ -304,6 +304,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             if (fix != null) kiteMap.pushFix(fix) else kiteMap.refreshStartupPosition()
         }
     }
+    LaunchedEffect(s.defaultBrowseLook) { model.applyBrowseDefault(s.defaultBrowseLook) }
     val driving = model.nav?.route?.mode == app.kite.core.TravelMode.DRIVE || model.cruise != null
     LaunchedEffect(Unit) {
         if (Connectivity.online) delay(900)
@@ -352,7 +353,21 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     val tunnelMap = tunnelNight && !baseMapDark
     val mapDark = baseMapDark || tunnelMap
     val standardToken = mapboxToken.takeIf { s.standardMap && s.welcomed }
+    var styleRetries by remember(standardToken, satellite) { mutableIntStateOf(0) }
     LaunchedEffect(standardToken, satellite) { scenery.allowRetry() }
+    LaunchedEffect(standardToken, scenery.ready, scenery.failed, Connectivity.online) {
+        if (scenery.ready) styleRetries = 0
+        if (standardToken != null && scenery.failed && Connectivity.online) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                val wait = listOf(1800L, 5000L, 15000L, 45_000L)[styleRetries.coerceAtMost(3)]
+                delay(wait)
+                if (scenery.failed && Connectivity.online) {
+                    styleRetries = (styleRetries + 1).coerceAtMost(3)
+                    scenery.allowRetry()
+                }
+            }
+        }
+    }
     val usableStandardToken = standardToken.takeUnless { scenery.failed }
     val standardReady = usableStandardToken != null && scenery.ready
     val showingMapbox = standardReady || kiteMap.showingMapbox
@@ -367,9 +382,10 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         locale = s.language.locale, guiding = model.isGuiding || driving, tunnel = tunnelMap,
         satelliteSource = s.satelliteSource)
     LaunchedEffect(look) { scenery.setLook(look) }
-    val classicToken = mapboxToken.takeIf { s.standardMap && usableStandardToken == null }
-    val classicSatellite = satellite && usableStandardToken == null
-    val classicStandby = usableStandardToken != null
+    val awaitingRecoveredMap = styleRetries > 0 && !standardReady
+    val classicToken = mapboxToken.takeIf { s.standardMap && (usableStandardToken == null || awaitingRecoveredMap) }
+    val classicSatellite = satellite && (usableStandardToken == null || awaitingRecoveredMap)
+    val classicStandby = usableStandardToken != null && !awaitingRecoveredMap
     LaunchedEffect(model.compassSensorActive) { activity.setCompassActive(model.compassSensorActive) }
     LaunchedEffect(mapDark, baseMapDark, classicSatellite, s.satelliteSource, classicToken, classicStandby, look.palette) {
         kiteMap.applyBasemap(mapDark, classicSatellite, classicToken, look.palette, basemapDark = baseMapDark, standby = classicStandby, satelliteSource = s.satelliteSource)
@@ -802,6 +818,24 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     if (inPip) return
 
     RouteDownloadConfirmation()
+    model.nav?.let { active ->
+        val message = active.stopNotice
+        val context = androidx.compose.ui.platform.LocalContext.current
+        LaunchedEffect(message) {
+            if (message != null) {
+                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                active.clearStopNotice()
+            }
+        }
+        active.stopOffer?.let { offer ->
+            AlertDialog(onDismissRequest = active::dismissStopOffer,
+                title = { Text(offer.name) },
+                text = { Text(kt("Verified detour: +${Fmt.duration(offer.extraSeconds)}. Add this stop?",
+                    "Ověřená zajížďka je +${Fmt.duration(offer.extraSeconds)}. Přidat zastávku?")) },
+                confirmButton = { TextButton(active::confirmStopOffer) { Text(kt("Add stop", "Přidat zastávku")) } },
+                dismissButton = { TextButton(active::dismissStopOffer) { Text(kt("Keep route", "Ponechat trasu")) } })
+        }
+    }
     model.surveillanceInfo?.let { cam ->
         val details = listOfNotNull(cam.operatorName?.let { "Operator: $it" }, cam.manufacturer?.let { "Manufacturer: $it" },
             cam.surveillance?.let { "Watches: $it" }, cam.mount?.let { "Mount: $it" }, cam.direction?.let { "Direction: $it" }).joinToString("\n")

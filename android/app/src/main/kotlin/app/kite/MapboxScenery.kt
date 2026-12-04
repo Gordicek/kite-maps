@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Color
 import android.util.Log
 import android.view.MotionEvent
-import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -856,7 +855,6 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         watchdog?.cancel()
         ready = false
         failed = true
-        view?.context?.let { Toast.makeText(it, "Mapbox style unavailable. Using the fallback map.", Toast.LENGTH_LONG).show() }
         Log.w("KiteScenery", "Mapbox style unavailable")
     }
 

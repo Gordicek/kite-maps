@@ -74,7 +74,8 @@ object Overpass {
     private const val UA = "Kite-Maps-Android (https://github.com/matteofx1/kite-maps)"
 
     /** A mapped road with a posted limit (OSM `maxspeed`), in km/h, and its shape. */
-    data class LimitWay(val id: Long = 0, val kmh: Double?, val line: List<LatLng>)
+    data class LimitWay(val id: Long = 0, val kmh: Double?, val line: List<LatLng>,
+                        val oneWay: Int = 0, val unrestricted: Boolean = false)
 
     data class SignalNode(val id: Long, val at: LatLng)
 
@@ -427,7 +428,15 @@ object Overpass {
                 val lon = g["lon"].num()
                 if (lat != null && lon != null) LatLng(lat, lon) else null
             }
-            if (line.size >= 2) LimitWay(e["id"].long() ?: 0, britishLimit(maxspeedKmh(tags["maxspeed"]), line[0]), line) else null
+            if (line.size < 2) return@mapNotNull null
+            val oneWay = when (tags["oneway"]) {
+                "-1" -> -1
+                "yes", "1", "true" -> 1
+                null -> if (tags["highway"] == "motorway") 1 else 0
+                else -> 0
+            }
+            LimitWay(e["id"].long() ?: 0, britishLimit(maxspeedKmh(tags["maxspeed"]), line[0]),
+                line, oneWay, tags["maxspeed"] == "none")
         }
     }
 
@@ -466,10 +475,11 @@ object Overpass {
     fun speedLimits(ways: List<LimitWay>, line: List<LatLng>): List<SpeedLimit> {
         if (line.size < 2) return emptyList()
         val cum = Geo.cumulative(line)
-        data class Span(val from: Double, val to: Double, val kmh: Double)
+        data class Span(val from: Double, val to: Double, val kmh: Double?, val unrestricted: Boolean, val offset: Double)
         val spans = mutableListOf<Span>()
         for (w in ways) {
-            val kmh = w.kmh ?: continue
+            val kmh = w.kmh
+            if (kmh == null && !w.unrestricted) continue
             if (w.line.size < 2) continue
             var first = w.line.first()
             var a = Geo.project(first, line, cum)
@@ -477,8 +487,10 @@ object Overpass {
                 val b = Geo.project(point, line, cum)
                 val length = first.distanceTo(point)
                 val matched = abs(b.along - a.along)
-                if (maxOf(a.offset, b.offset) <= 16 && matched >= 1.0 && matched in (length * 0.62)..(length * 1.4)) {
-                    spans.add(Span(minOf(a.along, b.along), maxOf(a.along, b.along), kmh))
+                val offset = maxOf(a.offset, b.offset)
+                val rightDirection = w.oneWay == 0 || (b.along - a.along) * w.oneWay > 0
+                if (rightDirection && offset <= 16 && matched >= 1.0 && matched in (length * 0.62)..(length * 1.4)) {
+                    spans.add(Span(minOf(a.along, b.along), maxOf(a.along, b.along), kmh, w.unrestricted, offset))
                 }
                 first = point
                 a = b
@@ -486,14 +498,15 @@ object Overpass {
         }
         if (spans.isEmpty()) return emptyList()
         val starts = spans.sortedBy { it.from }
-        val active = java.util.PriorityQueue(compareBy<Span> { it.to - it.from })
+        val active = java.util.PriorityQueue(compareBy<Span> { it.offset }.thenBy { it.to - it.from })
         var index = 0
         return buildList {
             for (at in (listOf(0.0) + spans.flatMap { listOf(it.from, it.to) }).distinct().sorted()) {
                 while (index < starts.size && starts[index].from <= at) active.add(starts[index++])
                 while (active.peek()?.let { it.to <= at } == true) active.remove()
-                val kmh = active.peek()?.kmh
-                if (isEmpty() || last().kmh != kmh) add(SpeedLimit(at, kmh))
+                val span = active.peek()
+                val limit = SpeedLimit(at, span?.kmh, span?.unrestricted == true)
+                if (isEmpty() || last().kmh != limit.kmh || last().unrestricted != limit.unrestricted) add(limit)
             }
         }
     }

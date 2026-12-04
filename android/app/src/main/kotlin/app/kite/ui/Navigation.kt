@@ -2134,7 +2134,7 @@ private fun GuidanceSpeedBadge(nav: Navigator) {
     val moving = nav.speedMps > 1 && !nav.paused && (!nav.gpsLost || nav.estimating)
     LaunchedEffect(nav, moving) {
         if (moving) while (true) {
-            delay(750)
+            delay(if (nav.limitDropAhead != null) 220 else 650)
             clock = android.os.SystemClock.elapsedRealtime()
         }
     }
@@ -2169,11 +2169,19 @@ fun SpeedBadge(mps: Double, limitKmh: Double?, coming: LimitDrop? = null, reliab
  */
 @Composable
 fun NextLimitTile(drop: LimitDrop) {
+    val kmh = drop.kmh
+    val distance = Fmt.distance(drop.meters)
+    val description = if (kmh == null) kt("End of speed limit in $distance", "Konec omezení rychlosti za $distance")
+        else kt("Speed limit changes in $distance", "Změna povolené rychlosti za $distance")
     Column(Modifier.width(68.dp).glass(RoundedCornerShape(18.dp)).padding(top = 8.dp, bottom = 6.dp)
-        .semantics { contentDescription = "Limit drops to ${if (Fmt.metric) drop.kmh.roundToInt() else Fmt.postedMph(drop.kmh)} in ${Fmt.distance(drop.meters)}" },
+        .semantics { contentDescription = description },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        SpeedLimitSign(drop.kmh, 40.dp)
-        Text(Fmt.distance(drop.meters), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1)
+        if (kmh != null) SpeedLimitSign(kmh, 40.dp)
+        else Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White).border(2.dp, Color.DarkGray, CircleShape),
+            contentAlignment = Alignment.Center) {
+            Text("╱╱", color = Color.DarkGray, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(distance, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1)
     }
 }
 

@@ -39,7 +39,7 @@ class RoadCache(private val file: File? = defaultFile) {
                 for (w in root?.get("ways").asMaps() ?: emptyList()) {
                     val line = (w["line"].asList() ?: emptyList()).mapNotNull { p -> p.asList()?.let { LatLng(it[0].num()!!, it[1].num()!!) } }
                     val id = w["id"].long() ?: continue
-                    s.ways[id] = Overpass.LimitWay(id, w["kmh"].num(), line)
+                    s.ways[id] = Overpass.LimitWay(id, w["kmh"].num(), line, w["oneway"].num()?.toInt() ?: 0, w["unrestricted"] == true)
                 }
                 for (c in root?.get("cameras").asMaps() ?: emptyList()) {
                     val id = c["id"].long() ?: continue
@@ -131,7 +131,7 @@ class RoadCache(private val file: File? = defaultFile) {
             saving = false
             val s = store ?: return
             text = Json.write(mapOf(
-                "ways" to s.ways.values.map { mapOf("id" to it.id, "kmh" to it.kmh, "line" to it.line.map { p -> listOf(p.lat, p.lng) }) },
+                "ways" to s.ways.values.map { mapOf("id" to it.id, "kmh" to it.kmh, "oneway" to it.oneWay, "unrestricted" to it.unrestricted, "line" to it.line.map { p -> listOf(p.lat, p.lng) }) },
                 "cameras" to s.cameras.values.map {
                     mapOf("id" to it.id, "kind" to if (it.kind == RoadCamera.Kind.PLATE) "plate" else "speed",
                         "lat" to it.location.lat, "lng" to it.location.lng, "operator" to it.operatorName,

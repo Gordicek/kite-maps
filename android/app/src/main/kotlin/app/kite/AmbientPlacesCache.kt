@@ -38,6 +38,8 @@ internal object AmbientPlacesCache {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > MAX_CELLS
     }
 
+    fun zoomBucket(zoom: Double): Int = (zoom / 1.8).roundToInt()
+
     private fun cellKey(center: LatLng, zoomBucket: Int): String {
         val rLat = (center.lat * 75.0).roundToInt()
         val rLng = (center.lng * 75.0).roundToInt()
@@ -177,7 +179,7 @@ internal object AmbientPlacesCache {
 
     /** Silently prefetches Google POIs around a target location (e.g., chosen destination or search target). */
     suspend fun prefetch(context: Context, target: LatLng, spanM: Double = 3_600.0) {
-        val zoomBucket = (14.5 / 1.2).roundToInt()
+        val zoomBucket = zoomBucket(14.5)
         if (lookup(context, target, zoomBucket, 600.0)?.fresh == true) return
         val terms = listOf("places", "restaurants", "coffee", "shops")
         val found = coroutineScope {

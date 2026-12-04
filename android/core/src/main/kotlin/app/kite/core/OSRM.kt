@@ -52,14 +52,20 @@ object OSRM {
     /** Compares each stop between two nearby points on the planned route using the current travel mode. */
     suspend fun detours(
         entries: List<LatLng>, places: List<LatLng>, rejoin: List<LatLng>, mode: TravelMode,
+        entryCourses: List<Double?> = emptyList(), rejoinCourses: List<Double?> = emptyList(),
     ): List<Double?>? {
         val n = places.size
         if (n == 0 || entries.size != n || rejoin.size != n) return emptyList()
         val coords = (entries + places + rejoin).joinToString(";") { "${it.lng.plain()},${it.lat.plain()}" }
         val sources = (0 until 2 * n).joinToString(";")
         val destinations = (n until 3 * n).joinToString(";")
+        val bearings = if (entryCourses.size == n && rejoinCourses.size == n) {
+            (entryCourses + List(n) { null } + rejoinCourses).joinToString(";", prefix = "&bearings=") {
+                it?.let { course -> "${course.roundToInt() % 360},40" }.orEmpty()
+            }
+        } else ""
         val url = "https://routing.openstreetmap.de/${mode.osrmBackend}/table/v1/${mode.osrmProfile}/$coords" +
-            "?sources=$sources&destinations=$destinations&annotations=duration"
+            "?sources=$sources&destinations=$destinations&annotations=duration$bearings"
         return try {
             val r = Http.get(url, mapOf("User-Agent" to userAgent), client)
             if (r.ok) parseDetours(r.body, n, individualEntries = true) else null
@@ -109,7 +115,7 @@ object OSRM {
         return parse(fetch(url), mode).firstOrNull()
     }
 
-    private fun bearing(line: List<LatLng>, cum: DoubleArray, m: Double): Double? {
+    fun bearing(line: List<LatLng>, cum: DoubleArray, m: Double): Double? {
         val a = Geo.point(line, max(0.0, m - 10), cum)
         val b = Geo.point(line, min(cum.last(), m + 10), cum)
         return if (a.distanceTo(b) > 1) Geo.bearing(a, b) else null

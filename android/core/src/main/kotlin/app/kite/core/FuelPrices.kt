@@ -105,6 +105,8 @@ object FuelPrices {
         "Accept-Language" to "cs-CZ,cs;q=0.9,en;q=0.8",
     )
 
+    private val fuelStationBrands = Regex("""\b(?:ono|orlen|benzina|shell|mol|omv|slovnaft|eurooil|euro oil|pap oil|eurobit|robin oil)\b""")
+
     fun isStation(place: Place): Boolean {
         if (isEvCharger(place)) return false
         if (place.fuelStation) return true
@@ -112,8 +114,10 @@ object FuelPrices {
         if (OutdoorData.kind(cat) == "fuel") return true
         if (listOf("gas station", "petrol", "fuel station", "cerpaci", "benzin", "tankstelle", "station-service", "pumpa")
             .any { cat.contains(it) }) return true
-        // Recognize major Czech fuel brands even when Google tags a station as convenience store / rest stop.
-        return nearCzechia(place.location) && brandToken(place.name).isNotEmpty()
+        // Some mapped stations have no category or are tagged as a convenience store or rest area.
+        val ambiguous = cat.isBlank() || listOf("convenience", "rest stop", "rest area", "odpociv", "smisene").any(cat::contains)
+        val name = Place.fold(place.name)
+        return ambiguous && nearCzechia(place.location) && fuelStationBrands.containsMatchIn(name)
     }
 
     private fun nearBritain(p: LatLng) = p.lat in 49.7..61.0 && p.lng in -8.3..2.0
@@ -135,7 +139,7 @@ object FuelPrices {
                 val distance = it.location.distanceTo(place.location)
                 it.id == place.id || it.featureId != null && it.featureId == place.featureId ||
                     distance < 20 && isStation(it) && isStation(place) ||
-                    distance < 85 && brand(it).isNotBlank() && brand(it) == brand(place)
+                    distance < 35 && brand(it).isNotBlank() && brand(it) == brand(place)
             }) primary += place
         }
         return primary.sortedBy { it.location.distanceTo(origin) }

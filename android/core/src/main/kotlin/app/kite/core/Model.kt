@@ -138,7 +138,7 @@ data class Maneuver(
 data class LaneApproach(val alongMeters: Double, val lanes: List<Lane>)
 
 /** The posted limit from [startMeters] on, in km/h; null where it isn't mapped. */
-data class SpeedLimit(val startMeters: Double, val kmh: Double?)
+data class SpeedLimit(val startMeters: Double, val kmh: Double?, val unrestricted: Boolean = false)
 
 /** Merge independent coverage in priority order. Unknown stretches can be supplied by a lower priority source. */
 object RoadSpeedLimits {
@@ -146,17 +146,18 @@ object RoadSpeedLimits {
         val active = sources.filter { it.isNotEmpty() }
         if (active.size <= 1) return active.firstOrNull().orEmpty()
         val indices = IntArray(active.size)
-        val current = arrayOfNulls<Double>(active.size)
+        val current = arrayOfNulls<SpeedLimit>(active.size)
         return buildList {
             for (boundary in active.flatMap { limits -> limits.map(SpeedLimit::startMeters) }.distinct().sorted()) {
                 for (i in active.indices) {
                     val limits = active[i]
                     while (indices[i] < limits.size && limits[indices[i]].startMeters <= boundary) {
-                        current[i] = limits[indices[i]++].kmh
+                        current[i] = limits[indices[i]++]
                     }
                 }
-                val kmh = current.firstOrNull { it != null }
-                if (isEmpty() || last().kmh != kmh) add(SpeedLimit(boundary, kmh))
+                val limit = current.firstOrNull { it?.kmh != null || it?.unrestricted == true }
+                val next = SpeedLimit(boundary, limit?.kmh, limit?.unrestricted == true)
+                if (isEmpty() || last().kmh != next.kmh || last().unrestricted != next.unrestricted) add(next)
             }
         }
     }
@@ -188,11 +189,21 @@ data class Route(
     val id: String = UUID.randomUUID().toString(),
     val roadControls: List<Overpass.RoadControl> = emptyList(),
     val laneApproaches: List<LaneApproach> = emptyList(),
+    val fuelApproaches: Map<String, FuelStopAccess.Approach> = emptyMap(),
 ) {
     val durationSeconds: Double get() = trafficSeconds ?: typicalSeconds
 
     /** The limit at [meters] along the route. */
     fun speedLimit(meters: Double): Double? = speedLimits.lastOrNull { it.startMeters <= meters }?.kmh
+
+    fun nextSpeedChange(meters: Double, within: Double): SpeedLimit? {
+        val now = speedLimit(meters) ?: return null
+        val next = speedLimits.firstOrNull { it.startMeters > meters } ?: return null
+        val kmh = next.kmh
+        return next.takeIf {
+            it.startMeters - meters <= within && (it.unrestricted || kmh != null && kotlin.math.abs(kmh - now) >= 5)
+        }
+    }
 
     /**
      * The next lower limit within [within] meters ahead of [meters], for a heads-up before it starts.

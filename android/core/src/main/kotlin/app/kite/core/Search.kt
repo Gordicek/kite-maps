@@ -88,7 +88,7 @@ object PlaceSearch {
     const val nearMeters = 100_000.0
     const val farMeters = 300_000.0
 
-    suspend fun search(query: String, center: LatLng, spanMeters: Double?, useGoogle: Boolean = true): Result {
+    suspend fun search(query: String, center: LatLng, spanMeters: Double?, useGoogle: Boolean = true, pages: Int = 3): Result {
         val q = query.trim()
         if (q.isEmpty()) return Result(emptyList())
         val kind = OutdoorData.classicKind(q)
@@ -100,7 +100,7 @@ object PlaceSearch {
         var googleError: String? = null
         if (useGoogle) {
             try {
-                var places = GoogleClient.shared.search(q, center, spanMeters)
+                var places = GoogleClient.shared.search(q, center, spanMeters, pages = pages)
                 if (places.isNotEmpty()) {
                     val top = places.first()
                     if (places.size == 1 && CityBoundaryLookup.isGeographicCandidate(top)) return Result(places)

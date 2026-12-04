@@ -353,7 +353,7 @@ class AppModel {
      * The browse map's 3D, 2D or north-up button. North up is the map as it always was; 3D and 2D
      * follow you round like the driving map, without a route. Starts north up each time Kite opens.
      */
-    var browseLook by mutableStateOf(settings.browseMapLook)
+    var browseLook by mutableStateOf(settings.defaultBrowseLook)
     /** Whether the browse map is following you in 3D or 2D; dragging the map stops it. */
     var browseFollowing by mutableStateOf(false)
     /** Temporary toggle to hide all ambient Google & OSM map POI icons (e.g. for Street View blue lines). */
@@ -1213,7 +1213,8 @@ class AppModel {
         if (m != null && camera != null) {
             browseFollowing = false
             MapCam.animate(m, CameraPosition.Builder(camera).target(p.location.ml()).zoom(zoom)
-                .tilt(browsePitch).bearing(if (browseLook == MapLook.NORTH) 0.0 else camera.bearing).build(),
+                .tilt(if (settings.tiltPlacePreview && !isGeo && !isGuiding) 42.0 else browsePitch)
+                .bearing(if (browseLook == MapLook.NORTH) 0.0 else camera.bearing).build(),
                 padding = intArrayOf(0, 120, 0, (mapHeightDp * 0.49f).toInt()),
                 ms = duration, native = nativeCamera)
         }
@@ -1317,7 +1318,15 @@ class AppModel {
         placeResolveJob?.cancel()
         boundaryJob?.cancel()
         highlightedArea = null
+        val wasTilted = settings.tiltPlacePreview && selected?.let { !CityBoundaryLookup.isGeographicCandidate(it) } == true
         selected = null
+        if (wasTilted && !isGuiding && (!restoreViewport || results.isEmpty())) {
+            map?.let { m ->
+                val camera = visibleCamera?.invoke() ?: m.cameraPosition
+                MapCam.animate(m, CameraPosition.Builder(camera).tilt(browsePitch).build(),
+                    ms = 260, native = nativeCamera)
+            }
+        }
         if (results.isNotEmpty()) {
             detent = SheetDetent.HALF
             if (!restoreViewport) return
@@ -1733,14 +1742,15 @@ class AppModel {
             stopSearchJob?.cancel()
             stopSearch = search
             addingStop = false
-            driving?.following = false
-            map?.cancelTransitions()
+            if (driving == null) map?.cancelTransitions()
         }
         val job = scope.launch {
             try {
-                val intent = assistant?.run { MapAssistant.parse(it, q, language) }
-                val terms = intent?.terms ?: listOf(q)
-                val limit = listOfNotNull(intent?.maxMinutes, maxDetour).minOrNull()
+                val quick = MapAssistant.quickQuery(q, language)
+                val fuel = OutdoorData.kind(q) == "fuel" || FuelStopAccess.isFuelRequest(q)
+                val intent = quick ?: assistant?.run { MapAssistant.parse(it, q, language) }
+                val terms = (intent?.terms ?: listOf(q)).let { if (fuel) it.take(1) else it }
+                val limit = listOfNotNull(intent?.maxMinutes, MapAssistant.explicitLimit(q), maxDetour).minOrNull()
                 val results = withContext(Dispatchers.Default) {
                     if (parking && driving != null) {
                         val target = driving.destination.location
@@ -1773,13 +1783,13 @@ class AppModel {
                                     val center = if (span > 0) Geo.point(line, start + span * (i + 0.5) / count, cum) else origin
                                     val width = max(4_000.0, span / count * 1.65)
                                     if (named) PlaceSearch.namedNearby(term, center, width, useGoogle)
-                                    else PlaceSearch.search(term, center, width, useGoogle).places
+                                    else PlaceSearch.search(term, center, width, useGoogle,
+                                        pages = if (driving != null || draft) 1 else 3).places
                                 }
                             }.awaitAll().flatten()
                         }
                     }
-                    val fuel = OutdoorData.kind(q) == "fuel"
-                    val sourcePlaces = if (fuel) FuelPrices.rankedStations(found, userLatLng ?: origin) else found
+                    val sourcePlaces = if (fuel) FuelPrices.rankedStations(found.filter(FuelPrices::isStation), origin) else found
                     val candidates = sourcePlaces.mapNotNull { p ->
                         if (intent?.matches(p) == false) return@mapNotNull null
                         if (p.id == destinationId || existing.any(p::matchesNearby)) return@mapNotNull null
@@ -1792,8 +1802,7 @@ class AppModel {
                         if (at.offset > corridor || (driving != null && at.along < 30 && !named)) return@mapNotNull null
                         StopCandidate(p, at.along, at.offset, start + at.along)
                     }
-                    val ranked = if (fuel) candidates
-                        else if (driving != null || span <= 42_000) candidates.sortedBy { (it.ahead ?: 0.0) + it.offset * 3 }
+                    val ranked = if (driving != null || span <= 42_000) candidates.sortedBy { (it.ahead ?: 0.0) + it.offset * 3 }
                         else {
                             val bands = candidates.groupBy { ((it.ahead ?: 0.0) / (span / 30).coerceAtLeast(28_000.0)).toInt() }
                             bands.values.flatMap { group -> group.sortedBy { it.offset }.take(3) }.sortedBy { it.ahead }
@@ -1818,7 +1827,7 @@ class AppModel {
                     searchStopsInternal(q, named, parking, draft = false, maxDetour, assistant)
                     return@launch
                 }
-                val needTimes = assistant != null || limit != null
+                val needTimes = limit != null
                 suspend fun estimateTimes(): Map<String, Double> {
                     if (parking || route == null || span <= 0) return emptyMap()
                     val distance = when (route.mode) {
@@ -1829,10 +1838,27 @@ class AppModel {
                     val candidates = results.filter { it.routeMeters != null }.let {
                         if (needTimes) it.sortedBy(StopCandidate::offset).take(24) else it.take(8)
                     }
-                    val entries = candidates.map { Geo.point(line, max(start, requireNotNull(it.routeMeters) - distance), cum) }
-                    val rejoin = candidates.map { Geo.point(line, min(end, requireNotNull(it.routeMeters) + distance), cum) }
-                    val detours = OSRM.detours(entries, candidates.map { it.place.location }, rejoin, route.mode)
-                    return candidates.zip(detours.orEmpty()).mapNotNull { (candidate, seconds) ->
+                    val entryMeters = candidates.map { max(start, requireNotNull(it.routeMeters) - distance) }
+                    val exitMeters = candidates.map { min(end, requireNotNull(it.routeMeters) + distance) }
+                    val entries = entryMeters.map { Geo.point(line, it, cum) }
+                    val rejoin = exitMeters.map { Geo.point(line, it, cum) }
+                    val considered = if (fuel && route.mode == TravelMode.DRIVE) {
+                        val gate = kotlinx.coroutines.sync.Semaphore(3)
+                        coroutineScope {
+                            candidates.take(8).mapIndexed { index, candidate ->
+                                async {
+                                    gate.acquire()
+                                    try { index to FuelStopAccess.find(candidate.place).firstOrNull()?.waypoint }
+                                    finally { gate.release() }
+                                }
+                            }.awaitAll().mapNotNull { (index, point) -> point?.let { index to it } }
+                        }
+                    } else candidates.mapIndexed { index, candidate -> index to candidate.place.location }
+                    val detours = OSRM.detours(considered.map { entries[it.first] }, considered.map { it.second },
+                        considered.map { rejoin[it.first] }, route.mode,
+                        considered.map { OSRM.bearing(line, cum, entryMeters[it.first]) },
+                        considered.map { OSRM.bearing(line, cum, exitMeters[it.first]) })
+                    return considered.map { candidates[it.first] }.zip(detours.orEmpty()).mapNotNull { (candidate, seconds) ->
                         seconds?.let { candidate.place.id to it }
                     }.toMap()
                 }
@@ -1840,8 +1866,10 @@ class AppModel {
                 val eligible = results.filter { limit == null || (times[it.place.id]?.let { seconds -> seconds <= limit * 60 } == true) }
                     .let { if (limit == null) it else it.sortedBy { candidate -> times[candidate.place.id] } }
                 val toRank = if (assistant == null) eligible else eligible.take(16)
-                val matches = if (assistant == null || toRank.isEmpty()) emptyList() else try {
-                    assistant.run { MapAssistant.rank(it, q, language, toRank.map(StopCandidate::place), times) }
+                val matches = if (assistant == null || quick != null || toRank.isEmpty()) emptyList() else try {
+                    withTimeoutOrNull(2800) {
+                        assistant.run { MapAssistant.rank(it, q, language, toRank.map(StopCandidate::place), times) }
+                    }.orEmpty()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -1857,14 +1885,11 @@ class AppModel {
                     closeStopSearch(restore = false)
                     return@launch
                 }
-                stopSearch = search.copy(loading = false, results = ordered, detours = times, maxDetour = limit, reasons = reasons,
+                stopSearch = search.copy(loading = false, results = ordered,
+                    selected = ordered.firstOrNull().takeIf { driving?.following == true && !parking },
+                    detours = times, maxDetour = limit, reasons = reasons,
                     detoursUnavailable = limit != null && results.isNotEmpty() && times.isEmpty())
-                if (ordered.isNotEmpty()) {
-                    val first = if (parking) driving?.destination?.location ?: origin
-                        else if (span > 0) Geo.point(line, start, cum) else origin
-                    val visible = if (driving == null && span > 42_000) ordered else ordered.take(7)
-                    frame(listOf(first) + visible.map { it.place.location }, bottomFraction = 0.48f, top = 125)
-                }
+                if (ordered.isNotEmpty() && driving?.following != true) showStopOverview()
                 if (!parking) launch {
                     val prices = FuelPrices.ukQuotes(ordered.map { it.place })
                     if (prices.isNotEmpty()) stopSearch?.takeIf { it.id == search.id }?.let {
@@ -1902,7 +1927,20 @@ class AppModel {
 
     fun showStopPin(candidate: StopCandidate) {
         selectStopPin(candidate.place.id)
-        frame(listOf(candidate.place.location), bottomFraction = 0.27f, top = 125)
+        nav?.following = false
+        frame(listOf(candidate.place.location), bottomFraction = 0.27f, top = 170)
+    }
+
+    fun showStopOverview() {
+        val search = stopSearch ?: return
+        val driving = nav
+        val route = driving?.route ?: directions?.route
+        val line = if (driving != null && route != null) {
+            Geo.slice(route.polyline, driving.progress?.alongMeters ?: 0.0, Geo.length(route.polyline))
+        } else route?.polyline.orEmpty()
+        if (line.isEmpty() && search.results.isEmpty()) return
+        driving?.following = false
+        frame(line + search.results.map { it.place.location }, bottomFraction = 0.37f, top = 166, flat = true)
     }
 
     fun closeStopSearch(restore: Boolean = true) {
@@ -1910,10 +1948,19 @@ class AppModel {
         stopSearchJob?.cancel()
         stopSearch = null
         if (restore) {
-            if (search.wasFollowing && nav != null) recenterNav()
+            if (search.wasFollowing && nav?.following == false) recenterNav()
             else if (nav == null) frameRoute()
         }
     }
+
+    private data class PlannerDetour(
+        val plan: DirectionsState,
+        val stopIds: List<String>,
+        val baseline: Route,
+        val maxMinutes: Int,
+    )
+
+    private var plannerDetour: PlannerDetour? = null
 
     fun acceptStop(candidate: StopCandidate) {
         val driving = nav
@@ -1932,16 +1979,26 @@ class AppModel {
             existing.indexOfFirst { Geo.project(it.location, route.polyline, cum).along > along }
                 .takeIf { it >= 0 } ?: existing.size
         }
+        val search = stopSearch
         closeStopSearch(restore = driving != null)
-        if (driving != null) driving.addStop(candidate.place, idx) else addStop(candidate.place, idx)
+        if (driving != null) driving.addStop(candidate.place, idx, search?.detours?.get(candidate.place.id), search?.maxDetour)
+        else addStop(candidate.place, idx, search?.maxDetour)
         addingStop = false
     }
 
-    fun addStop(p: Place, index: Int = directions?.stops?.size ?: 0) {
+    fun addStop(p: Place, index: Int = directions?.stops?.size ?: 0, maxMinutes: Int? = null) {
         val d = directions ?: return
         if (d.stops.size >= 8) return
         val insertion = (if (d.reversed) d.stops.size - index else index).coerceIn(0, d.stops.size)
-        edit { it.copy(stops = it.stops.toMutableList().apply { add(insertion, p) }, stopsOptimized = false) }
+        val stops = d.stops.toMutableList().apply { add(insertion, p) }
+        val baseline = d.route
+        if (maxMinutes != null && baseline == null) {
+            notice = kt("A route is needed to verify the detour.", "K ověření zajížďky je potřeba vypočtená trasa.")
+            return
+        }
+        plannerDetour = if (maxMinutes != null && baseline != null) PlannerDetour(d, stops.map(Place::id), baseline, maxMinutes)
+            else null
+        edit { it.copy(stops = stops, stopsOptimized = false) }
         reloadRoutes()
     }
 
@@ -2140,13 +2197,19 @@ class AppModel {
         if (r.polyline.size < 2) return
         val name = ask.road ?: "that road"
         val points = d.avoid + ask.point
-        val via = (if (d.reversed) d.stops.reversed() else d.stops).map { it.location }
-        val from = r.polyline.first(); val to = r.polyline.last()
+        val endpoint = d.orderedPlaces().lastOrNull()?.id
+        val via = (if (d.reversed) d.stops.reversed() else d.stops).map {
+            r.fuelApproaches[it.id]?.waypoint ?: it.location
+        }
+        val from = r.polyline.first()
+        val to = r.fuelApproaches[endpoint]?.waypoint ?: r.polyline.last()
         val destId = d.destination.id
         avoidJob?.cancel()
         avoidBusy = true
         avoidJob = scope.launch {
-            val found = Directions.avoiding(from, to, via, points)
+            val found = Directions.avoiding(from, to, via, points)?.takeIf { candidate ->
+                r.fuelApproaches.all { (id, approach) -> approach.isReachedBy(candidate.polyline, destination = id == endpoint) }
+            }?.copy(fuelApproaches = r.fuelApproaches)
             ensureActive()
             avoidBusy = false
             if (directions?.destination?.id != destId) return@launch
@@ -2231,7 +2294,16 @@ class AppModel {
                 }
             }
         }
-        val via = d.orderedPlaces().drop(1).dropLast(1).filterNotNull().map { it.location }
+        val ordered = d.orderedPlaces()
+        val viaPlaces = ordered.drop(1).dropLast(1).filterNotNull()
+        val via = viaPlaces.map { it.location }
+        val targetPlace = ordered.lastOrNull()
+        val fuelPlaces = (viaPlaces + listOfNotNull(targetPlace)).filter(FuelPrices::isStation).distinctBy(Place::id)
+        val detour = plannerDetour?.takeIf {
+            it.stopIds == d.stops.map(Place::id) && it.plan.start == d.start && it.plan.destination == d.destination &&
+                it.plan.reversed == d.reversed
+        }
+        plannerDetour = detour
         val heading = navigationFix?.takeIf { !d.reversed && d.start == null && it.speed >= 4 && it.courseKnown }?.course
         val modes = if (d.startRequested) listOf(d.mode) else TravelMode.entries.filter { it !in d.routes }.sortedBy { it != d.mode }
         if (modes.isEmpty()) return
@@ -2249,7 +2321,7 @@ class AppModel {
         val tolls = effective.avoidTolls
         val google = !settings.noGoogle
         val mapboxToken = settings.activeMapboxToken
-        if (!settings.noGoogle && settings.googleMapPlaces) {
+        if (!d.startRequested && !settings.noGoogle && settings.googleMapPlaces) {
             scope.launch(Dispatchers.IO) { AmbientPlacesCache.prefetch(KiteApp.app, to) }
         }
         val engines = modes.associateWith { d.engineOverride ?: settings.routeEngine(it) }
@@ -2266,7 +2338,7 @@ class AppModel {
                 val engine = engines.getValue(mode)
                 var door: LatLng? = null
                 val result = try {
-                    suspend fun routeTo(target: LatLng) = Directions.routes(from, target, mode, hw, tolls, google, via,
+                    suspend fun routeTo(target: LatLng, stops: List<LatLng> = via) = Directions.routes(from, target, mode, hw, tolls, google, stops,
                         heading.takeIf { mode == TravelMode.DRIVE }, alternatives = !d.startRequested, mapboxToken = mapboxToken,
                         engine = engine)
                     if (mode == TravelMode.WALK && !d.reversed && d.destination.source in setOf("osm", "mapbox", "google") &&
@@ -2287,14 +2359,44 @@ class AppModel {
                             null
                         }
                     }
-                    val preferred = if (entranceRoute != null && entranceRoute.routes.isNotEmpty()) entranceRoute else {
-                        door = null
-                        routeTo(to)
+                    val needsFuelAccess = mode == TravelMode.DRIVE && fuelPlaces.isNotEmpty()
+                    val preferred = when {
+                        needsFuelAccess -> {
+                            val approaches = coroutineScope {
+                                fuelPlaces.map { place -> async { place.id to FuelStopAccess.find(place) } }.awaitAll().toMap()
+                            }
+                            val routes = if (approaches.values.any { it.isEmpty() }) emptyList() else {
+                                val first = approaches.mapValues { it.value.first() }
+                                val alternatives = listOf(first) + approaches.entries.mapNotNull { (id, options) ->
+                                    options.getOrNull(1)?.let { first + (id to it) }
+                                }
+                                val verified = mutableListOf<Route>()
+                                for (selection in alternatives.take(3)) {
+                                    val target = selection[targetPlace?.id]
+                                    val stops = viaPlaces.map { selection[it.id]?.waypoint ?: it.location }
+                                    val result = routeTo(target?.waypoint ?: to, stops)
+                                    verified += result.routes.filter { candidate ->
+                                        selection.all { (id, approach) ->
+                                            approach.isReachedBy(candidate.polyline, destination = id == targetPlace?.id)
+                                        }
+                                    }.map { it.copy(fuelApproaches = selection) }
+                                    if (verified.isNotEmpty()) break
+                                }
+                                verified
+                            }
+                            Directions.Result(routes, kt("Couldn't verify the drive to the fuel station.",
+                                "Nepodařilo se ověřit příjezd k čerpací stanici."))
+                        }
+                        entranceRoute != null && entranceRoute.routes.isNotEmpty() -> entranceRoute
+                        else -> {
+                            door = null
+                            routeTo(to)
+                        }
                     }
                     if (mode == TravelMode.DRIVE && d.avoid.isNotEmpty()) {
                         val clear = preferred.routes.filterNot { Directions.touches(it.polyline, d.avoid) }
                         if (clear.isNotEmpty()) Directions.Result(clear)
-                        else if (engine == RouteEngine.AUTO) {
+                        else if (engine == RouteEngine.AUTO && !needsFuelAccess) {
                             Directions.avoiding(from, to, via, d.avoid)?.let { Directions.Result(listOf(it)) }
                                 ?: Directions.Result(emptyList(), "No route found.")
                         } else Directions.Result(emptyList(), "The selected engine did not find a route that skips those roads.")
@@ -2310,10 +2412,26 @@ class AppModel {
                     if (engine == RouteEngine.AUTO) Directions.deduplicateAndRank(adjusted)
                     else adjusted.sortedBy { it.durationSeconds }
                 }
+                if (detour != null && plannerDetour === detour && mode == detour.baseline.mode) {
+                    val comparable = routes.filter { it.source == detour.baseline.source }
+                    routes = comparable.filter { it.typicalSeconds - detour.baseline.typicalSeconds <= detour.maxMinutes * 60 }
+                    plannerDetour = null
+                    if (routes.isEmpty()) {
+                        val activePlan = directions ?: return@launch
+                        resetPlanRequests()
+                        directions = detour.plan.copy(mode = activePlan.mode, transit = activePlan.transit)
+                        val maxMinutes = detour.maxMinutes
+                        notice = if (comparable.isEmpty()) kt("Couldn't verify the detour for the selected route.",
+                            "Pro vybranou trasu se nepodařilo ověřit délku zajížďky.")
+                        else kt("The detour exceeds $maxMinutes min.", "Zajížďka přesahuje $maxMinutes min.")
+                        frameRoute()
+                        return@launch
+                    }
+                }
                 if (routes.isNotEmpty()) {
                     val primaryRoute = routes.first()
                     scope.launch(Dispatchers.IO) { OfflineStore.cacheRoute(KiteApp.app, primaryRoute) }
-                } else if (!Connectivity.online) {
+                } else if (!Connectivity.online && (mode != TravelMode.DRIVE || fuelPlaces.isEmpty())) {
                     val offlineRoute = withContext(Dispatchers.Default) {
                         OfflineStore.planOffline(KiteApp.app, from, to, mode, via)
                     }
@@ -2332,11 +2450,17 @@ class AppModel {
                 }
                 else if (directions?.let { !it.transit && it.mode == mode } == true) frameRoute()
                 if (mode == TravelMode.DRIVE && !d.startRequested && !tolls && settings.offerTollFreeRoute &&
-                    routes.isNotEmpty() && d.avoid.isEmpty()) {
+                    routes.isNotEmpty() && d.avoid.isEmpty() && detour == null) {
+                    val access = routes.first().fuelApproaches
                     addTollFreeAlternative(routes) {
-                        Directions.routes(from, to, mode, hw, avoidTolls = true, useGoogle = google,
-                            via = via, alternatives = false, mapboxToken = mapboxToken, engine = engine)
-                            .routes.firstOrNull()
+                        Directions.routes(from, access[targetPlace?.id]?.waypoint ?: to, mode, hw, avoidTolls = true, useGoogle = google,
+                            via = viaPlaces.map { access[it.id]?.waypoint ?: it.location },
+                            alternatives = false, mapboxToken = mapboxToken, engine = engine)
+                            .routes.firstOrNull { candidate ->
+                                access.all { (id, approach) ->
+                                    approach.isReachedBy(candidate.polyline, destination = id == targetPlace?.id)
+                                }
+                            }?.copy(fuelApproaches = access)
                     }
                 }
             }
@@ -2976,10 +3100,14 @@ class AppModel {
         }
         preparedRoadControls = null
         if (d.mode == TravelMode.DRIVE) n.avoid = d.avoid
+        settings.driveLook = settings.defaultGuidanceLook
         navZoomSteps = 0
         navigationCameraUntil = android.os.SystemClock.elapsedRealtime() + 10_000L
         guidanceCompass = false
         glide.recenter()
+        if (settings.animateNavigationEntry && KiteApp.app.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode != true) {
+            glide.enterFrom(visibleCamera?.invoke() ?: map?.cameraPosition)
+        }
         n.following = true
         nav = n
         n.onFinished = { if (nav === n) endNavigation() }
@@ -3020,7 +3148,7 @@ class AppModel {
     }
 
     private fun centerForNavigationStart(fix: Fix) {
-        if (mapNavigator?.following == true) return
+        if (mapNavigator?.following == true || settings.animateNavigationEntry) return
         val m = map ?: return
         browseFollowing = false
         val mode = directions?.mode
@@ -3401,6 +3529,13 @@ class AppModel {
         indoorCompass = !indoorCompass
         if (indoorCompass) phoneHeading?.let(::rotateBrowsingMap) else indoorNorth()
         refreshPosition?.invoke()
+    }
+
+    fun applyBrowseDefault(look: MapLook) {
+        if (isGuiding || browseLook == look) return
+        browseLook = look
+        if (browseFollowing) location.last?.let { followBrowse(it, entering = true) }
+        else if (directions == null && selected == null) resetCamera()
     }
 
     fun cycleBrowseLook(ctx: android.content.Context) {

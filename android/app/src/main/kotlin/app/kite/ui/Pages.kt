@@ -1445,10 +1445,29 @@ private fun LanguageSettings() {
     }
 }
 
+private fun mapLookLabel(look: MapLook): String = when (look) {
+    MapLook.TILTED -> kt("3D view", "3D pohled")
+    MapLook.FLAT -> kt("2D view", "2D pohled")
+    MapLook.NORTH -> kt("North up", "Sever nahoře")
+}
+
 @Composable
 private fun MapAppearanceSettings(openProvider: () -> Unit, openControls: () -> Unit) {
     val s = AppSettings
     var editColors by rememberSaveable { mutableStateOf(false) }
+    SettingsGroup(header = kt("Camera perspective", "Perspektiva mapy")) {
+        PickRow(kt("Default browsing view", "Výchozí pohled při prohlížení"), Icons.Filled.Map, 0x2874AA,
+            s.defaultBrowseLook, MapLook.entries, ::mapLookLabel) { s.defaultBrowseLook = it }
+        RowDivider()
+        PickRow(kt("Default navigation view", "Výchozí pohled při navigaci"), Icons.Filled.Navigation, 0x2874AA,
+            s.defaultGuidanceLook, MapLook.entries, ::mapLookLabel) { s.defaultGuidanceLook = it }
+        RowDivider()
+        ToggleRow(kt("Tilt to 3D when opening a place", "Naklonit mapu při otevření místa"), Icons.Filled.ViewInAr,
+            0x2874AA, s.tiltPlacePreview) { s.tiltPlacePreview = it }
+        RowDivider()
+        ToggleRow(kt("Smooth camera when navigation starts", "Plynulý přechod při spuštění navigace"), Icons.Filled.NearMe,
+            0x2874AA, s.animateNavigationEntry) { s.animateNavigationEntry = it }
+    }
     SettingsGroup(
         header = kt("Map appearance", "Vzhled mapy"),
         footer = kt(
