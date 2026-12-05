@@ -19,13 +19,13 @@ internal object StandardBasemap {
             put("showRoadLabels", true)
             put("colorRoadLabels", when {
                 !dark -> "#26303C"
-                horizon -> "#DAD3C6"
-                else -> "#CFD4DC"
+                horizon -> "#B6B1A6"
+                else -> "#A8B2C1"
             })
             put("colorPlaceLabels", when {
                 !dark -> "#26303C"
-                horizon -> "#E4DDD0"
-                else -> "#E2E5EB"
+                horizon -> "#C8C3B8"
+                else -> "#C4CCD8"
             })
             put("showHdRoads", !dark)
             for (field in MapColor.entries) {

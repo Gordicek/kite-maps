@@ -366,13 +366,13 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         if (st.styleSourceExists(id)) return
         st.addSource(RasterSource.Builder(id).tiles(listOf(OpenMapStyle.trailTile(kind)))
             .tileSize(256).minzoom(6).maxzoom(18).attribution(OpenMapStyle.ATTRIBUTION).build())
-        val layer = RasterLayer(id, id).slot("top")
-            .rasterOpacity(if (look.dark) 1.0 else 0.90)
-            .rasterEmissiveStrength(1.0)
+        val layer = RasterLayer(id, id).slot("middle")
+            .rasterOpacity(if (look.dark) 0.92 else 0.86)
+            .rasterEmissiveStrength(0.90)
             .rasterBrightnessMin(OpenMapStyle.trailBrightness(look.dark))
             .rasterSaturation(if (look.dark) 0.14 else 0.0)
             .visibility(Visibility.NONE)
-        if (st.styleLayerExists(GOOGLE_PLACES)) st.addLayerBelow(layer, GOOGLE_PLACES) else st.addLayer(layer)
+        st.addLayer(layer)
     }
 
     private val nativeTrailData = mutableMapOf<OutdoorRouteTiles.Mode, String>()
@@ -410,8 +410,9 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     }
 
     private fun showTrailMode(st: Style, mode: OutdoorRouteTiles.Mode) {
-        val vectors = mode.enabled && !look.satellite && !look.indoor && mode in nativeTrailData
-        st.getLayerAs<RasterLayer>(mode.raster)?.visibility(if (mode.enabled && !vectors) Visibility.VISIBLE else Visibility.NONE)
+        val allowed = mode.enabled && !look.satellite && !look.indoor
+        val vectors = allowed && mode in nativeTrailData
+        st.getLayerAs<RasterLayer>(mode.raster)?.visibility(if (allowed && !vectors) Visibility.VISIBLE else Visibility.NONE)
         st.getLayerAs<LineLayer>(mode.source)?.visibility(if (vectors) Visibility.VISIBLE else Visibility.NONE)
         st.getLayerAs<SymbolLayer>(mode.labels)?.visibility(if (vectors) Visibility.VISIBLE else Visibility.NONE)
     }
@@ -1274,8 +1275,22 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         if (model.mapNavigator?.following != true) kite.syncFromScenery(cameraPosition(mapView))
     }
 
+    private var placesOverlayJob: Job? = null
+
     fun updateOverlay(id: String, json: () -> String) {
         if (id !in overlaySources || view == null) return
+        // Dedicated fast-path for ambient Google places so POIs never queue behind waze/transit/livecams.
+        if (id == "kite-google-places") {
+            placesOverlayJob?.cancel()
+            placesOverlayJob = model.scope.launch {
+                val value = withContext(Dispatchers.Default) { runCatching { json() }.getOrNull() } ?: return@launch
+                val st = style?.takeIf { it.isValid() } ?: return@launch
+                if (overlayData.put(id, value) != value) {
+                    runCatching { st.getSourceAs<GeoJsonSource>(id)?.data(value) }
+                }
+            }
+            return
+        }
         pendingOverlays[id] = json
         flushOverlays()
     }
@@ -1422,16 +1437,16 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         }
         if (themeChanged) {
             if (st.styleLayerExists(HIKING_PEAKS)) ensureOutdoorDetails(st)
-            val text = if (look.dark) "#D5D8DD" else "#192128"
-            val halo = if (look.dark) "#171A20" else "#FFFFFF"
+            val text = if (look.dark) "#B9C2CF" else "#192128"
+            val halo = if (look.dark) "#12161C" else "#FFFFFF"
             for (id in listOf(OpenMapStyle.POIS, GOOGLE_PLACES, KiteMap.GOOGLE_UNREVIEWED, KiteMap.TRANSIT_STOPS, "kite-vela-mine", "kite-vela-results", "kite-vela-selected")) {
                 if (!st.styleLayerExists(id)) continue
                 st.setStyleLayerProperty(id, "text-color", Value.valueOf(text))
                 st.setStyleLayerProperty(id, "text-halo-color", Value.valueOf(halo))
-                st.setStyleLayerProperty(id, "text-halo-width", Value.valueOf(1.35))
-                st.setStyleLayerProperty(id, "text-halo-blur", Value.valueOf(0.0))
+                st.setStyleLayerProperty(id, "text-halo-width", Value.valueOf(1.25))
+                st.setStyleLayerProperty(id, "text-halo-blur", Value.valueOf(if (look.dark) 0.75 else 0.35))
                 if (id in listOf(OpenMapStyle.POIS, GOOGLE_PLACES, KiteMap.GOOGLE_UNREVIEWED)) {
-                    Value.fromJson("""["step",["zoom"],11.5,15,13,17,14]""").value?.let {
+                    Value.fromJson("""["interpolate",["linear"],["zoom"],13,10.5,16,11.8,18,12.8]""").value?.let {
                         st.setStyleLayerProperty(id, "text-size", it)
                     }
                 }
@@ -1587,17 +1602,17 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .minZoom(4.0).filter(Expression.fromRaw("""["all",["has","name"],
                 ["any",["!",["has","worldview"]],["in","all",["get","worldview"]]],
                 ["match",["get","type"],["country","state","city","town","village","suburb","quarter"],true,false]]"""))
-            .textField(Expression.get("name")).textFont(listOf("DIN Offc Pro Bold", "Arial Unicode MS Regular"))
-            .textSize(Expression.fromRaw("""["interpolate",["linear"],["zoom"],4,13,12,17,17,20]"""))
+            .textField(Expression.get("name")).textFont(listOf("DIN Offc Pro Medium", "Arial Unicode MS Regular"))
+            .textSize(Expression.fromRaw("""["interpolate",["linear"],["zoom"],4,11.5,12,14.5,17,16.5]"""))
             .symbolSortKey(Expression.fromRaw("""["coalesce",["get","symbolrank"],99]"""))
-            .textPadding(8.0).textHaloWidth(2.0).textHaloBlur(0.4).textEmissiveStrength(1.0)
+            .textPadding(8.0).textHaloWidth(1.5).textHaloBlur(0.65).textEmissiveStrength(0.86)
             .visibility(Visibility.NONE))
         st.addLayer(SymbolLayer("kite-guidance-roads", "kite-streets-details").sourceLayer("road").slot("top")
             .minZoom(14.5).filter(Expression.fromRaw("""["all",["has","name"],["match",["get","class"],
                 ["motorway","trunk","primary","secondary","tertiary","street"],true,false]]"""))
             .symbolPlacement(SymbolPlacement.LINE).symbolSpacing(355.0).textKeepUpright(true)
             .textField(Expression.get("name")).textFont(listOf("DIN Offc Pro Medium", "Arial Unicode MS Regular"))
-            .textSize(Expression.fromRaw("""["interpolate",["linear"],["zoom"],14,12.5,17,15,20,17]"""))
+            .textSize(Expression.fromRaw("""["interpolate",["linear"],["zoom"],14,11.0,17,13.0,20,14.5]"""))
             .textPadding(7.0).textHaloWidth(1.8).textHaloBlur(0.3).textEmissiveStrength(1.0)
             .visibility(Visibility.NONE))
         val street = """["all",["==",["geometry-type"],"LineString"],
@@ -1768,15 +1783,15 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .circleOpacity(Expression.fromRaw(KiteMap.ambientDotFade(density))).circleStrokeWidth(0.0).circleEmissiveStrength(1.0))
         fun marker(id: String, src: String) = SymbolLayer(id, src).slot("top")
             .iconSize(if (id == GOOGLE_PLACES || id == KiteMap.GOOGLE_UNREVIEWED) 1.01 else 0.74).iconPadding(density.iconPadding).textOptional(true).textAnchor(TextAnchor.TOP)
-            .textOffset(listOf(0.0, 1.05)).textSize(12.0).textField(Expression.fromRaw("""["step",["zoom"],"",14.3,["get","name"]]"""))
-            .textColor(if (look.dark) 0xFFD5D8DD.toInt() else 0xFF263A4F.toInt())
-            .textHaloColor(if (look.dark) 0xFF171A20.toInt() else Color.WHITE).textHaloWidth(0.8).textHaloBlur(0.0).minZoom(density.osmMinZoom)
+            .textOffset(listOf(0.0, 1.05)).textSize(11.5).textField(Expression.fromRaw("""["step",["zoom"],"",14.3,["get","name"]]"""))
+            .textColor(if (look.dark) 0xFFB9C2CF.toInt() else 0xFF263A4F.toInt())
+            .textHaloColor(if (look.dark) 0xFF12161C.toInt() else Color.WHITE).textHaloWidth(1.2).textHaloBlur(if (look.dark) 0.75 else 0.35).minZoom(density.osmMinZoom)
         fun googleMarker(id: String, reviewed: Boolean) = marker(id, "kite-google-places")
             .minZoom(KiteMap.ambientMarkerZoom(reviewed, density)).iconImage(Expression.get("icon"))
             .iconSize(Expression.fromRaw(KiteMap.ambientIconSize(MapPinSizes.read(model.isGuiding).google)))
             .iconAllowOverlap(false)
             .symbolSortKey(Expression.get("priority")).iconPadding(density.iconPadding).textPadding(2.0).textMaxWidth(13.0)
-            .iconEmissiveStrength(1.0).textEmissiveStrength(1.0)
+            .iconEmissiveStrength(1.0).textEmissiveStrength(0.84)
             .textOffset(listOf(0.0, 0.95)).textField(Expression.fromRaw(KiteMap.ambientLabel(reviewed, density)))
             .filter(Expression.fromRaw("""["==",["get","reviewed"],$reviewed]"""))
         st.addLayer(googleMarker(KiteMap.GOOGLE_UNREVIEWED, false))

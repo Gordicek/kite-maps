@@ -282,15 +282,18 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         trailFailures.entries.removeAll { it.value <= now() }
         var changed = false
         for (mode in OutdoorRouteTiles.Mode.entries) {
-            val displayed = visibleTrailTiles[mode] ?: continue
-            if (displayed.keys != keys.filter { it.mode == mode }) {
+            if (visibleTrailTiles[mode] == null) continue
+            val modeKeys = keys.filter { it.mode == mode }
+            // Only clear existing vector trails when zoomed out / disabled — NEVER tear them down
+            // mid-pan while fetching new neighboring tiles (eliminates vector <-> raster flicker).
+            if (!mode.enabled || modeKeys.isEmpty()) {
                 visibleTrailTiles.remove(mode)
                 changed = true
             }
         }
         if (changed) applyNativeTrails()
         if (keys.isEmpty() || keys.groupBy { it.mode }.values.all { visibleTrailTiles[it.first().mode]?.keys == it }) return
-        val gate = Semaphore(4)
+        val gate = Semaphore(6)
         trailRequestJob = scope.launch {
             val time = now()
             val found = coroutineScope {
@@ -305,14 +308,15 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             if (map !== m || trailRequest != keys) return@launch
             for ((key, features) in found) {
                 if (features != null) trailCache[key] = CachedTrailTile(features, time + 900_000L)
-                else trailFailures.putIfAbsent(key, time + 45_000L)
+                else trailFailures.putIfAbsent(key, time + 30_000L)
             }
-            while (trailCache.size > 40) trailCache.remove(trailCache.keys.first())
+            while (trailCache.size > 64) trailCache.remove(trailCache.keys.first())
             val ready = withContext(Dispatchers.Default) {
                 found.groupBy { it.first.mode }.mapNotNull { (mode, rows) ->
-                    if (rows.any { it.second == null }) null else {
-                        val data = FeatureCollection.fromFeatures(rows.flatMap { it.second.orEmpty() })
-                        mode to VisibleTrailTiles(rows.map { it.first }, data, data.toJson())
+                    val ok = rows.filter { it.second != null }
+                    if (ok.isEmpty()) null else {
+                        val data = FeatureCollection.fromFeatures(ok.flatMap { it.second.orEmpty() })
+                        mode to VisibleTrailTiles(ok.map { it.first }, data, data.toJson())
                     }
                 }
             }
@@ -624,19 +628,29 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     }
 
     private fun resultClusterFeatures(
-        style: Style?, points: List<LatLng>, zoom: Int,
-        members: MutableMap<String, List<LatLng>>, fuel: Boolean = false,
+        style: Style?, places: List<Place>, zoom: Int,
+        members: MutableMap<String, List<LatLng>>, fuel: Boolean = false, keepVisible: Int = -1,
     ): Pair<List<Feature>, Set<Int>> {
         members.clear()
         val hidden = mutableSetOf<Int>()
-        val features = ResultPinClusters.group(points, zoom).map { group ->
+        val points = places.map(Place::location)
+        val features = ResultPinClusters.group(points, zoom, keepVisible = keepVisible).map { group ->
             val locations = group.indices.map(points::get)
             val id = "result-cluster:${group.indices.first()}:${locations.hashCode()}"
             val count = group.indices.size.toString()
             members[id] = locations
             hidden += group.indices
-            point(group.center, mapOf("id" to id, "icon" to if (fuel) placeResultBadge(style, count, false, "search-cat-gas", cluster = true) else badge(style, "×$count", true, numbered = false),
-                "label" to "", "rank" to -100, "priority" to -100))
+            val leadIcon = if (fuel) "search-cat-gas" else resultIcon(places[group.indices.first()])
+            point(
+                group.center,
+                mapOf(
+                    "id" to id,
+                    "icon" to placeResultBadge(style, count, false, leadIcon, cluster = true),
+                    "label" to "",
+                    "rank" to -100,
+                    "priority" to -100,
+                ),
+            )
         }
         return features to hidden
     }
@@ -1293,6 +1307,14 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 }
                 visible(style, OpenMapStyle.HIKING, !native && s.hikingTrails && visibleTrailTiles[OutdoorRouteTiles.Mode.HIKING] == null)
                 visible(style, OpenMapStyle.CYCLING, !native && s.bikeTrails && visibleTrailTiles[OutdoorRouteTiles.Mode.CYCLING] == null)
+                if (!s.hikingTrails) {
+                    visible(style, OutdoorRouteTiles.Mode.HIKING.source, false)
+                    visible(style, OutdoorRouteTiles.Mode.HIKING.labels, false)
+                }
+                if (!s.bikeTrails) {
+                    visible(style, OutdoorRouteTiles.Mode.CYCLING.source, false)
+                    visible(style, OutdoorRouteTiles.Mode.CYCLING.labels, false)
+                }
                 visible(style, OpenMapStyle.HIKING_DETAIL, outdoorDetails && s.hikingTrails)
                 visible(style, OpenMapStyle.CYCLING_DETAIL, outdoorDetails && s.bikeTrails)
                 visible(style, OpenMapStyle.WALK_PATHS, !native && s.footpaths && !(outdoorDetails && s.hikingTrails))
@@ -1434,14 +1456,17 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
     }
 
+    private val inFlightPlaceTiles = mutableMapOf<String, Pair<LatLng, Job>>()
+    private var lastPlaceViewportCenter: LatLng? = null
+
     fun prefetchViewportPlaces(center: LatLng, zoom: Double, moving: Boolean = false) {
         if (model.showLayers || !center.isWebMercatorCoordinate()) return
         if (moving) {
             if (model.isGuiding || model.cruise != null || !AppSettings.googleMapPlaces || AppSettings.noGoogle) return
             val now = android.os.SystemClock.elapsedRealtime()
             if (now < nextMovingPlacesRequest) return
-            // Camera ticks run at display rate. Check coverage periodically and only fetch on exit.
-            nextMovingPlacesRequest = now + 540L
+            // Fast 180ms tick during pan: 0ms RAM cache paint + non-cancelling tile fetch.
+            nextMovingPlacesRequest = now + 180L
         } else if (model.glide.mapTouched) return
         val m = map ?: return
         loadGooglePlaces(m, center to zoom, moving)
@@ -1455,8 +1480,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val camera = model.visibleCamera?.invoke() ?: m.cameraPosition
         val zoom = target?.second ?: camera.zoom
         if (!googlePlacesEnabled() || zoom < ambientDotMinZoom() || !(driving || browsing) || model.tab != AppTab.MAP) {
-            if (!moving && googlePlacesJob?.isActive == true) {
+            if (!moving) {
                 googlePlacesJob?.cancel()
+                inFlightPlaceTiles.values.forEach { it.second.cancel() }
+                inFlightPlaceTiles.clear()
                 googleArea = null
             }
             return
@@ -1470,9 +1497,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             AppSettings.openMapPlaces -> listOf("gas stations", "pharmacy", "park", "hotel")
             else -> listOf("grocery store", "gas stations", "fast food", "bar", "pharmacy", "bakery", "park", "school", "hotel", "services")
         }
+        val needSecondary = secondaryTerms.isNotEmpty()
         val terms = primaryTerms + secondaryTerms
         if (terms.isEmpty()) return
         val center = target?.first ?: camera.target?.kite() ?: return
+        val prevCenter = lastPlaceViewportCenter
+        lastPlaceViewportCenter = center
         val span = if (driving) 5_500.0 else (10_500.0 / 2.0.pow(zoom - 13.5)).coerceIn(2_050.0, 10_500.0)
         val zoomBucket = AmbientPlacesCache.zoomBucket(zoom)
         val poiLimit = when (AppSettings.mapPoiDensity) {
@@ -1482,100 +1512,138 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
         val request = PlaceArea(center, terms, driving, zoomBucket)
         val previous = googleArea
-        val distance = if (driving) 1_100.0 else (span * 0.27).coerceIn(440.0, 1_300.0)
-        val radius = if (driving) 4_200.0 else (span * 0.88).coerceIn(1_790.0, 6_000.0)
-        val time = now()
-        fun compatible(area: PlaceArea) = area.driving == driving && area.terms.containsAll(terms)
-        fun nearby(area: PlaceArea) = compatible(area) && area.center.distanceTo(center) < distance &&
-            kotlin.math.abs(area.zoomBucket - zoomBucket) <= 1
-        if (previous?.let(::nearby) == true && (googlePlacesJob?.isActive == true || time < googleRetryAt)) return
-
-        googlePlacesJob?.cancel()
+        val radius = if (driving) 4_200.0 else (span * 0.92).coerceIn(1_850.0, 6_200.0)
         googleArea = request
-        val key = googlePlacesCache.keys.filter(::nearby).minByOrNull { it.center.distanceTo(center) }
-        val cached = googlePlacesCache[key]
+
         val old = googlePlaces.takeUnless { previous?.driving != driving }.orEmpty()
-        googlePlacesJob = scope.launch {
-            suspend fun publish(retained: List<Place>, fresh: List<Place>, settled: Boolean): List<Place> {
-                val built = withContext(Dispatchers.Default) {
-                    val visible = AmbientPlaces.merge(retained, fresh, center, radius, poiLimit)
-                    val feats = buildAmbientFeatures(visible)
-                    val names = if (settled && driving) AmbientPlaces.osmSuppressionNames(visible) else null
-                    Triple(visible, feats, names)
-                }
-                val (visible, feats, names) = built
-                if (googleArea == request && (googlePlaces !== visible || settled && !googleStreamSettled)) {
-                    googleStreamSettled = settled
-                    prebuiltGoogleSource = visible
-                    prebuiltGoogleFeatures = feats
-                    if (names != null) {
-                        cachedSuppressSource = visible
-                        cachedSuppressNames = names
-                    }
-                    googlePlaces = visible
-                    if (!driving || !viewportMoving) showGooglePlaces(map?.style?.takeIf { styleReady })
-                    else queueViewportRefresh(delayMillis = 80)
-                }
-                return visible
+
+        suspend fun publish(retained: List<Place>, fresh: List<Place>, settled: Boolean, anchor: LatLng = center): List<Place> {
+            val built = withContext(Dispatchers.Default) {
+                val visible = AmbientPlaces.merge(retained, fresh, anchor, radius, poiLimit)
+                val feats = buildAmbientFeatures(visible)
+                val names = if (settled && driving) AmbientPlaces.osmSuppressionNames(visible) else null
+                Triple(visible, feats, names)
             }
-            if (cached != null && cached.expiresAt > time) {
-                publish(old, cached.places, settled = true)
-                if (googleArea == request) googleRetryAt = cached.expiresAt
-                return@launch
-            }
-            // Instant 0 ms paint from persistent disk cache when revisiting or arriving at a prefetched area.
-            val diskHit = if (!driving) withContext(Dispatchers.IO) {
-                AmbientPlacesCache.lookup(context, center, zoomBucket, maxDistanceMeters = maxOf(distance * 1.6, span * 0.45))
-            } else null
-            val coversView = diskHit?.let { hit ->
-                hit.fresh && hit.places.asSequence().filter { it.location.distanceTo(center) <= radius * .55 }.take(8).count() >= 8
-            } == true
-            var shown = publish(old, diskHit?.places ?: cached?.places.orEmpty(), settled = coversView)
-            if (coversView) {
-                if (googleArea == request) {
-                    googleRetryAt = now() + 240_000
-                    googlePlacesCache[request] = PlaceBatch(shown, googleRetryAt)
+            val (visible, feats, names) = built
+            if (googlePlaces !== visible || (settled && !googleStreamSettled)) {
+                googleStreamSettled = settled
+                prebuiltGoogleSource = visible
+                prebuiltGoogleFeatures = feats
+                if (names != null) {
+                    cachedSuppressSource = visible
+                    cachedSuppressNames = names
                 }
-                return@launch
+                googlePlaces = visible
+                if (!driving || !viewportMoving) showGooglePlaces(map?.style?.takeIf { styleReady })
+                else queueViewportRefresh(delayMillis = 50)
             }
-            val found = ArrayList<Place>()
-            var publishedAt = 0L
-            var latestCount = 0
-            val batches = Channel<List<Place>>(terms.size)
-            val gate = Semaphore(4)
-            val primarySet = primaryTerms.toSet()
-            for (term in terms) launch(Dispatchers.IO, kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                val pageSize = if (term in primarySet) 50 else 35
-                val places = try {
-                    gate.withPermit { GoogleClient.shared.searchAmbient(term, center, span, pageSize = pageSize) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    emptyList()
-                }
-                batches.send(places)
-            }
-            repeat(terms.size) { batch ->
-                val chunk = batches.receive()
-                if (chunk.isNotEmpty()) found += chunk
-                val finished = batch == terms.lastIndex
-                val changed = found.size > latestCount
-                if (!finished && (!changed || now() - publishedAt < 175L)) return@repeat
-                publishedAt = now()
-                latestCount = found.size
-                shown = publish(shown, found, settled = finished)
-            }
-            if (googleArea != request) return@launch
-            googleRetryAt = now() + if (found.isEmpty()) 15_000 else 240_000
-            if (found.isNotEmpty()) {
-                googlePlacesCache[request] = PlaceBatch(shown, googleRetryAt)
-                while (googlePlacesCache.size > 12) {
-                    val oldest = googlePlacesCache.keys.firstOrNull() ?: break
-                    googlePlacesCache.remove(oldest)
-                }
-                if (!driving) launch(Dispatchers.IO) { AmbientPlacesCache.put(context, center, zoomBucket, shown, span) }
+            return visible
+        }
+
+        // 1. Instant 0 ms synchronous RAM spatial cache hit — renders immediately even while dragging/flinging!
+        val ramHit = if (!driving) AmbientPlacesCache.lookupSync(
+            context,
+            center,
+            zoomBucket,
+            maxDistanceMeters = maxOf(span * 0.65, 1_800.0),
+            needSecondary = needSecondary,
+        ) else null
+
+        if (ramHit != null && ramHit.places.isNotEmpty()) {
+            googlePlacesJob?.cancel()
+            googlePlacesJob = scope.launch {
+                publish(old, ramHit.places, settled = ramHit.fresh)
             }
         }
+
+        if (ramHit?.fresh == true) {
+            // Current tile is already fresh! Quietly pre-warm 1 neighbor tile in the pan direction when settled.
+            if (!moving && !driving && prevCenter != null && prevCenter.distanceTo(center) > 250.0) {
+                val dLat = center.lat - prevCenter.lat
+                val dLng = center.lng - prevCenter.lng
+                val ahead = LatLng((center.lat + dLat * 0.65).coerceIn(-85.0, 85.0), center.lng + dLng * 0.65)
+                val aheadKey = AmbientPlacesCache.tileKey(ahead, zoomBucket)
+                if (aheadKey !in inFlightPlaceTiles && AmbientPlacesCache.lookupSync(context, ahead, zoomBucket, 600.0)?.fresh != true) {
+                    val job = scope.launch(Dispatchers.IO) {
+                        try {
+                            AmbientPlacesCache.prefetch(context, ahead, span.coerceAtLeast(3_200.0))
+                        } finally {
+                            withContext(Dispatchers.Main.immediate) { inFlightPlaceTiles.remove(aheadKey) }
+                        }
+                    }
+                    inFlightPlaceTiles[aheadKey] = ahead to job
+                }
+            }
+            return
+        }
+
+        // 2. Cancel only stale far-away (>20 km) tile fetches; NEVER cancel nearby in-flight tiles on pan!
+        val staleKeys = inFlightPlaceTiles.entries
+            .filter { (_, pair) -> pair.first.distanceTo(center) > 20_000.0 }
+            .map { it.key }
+        staleKeys.forEach { k ->
+            inFlightPlaceTiles.remove(k)?.second?.cancel()
+        }
+
+        // 3. Tile-keyed non-cancelling fetch (Wave 1 fast core -> Wave 2 optional secondary).
+        val tileKey = if (driving) "drive:${AmbientPlacesCache.tileKey(center, 13)}"
+        else "${AmbientPlacesCache.tileKey(center, zoomBucket)}:${if (needSecondary) "s" else "p"}"
+        if (inFlightPlaceTiles[tileKey]?.second?.isActive == true) return
+
+        val tileFetchTerms = if (!driving && ramHit != null && !ramHit.hasSecondary && needSecondary && ramHit.places.size >= 12) {
+            // Wave 1 is already cached from lower zoom — only fetch Wave 2 secondary categories!
+            secondaryTerms
+        } else terms
+
+        val fetchJob = scope.launch {
+            try {
+                val found = ArrayList<Place>()
+                var publishedAt = 0L
+                var latestCount = 0
+                val batches = Channel<List<Place>>(tileFetchTerms.size)
+                val gate = Semaphore(8)
+                val primarySet = primaryTerms.toSet()
+                for (term in tileFetchTerms) launch(Dispatchers.IO, kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    val pageSize = if (term in primarySet) 45 else 30
+                    val places = try {
+                        gate.withPermit { GoogleClient.shared.searchAmbient(term, center, span, pageSize = pageSize) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                    batches.send(places)
+                }
+                var shown = ramHit?.places?.let { (it + old).distinctBy(Place::id) } ?: old
+                repeat(tileFetchTerms.size) { batch ->
+                    val chunk = batches.receive()
+                    if (chunk.isNotEmpty()) found += chunk
+                    val finished = batch == tileFetchTerms.lastIndex
+                    val changed = found.size > latestCount
+                    if (!finished && (!changed || now() - publishedAt < 45L)) return@repeat
+                    publishedAt = now()
+                    latestCount = found.size
+                    val liveCenter = lastPlaceViewportCenter ?: center
+                    if (liveCenter.distanceTo(center) <= maxOf(radius * 2.2, 8_000.0)) {
+                        shown = publish(shown, found, settled = finished, anchor = liveCenter)
+                    }
+                }
+                if (!driving) {
+                    val tilePlaces = AmbientPlaces.merge(ramHit?.places.orEmpty(), found, center, radius, 150)
+                    AmbientPlacesCache.put(context, center, zoomBucket, tilePlaces, span, hasSecondary = needSecondary)
+                }
+                if (found.isNotEmpty()) {
+                    googlePlacesCache[request] = PlaceBatch(shown, now() + 300_000)
+                    while (googlePlacesCache.size > 64) {
+                        val oldest = googlePlacesCache.keys.firstOrNull() ?: break
+                        googlePlacesCache.remove(oldest)
+                    }
+                }
+            } finally {
+                inFlightPlaceTiles.remove(tileKey)
+            }
+        }
+        inFlightPlaceTiles[tileKey] = center to fetchJob
     }
 
     private fun addVelaLayers(style: Style) {
@@ -2582,8 +2650,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (shownStopPins != key) {
             shownStopPins = key
             val ranks = search?.results?.mapIndexed { index, candidate -> candidate.place.id to index + 1 }?.toMap().orEmpty()
-            val (clusters, hidden) = resultClusterFeatures(style, results.map { it.place.location }, zoom,
-                stopPinClusters, fuel = isFuel)
+            val (clusters, hidden) = resultClusterFeatures(style, results.map { it.place }, zoom,
+                stopPinClusters, fuel = isFuel, keepVisible = activeIndex)
             setShape(style, StopSearch.PINS, clusters + results.indices.filter { it !in hidden }.map { index ->
                 feature(index, false, ranks[results[index].place.id] ?: index + 1)
             })
@@ -2610,10 +2678,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val numbered = OutdoorData.kind(model.query) == "fuel" || FuelPrices.isFuelRequest(model.query)
         val fuelQuotes = model.searchFuelQuotes
         val pickedResult = target?.id?.takeIf { pickedPlace && model.streetView == null && list.any { p -> p.id == it } }
+        val activeResult = list.indexOfFirst { it.id == pickedResult }.takeIf { it >= 0 }
         val pinsKey = ResultPinsKey(list, zoom, numbered, fuelQuotes)
         if (lastResultPinsKey != pinsKey) {
             lastResultPinsKey = pinsKey
-            val (clusters, hidden) = resultClusterFeatures(style, list.map(Place::location), zoom, browsePinClusters, fuel = numbered)
+            val (clusters, hidden) = resultClusterFeatures(style, list, zoom, browsePinClusters, fuel = numbered, keepVisible = activeResult ?: -1)
             setShape(style, "vela-results", clusters + list.mapIndexedNotNull { i, p ->
                 if (i in hidden) return@mapIndexedNotNull null
                 val isFuel = FuelPrices.isStation(p)
@@ -2623,7 +2692,6 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 point(p.location, mapOf("id" to p.id, "icon" to icon, "label" to label, "rank" to -i))
             })
         }
-        val activeResult = list.indexOfFirst { it.id == pickedResult }.takeIf { it >= 0 }
         publishResultSelection(style, SEARCH_SELECTED, activeResult?.let { i ->
             point(list[i].location, mapOf("id" to list[i].id, "icon" to
                 placeResultBadge(style, (i + 1).toString(), true, resultIcon(list[i]), fuelBubblePrice(list[i], fuelQuotes))))

@@ -14,7 +14,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.Compress
+import androidx.compose.material.icons.filled.Forest
 import androidx.compose.material.icons.filled.Pets
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.CarCrash
 import androidx.compose.material.icons.filled.Cloud
@@ -29,14 +32,20 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CarCrash
+import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Construction
+import androidx.compose.material.icons.rounded.Forest
+import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Report
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Traffic
 import androidx.compose.material.icons.rounded.Train
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WarningAmber
 import app.kite.core.TravelMode
 import app.kite.core.TrafficSpan
 import androidx.compose.ui.unit.Dp
@@ -100,10 +109,13 @@ internal fun warningSignLabel(kind: Overpass.ControlKind): String = when (kind) 
 }
 
 internal fun warningSignIcon(kind: Overpass.ControlKind): ImageVector = when (kind) {
-    Overpass.ControlKind.WILDLIFE, Overpass.ControlKind.ANIMALS -> Icons.Filled.Pets
+    Overpass.ControlKind.WILDLIFE -> Icons.Filled.Forest
+    Overpass.ControlKind.ANIMALS -> Icons.Filled.Pets
     Overpass.ControlKind.ROADWORKS -> Icons.Filled.Construction
     Overpass.ControlKind.SLIPPERY -> Icons.Filled.CarCrash
+    Overpass.ControlKind.BUMP -> Icons.Filled.Speed
     Overpass.ControlKind.CHILDREN -> Icons.Filled.ChildCare
+    Overpass.ControlKind.NARROW -> Icons.Filled.Compress
     else -> Icons.Filled.WarningAmber
 }
 
@@ -215,6 +227,12 @@ private fun m3RoadIcon(icon: ImageVector): ImageVector = when (icon) {
     Icons.Filled.Cloud -> Icons.Rounded.Cloud
     Icons.Filled.Construction -> Icons.Rounded.Construction
     Icons.Filled.Block -> Icons.Rounded.Block
+    Icons.Filled.Forest -> Icons.Rounded.Forest
+    Icons.Filled.Pets -> Icons.Rounded.Pets
+    Icons.Filled.ChildCare -> Icons.Rounded.ChildCare
+    Icons.Filled.Compress -> Icons.Rounded.Compress
+    Icons.Filled.Speed -> Icons.Rounded.Speed
+    Icons.Filled.WarningAmber -> Icons.Rounded.WarningAmber
     else -> icon
 }
 

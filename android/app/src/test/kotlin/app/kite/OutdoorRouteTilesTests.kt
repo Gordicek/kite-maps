@@ -4,6 +4,7 @@ import app.kite.core.LatLng
 import org.junit.Test
 import org.maplibre.geojson.LineString
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class OutdoorRouteTilesTests {
@@ -23,7 +24,7 @@ class OutdoorRouteTilesTests {
         assertTrue(point.longitude() in 17.2..17.4)
         assertTrue(point.latitude() in 50.0..50.2)
         assertEquals("blue", features.last().getStringProperty("trailColor"))
-        assertEquals("━", features.last().getStringProperty("label"))
+        assertNull(features.last().getStringProperty("label"))
     }
 
     @Test fun onlyLocalTilesAreLoadedAroundTheVisibleViewport() {

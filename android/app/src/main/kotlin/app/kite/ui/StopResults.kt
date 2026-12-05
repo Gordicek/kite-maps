@@ -110,8 +110,7 @@ internal fun StopResultCard(
     val fuel = FuelPrices.isFuelRequest(search.query) && FuelPrices.isStation(place)
     val distance = when {
         search.parking -> "${Fmt.distance(candidate.offset)} from destination"
-        fuel -> candidate.ahead?.let { kt("Near your route", "Poblíž trasy") }
-        else -> candidate.ahead?.let { "${Fmt.distance(it)} ahead" }
+        else -> candidate.ahead?.let { kt("${Fmt.distance(it)} ahead", "${Fmt.distance(it)} před vámi") }
     }
     val detour = search.detours[place.id]?.let { seconds ->
         if (fuel) kt("Est. +${kotlin.math.ceil(seconds / 60).toInt()} min", "Odhad +${kotlin.math.ceil(seconds / 60).toInt()} min")

@@ -81,13 +81,13 @@ fun LayersSheet(
         kt("Police heat map", "Mapa policejních hlášení"), wide = true, available = !s.noGoogle)) else emptyList()
     val paths = listOf(
         LayerCard(MapLayer.HIKING, Icons.Filled.Hiking, kt("Hiking routes", "Turistické trasy")),
-        LayerCard(MapLayer.HORIZON_PEAKS, Icons.Filled.Landscape, kt("Horizon Peaks", "Vrcholy na obzoru"),
-            available = s.horizonPeaksEnabled),
         LayerCard(MapLayer.CYCLING, Icons.Filled.PedalBike, kt("Cycling routes", "Cyklistické trasy")),
-        LayerCard(MapLayer.TRANSIT, Icons.Filled.Tram, kt("Public transport", "Veřejná doprava")),
         LayerCard(MapLayer.FOOTPATHS, Icons.Filled.DirectionsWalk, kt("Footpaths", "Chodníky")),
         LayerCard(MapLayer.CYCLEWAYS, Icons.Filled.PedalBike, kt("Cycleways", "Cyklostezky")),
-        LayerCard(MapLayer.STREET_VIEW, Icons.Filled.Streetview, kt("Street View lines", "Street View pokrytí"), available = !s.noGoogle),
+        LayerCard(MapLayer.TRANSIT, Icons.Filled.Tram, kt("Public transport", "Veřejná doprava")),
+        LayerCard(MapLayer.HORIZON_PEAKS, Icons.Filled.Landscape, kt("Horizon Peaks", "Vrcholy na obzoru"),
+            available = s.horizonPeaksEnabled),
+        LayerCard(MapLayer.STREET_VIEW, Icons.Filled.Streetview, kt("Street View lines", "Street View pokrytí"), wide = true, available = !s.noGoogle),
     )
     val details = listOf(
         LayerCard(MapLayer.BUILDINGS, Icons.Filled.Apartment, kt("3D buildings", "3D budovy"), available = !s.satellite),
@@ -455,10 +455,13 @@ private fun LayerThumbnail(
     layer: MapLayer?, glyph: ImageVector?, dark: Boolean, basemap: Boolean, satellite: Boolean, modifier: Modifier,
 ) {
     val ink = when (layer) {
-        MapLayer.TRAFFIC, MapLayer.REPORTS, MapLayer.POLICE_HEAT -> Color(0xFFC64F41)
+        MapLayer.TRAFFIC -> Color(0xFF2E9B6F)
+        MapLayer.REPORTS, MapLayer.POLICE_HEAT -> Color(0xFFD97706)
         MapLayer.TRANSIT -> Color(0xFF6855AE)
-        MapLayer.HIKING, MapLayer.TREES, MapLayer.OSM_PLACES -> Color(0xFF277157)
-        MapLayer.CYCLING, MapLayer.CYCLEWAYS, MapLayer.STREET_VIEW -> Color(0xFF007D91)
+        MapLayer.HIKING -> Color(0xFFD14343)
+        MapLayer.TREES, MapLayer.OSM_PLACES -> Color(0xFF277157)
+        MapLayer.CYCLING, MapLayer.CYCLEWAYS -> Color(0xFF15803D)
+        MapLayer.STREET_VIEW -> Color(0xFF0284C7)
         MapLayer.RADAR, null -> Color(0xFF365B96)
         MapLayer.HILLSHADE, MapLayer.TERRAIN_3D, MapLayer.HORIZON_PEAKS -> Color(0xFF52715B)
         MapLayer.LAMPS -> Color(0xFF866525)
@@ -478,11 +481,11 @@ private fun LayerThumbnail(
             width = (width.dp).toPx(), cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round,
             pathEffect = if (dash) androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())) else null,
         )
-        val land = if (satellite) Color(0xFF515A45) else if (dark) Color(0xFF27303B) else Color(0xFFEDEAE2)
-        val water = if (dark) Color(0xFF315467) else Color(0xFF99CDD8)
-        val park = if (satellite) Color(0xFF2C4938) else if (dark) Color(0xFF365649) else Color(0xFFAFCCB2)
-        val street = if (satellite) Color(0xFF9B9284) else if (dark) Color(0xFF8995A1) else Color(0xFFFFFCF6)
-        val casing = if (dark) Color(0xFF414D5E) else Color(0xFFC7CBCB)
+        val land = if (satellite) Color(0xFF24342D) else if (dark) Color(0xFF242D38) else Color(0xFFEDEAE2)
+        val water = if (satellite) Color(0xFF1B3A4B) else if (dark) Color(0xFF2B4B5E) else Color(0xFF99CDD8)
+        val park = if (satellite) Color(0xFF1F4232) else if (dark) Color(0xFF2E4B3E) else Color(0xFFAFCCB2)
+        val street = if (satellite) Color(0xFF7D857B) else if (dark) Color(0xFF7D8996) else Color(0xFFFFFCF6)
+        val casing = if (satellite) Color(0xFF1A2520) else if (dark) Color(0xFF3A4656) else Color(0xFFC7CBCB)
         val river = Path().apply {
             moveTo(w * .25f, -.06f * h)
             cubicTo(w * .67f, h * .30f, w * .05f, h * .58f, w * .34f, h * 1.10f)
@@ -505,14 +508,15 @@ private fun LayerThumbnail(
                 quadraticTo(w * .81f, y + h * .35f, w * 1.05f, y + h * .19f)
             }
         }
-        val footpath = path(listOf(p(.22f, .98f), p(.47f, .77f), p(.44f, .40f), p(.76f, .02f)))
+        val footpath = path(listOf(p(.20f, .92f), p(.46f, .70f), p(.44f, .38f), p(.78f, .10f)))
         val radarBrush = androidx.compose.ui.graphics.Brush.radialGradient(
             .15f to Color(0xEAD2638B), .36f to Color(0xDCECB755), .59f to Color(0xBE53B99B),
             .77f to Color(0x8B509BD3), 1f to Color.Transparent, center = p(.61f, .41f), radius = w * .57f,
         )
-        val roof = path(listOf(p(.43f, .35f), p(.66f, .23f), p(.88f, .33f), p(.64f, .46f)), closed = true)
-        val leftWall = path(listOf(p(.43f, .35f), p(.64f, .46f), p(.64f, .78f), p(.43f, .67f)), closed = true)
-        val rightWall = path(listOf(p(.64f, .46f), p(.88f, .33f), p(.88f, .65f), p(.64f, .78f)), closed = true)
+        val roof = path(listOf(p(.42f, .36f), p(.65f, .24f), p(.87f, .34f), p(.63f, .47f)), closed = true)
+        val leftWall = path(listOf(p(.42f, .36f), p(.63f, .47f), p(.63f, .78f), p(.42f, .67f)), closed = true)
+        val rightWall = path(listOf(p(.63f, .47f), p(.87f, .34f), p(.87f, .65f), p(.63f, .78f)), closed = true)
+        val cubeShadow = path(listOf(p(.63f, .78f), p(.87f, .65f), p(.98f, .72f), p(.74f, .85f)), closed = true)
         onDrawBehind {
             drawRect(if (landscape) park else land)
             if (landscape) {
@@ -520,44 +524,63 @@ private fun LayerThumbnail(
                     if (layer == MapLayer.TERRAIN_3D || layer == MapLayer.HILLSHADE) {
                         drawPath(line, if (dark) Color(0xFF263F3C) else Color(0xFF86AA91), style = stroke(6f))
                     }
-                    drawPath(line, if (dark) Color(0xFF597264) else Color(0xFFD8E6CB), style = stroke(if (i % 3 == 0) 1.6f else .8f))
+                    drawPath(line, if (dark) Color(0xFF597264) else Color(0xFFD8E6CB), style = stroke(if (i % 3 == 0) 1.5f else .8f))
                 }
             } else {
                 for (block in blocks) drawPath(block, park)
                 for (i in 0..3) drawLine(casing, p(.38f + i * .12f, .01f), p(.53f + i * .14f, .98f), strokeWidth = 1.dp.toPx())
-                drawPath(river, water, style = stroke(if (basemap && !satellite) 18f else 10f))
-                drawPath(cross, casing, style = stroke(8f))
-                drawPath(cross, street, style = stroke(5.5f))
-            }
-            drawPath(arterial, casing, style = stroke(if (satellite) 18f else 10f))
-            drawPath(arterial, street, style = stroke(if (satellite) 14f else 7f))
-            if (satellite) {
-                drawPath(arterial, Color(0xFFCFC5AD), style = stroke(1f, dash = true))
-                drawPath(cross, Color(0xFFBEB196), style = stroke(1f, dash = true))
+                drawPath(river, water, style = stroke(if (basemap && !satellite) 10f else 8f))
+                drawPath(cross, casing, style = stroke(if (basemap) 6.5f else 6f))
+                drawPath(cross, street, style = stroke(if (basemap) 4.2f else 4f))
+                if (layer != MapLayer.BUILDINGS) {
+                    drawPath(arterial, casing, style = stroke(if (basemap) 8.5f else 7.5f))
+                    drawPath(arterial, street, style = stroke(if (basemap) 5.8f else 5f))
+                }
+                if (satellite) {
+                    drawPath(arterial, Color(0xFFA8B09E), style = stroke(0.9f, dash = true))
+                    drawPath(cross, Color(0xFF9AA391), style = stroke(0.9f, dash = true))
+                }
             }
             when (layer) {
                 MapLayer.TRAFFIC -> {
-                    drawPath(arterial, Color(0xFF38A780), style = stroke(4f))
-                    drawLine(Color(0xFFF0B24A), p(.29f, .61f), p(.56f, .50f), 4.dp.toPx(), StrokeCap.Round)
-                    drawLine(Color(0xFFCF5148), p(.56f, .50f), p(.89f, .35f), 4.dp.toPx(), StrokeCap.Round)
+                    drawPath(arterial, Color(0xFF38A780), style = stroke(3.8f))
+                    drawLine(Color(0xFFF0B24A), p(.29f, .61f), p(.56f, .50f), 3.8.dp.toPx(), StrokeCap.Round)
+                    drawLine(Color(0xFFCF5148), p(.56f, .50f), p(.89f, .35f), 3.8.dp.toPx(), StrokeCap.Round)
                 }
                 MapLayer.TRANSIT -> {
-                    drawPath(cross, ink, style = stroke(4f))
+                    drawPath(cross, ink, style = stroke(3.6f))
                     drawPath(arterial, Color(0xFF2688A7), style = stroke(3f))
                     for (at in listOf(p(.21f, .65f), p(.61f, .47f), p(.81f, .94f))) {
-                        drawCircle(ink, 3.8.dp.toPx(), at)
-                        drawCircle(Color.White, 2.2.dp.toPx(), at)
+                        drawCircle(ink, 3.6.dp.toPx(), at)
+                        drawCircle(Color.White, 2.0.dp.toPx(), at)
                     }
                 }
-                MapLayer.HIKING, MapLayer.FOOTPATHS, MapLayer.CYCLEWAYS -> drawPath(footpath, ink, style = stroke(3.2f, true))
-                MapLayer.CYCLING, MapLayer.STREET_VIEW -> {
-                    drawPath(cross, ink, style = stroke(3.2f))
-                    drawPath(arterial, Color(0xFF42A5CB), style = stroke(3.2f))
+                MapLayer.HIKING -> {
+                    drawPath(footpath, Color.White.copy(alpha = 0.7f), style = stroke(4.6f, true))
+                    drawPath(footpath, Color(0xFFD14343), style = stroke(2.8f, true))
+                }
+                MapLayer.FOOTPATHS -> drawPath(footpath, Color(0xFF277157), style = stroke(2.8f, true))
+                MapLayer.CYCLING, MapLayer.CYCLEWAYS -> {
+                    drawPath(arterial, Color(0xFF15803D), style = stroke(3.2f, true))
+                    drawPath(cross, Color(0xFF22C55E), style = stroke(2.6f, true))
+                }
+                MapLayer.STREET_VIEW -> {
+                    drawPath(cross, Color(0xFF0EA5E9), style = stroke(3.2f))
+                    drawPath(arterial, Color(0xFF0284C7), style = stroke(3.4f))
+                    drawCircle(Color(0xFF38BDF8).copy(alpha = 0.35f), 6.dp.toPx(), p(.60f, .47f))
+                    drawCircle(Color.White, 2.4.dp.toPx(), p(.60f, .47f))
                 }
                 MapLayer.BUILDINGS -> {
-                    drawPath(leftWall, Color(0xFF8A96AA))
-                    drawPath(rightWall, Color(0xFF627189))
-                    drawPath(roof, Color(0xFFCEDEE9))
+                    drawPath(cubeShadow, Color.Black.copy(alpha = if (dark) 0.38f else 0.16f))
+                    drawPath(leftWall, if (dark) Color(0xFF475569) else Color(0xFF8A96AA))
+                    drawPath(rightWall, if (dark) Color(0xFF334155) else Color(0xFF627189))
+                    drawPath(roof, if (dark) Color(0xFF94A3B8) else Color(0xFFCEDEE9))
+                }
+                MapLayer.REPORTS -> {
+                    for ((at, dotCol) in listOf(p(.35f, .54f) to Color(0xFFF59E0B), p(.66f, .40f) to Color(0xFFEF4444), p(.78f, .72f) to Color(0xFF3B82F6))) {
+                        drawCircle(Color.White, 5.2.dp.toPx(), at)
+                        drawCircle(dotCol, 3.8.dp.toPx(), at)
+                    }
                 }
                 MapLayer.RADAR, MapLayer.POLICE_HEAT -> drawRect(radarBrush)
                 MapLayer.TREES -> for (at in listOf(p(.5f, .28f), p(.68f, .20f), p(.77f, .34f), p(.32f, .40f))) {
@@ -568,11 +591,19 @@ private fun LayerThumbnail(
             }
         }
     }) {
-        if (glyph != null && layer !in setOf(MapLayer.TRAFFIC, MapLayer.BUILDINGS, MapLayer.HILLSHADE, MapLayer.RADAR)) {
-            Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(23.dp)
-                .background(ink, RoundedCornerShape(7.dp)).border(1.dp, Color.White.copy(alpha = .8f), RoundedCornerShape(7.dp)),
-                contentAlignment = Alignment.Center) {
-                Icon(glyph, null, Modifier.size(14.dp), tint = Color.White)
+        // Place clean circular micro-badge at BottomStart so it NEVER collides with the active checkmark at TopEnd!
+        if (glyph != null) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(5.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(ink)
+                    .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(glyph, null, Modifier.size(13.dp), tint = Color.White)
             }
         }
     }

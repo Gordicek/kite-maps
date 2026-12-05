@@ -1,27 +1,32 @@
 package app.kite.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
@@ -201,7 +206,7 @@ private fun PipGuidance(
                         )
                     } else {
                         val icon = maneuver?.type?.let(::maneuverIcon)
-                            ?: if (transit != null) Icons.Filled.DirectionsTransit else Icons.Filled.Navigation
+                            ?: if (transit) Icons.Filled.DirectionsTransit else Icons.Filled.Navigation
                         Icon(icon, null, tint = iconInk, modifier = Modifier.size(arrowBoxSize * 0.72f))
                     }
                 }
@@ -251,28 +256,28 @@ private fun PipGuidance(
         val metrics = if (minimal) emptyList() else listOfNotNull(
             eta?.takeIf { AppSettings.pipShowEta },
             speed?.takeIf { AppSettings.pipShowSpeed },
-            limit?.takeIf { AppSettings.pipShowSpeedLimit }?.let { kt("Limit $it", "Limit $it") },
+            limit?.takeIf { AppSettings.pipShowSpeedLimit }?.let { "($it)" },
             remaining?.takeIf { AppSettings.pipShowRemaining },
         )
         if (attribution) {
             Box(Modifier.align(if (cardAtBottom) Alignment.TopStart else Alignment.BottomStart)
-                .padding(start = 4.dp, top = if (cardAtBottom && metrics.isNotEmpty()) 25.dp else 4.dp,
-                    bottom = if (!cardAtBottom && metrics.isNotEmpty()) 25.dp else 4.dp)) {
+                .padding(start = 5.dp, top = if (cardAtBottom && metrics.isNotEmpty()) 28.dp else 4.dp,
+                    bottom = if (!cardAtBottom && metrics.isNotEmpty()) 28.dp else 4.dp)) {
                 MapboxAttribution(compact = true)
             }
         }
         if (metrics.isNotEmpty()) {
             Surface(
                 modifier = Modifier.align(if (cardAtBottom) Alignment.TopEnd else Alignment.BottomEnd)
-                    .padding(4.dp).widthIn(max = (maxWidth - 8.dp).coerceAtLeast(1.dp)),
-                color = drivePanel, shape = cardShape, border = cardBorder,
+                    .padding(5.dp).widthIn(max = (maxWidth - 10.dp).coerceAtLeast(1.dp)),
+                color = drivePanel.copy(alpha = 0.94f), shape = CircleShape, border = cardBorder,
             ) {
-                val label = metrics.joinToString("  ·  ")
-                val fontSize = minOf(if (compact) 11f else 13f,
-                    ((maxWidth.value - 20f) / (label.length * 0.52f)).coerceAtLeast(9f))
-                Text(label, color = driveInk, fontWeight = FontWeight.SemiBold, fontSize = fontSize.sp,
-                    lineHeight = (fontSize + 2).sp, overflow = TextOverflow.Ellipsis, maxLines = 2,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                val label = metrics.joinToString(" · ")
+                val fontSize = minOf(if (compact) 10.5f else 12f,
+                    ((maxWidth.value - 22f) / (label.length * 0.56f)).coerceAtLeast(9.5f))
+                Text(label, color = driveInk, fontWeight = FontWeight.Bold, fontSize = fontSize.sp,
+                    lineHeight = (fontSize + 2).sp, overflow = TextOverflow.Ellipsis, maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp))
             }
         }
     }
@@ -281,75 +286,287 @@ private fun PipGuidance(
 @Composable
 internal fun PipStudio(close: () -> Unit) {
     val settings = AppSettings
+    val wide = settings.widePip
+    val preview = remember {
+        Maneuver(ManeuverType.TURN_RIGHT, "", LatLng(49.938, 17.902), 240.0, 1000.0,
+            lanes = listOf(Lane(listOf("straight"), false), Lane(listOf("right"), true)))
+    }
+    val dark = LocalDark.current
+    val routeColor = interfaceAccent
+
     TripSheet(kt("Picture-in-picture studio", "Studio obrazu v obraze"), kt("Done", "Hotovo"), close) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val wide = settings.widePip
-            val preview = remember {
-                Maneuver(ManeuverType.TURN_RIGHT, "", LatLng(49.938, 17.902), 240.0, 1000.0,
-                    lanes = listOf(Lane(listOf("straight"), false), Lane(listOf("right"), true)))
-            }
-            val theme = LocalDark.current
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Box(Modifier.width(if (wide) 248.dp else 158.dp).aspectRatio(if (wide) 1.6f else .625f)
-                    .clip(RoundedCornerShape(18.dp)).background(interfaceSurface)) {
-                    RenderedMapPreview(mapPalette(theme), theme, Modifier.fillMaxSize())
-                    PipGuidance(preview, "240 m", kt("Turn right", "Odboč doprava"), preview.lanes, "16:42",
-                        if (Fmt.metric) "73 km/h" else "45 mph", if (Fmt.metric) "90" else "55",
-                        if (Fmt.metric) "18 km" else "11 mi")
+        Column(Modifier.fillMaxSize()) {
+            // Pinned live PiP preview stage — stays visible while scrolling settings below!
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(interfaceGround)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    Modifier
+                        .width(if (wide) 264.dp else 156.dp)
+                        .aspectRatio(if (wide) 1.62f else 0.68f)
+                        .shadow(10.dp, RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(interfaceSurface)
+                        .border(1.5.dp, interfaceAccent.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
+                ) {
+                    RenderedMapPreview(mapPalette(dark), dark, Modifier.fillMaxSize())
+                    // Authentic mini route line & vehicle chevron so preview reflects real driving PiP
+                    Canvas(Modifier.fillMaxSize()) {
+                        val cx = size.width * 0.52f
+                        val startY = size.height * 0.86f
+                        val turnY = size.height * 0.56f
+                        val path = Path().apply {
+                            moveTo(cx, startY)
+                            lineTo(cx, turnY + 12.dp.toPx())
+                            quadraticTo(cx, turnY, cx + 14.dp.toPx(), turnY)
+                            lineTo(size.width * 0.92f, turnY)
+                        }
+                        drawPath(path, Color.Black.copy(alpha = 0.35f), style = Stroke(8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        drawPath(path, routeColor, style = Stroke(5.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        val puckY = size.height * (if (settings.pipCardAtBottom) 0.44f else 0.78f)
+                        drawCircle(Color.White, 8.dp.toPx(), Offset(cx, puckY))
+                        drawCircle(routeColor, 5.5.dp.toPx(), Offset(cx, puckY))
+                    }
+                    PipGuidance(
+                        preview,
+                        "240 m",
+                        kt("Turn right", "Odbočte vpravo"),
+                        preview.lanes,
+                        "16:42",
+                        if (Fmt.metric) "73 km/h" else "45 mph",
+                        if (Fmt.metric) "90" else "55",
+                        if (Fmt.metric) "18 km" else "11 mi",
+                    )
+                }
+
+                // Window aspect ratio segmented pill
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(interfaceChip)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(
+                        true to kt("Wide (16:10)", "Široké (16:10)"),
+                        false to kt("Portrait", "Na výšku"),
+                    ).forEach { (isWide, label) ->
+                        val active = wide == isWide
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(if (active) interfaceAccent else Color.Transparent)
+                                .clickable { settings.widePip = isWide }
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                label,
+                                color = if (active) interfaceOnAccent else secondaryText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                 }
             }
-            SettingsGroup(kt("Layout", "Rozložení")) {
-                ToggleRow(kt("Wide window", "Široké okno"), Icons.Filled.CropLandscape, 0x2563EB, wide) { settings.widePip = it }
-                RowDivider()
-                ToggleRow(kt("Minimal mode", "Minimální režim"), Icons.Filled.Minimize, 0x2563EB, settings.pipMinimal) { settings.pipMinimal = it }
+            HorizontalDivider(color = secondaryText.copy(alpha = 0.14f))
+
+            // Scrollable Material 3 customization controls
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // One-tap presets
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        kt("QUICK PRESETS", "RYCHLÉ PŘEDVOLBY"),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = secondaryText,
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PipPresetChip(kt("Minimal", "Minimální"), Icons.Filled.Minimize, settings.pipMinimal) {
+                            settings.pipMinimal = true
+                        }
+                        PipPresetChip(
+                            kt("Compact", "Kompaktní"),
+                            Icons.Filled.CropFree,
+                            !settings.pipMinimal && !settings.pipShowLanes && settings.pipShowEta && !settings.pipShowRemaining,
+                        ) {
+                            settings.pipMinimal = false
+                            settings.pipTurnText = true
+                            settings.pipShowLanes = false
+                            settings.pipShowEta = true
+                            settings.pipShowSpeed = true
+                            settings.pipShowSpeedLimit = false
+                            settings.pipShowRemaining = false
+                            settings.pipLargeText = false
+                        }
+                        PipPresetChip(
+                            kt("Classic", "Klasický"),
+                            Icons.Filled.Navigation,
+                            !settings.pipMinimal && settings.pipShowLanes && settings.pipShowEta && settings.pipShowSpeed && !settings.pipShowRemaining,
+                        ) {
+                            settings.pipMinimal = false
+                            settings.pipTurnText = true
+                            settings.pipShowLanes = true
+                            settings.pipShowEta = true
+                            settings.pipShowSpeed = true
+                            settings.pipShowSpeedLimit = true
+                            settings.pipShowRemaining = false
+                            settings.pipLargeText = false
+                        }
+                        PipPresetChip(
+                            kt("Full HUD", "Kompletní"),
+                            Icons.Filled.Dashboard,
+                            !settings.pipMinimal && settings.pipShowLanes && settings.pipShowEta && settings.pipShowSpeed && settings.pipShowSpeedLimit && settings.pipShowRemaining,
+                        ) {
+                            settings.pipMinimal = false
+                            settings.pipTurnText = true
+                            settings.pipShowLanes = true
+                            settings.pipShowEta = true
+                            settings.pipShowSpeed = true
+                            settings.pipShowSpeedLimit = true
+                            settings.pipShowRemaining = true
+                        }
+                    }
+                }
+
+                SettingsGroup(kt("Layout", "Rozložení")) {
+                    ToggleRow(kt("Minimal mode", "Minimální režim"), Icons.Filled.Minimize, 0x6366F1, settings.pipMinimal) { settings.pipMinimal = it }
+                    if (!settings.pipMinimal) {
+                        RowDivider()
+                        ToggleRow(kt("Instruction card at bottom", "Pokyn dole"), Icons.Filled.VerticalAlignBottom, 0x0EA5E9,
+                            settings.pipCardAtBottom) { settings.pipCardAtBottom = it }
+                        RowDivider()
+                        ToggleRow(kt("Larger distance text", "Větší text vzdálenosti"), Icons.Filled.TextFields, 0x8B5CF6,
+                            settings.pipLargeText) { settings.pipLargeText = it }
+                    }
+                }
+
                 if (!settings.pipMinimal) {
-                    RowDivider()
-                    ToggleRow(kt("Instruction card at the bottom", "Pokyn dole"), Icons.Filled.VerticalAlignBottom, 0x2563EB,
-                        settings.pipCardAtBottom) { settings.pipCardAtBottom = it }
-                    RowDivider()
-                    ToggleRow(kt("Larger text", "Větší text"), Icons.Filled.TextFields, 0x2563EB,
-                        settings.pipLargeText) { settings.pipLargeText = it }
+                    SettingsGroup(kt("Visible information", "Zobrazené údaje")) {
+                        ToggleRow(kt("Turn instructions", "Text pokynu"), Icons.Filled.TurnRight, 0x0F766E, settings.pipTurnText) { settings.pipTurnText = it }
+                        RowDivider()
+                        ToggleRow(kt("Lane guidance", "Jízdní pruhy"), Icons.Filled.AltRoute, 0x0284C7, settings.pipShowLanes) { settings.pipShowLanes = it }
+                        RowDivider()
+                        ToggleRow(kt("Arrival time (ETA)", "Čas příjezdu"), Icons.Filled.Schedule, 0x16A34A, settings.pipShowEta) { settings.pipShowEta = it }
+                        RowDivider()
+                        ToggleRow(kt("Current speed", "Aktuální rychlost"), Icons.Filled.Speed, 0x2563EB, settings.pipShowSpeed) { settings.pipShowSpeed = it }
+                        RowDivider()
+                        ToggleRow(kt("Speed limit", "Rychlostní limit"), Icons.Filled.DoNotDisturbOn, 0xDC2626, settings.pipShowSpeedLimit) { settings.pipShowSpeedLimit = it }
+                        RowDivider()
+                        ToggleRow(kt("Remaining distance", "Zbývající vzdálenost"), Icons.Filled.Straighten, 0xD97706,
+                            settings.pipShowRemaining) { settings.pipShowRemaining = it }
+                    }
+
+                    SettingsGroup(kt("Card & arrow style", "Styl karty a šipky")) {
+                        PipHorizontalStylePicker(
+                            title = kt("Card style", "Styl karty"),
+                            selected = settings.pipCardStyle,
+                            values = GuidanceCardStyle.entries,
+                            label = GuidanceCardStyle::displayName,
+                            onSelect = { settings.pipCardStyle = it },
+                        )
+                        RowDivider()
+                        PipHorizontalStylePicker(
+                            title = kt("Arrow style", "Styl šipky"),
+                            selected = settings.pipArrowStyle,
+                            values = TurnArrowStyle.entries,
+                            label = TurnArrowStyle::displayName,
+                            onSelect = { settings.pipArrowStyle = it },
+                        )
+                    }
                 }
-            }
-            if (!settings.pipMinimal) {
-                SettingsGroup(kt("Visible information", "Zobrazené údaje")) {
-                    ToggleRow(kt("Turn instructions", "Text pokynu"), Icons.Filled.TurnRight, 0x2563EB, settings.pipTurnText) { settings.pipTurnText = it }
-                    RowDivider()
-                    ToggleRow(kt("Lane guidance", "Doporučené jízdní pruhy"), Icons.Filled.AltRoute, 0x2563EB, settings.pipShowLanes) { settings.pipShowLanes = it }
-                    RowDivider()
-                    ToggleRow(kt("Arrival time", "Čas příjezdu"), Icons.Filled.Schedule, 0x2563EB, settings.pipShowEta) { settings.pipShowEta = it }
-                    RowDivider()
-                    ToggleRow(kt("Current speed", "Aktuální rychlost"), Icons.Filled.Speed, 0x2563EB, settings.pipShowSpeed) { settings.pipShowSpeed = it }
-                    RowDivider()
-                    ToggleRow(kt("Speed limit", "Rychlostní limit"), Icons.Filled.Speed, 0x2563EB, settings.pipShowSpeedLimit) { settings.pipShowSpeedLimit = it }
-                    RowDivider()
-                    ToggleRow(kt("Remaining distance", "Zbývající vzdálenost"), Icons.Filled.Straighten, 0x2563EB,
-                        settings.pipShowRemaining) { settings.pipShowRemaining = it }
-                }
-                SettingsGroup(kt("Card and arrow", "Karta a šipka")) {
-                    PipStyleChoices(kt("Card style", "Styl karty"), settings.pipCardStyle,
-                        GuidanceCardStyle.entries, GuidanceCardStyle::displayName) { settings.pipCardStyle = it }
-                    RowDivider()
-                    PipStyleChoices(kt("Arrow style", "Styl šipky"), settings.pipArrowStyle,
-                        TurnArrowStyle.entries, TurnArrowStyle::displayName) { settings.pipArrowStyle = it }
-                }
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
 }
 
 @Composable
-private fun <T> PipStyleChoices(title: String, selected: T?, values: List<T>, label: (T) -> String, set: (T?) -> Unit) {
-    var open by remember { androidx.compose.runtime.mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-        OutlinedButton({ open = true }, Modifier.fillMaxWidth()) {
-            Text(title, Modifier.weight(1f))
-            Text(selected?.let(label) ?: kt("From navigation", "Z navigace"))
-        }
-        DropdownMenu(open, { open = false }) {
-            DropdownMenuItem({ Text(kt("From navigation", "Z navigace")) }, { set(null); open = false })
-            for (value in values) DropdownMenuItem({ Text(label(value)) }, { set(value); open = false })
+private fun PipPresetChip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, active: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) interfaceAccent else interfaceSheet)
+            .border(1.dp, if (active) interfaceAccent else secondaryText.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(icon, null, tint = if (active) interfaceOnAccent else interfaceAccentText, modifier = Modifier.size(16.dp))
+        Text(
+            label,
+            color = if (active) interfaceOnAccent else primaryText,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
+private fun <T> PipHorizontalStylePicker(
+    title: String,
+    selected: T?,
+    values: List<T>,
+    label: (T) -> String,
+    onSelect: (T?) -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = primaryText)
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val inheritActive = selected == null
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(if (inheritActive) interfaceAccent else interfaceChip)
+                    .clickable { onSelect(null) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    kt("From navigation", "Z navigace"),
+                    color = if (inheritActive) interfaceOnAccent else primaryText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            values.forEach { value ->
+                val active = selected == value
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(if (active) interfaceAccent else interfaceChip)
+                        .clickable { onSelect(value) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        label(value),
+                        color = if (active) interfaceOnAccent else primaryText,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    )
+                }
+            }
         }
     }
 }

@@ -95,10 +95,11 @@ object Overpass {
     private fun stopNodes(filter: String) =
         """node["highway"="stop"]$filter;node["traffic_sign"~"$STOP_SIGN_TAG",i]$filter;"""
 
-    private const val WARNING_TAG = """(^|[;,]) *(CZ:A(6[abc]|7b|8|12b|13|14|15))($|[;,]|\[)"""
+    private const val WARNING_TAG = """(^|[;,]) *(CZ:A(6[abc]|7b|8|12b|13|14|15)|SK:A(6[abc]|7b|8|12b|13|14|15)|DE:(112|114|120|121|123|136|142(-10|-20)?))($|[;,]|\[)"""
     private val warningTag = Regex(WARNING_TAG, RegexOption.IGNORE_CASE)
+    private const val HAZARD_TAG = """^(animal_crossing|wildlife|deer|livestock|animals|roadworks|construction|slippery_road|slippery|children|school_zone|narrow|road_narrows|bump|hump)$"""
 
-    private val sectionPanel = Regex("""(?:^|[;,])\s*CZ:E4\[\s*(\d+(?:[.,]\d+)?)\s*(km|m)\s*\]""", RegexOption.IGNORE_CASE)
+    private val sectionPanel = Regex("""(?:^|[;,])\s*(?:CZ|SK):E4\[\s*(\d+(?:[.,]\d+)?)\s*(km|m)\s*\]""", RegexOption.IGNORE_CASE)
 
     private fun warningLength(signs: String): Double? {
         val panel = sectionPanel.find(signs) ?: return null
@@ -111,20 +112,34 @@ object Overpass {
         val signs = listOf("traffic_sign", "traffic_sign:forward", "traffic_sign:backward").joinToString("") { key ->
             """node["$key"~"$pattern",i]$filter;"""
         }
-        return signs + """node["traffic_calming"~"^(bump|hump|table)$"]$filter;"""
+        return signs +
+            """node["hazard"~"$HAZARD_TAG",i]$filter;""" +
+            """node["traffic_calming"~"^(bump|hump|table)$"]$filter;"""
     }
 
-    private fun warningKind(signs: String): ControlKind? = when (
-        warningTag.find(signs)?.groups?.get(2)?.value?.uppercase(java.util.Locale.ROOT)
-    ) {
-        "CZ:A14" -> ControlKind.WILDLIFE
-        "CZ:A13" -> ControlKind.ANIMALS
-        "CZ:A15" -> ControlKind.ROADWORKS
-        "CZ:A8" -> ControlKind.SLIPPERY
-        "CZ:A7B" -> ControlKind.BUMP
-        "CZ:A12B" -> ControlKind.CHILDREN
-        "CZ:A6A", "CZ:A6B", "CZ:A6C" -> ControlKind.NARROW
+    private fun hazardKind(hazard: String?): ControlKind? = when (hazard?.lowercase(java.util.Locale.ROOT)?.trim()) {
+        "animal_crossing", "wildlife", "deer" -> ControlKind.WILDLIFE
+        "livestock", "animals" -> ControlKind.ANIMALS
+        "roadworks", "construction" -> ControlKind.ROADWORKS
+        "slippery_road", "slippery" -> ControlKind.SLIPPERY
+        "children", "school_zone" -> ControlKind.CHILDREN
+        "narrow", "road_narrows" -> ControlKind.NARROW
+        "bump", "hump" -> ControlKind.BUMP
         else -> null
+    }
+
+    private fun warningKind(signs: String): ControlKind? {
+        val code = warningTag.find(signs)?.groups?.get(2)?.value?.uppercase(java.util.Locale.ROOT) ?: return null
+        return when {
+            code.endsWith(":A14") || code.startsWith("DE:142") -> ControlKind.WILDLIFE
+            code.endsWith(":A13") -> ControlKind.ANIMALS
+            code.endsWith(":A15") || code == "DE:123" -> ControlKind.ROADWORKS
+            code.endsWith(":A8") || code == "DE:114" -> ControlKind.SLIPPERY
+            code.endsWith(":A7B") || code == "DE:112" -> ControlKind.BUMP
+            code.endsWith(":A12B") || code == "DE:136" -> ControlKind.CHILDREN
+            code.endsWith(":A6A") || code.endsWith(":A6B") || code.endsWith(":A6C") || code == "DE:120" || code == "DE:121" -> ControlKind.NARROW
+            else -> null
+        }
     }
 
     suspend fun controlsInBox(box: Box): List<RoadsideNode>? {
@@ -183,11 +198,11 @@ object Overpass {
             val verifiedWay = if (directional) node.roads.any {
                 controlApproachMatches(it, node.at, relative, line, cum, hit)
             } else false
-            val hasRoadContext = verifiedWay || node.kind.warning && node.roads.isEmpty() && bearings != null && hit.offset <= 15
+            val hasRoadContext = verifiedWay || (node.signOnly && node.kind.warning && node.roads.isEmpty() && hit.offset <= 12)
             if (directional && !fromRouter &&
                 ((node.roads.isNotEmpty() || relative != 0) && !hasRoadContext || hit.offset > radius && !hasRoadContext))
                 return@mapNotNull null
-            if (node.signOnly && !hasRoadContext && hit.offset > 3) return@mapNotNull null
+            if (node.signOnly && !hasRoadContext && hit.offset > 12) return@mapNotNull null
             if (!directional && hit.offset > radius && !fromRouter) return@mapNotNull null
             RoadControl(node.kind, hit.along, Geo.point(line, hit.along, cum), node.sectionMeters)
         }
@@ -427,7 +442,7 @@ object Overpass {
                     tags["railway"] == "level_crossing" -> ControlKind.RAIL
                     tags["highway"] == "crossing" || tags["railway"] == "crossing" -> ControlKind.CROSSING
                     hump -> ControlKind.BUMP
-                    else -> warningKind(sign)
+                    else -> warningKind(sign) ?: hazardKind(tags["hazard"])
                 }
                 if (kind != null) {
                     val controlDirection = when (kind) {

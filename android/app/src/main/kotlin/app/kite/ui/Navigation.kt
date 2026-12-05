@@ -265,7 +265,66 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                     NavAlert.WAZE -> nav.wazeAhead?.let { WazeCard(it, nav::dismissWaze) }
                     NavAlert.AVERAGE -> nav.averageCheck?.let { AverageCheckCard(it) }
                     NavAlert.AIRCRAFT -> nav.aircraftNear?.let { AircraftCard(it.aircraft, it.meters) }
-                    null -> {}
+                    null -> {
+                        // Gentle visual hazard pill when approaching an enabled OSM warning sign (works even if Road Ahead is hidden)
+                        val along = nav.progress?.alongMeters
+                        val upcomingWarning = if (!nav.arrived && !nav.paused && along != null && nav.route.mode != TravelMode.WALK) {
+                            nav.roadControls.firstOrNull { ctrl ->
+                                ctrl.kind.warning && AppSettings.showsControl(ctrl.kind) &&
+                                    (ctrl.along - along) in 15.0..(if (ctrl.kind == Overpass.ControlKind.BUMP) 140.0 else 320.0)
+                            }
+                        } else null
+                        if (upcomingWarning != null && along != null) {
+                            val dist = upcomingWarning.along - along
+                            val dark = LocalDark.current
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (dark) Color(0xFF2B2113).copy(alpha = 0.94f) else Color(0xFFFFFBEB),
+                                border = BorderStroke(1.2.dp, Color(0xFFF59E0B).copy(alpha = 0.72f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        Modifier.size(32.dp).clip(CircleShape).background(Color(0xFFF59E0B).copy(alpha = 0.22f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            warningSignIcon(upcomingWarning.kind),
+                                            null,
+                                            tint = if (dark) Color(0xFFFCD34D) else Color(0xFFB45309),
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            warningSignLabel(upcomingWarning.kind),
+                                            color = if (dark) Color.White else Color(0xFF78350F),
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                        )
+                                        upcomingWarning.sectionMeters?.let { sec ->
+                                            Text(
+                                                kt("Section ${Fmt.distance(sec)}", "Úsek ${Fmt.distance(sec)}"),
+                                                color = if (dark) Color(0xFFFDE68A) else Color(0xFF92400E),
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        Fmt.distance(dist),
+                                        color = if (dark) Color(0xFFFCD34D) else Color(0xFFB45309),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 if (showMapbox) MapboxAttribution(Modifier.align(Alignment.End))
                 if (listening) AssistChip(onClick = dictate, label = { Text(kt("Listening…", "Poslouchám…")) },
@@ -2255,7 +2314,7 @@ fun SpeedBadge(mps: Double, limitKmh: Double?, coming: LimitDrop? = null, reliab
     val tile = RoundedCornerShape(20.dp)
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         // The next limit sits in the same column as the signs, never out toward the arrow.
-        if (limitKmh != null && coming != null) NextLimitTile(coming)
+        if (coming != null) NextLimitTile(coming)
         if (limitKmh != null) SpeedLimitSign(limitKmh, 66.dp)
         Column(Modifier.size(68.dp, 62.dp).glass(tile).background(if (over) Vela.closed else Color.Transparent),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -2280,9 +2339,24 @@ fun NextLimitTile(drop: LimitDrop) {
         .semantics { contentDescription = description },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         if (kmh != null) SpeedLimitSign(kmh, 40.dp)
-        else Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White).border(2.dp, Color.DarkGray, CircleShape),
-            contentAlignment = Alignment.Center) {
-            Text("╱╱", color = Color.DarkGray, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        else Box(
+            Modifier.size(40.dp).clip(CircleShape).background(Color.White).border(2.dp, Color(0xFF374151), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            // European end-of-all-restrictions diagonal bars
+            Canvas(Modifier.fillMaxSize().padding(6.dp)) {
+                val stroke = 2.dp.toPx()
+                for (delta in listOf(-4.5f, 0f, 4.5f)) {
+                    val d = delta.dp.toPx()
+                    drawLine(
+                        Color(0xFF374151),
+                        Offset(size.width * 0.22f + d, size.height * 0.82f + d * 0.4f),
+                        Offset(size.width * 0.78f + d, size.height * 0.18f + d * 0.4f),
+                        strokeWidth = stroke,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
         }
         Text(distance, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1)
     }

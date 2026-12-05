@@ -47,4 +47,29 @@ class MapResultAndWarningTests {
         assertEquals(Overpass.ControlKind.BUMP, Overpass.projectControls(signs, route).single().kind)
         assertTrue(Overpass.projectControls(signs, route.map { it.copy(lat = it.lat + 0.00009) }).isEmpty())
     }
+
+    @Test fun globalOsmHazardAndEuropeanWarningSignsAreParsed() {
+        val data = """
+            {"elements":[
+              {"type":"node","id":20,"lat":49.0,"lon":17.001,"tags":{"hazard":"animal_crossing"}},
+              {"type":"node","id":21,"lat":49.0,"lon":17.003,"tags":{"hazard":"slippery_road"}},
+              {"type":"node","id":22,"lat":49.0,"lon":17.005,"tags":{"traffic_sign":"DE:123"}},
+              {"type":"node","id":23,"lat":49.0,"lon":17.007,"tags":{"hazard":"children"}},
+              {"type":"node","id":24,"lat":49.0,"lon":17.009,"tags":{"traffic_sign":"SK:A6a"}}
+            ]}
+        """.trimIndent().encodeToByteArray()
+        val signs = Overpass.parseRoadControls(data)
+        val route = listOf(LatLng(49.0, 17.0), LatLng(49.0, 17.012))
+        val kinds = Overpass.projectControls(signs, route).map { it.kind }
+        assertEquals(
+            listOf(
+                Overpass.ControlKind.WILDLIFE,
+                Overpass.ControlKind.SLIPPERY,
+                Overpass.ControlKind.ROADWORKS,
+                Overpass.ControlKind.CHILDREN,
+                Overpass.ControlKind.NARROW,
+            ),
+            kinds,
+        )
+    }
 }

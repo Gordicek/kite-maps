@@ -214,11 +214,15 @@ object MapStyler {
             if (!place && !road) continue
             savedGuidanceLabels.getOrPut(layer.id) { listOf(layer.textSize, layer.textHaloBlur) }
             val size = org.maplibre.android.style.expressions.Expression.raw(if (place)
-                """["interpolate",["linear"],["zoom"],6,13,13,15,18,18]"""
-            else """["interpolate",["linear"],["zoom"],11,11,15,14,18,16]""")
-            layer.setProperties(textSize(size), textColor(c(if (dark) 0xF5F7FE else 0x233043)),
-                textHaloColor(c(if (dark) 0x101826 else 0xF7F9FC)), textHaloWidth(if (place) 1.75f else 1.5f),
-                textHaloBlur(0.3f))
+                """["interpolate",["linear"],["zoom"],6,11.5,13,13.5,18,15.5]"""
+            else """["interpolate",["linear"],["zoom"],11,10.5,15,12.5,18,14]""")
+            layer.setProperties(
+                textSize(size),
+                textColor(c(if (dark) (if (place) 0xCBD3DF else 0xB2BCCB) else 0x233043)),
+                textHaloColor(c(if (dark) 0x101620 else 0xF7F9FC)),
+                textHaloWidth(if (place) 1.5f else 1.3f),
+                textHaloBlur(0.65f),
+            )
         }
     }
 

@@ -41,7 +41,7 @@ internal object OutdoorRouteTiles {
         val right = xs.max()
         val top = ys.min()
         val bottom = ys.max()
-        if ((right - left + 1) * (bottom - top + 1) > 9) return emptyList()
+        if ((right - left + 1) * (bottom - top + 1) > 16) return emptyList()
         return (left..right).flatMap { col -> (top..bottom).map { row -> Tile(Math.floorMod(col, TILE_COUNT), row) } }
     }
 
@@ -98,7 +98,6 @@ internal object OutdoorRouteTiles {
                 if (points.size < 2) null else Feature.fromGeometry(LineString.fromLngLats(points)).apply {
                     if (color != null) addStringProperty("trailColor", color)
                     if (ref != null) addStringProperty("label", ref)
-                    else if (color != null) addStringProperty("label", "━")
                 }
             }
         }

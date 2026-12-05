@@ -77,7 +77,7 @@ class GoogleClient {
     /** Quietly warms the Google cookie session at startup so first POI/ETA calls don't wait. */
     suspend fun prewarm() { warm() }
 
-    private val ambientParseGate = kotlinx.coroutines.sync.Semaphore(2)
+    private val ambientParseGate = kotlinx.coroutines.sync.Semaphore(4)
 
     /** Deep single-page ambient map POI search (up to 60 results per category, zoom-tracked, slim parsing to prevent OOM). */
     suspend fun searchAmbient(query: String, center: LatLng, spanMeters: Double, pageSize: Int = 60): List<Place> {

@@ -1236,7 +1236,7 @@ class AppModel {
                 padding = intArrayOf(0, 120, 0, (mapHeightDp * 0.49f).toInt()),
                 ms = animationMillis, native = nativeCamera)
         }
-        if (isGeo && m != null && camera != null) preloadPlaceViewport?.invoke(p.location, zoom)
+        if (m != null && camera != null) preloadPlaceViewport?.invoke(p.location, zoom)
         scope.launch {
             delay(100)
             settings.addRecentPlace(place)
