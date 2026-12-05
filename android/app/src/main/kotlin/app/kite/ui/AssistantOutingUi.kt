@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 internal fun AssistantOutingScreen(model: AppModel, session: AssistantSession, initial: String,
                                    onBack: () -> Unit, onMap: (SavedPlan) -> Unit) {
     var request by remember { mutableStateOf(initial) }
+    var followUp by remember { mutableStateOf("") }
     var plan by remember { mutableStateOf<OutingPlanner.Measured?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -74,7 +75,7 @@ internal fun AssistantOutingScreen(model: AppModel, session: AssistantSession, i
         error = null
         saved = false
         plan = null
-        status = kt("Finding places…", "Hledám místa…")
+        status = kt("Finding places & building route…", "Hledám nejlepší místa a sestavuji trasu…")
         val source = if (AppSettings.noGoogle) SearchSource.OSM else AppSettings.searchSource
         scope.launch {
             try {
@@ -84,6 +85,33 @@ internal fun AssistantOutingScreen(model: AppModel, session: AssistantSession, i
                 }
                 status = null
                 measure(draft, initial = true)
+            } catch (e: CancellationException) {
+                status = null
+                throw e
+            } catch (e: Exception) {
+                status = null
+                error = fail(e)
+            }
+        }
+    }
+
+    fun submitRefine(instruction: String) {
+        val current = plan?.draft ?: return
+        val trimmed = instruction.trim()
+        if (trimmed.isEmpty() || status != null) return
+        keyboard?.hide()
+        focus.clearFocus()
+        error = null
+        status = kt("Updating itinerary with AI…", "Upravuji výlet pomocí AI…")
+        val source = if (AppSettings.noGoogle) SearchSource.OSM else AppSettings.searchSource
+        scope.launch {
+            try {
+                val updated = session.run { profile ->
+                    OutingPlanner.refine(profile, current, trimmed, source, locale.toLanguageTag())
+                }
+                followUp = ""
+                status = null
+                measure(updated, initial = false)
             } catch (e: CancellationException) {
                 status = null
                 throw e
@@ -149,38 +177,136 @@ internal fun AssistantOutingScreen(model: AppModel, session: AssistantSession, i
                     }
                 }
                 itemsIndexed(result.visits, key = { _, visit -> visit.candidate.place.id }) { index, visit ->
-                    Surface(color = interfaceSurface, shape = MaterialTheme.shapes.large) {
-                        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(visit.candidate.place.name, fontWeight = FontWeight.SemiBold, color = primaryText)
-                                    Text("${AssistantOuting.clock(visit.arrival)} · ${visit.candidate.visitMinutes} min", color = secondaryText)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (visit.legSeconds > 15.0 || visit.legDistance > 30.0) {
+                            Text(
+                                "↓ ${Fmt.duration(visit.legSeconds)} · ${Fmt.distance(visit.legDistance)}",
+                                color = secondaryText,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(start = 16.dp),
+                            )
+                        }
+                        Surface(color = interfaceSurface, shape = MaterialTheme.shapes.large) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${index + 1}. ${visit.candidate.place.name}", fontWeight = FontWeight.Bold, color = primaryText)
+                                        val meta = listOfNotNull(
+                                            visit.candidate.place.category,
+                                            visit.candidate.place.rating?.let { "★ ${String.format(java.util.Locale.US, "%.1f", it)}" },
+                                        ).joinToString(" · ")
+                                        if (meta.isNotBlank()) {
+                                            Text(meta, color = secondaryText, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        Text(
+                                            "${AssistantOuting.clock(visit.arrival)} · ${visit.candidate.visitMinutes} min",
+                                            color = interfaceAccentText,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    fun move(to: Int) = measure(draft.copy(visits = draft.visits.toMutableList().apply { add(to, removeAt(index)) }))
+                                    IconButton({ move(index - 1) }, enabled = status == null && index > 0) {
+                                        Icon(Icons.Filled.KeyboardArrowUp, kt("Move earlier", "Posunout výš"))
+                                    }
+                                    IconButton({ move(index + 1) }, enabled = status == null && index < result.visits.lastIndex) {
+                                        Icon(Icons.Filled.KeyboardArrowDown, kt("Move later", "Posunout níž"))
+                                    }
+                                    IconButton({ measure(draft.copy(visits = draft.visits.filterIndexed { i, _ -> i != index })) },
+                                        enabled = status == null && draft.visits.size > 1) {
+                                        Icon(Icons.Filled.Close, kt("Remove stop", "Odebrat zastávku"))
+                                    }
                                 }
-                                fun move(to: Int) = measure(draft.copy(visits = draft.visits.toMutableList().apply { add(to, removeAt(index)) }))
-                                IconButton({ move(index - 1) }, enabled = status == null && index > 0) {
-                                    Icon(Icons.Filled.KeyboardArrowUp, kt("Move earlier", "Posunout výš"))
+                                if (visit.candidate.reason.isNotBlank()) {
+                                    Text(visit.candidate.reason, color = primaryText, style = MaterialTheme.typography.bodySmall)
                                 }
-                                IconButton({ move(index + 1) }, enabled = status == null && index < result.visits.lastIndex) {
-                                    Icon(Icons.Filled.KeyboardArrowDown, kt("Move later", "Posunout níž"))
-                                }
-                                IconButton({ measure(draft.copy(visits = draft.visits.filterIndexed { i, _ -> i != index })) },
-                                    enabled = status == null && draft.visits.size > 1) {
-                                    Icon(Icons.Filled.Close, kt("Remove stop", "Odebrat zastávku"))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    val opening = when (visit.opening) {
+                                        AssistantOuting.Opening.OPEN -> kt("Open at planned time", "Otevřeno v době návštěvy")
+                                        AssistantOuting.Opening.CLOSED -> kt("Outside opening hours", "Mimo otevírací dobu")
+                                        AssistantOuting.Opening.UNKNOWN -> kt("Hours unverified", "Otevírací doba neověřena")
+                                    }
+                                    Text(
+                                        opening,
+                                        color = if (visit.opening == AssistantOuting.Opening.CLOSED) MaterialTheme.colorScheme.error else secondaryText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            val shorter = (visit.candidate.visitMinutes - 15).coerceAtLeast(10)
+                                            measure(draft.copy(visits = draft.visits.mapIndexed { i, c -> if (i == index) c.copy(visitMinutes = shorter) else c }))
+                                        },
+                                        enabled = status == null && visit.candidate.visitMinutes > 10,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) { Text("-15m") }
+                                    TextButton(
+                                        onClick = {
+                                            val longer = (visit.candidate.visitMinutes + 15).coerceAtMost(180)
+                                            measure(draft.copy(visits = draft.visits.mapIndexed { i, c -> if (i == index) c.copy(visitMinutes = longer) else c }))
+                                        },
+                                        enabled = status == null && visit.candidate.visitMinutes < 180,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) { Text("+15m") }
                                 }
                             }
-                            val opening = when (visit.opening) {
-                                AssistantOuting.Opening.OPEN -> kt("Open at the planned time", "Podle rozpisu otevřeno v době návštěvy")
-                                AssistantOuting.Opening.CLOSED -> kt("Outside published opening hours", "Mimo uvedenou otevírací dobu")
-                                AssistantOuting.Opening.UNKNOWN -> kt("Opening hours unverified", "Otevírací doba neověřená")
-                            }
-                            Text(opening, color = if (visit.opening == AssistantOuting.Opening.CLOSED) MaterialTheme.colorScheme.error else secondaryText,
-                                style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
-                draft.finish?.let { end -> item("finish") {
-                    Text("${AssistantOuting.clock(result.finishAt)} · ${end.name}", Modifier.padding(12.dp), color = primaryText)
-                } }
+                draft.finish?.let { end ->
+                    item("finish") {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (result.finishLegSeconds > 15.0 || result.finishLegDistance > 30.0) {
+                                Text(
+                                    "↓ ${Fmt.duration(result.finishLegSeconds)} · ${Fmt.distance(result.finishLegDistance)}",
+                                    color = secondaryText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(start = 16.dp),
+                                )
+                            }
+                            Surface(color = interfaceSurface, shape = MaterialTheme.shapes.large) {
+                                Text(
+                                    "${AssistantOuting.clock(result.finishAt)} · ${kt("Finish", "Cíl")}: ${end.name}",
+                                    Modifier.fillMaxWidth().padding(14.dp),
+                                    color = primaryText,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+                item("refine") {
+                    Surface(color = interfaceSurface, shape = MaterialTheme.shapes.extraLarge) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                kt("Refine itinerary with AI", "Upravit výlet běžnou řečí"),
+                                color = interfaceAccentText,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            AssistantInput(
+                                value = followUp,
+                                onChange = { followUp = it },
+                                label = kt("e.g. Keep the castle, swap museum for lunch", "např. Nech hrad, vynech muzeum a přidej oběd"),
+                                submit = ::submitRefine,
+                                voiceFailure = { error = kt("Voice input is unavailable.", "Hlasové zadávání není dostupné.") },
+                            )
+                            OutlinedButton(
+                                onClick = { submitRefine(followUp) },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = followUp.isNotBlank() && status == null,
+                            ) {
+                                Text(kt("Update trip", "Upravit plán"))
+                            }
+                        }
+                    }
+                }
                 item("actions") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button({ onMap(result.savedPlan()) }, Modifier.weight(1f), enabled = status == null) {

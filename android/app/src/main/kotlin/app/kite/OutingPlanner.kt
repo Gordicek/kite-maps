@@ -14,13 +14,32 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.ceil
 
 internal object OutingPlanner {
-    data class Draft(val title: String, val request: AssistantOuting.Request, val start: Place, val finish: Place?,
-                     val visits: List<AssistantOuting.Candidate>) {
+    data class Draft(
+        val title: String,
+        val request: AssistantOuting.Request,
+        val start: Place,
+        val finish: Place?,
+        val visits: List<AssistantOuting.Candidate>,
+        val candidatePool: List<Place> = emptyList(),
+    ) {
         fun points(): List<Place> = listOf(start) + visits.map { it.place } + listOfNotNull(finish)
     }
 
-    data class Visit(val candidate: AssistantOuting.Candidate, val arrival: LocalDateTime, val opening: AssistantOuting.Opening)
-    data class Measured(val draft: Draft, val visits: List<Visit>, val finishAt: LocalDateTime, val distance: Double) {
+    data class Visit(
+        val candidate: AssistantOuting.Candidate,
+        val arrival: LocalDateTime,
+        val opening: AssistantOuting.Opening,
+        val legSeconds: Double = 0.0,
+        val legDistance: Double = 0.0,
+    )
+    data class Measured(
+        val draft: Draft,
+        val visits: List<Visit>,
+        val finishAt: LocalDateTime,
+        val distance: Double,
+        val finishLegSeconds: Double = 0.0,
+        val finishLegDistance: Double = 0.0,
+    ) {
         val totalMinutes get() = Duration.between(draft.request.departure, finishAt).toMinutes()
         fun savedPlan() = SavedPlan(draft.title, draft.points(), draft.request.mode, outing = SavedOuting(
             draft.request.departure.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
@@ -61,13 +80,23 @@ internal object OutingPlanner {
             }.awaitAll()
             var at = draft.request.departure
             val visits = draft.visits.mapIndexed { i, candidate ->
-                at = at.plusSeconds(ceil(distances[i].seconds).toLong())
+                val leg = distances[i]
+                at = at.plusSeconds(ceil(leg.seconds).toLong())
                 val end = at.plusMinutes(candidate.visitMinutes.toLong())
-                Visit(candidate, at, AssistantOuting.opening(candidate.place, at, end)).also { at = end }
+                Visit(candidate, at, AssistantOuting.opening(candidate.place, at, end), leg.seconds, leg.distance).also { at = end }
             }
-            if (draft.finish != null) at = at.plusSeconds(ceil(distances.last().seconds).toLong())
-            Measured(draft, visits, at, distances.sumOf { it.distance })
+            val finishLeg = if (draft.finish != null && distances.size > draft.visits.size) distances.last() else Leg(0.0, 0.0)
+            if (draft.finish != null) at = at.plusSeconds(ceil(finishLeg.seconds).toLong())
+            Measured(draft, visits, at, distances.sumOf { it.distance }, finishLeg.seconds, finishLeg.distance)
         }
+    }
+
+    private fun qualityScore(place: Place, start: LatLng, radius: Double): Double {
+        val dist = start.distanceTo(place.location)
+        val rating = (place.rating ?: 3.8) / 5.0
+        val pop = kotlin.math.ln(((place.reviewCount ?: 15) + 10).toDouble()) / 8.0
+        val proximity = (1.0 - (dist / (radius * 1.4)).coerceIn(0.0, 1.0)) * 0.45
+        return rating * 0.55 + pop * 0.35 + proximity
     }
 
     suspend fun find(profile: AiProfile, input: String, viewport: LatLng, here: LatLng?, source: SearchSource,
@@ -90,7 +119,7 @@ internal object OutingPlanner {
             request.terms.map { term -> async {
                 lookup(term, start.location, source, radius * 2)
                     .asSequence().filter { it.location.distanceTo(start.location) <= radius && !it.permanentlyClosed }
-                    .sortedBy { it.location.distanceTo(start.location) }.take(6).toList()
+                    .sortedByDescending { qualityScore(it, start.location, radius) }.take(7).toList()
             } }.awaitAll()
         }
         val places = options.flatten().fold(mutableListOf<Place>()) { result, place ->
@@ -99,7 +128,9 @@ internal object OutingPlanner {
         }
         if (places.isEmpty()) throw Unavailable(Problem.NO_PLACES)
         val chosen = try {
-            withTimeoutOrNull(7_500) { AssistantOuting.choose(profile, input, places, start) }.orEmpty()
+            withTimeoutOrNull(16_000) {
+                AssistantOuting.choose(profile, input, places, start, request, finish, language)
+            }.orEmpty()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -107,17 +138,58 @@ internal object OutingPlanner {
         }
         val fallback = options.mapNotNull { list -> list.firstOrNull { it in places } }.distinctBy { it.id }
         val suggested = chosen.ifEmpty {
-            (fallback + places).distinctBy { it.id }.take(3).map { AssistantOuting.Candidate(it, 25) }
+            (fallback + places).distinctBy { it.id }.take(3).map { AssistantOuting.Candidate(it, 35) }
         }
         val title = area?.name ?: request.area ?: kt("Day trip", "Jednodenní výlet")
-        return Draft(title, request, start, finish, suggested)
+        return Draft(title, request, start, finish, suggested, candidatePool = places)
+    }
+
+    /** Conversational follow-up edit of an existing outing draft (e.g. "keep the castle, swap museum for lunch"). */
+    suspend fun refine(
+        profile: AiProfile,
+        draft: Draft,
+        instruction: String,
+        source: SearchSource,
+        language: String,
+    ): Draft {
+        val parsed = runCatching {
+            withTimeoutOrNull(7_000) { MapAssistant.parse(profile, instruction, language) }
+        }.getOrNull()
+        val extra = if (parsed != null && parsed.terms.isNotEmpty()) {
+            val radius = when (draft.request.mode) {
+                TravelMode.WALK -> (draft.request.budgetMinutes * 20.0).coerceIn(1_500.0, 9_000.0)
+                TravelMode.BIKE -> (draft.request.budgetMinutes * 53.0).coerceIn(3_000.0, 24_000.0)
+                TravelMode.DRIVE -> (draft.request.budgetMinutes * 175.0).coerceIn(8_000.0, 65_000.0)
+            }
+            coroutineScope {
+                parsed.terms.take(2).map { term ->
+                    async {
+                        lookup(term, draft.start.location, source, radius * 2)
+                            .asSequence()
+                            .filter { it.location.distanceTo(draft.start.location) <= radius && !it.permanentlyClosed }
+                            .sortedByDescending { qualityScore(it, draft.start.location, radius) }
+                            .take(6).toList()
+                    }
+                }.awaitAll().flatten()
+            }
+        } else emptyList()
+        val pool = (draft.candidatePool + extra).distinctBy { it.id }
+        val updated = withTimeoutOrNull(16_000) {
+            AssistantOuting.refine(profile, instruction, draft.visits, pool, draft.start, draft.request, draft.finish, language)
+        }.orEmpty()
+        if (updated.isEmpty()) throw Unavailable(Problem.NO_PLACES)
+        return draft.copy(visits = updated, candidatePool = pool)
     }
 
     private suspend fun resolve(name: String, center: LatLng, source: SearchSource, span: Double): Place? {
         val folded = Place.fold(name)
-        return lookup(name, center, source, span).firstOrNull {
+        val candidates = lookup(name, center, source, span)
+        return candidates.firstOrNull {
             val label = Place.fold(it.name.substringBefore(','))
             label == folded || label.startsWith("$folded ") || label.endsWith(" $folded")
+        } ?: candidates.firstOrNull {
+            val label = Place.fold(it.name)
+            folded in label || label in folded
         }
     }
 

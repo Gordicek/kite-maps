@@ -1874,12 +1874,12 @@ class AppModel {
                         seconds?.let { candidate.place.id to it }
                     }.toMap()
                 }
-                val times = if (needTimes) estimateTimes() else emptyMap()
+                val times = if (needTimes || (assistant != null && !parking)) estimateTimes() else emptyMap()
                 val eligible = results.filter { limit == null || (times[it.place.id]?.let { seconds -> seconds <= limit * 60 } == true) }
                     .let { if (limit == null) it else it.sortedBy { candidate -> times[candidate.place.id] } }
-                val toRank = if (assistant == null) eligible else eligible.take(16)
-                val matches = if (assistant == null || quick != null || toRank.isEmpty()) emptyList() else try {
-                    withTimeoutOrNull(2800) {
+                val toRank = if (assistant == null) eligible else eligible.take(18)
+                val matches = if (assistant == null || toRank.isEmpty()) emptyList() else try {
+                    withTimeoutOrNull(8_500) {
                         assistant.run { MapAssistant.rank(it, q, language, toRank.map(StopCandidate::place), times) }
                     }.orEmpty()
                 } catch (e: CancellationException) {

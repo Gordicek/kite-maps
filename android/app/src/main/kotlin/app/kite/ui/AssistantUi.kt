@@ -241,18 +241,22 @@ internal fun NearbyAssistant(
     var error by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var ranking by remember { mutableStateOf(false) }
+    var expandedSearch by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    fun submit(input: String) {
+    fun submit(input: String, widen: Boolean = false) {
         val request = input.trim()
         if (request.isEmpty() || job?.isActive == true) return
         keyboard?.hide()
         focus.clearFocus()
         error = null
-        results = null
+        if (!widen) results = null
+        expandedSearch = widen
         loading = true
+        ranking = false
         val viewport = model.viewport
         val center = model.userLatLng ?: viewport.first
         val source = if (AppSettings.noGoogle) SearchSource.OSM else AppSettings.searchSource
@@ -261,16 +265,20 @@ internal fun NearbyAssistant(
             try {
                 session.run { profile ->
                     val intent = MapAssistant.quickQuery(request, language) ?: MapAssistant.parse(profile, request, language)
-                    val radius = (viewport.second ?: 16_000.0).coerceIn(12_000.0, 25_000.0)
+                    val baseRadius = (viewport.second ?: 16_000.0).coerceIn(12_000.0, 25_000.0)
+                    val radius = if (widen) (baseRadius * 2.2).coerceAtMost(50_000.0) else baseRadius
                     val candidates = nearbyAssistantPlaces(intent, source, center, radius) { batch ->
                         results = batch.take(12).map { NearbyMatch(it, null) }
                     }
-                    val ranked = if (intent.nearest) emptyList() else try {
-                        withTimeoutOrNull(2_500) { MapAssistant.rank(profile, request, language, candidates) }.orEmpty()
+                    ranking = true
+                    val ranked = if (candidates.isEmpty()) emptyList() else try {
+                        withTimeoutOrNull(9_000) { MapAssistant.rank(profile, request, language, candidates) }.orEmpty()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
                         emptyList()
+                    } finally {
+                        ranking = false
                     }
                     val byId = ranked.associate { candidates[it.index].id to it.reason.takeIf(String::isNotBlank) }
                     // Keep the displayed ordering stable once results are available under the user's finger.
@@ -288,6 +296,7 @@ internal fun NearbyAssistant(
                 error = assistantError(e)
             } finally {
                 loading = false
+                ranking = false
             }
         }
     }
@@ -305,27 +314,59 @@ internal fun NearbyAssistant(
                 Surface(color = interfaceSurface, shape = MaterialTheme.shapes.extraLarge) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         AssistantInput(words, { words = it }, kt("What are you looking for?", "Co hledáte v okolí?"),
-                            submit = ::submit, voiceFailure = { error = voiceUnavailable() })
-                        Button({ submit(words) }, Modifier.fillMaxWidth(), enabled = words.isNotBlank() && !loading) {
-                            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(kt("Find places", "Najít místa"))
+                            submit = { submit(it) }, voiceFailure = { error = voiceUnavailable() })
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button({ submit(words) }, Modifier.weight(1f), enabled = words.isNotBlank() && !loading) {
+                                Icon(Icons.Filled.AutoAwesome, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(kt("Find places", "Najít místa"))
+                            }
+                            OutlinedButton({ outing = true }, enabled = !loading) {
+                                Icon(Icons.Filled.Route, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(kt("Day trip", "Výlet"))
+                            }
                         }
-                        OutlinedButton({ outing = true }, Modifier.fillMaxWidth(), enabled = !loading) {
-                            Icon(Icons.Filled.Route, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(kt("Plan a day trip", "Naplánovat výlet"))
+                        if (loading) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Text(
+                                if (ranking) kt("AI is evaluating the best matches…", "AI vyhodnocuje nejlepší shody…")
+                                else kt("Searching real places nearby…", "Hledám reálná místa v okolí…"),
+                                color = secondaryText,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
-                        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                     }
                 }
             }
             val matches = results
             if (matches == null && !loading && error == null) item("example") {
-                AssistantIntro(Icons.Filled.AutoAwesome, kt("Try a specific request", "Zkuste konkrétní dotaz"),
-                    kt("A bouldering gym nearby or the nearest Shell station.",
-                        "Třeba boulderová stěna v okolí nebo nejbližší čerpací stanice Shell."))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssistantIntro(Icons.Filled.AutoAwesome, kt("Ask naturally", "Zeptejte se přirozeně"),
+                        kt("Describe vibe, price, parking or opening hours — AI ranks real places with concrete reasons.",
+                            "Popište atmosféru, cenu, parkování nebo otevírací dobu — AI seřadí reálná místa s konkrétním důvodem."))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(
+                            kt("Quiet cafe with parking", "Klidná kavárna s parkováním"),
+                            kt("Good restaurant open now", "Dobrá restaurace otevřená teď"),
+                            kt("Nearest Shell fuel station", "Nejbližší benzínka Shell"),
+                        ).forEach { prompt ->
+                            SuggestionChip(
+                                onClick = { words = prompt; submit(prompt) },
+                                label = { Text(prompt) },
+                            )
+                        }
+                    }
+                }
+            }
+            if (matches != null && matches.size < 4 && !loading && !expandedSearch) item("expand") {
+                OutlinedButton(
+                    onClick = { submit(words, widen = true) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(kt("Expand search area", "Rozšířit oblast hledání"))
+                }
             }
             if (matches?.isEmpty() == true) item("empty") {
                 Text(kt("No matching places in this area.", "V této oblasti se nenašla odpovídající místa."),
@@ -425,7 +466,9 @@ internal fun AssistantInput(
 ) {
     val dictate = rememberDictation({ onChange(it); submit(it) }, voiceFailure)
     OutlinedTextField(value, { onChange(it.take(500)) }, Modifier.fillMaxWidth(), label = { Text(label) },
-        singleLine = true,
+        singleLine = false,
+        minLines = 1,
+        maxLines = 4,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { submit(value) }),
         trailingIcon = { IconButton(dictate) { Icon(Icons.Filled.Mic, kt("Ask by voice", "Zeptat se hlasem")) } })
@@ -450,11 +493,33 @@ internal fun PlaceAssistantCard(model: AppModel, place: Place, reviews: List<Pla
         var story by remember { mutableStateOf<PlaceReference.Article?>(null) }
         var discovery by remember { mutableStateOf<List<PlaceReference.Reference>?>(null) }
         var expandedChapter by remember { mutableStateOf<String?>(null) }
+        var showingAsk by remember { mutableStateOf(false) }
+        var question by remember { mutableStateOf("") }
+        var qaAnswer by remember { mutableStateOf<Pair<String, String>?>(null) }
         val scope = rememberCoroutineScope()
         val language = AppSettings.language.locale.toLanguageTag()
-        val reviewText = reviews.orEmpty().map { it.text }.filterNotNull().filter(String::isNotBlank)
-            .ifEmpty { listOfNotNull(place.featuredReview?.takeIf(String::isNotBlank)) }.distinct().take(20)
+        val reviewText = reviews.orEmpty().mapNotNull { r ->
+            val t = r.text?.trim()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val stars = r.stars?.let { "${it}★: " }.orEmpty()
+            "$stars$t"
+        }.ifEmpty { listOfNotNull(place.featuredReview?.takeIf(String::isNotBlank)) }.distinct().take(24)
         val uri = LocalUriHandler.current
+
+        suspend fun buildRichFacts(): Pair<Map<String, Any?>, PlaceReference.Article?> {
+            val article = PlaceReference.find(place, language)
+            val facts = buildMap<String, Any?> {
+                putAll(MapAssistant.richPlaceFact(place))
+                if (place.about.isNotEmpty()) {
+                    put("amenitiesDetailed", place.about.take(10).associate { it.title to it.items.take(10) })
+                }
+                if (reviewText.isNotEmpty()) put("visitorReviews", reviewText.take(14).map { it.take(450) })
+                article?.let { reference ->
+                    put("Wikipedia", listOf(reference.extract) + reference.chapters.map { "${it.title}: ${it.excerpt}" })
+                }
+            }
+            return facts to article
+        }
+
         fun loadStory() {
             showingStory = true
             if (storyLoading || discovery != null) return
@@ -488,18 +553,12 @@ internal fun PlaceAssistantCard(model: AppModel, place: Place, reviews: List<Pla
                 try {
                     if (review) {
                         reviewSummary = active.snippet(language, Triple(place.id, "review", reviewText)) {
-                            MapAssistant.summarize(it, reviewText, language)
+                            MapAssistant.summarize(it, reviewText, language, place.name, place.category, place.rating, place.reviewCount)
                         }
                         summarizedCount = reviewText.size
                     } else {
-                        context = active.snippet(language, place.id to "context") { profile ->
-                            val article = PlaceReference.find(place, language)
-                            val facts = mapOf("name" to place.name, "category" to place.category, "address" to place.address,
-                                "description" to place.editorialSummary, "rating" to place.rating,
-                                "amenities" to place.about.take(10).map { it.title to it.items.take(10) }.toMap(),
-                                "Wikipedia" to article?.let { reference ->
-                                    listOf(reference.extract) + reference.chapters.map { "${it.title}: ${it.excerpt}" }
-                                })
+                        context = active.snippet(language, Triple(place.id, "context", reviewText.size)) { profile ->
+                            val (facts, article) = buildRichFacts()
                             listOfNotNull(MapAssistant.context(profile, facts, language), article?.url)
                         }
                     }
@@ -512,22 +571,80 @@ internal fun PlaceAssistantCard(model: AppModel, place: Place, reviews: List<Pla
                 }
             }
         }
+        fun askQuestion(q: String) {
+            val active = session ?: return
+            val trimmed = q.trim()
+            if (trimmed.isEmpty() || loading != null) return
+            loading = "ask"
+            showingAsk = true
+            scope.launch {
+                error = null
+                try {
+                    val answer = active.run { profile ->
+                        val (facts, _) = buildRichFacts()
+                        MapAssistant.askPlace(profile, facts, trimmed, language)
+                    }
+                    qaAnswer = trimmed to answer
+                    question = ""
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = assistantError(e)
+                } finally {
+                    loading = null
+                }
+            }
+        }
         Surface(color = interfaceSurface, shape = MaterialTheme.shapes.large) {
-            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.AutoAwesome, null, tint = interfaceAccentText)
                     Spacer(Modifier.width(8.dp))
                     Text(kt("Place guide", "Průvodce místem"), Modifier.weight(1f), color = primaryText,
                         fontWeight = FontWeight.SemiBold)
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     AssistChip({ if (showingStory) showingStory = false else loadStory() },
                         { Text(kt("Story & nearby", "Příběh a okolí")) })
+                    if (session != null) AssistChip({ generate(false) }, { Text(kt("AI overview", "AI přehled")) }, enabled = loading == null)
                     if (session != null && reviewText.isNotEmpty()) AssistChip({ generate(true) },
                         { Text(kt("Summarize reviews", "Shrnout recenze")) }, enabled = loading == null)
-                    if (session != null) AssistChip({ generate(false) }, { Text(kt("AI overview", "AI přehled")) }, enabled = loading == null)
+                    if (session != null) AssistChip({ showingAsk = !showingAsk },
+                        { Text(kt("Ask AI", "Zeptat se AI")) }, enabled = loading == null)
                 }
                 if (loading != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (showingAsk && session != null) {
+                    Surface(color = interfaceGround, shape = MaterialTheme.shapes.medium) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                listOf(
+                                    kt("How is parking?", "Jak je to s parkováním?"),
+                                    kt("What is best here?", "Co tu nejvíc chválí?"),
+                                    kt("Good for families or work?", "Vhodné pro rodinu nebo práci?"),
+                                ).forEach { quickQ ->
+                                    SuggestionChip(
+                                        onClick = { askQuestion(quickQ) },
+                                        enabled = loading == null,
+                                        label = { Text(quickQ, style = MaterialTheme.typography.labelMedium) },
+                                    )
+                                }
+                            }
+                            AssistantInput(
+                                value = question,
+                                onChange = { question = it },
+                                label = kt("Ask anything about this place…", "Zeptejte se na cokoliv o tomto místě…"),
+                                submit = ::askQuestion,
+                                voiceFailure = { error = voiceUnavailable() },
+                            )
+                            qaAnswer?.let { (q, ans) ->
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(q, color = interfaceAccentText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    Text(ans, color = primaryText, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+                    }
+                }
                 if (showingStory) {
                     if (storyLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     story?.let { article ->
@@ -582,8 +699,15 @@ internal fun PlaceAssistantCard(model: AppModel, place: Place, reviews: List<Pla
                         }
                     }
                 }
-                context.firstOrNull()?.let { Text(it, color = primaryText, style = MaterialTheme.typography.bodyMedium) }
-                context.getOrNull(1)?.let { url -> TextButton({ uri.openUri(url) }) { Text("Wikipedia") } }
+                context.firstOrNull()?.let { summary ->
+                    Surface(color = interfaceGround, shape = MaterialTheme.shapes.medium) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(kt("AI overview", "AI přehled místa"), color = interfaceAccentText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(summary, color = primaryText, style = MaterialTheme.typography.bodyMedium)
+                            context.getOrNull(1)?.let { url -> TextButton({ uri.openUri(url) }) { Text("Wikipedia") } }
+                        }
+                    }
+                }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         }

@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
 object AssistantOuting {
     data class Request(val area: String?, val start: String?, val finish: String?, val mode: TravelMode,
                        val departure: LocalDateTime, val budgetMinutes: Int, val terms: List<String>, val loop: Boolean)
-    data class Candidate(val place: Place, val visitMinutes: Int)
+    data class Candidate(val place: Place, val visitMinutes: Int, val reason: String = "")
     enum class Opening { OPEN, CLOSED, UNKNOWN }
 
     suspend fun understand(profile: AiProfile, input: String, locale: String, now: LocalDateTime): Request {
@@ -46,27 +46,110 @@ object AssistantOuting {
             terms, raw["loop"] == true)
     }
 
-    suspend fun choose(profile: AiProfile, input: String, places: List<Place>, start: Place): List<Candidate> {
+    suspend fun choose(
+        profile: AiProfile,
+        input: String,
+        places: List<Place>,
+        start: Place,
+        request: Request? = null,
+        finish: Place? = null,
+        language: String = "en",
+    ): List<Candidate> {
         val rows = places.mapIndexed { index, p ->
-            mapOf("index" to index, "name" to p.name, "category" to p.category, "reviews" to p.reviewCount,
-                "rating" to p.rating, "distanceMetres" to start.location.distanceTo(p.location).roundToInt())
+            buildMap<String, Any?> {
+                put("index", index)
+                put("name", p.name)
+                p.category?.let { put("category", it) }
+                put("lat", p.location.lat)
+                put("lng", p.location.lng)
+                p.rating?.let { put("rating", it) }
+                p.reviewCount?.let { put("reviews", it) }
+                p.priceText?.let { put("price", it) }
+                p.editorialSummary?.take(160)?.let { put("summary", it) }
+                if (p.about.isNotEmpty()) put("amenities", p.about.take(6))
+                if (p.hours.isNotEmpty()) put("hours", p.hours.take(7))
+                put("distanceMetres", start.location.distanceTo(p.location).roundToInt())
+            }
+        }
+        val payload = buildMap<String, Any?> {
+            put("request", input.take(500))
+            put("start", mapOf("name" to start.name, "lat" to start.location.lat, "lng" to start.location.lng))
+            finish?.let { put("finish", mapOf("name" to it.name, "lat" to it.location.lat, "lng" to it.location.lng)) }
+            request?.let {
+                put("mode", it.mode.name.lowercase())
+                put("departure", it.departure.toString())
+                put("budgetMinutes", it.budgetMinutes)
+                put("loop", it.loop)
+            }
+            put("candidates", rows)
         }
         val raw = MapAssistant.ask(profile, """
-            Choose and order 2–5 stops for this day trip from the supplied candidates. Return only
-            {"stops":[{"index":0,"visitMinutes":30}]}. Prefer places requested by name, a geographically
-            coherent order and a mix matching the request. Estimate only time spent at each stop.
-            The app calculates travel and checks opening hours. Do not invent stops or visit times from the source data.
-        """.trimIndent(), mapOf("request" to input.take(500), "candidates" to rows))
+            You are an expert trip planner. Choose and order 2–5 best stops for this day trip from the supplied candidates.
+            Return ONLY {"stops":[{"index":0,"visitMinutes":45,"reason":"short concrete reason in $language"}]}.
+            Use lat/lng to create a smooth, geographically coherent route from start toward finish (no unnecessary backtracking).
+            Respect budgetMinutes (leave enough time for travel between stops) and avoid places whose opening hours show they are closed.
+            Prefer highly rated, notable places matching the user's request and give a concrete 1-sentence reason per stop in $language.
+            Do not invent places or indices outside the candidates list.
+        """.trimIndent(), payload)
         return parseStops(raw, places)
+    }
+
+    suspend fun refine(
+        profile: AiProfile,
+        instruction: String,
+        currentStops: List<Candidate>,
+        pool: List<Place>,
+        start: Place,
+        request: Request,
+        finish: Place?,
+        language: String,
+    ): List<Candidate> {
+        val allPlaces = (currentStops.map { it.place } + pool).distinctBy { it.id }
+        val currentSummary = currentStops.mapIndexed { i, c ->
+            mapOf("order" to i, "index" to allPlaces.indexOfFirst { it.id == c.place.id }, "name" to c.place.name, "visitMinutes" to c.visitMinutes)
+        }
+        val rows = allPlaces.mapIndexed { index, p ->
+            buildMap<String, Any?> {
+                put("index", index)
+                put("name", p.name)
+                p.category?.let { put("category", it) }
+                put("lat", p.location.lat)
+                put("lng", p.location.lng)
+                p.rating?.let { put("rating", it) }
+                p.reviewCount?.let { put("reviews", it) }
+                p.priceText?.let { put("price", it) }
+                if (p.hours.isNotEmpty()) put("hours", p.hours.take(7))
+                put("distanceMetres", start.location.distanceTo(p.location).roundToInt())
+            }
+        }
+        val payload = buildMap<String, Any?> {
+            put("instruction", instruction.take(500))
+            put("currentStops", currentSummary)
+            put("start", mapOf("name" to start.name, "lat" to start.location.lat, "lng" to start.location.lng))
+            finish?.let { put("finish", mapOf("name" to it.name, "lat" to it.location.lat, "lng" to it.location.lng)) }
+            put("mode", request.mode.name.lowercase())
+            put("departure", request.departure.toString())
+            put("budgetMinutes", request.budgetMinutes)
+            put("candidates", rows)
+        }
+        val raw = MapAssistant.ask(profile, """
+            Edit the existing day trip according to the user's follow-up instruction.
+            Keep stops the user wants to keep, remove stops they want to skip, and add/swap stops from candidates as requested.
+            Maintain a geographically coherent order using lat/lng and stay within budgetMinutes.
+            Return ONLY {"stops":[{"index":0,"visitMinutes":40,"reason":"short concrete reason in $language"}]}.
+            Use only valid indices from candidates.
+        """.trimIndent(), payload)
+        return parseStops(raw, allPlaces)
     }
 
     internal fun parseStops(raw: Map<String, Any?>, places: List<Place>): List<Candidate> =
         raw["stops"].asMaps().orEmpty().mapNotNull { item ->
             val idx = item["index"].num()?.takeIf { it % 1.0 == 0.0 && it in 0.0..places.lastIndex.toDouble() }?.toInt()
                 ?: return@mapNotNull null
-            val minutes = item["visitMinutes"].num()?.takeIf(Double::isFinite)?.roundToInt()?.coerceIn(5, 180) ?: 25
-            Candidate(places[idx], minutes)
-        }.distinctBy { it.place.id }.take(5)
+            val minutes = item["visitMinutes"].num()?.takeIf(Double::isFinite)?.roundToInt()?.coerceIn(5, 180) ?: 30
+            val reason = (item["reason"] as? String).orEmpty().trim().take(180)
+            Candidate(places[idx], minutes, reason)
+        }.distinctBy { it.place.id }.take(6)
 
     private val range = Regex("""(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:[-–—]|az)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE)
 
