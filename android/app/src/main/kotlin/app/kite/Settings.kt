@@ -150,8 +150,8 @@ enum class MapPoiDensity(
     val osmMinZoom: Double,
 ) {
     LESS("Sparse", "Méně míst", 14.2, 15.8, 14.0, 15.5, 9.0, 14.5),
-    BALANCED("Balanced", "Vyvážená", 13.35, 15.0, 13.4, 14.9, 5.5, 13.6),
-    MORE("Dense (all)", "Vše (hustá)", 12.65, 13.85, 12.8, 14.5, 2.0, 13.0);
+    BALANCED("Balanced", "Vyvážená", 12.9, 14.5, 12.5, 14.5, 5.5, 12.0),
+    MORE("Dense (all)", "Vše (hustá)", 12.5, 13.85, 12.0, 14.2, 2.0, 11.6);
 
     val displayName: String get() = kt(en, cs)
 }
@@ -238,6 +238,14 @@ enum class UnitsMode(val label: String) {
 enum class MapFrameRate(val en: String, val cs: String) {
     AUTO("Display refresh rate", "Obnovovací frekvence displeje"),
     FPS_60("60 FPS (battery saver)", "60 FPS (úspora baterie)");
+
+    val label: String get() = kt(en, cs)
+}
+
+enum class NavigationEntry(val en: String, val cs: String) {
+    ANCHORED("Zoom at the arrow", "Přiblížení u šipky"),
+    FLYOVER("Fly from current view", "Přelet z aktuálního pohledu"),
+    IMMEDIATE("Jump to the arrow", "Přeskočit k šipce");
 
     val label: String get() = kt(en, cs)
 }
@@ -358,7 +366,10 @@ object AppSettings {
         { p -> MapLook.of(p.getString("defaultGuidanceLook", null)) },
         { e, v -> e.putString("defaultGuidanceLook", v.name) })
     var tiltPlacePreview by bool("tiltPlacePreview")
-    var animateNavigationEntry by bool("animateNavigationEntry", true)
+    var navigationEntry by Pref("navigationEntry", { p ->
+        NavigationEntry.entries.firstOrNull { it.name == p.getString("navigationEntry", null) }
+            ?: if (p.getBoolean("animateNavigationEntry", true)) NavigationEntry.ANCHORED else NavigationEntry.IMMEDIATE
+    }, { e, v -> e.putString("navigationEntry", v.name) })
     var solidMapSearch by bool("solidMapSearch", true)
     var quickCommuteChips by bool("quickCommuteChips", true)
     var placeShowFlyover by bool("placeShowFlyover", true)
@@ -405,6 +416,16 @@ object AppSettings {
         { p -> SatelliteSource.entries.firstOrNull { it.name == p.getString("satelliteSource", null) } ?: SatelliteSource.GOOGLE_HD },
         { e, src -> e.putString("satelliteSource", src.name) })
     var roadStripIconsBeside by bool("roadStripIconsBeside")
+    var pipCardStyle by Pref<GuidanceCardStyle?>("pipCardStyle",
+        { p -> GuidanceCardStyle.entries.firstOrNull { it.name == p.getString("pipCardStyle", null) } },
+        { e, style -> e.putString("pipCardStyle", style?.name) })
+    var pipArrowStyle by Pref<TurnArrowStyle?>("pipArrowStyle",
+        { p -> TurnArrowStyle.entries.firstOrNull { it.name == p.getString("pipArrowStyle", null) } },
+        { e, style -> e.putString("pipArrowStyle", style?.name) })
+    var pipCardAtBottom by bool("pipCardAtBottom")
+    var pipLargeText by bool("pipLargeText")
+    var pipShowRemaining by bool("pipShowRemaining")
+    var pipShowSpeedLimit by bool("pipShowSpeedLimit")
     var pipMinimal by bool("pipMinimal")
     var pipTurnText by bool("pipTurnText", true)
     var pipShowEta by bool("pipShowEta", true)
@@ -750,7 +771,7 @@ object AppSettings {
     var aheadTraffic by bool("aheadTraffic", true)
 
     var roadWarningSigns by Pref("roadWarningSigns",
-        { p -> p.getStringSet("roadWarningSigns", setOf(Overpass.ControlKind.WILDLIFE.name)).orEmpty()
+        { p -> p.getStringSet("roadWarningSigns", Overpass.ControlKind.entries.filter { it.warning }.map { it.name }.toSet()).orEmpty()
             .mapNotNull { name -> Overpass.ControlKind.entries.firstOrNull { it.warning && it.name == name } }.toSet() },
         { e, v -> e.putStringSet("roadWarningSigns", v.map { it.name }.toSet()) })
     fun showsControl(kind: Overpass.ControlKind) = when (kind) {
@@ -1011,7 +1032,8 @@ object PlaceCodec {
         "featuredReview" to p.featuredReview, "editorialSummary" to p.editorialSummary,
         "about" to p.about.map { mapOf("title" to it.title, "items" to it.items) },
         "featureId" to p.featureId, "placeId" to p.placeId, "distanceMeters" to p.distanceMeters,
-        "savedIcon" to p.savedIcon, "streetViewId" to p.streetViewHint?.id, "streetViewYaw" to p.streetViewHint?.yaw,
+        "savedIcon" to p.savedIcon, "wikidataId" to p.wikidataId, "wikipediaTag" to p.wikipediaTag,
+        "wikipediaPageId" to p.wikipediaPageId, "wikipediaLanguage" to p.wikipediaLanguage, "streetViewId" to p.streetViewHint?.id, "streetViewYaw" to p.streetViewHint?.yaw,
     ).filterValues { it != null }
 
     fun fromMap(m: Map<String, Any?>): Place? {
@@ -1030,6 +1052,8 @@ object PlaceCodec {
             about = m["about"].asMaps()?.map { AboutSection(it["title"].text() ?: "", it["items"].asList()?.filterIsInstance<String>() ?: emptyList()) } ?: emptyList(),
             featureId = m["featureId"].text(), placeId = m["placeId"].text(), distanceMeters = m["distanceMeters"].num(),
             savedIcon = SavedGlyph.find(m["savedIcon"].text())?.name,
+            wikidataId = m["wikidataId"].text(), wikipediaTag = m["wikipediaTag"].text(),
+            wikipediaPageId = m["wikipediaPageId"].long(), wikipediaLanguage = m["wikipediaLanguage"].text(),
             streetViewHint = m["streetViewId"].text()?.takeIf(StreetView::validId)?.let { StreetView.Hint(it, m["streetViewYaw"].num()) },
         )
     }

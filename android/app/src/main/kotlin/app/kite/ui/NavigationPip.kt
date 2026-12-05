@@ -5,16 +5,18 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DirectionsTransit
-import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +35,9 @@ import app.kite.*
 import app.kite.R
 import app.kite.core.Geo
 import app.kite.core.ManeuverType
+import app.kite.core.Maneuver
+import app.kite.core.LatLng
+import app.kite.core.Lane
 import app.kite.core.TravelMode
 
 @Composable
@@ -53,10 +58,49 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
         else -> "Kite"
     }
     val eta = progress?.takeUnless { nav?.paused == true }?.remainingSeconds?.let(Fmt::arrival)
+    val unit = if (Fmt.metric) "km/h" else "mph"
+    val conversion = if (Fmt.metric) 3.6 else 2.23694
+    val speed = nav?.takeIf { !it.gpsLost && progress != null }?.let { "${kotlin.math.round(it.speedMps * conversion).toInt()} $unit" }
+    val limit = nav?.speedLimitKmh?.let { kotlin.math.round(it * if (Fmt.metric) 1.0 else 0.621371).toInt().toString() }
+    val lanes = maneuver?.takeIf { (progress?.distanceToNext ?: Double.MAX_VALUE) < 1_500.0 }
+        ?.let { LaneGuide.lanes(it, leftTraffic)?.first }.orEmpty()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxHeight < 125.dp
+        val markerSize = if (compact) 32.dp else 42.dp
+        if (nav != null && model.glide.carOnScreen) {
+            val marker = if (nav.route.mode == TravelMode.DRIVE) AppSettings.driveMarker else DriveMarker.ARROW
+            val dark = LocalDark.current
+            val accentArgb = interfaceAccent.toArgb()
+            val puck = remember(marker, dark, accentArgb) { MapIcons.drivePuck(marker, dark, false, accentArgb).asImageBitmap() }
+            val density = LocalDensity.current
+            val height = maxHeight.value
+            Box(
+                Modifier.align(Alignment.TopCenter).offset {
+                    IntOffset(0, with(density) { (model.glide.markerY(height, compact = true).dp - markerSize / 2).roundToPx() })
+                }.size(markerSize).graphicsLayer { scaleY = model.glide.carSquash },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    puck,
+                    null,
+                    Modifier.fillMaxSize().graphicsLayer { rotationZ = model.glide.carTurn },
+                )
+            }
+        }
 
+        PipGuidance(maneuver, distance, instruction, lanes, eta, speed, limit, progress?.remainingMeters?.let(Fmt::distance),
+            leftTraffic, transit != null, showMapbox)
+    }
+}
+
+@Composable
+private fun PipGuidance(
+    maneuver: Maneuver?, distance: String?, instruction: String, lanes: List<Lane>, eta: String?, speed: String?,
+    limit: String?, remaining: String?, leftTraffic: Boolean = false, transit: Boolean = false, attribution: Boolean = false,
+) {
     val minimal = AppSettings.pipMinimal
-    val style = if (minimal) GuidanceCardStyle.COMPACT else AppSettings.guidanceCardStyle
-    val arrowStyle = AppSettings.turnArrowStyle
+    val style = if (minimal) GuidanceCardStyle.COMPACT else AppSettings.pipCardStyle ?: AppSettings.guidanceCardStyle
+    val arrowStyle = AppSettings.pipArrowStyle ?: AppSettings.turnArrowStyle
     val slim = style == GuidanceCardStyle.COMPACT
     val vela = style == GuidanceCardStyle.VELA
     val bold = style == GuidanceCardStyle.BOLD
@@ -108,28 +152,8 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 125.dp
         val portrait = maxHeight > maxWidth
-        val markerSize = if (compact) 32.dp else 42.dp
-        if (nav != null && model.glide.carOnScreen) {
-            val marker = if (nav.route.mode == TravelMode.DRIVE) AppSettings.driveMarker else DriveMarker.ARROW
-            val dark = LocalDark.current
-            val accentArgb = interfaceAccent.toArgb()
-            val puck = remember(marker, dark, accentArgb) { MapIcons.drivePuck(marker, dark, false, accentArgb).asImageBitmap() }
-            val density = LocalDensity.current
-            val height = maxHeight.value
-            Box(
-                Modifier.align(Alignment.TopCenter).offset {
-                    IntOffset(0, with(density) { (model.glide.markerY(height, compact = true).dp - markerSize / 2).roundToPx() })
-                }.size(markerSize).graphicsLayer { scaleY = model.glide.carSquash },
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    puck,
-                    null,
-                    Modifier.fillMaxSize().graphicsLayer { rotationZ = model.glide.carTurn },
-                )
-            }
-        }
-
+        val largeText = AppSettings.pipLargeText && !compact
+        val cardAtBottom = AppSettings.pipCardAtBottom && !minimal
         val arrowBoxSize = when (arrowStyle) {
             TurnArrowStyle.VELA_HUGE -> if (compact) 42.dp else 50.dp
             TurnArrowStyle.VELA_LARGE -> if (compact) 38.dp else 46.dp
@@ -144,22 +168,18 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
                 else -> if (bold || horizon || vela) 12.dp else 10.dp
             },
         )
-        val activeLanes = if (!minimal && AppSettings.pipShowLanes && maxHeight >= 110.dp && maxWidth >= 120.dp && maneuver != null &&
-            (nav?.progress?.distanceToNext ?: Double.MAX_VALUE) < 1_500.0
-        ) {
-            LaneGuide.lanes(maneuver, leftTraffic)
-        } else null
+        val activeLanes = lanes.takeIf { !minimal && AppSettings.pipShowLanes && maxHeight >= 110.dp && maxWidth >= 120.dp }.orEmpty()
 
         Column(
             Modifier
-                .align(Alignment.TopCenter)
+                .align(if (cardAtBottom) Alignment.BottomCenter else Alignment.TopCenter)
                 .fillMaxWidth()
                 .padding(4.dp)
                 .clip(cardShape)
                 .background(drivePanel)
                 .border(cardBorder, cardShape)
                 .padding(horizontal = if (slim) 7.dp else 8.dp, vertical = if (compact || slim) 5.dp else 7.dp),
-            verticalArrangement = Arrangement.spacedBy(if (portrait && activeLanes != null) 5.dp else 0.dp),
+            verticalArrangement = Arrangement.spacedBy(if (portrait && activeLanes.isNotEmpty()) 5.dp else 0.dp),
         ) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -188,7 +208,7 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
                 BoxWithConstraints(Modifier.weight(1f)) {
                     val fontSize = distance?.let { label ->
                         val room = (maxWidth.value / (label.length.coerceAtLeast(1) * 0.64f)).coerceAtLeast(10f)
-                        minOf(if (compact || slim) 19f else 23f, room).sp
+                        minOf(if (compact || slim) 19f else if (largeText) 27f else 23f, room).sp
                     } ?: 16.sp
                     val instructionLines = if (maxWidth >= 64.dp) 2 else 1
                     Column {
@@ -198,17 +218,17 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
                                 fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
                         }
                         if ((!minimal && AppSettings.pipTurnText) || distance == null) {
-                            Text(instruction, color = driveInk, fontSize = if (compact || slim) 12.sp else 14.sp,
-                                lineHeight = if (compact || slim) 14.sp else 16.sp, fontWeight = FontWeight.SemiBold,
+                            Text(instruction, color = driveInk, fontSize = if (compact || slim) 12.sp else if (largeText) 16.sp else 14.sp,
+                                lineHeight = if (compact || slim) 14.sp else if (largeText) 18.sp else 16.sp, fontWeight = FontWeight.SemiBold,
                                 maxLines = instructionLines, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
-            if (activeLanes != null && activeLanes.first.isNotEmpty() && maneuver != null) {
+            if (activeLanes.isNotEmpty() && maneuver != null) {
                 if (horizonRoad || AppSettings.laneArrowStyle == LaneArrowStyle.PERSPECTIVE) {
                     PerspectiveLanePanel(
-                        activeLanes.first,
+                        activeLanes,
                         maneuver.type,
                         null,
                         compact = true,
@@ -218,7 +238,7 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
                     )
                 } else {
                     LaneStrip(
-                        activeLanes.first,
+                        activeLanes,
                         maneuver.type,
                         null,
                         tileSize = 26.dp,
@@ -228,38 +248,108 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
             }
         }
 
-        Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(4.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (showMapbox) MapboxAttribution(compact = true)
-            Spacer(Modifier.weight(1f))
-            if (!minimal && AppSettings.pipShowSpeed && nav != null && !nav.gpsLost && progress != null) {
-                val speed = kotlin.math.round(nav.speedMps * (if (Fmt.metric) 3.6 else 2.23694)).toInt()
-                val unit = if (Fmt.metric) "km/h" else "mph"
-                Surface(color = drivePanel, shape = cardShape, border = cardBorder) {
-                    Text("$speed $unit", color = driveInk, fontSize = if (compact) 9.sp else 11.sp,
-                        maxLines = 1, modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp))
+        val metrics = if (minimal) emptyList() else listOfNotNull(
+            eta?.takeIf { AppSettings.pipShowEta },
+            speed?.takeIf { AppSettings.pipShowSpeed },
+            limit?.takeIf { AppSettings.pipShowSpeedLimit }?.let { kt("Limit $it", "Limit $it") },
+            remaining?.takeIf { AppSettings.pipShowRemaining },
+        )
+        if (attribution) {
+            Box(Modifier.align(if (cardAtBottom) Alignment.TopStart else Alignment.BottomStart)
+                .padding(start = 4.dp, top = if (cardAtBottom && metrics.isNotEmpty()) 25.dp else 4.dp,
+                    bottom = if (!cardAtBottom && metrics.isNotEmpty()) 25.dp else 4.dp)) {
+                MapboxAttribution(compact = true)
+            }
+        }
+        if (metrics.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.align(if (cardAtBottom) Alignment.TopEnd else Alignment.BottomEnd)
+                    .padding(4.dp).widthIn(max = (maxWidth - 8.dp).coerceAtLeast(1.dp)),
+                color = drivePanel, shape = cardShape, border = cardBorder,
+            ) {
+                val label = metrics.joinToString("  ·  ")
+                val fontSize = minOf(if (compact) 11f else 13f,
+                    ((maxWidth.value - 20f) / (label.length * 0.52f)).coerceAtLeast(9f))
+                Text(label, color = driveInk, fontWeight = FontWeight.SemiBold, fontSize = fontSize.sp,
+                    lineHeight = (fontSize + 2).sp, overflow = TextOverflow.Ellipsis, maxLines = 2,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PipStudio(close: () -> Unit) {
+    val settings = AppSettings
+    TripSheet(kt("Picture-in-picture studio", "Studio obrazu v obraze"), kt("Done", "Hotovo"), close) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val wide = settings.widePip
+            val preview = remember {
+                Maneuver(ManeuverType.TURN_RIGHT, "", LatLng(49.938, 17.902), 240.0, 1000.0,
+                    lanes = listOf(Lane(listOf("straight"), false), Lane(listOf("right"), true)))
+            }
+            val theme = LocalDark.current
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(if (wide) 248.dp else 158.dp).aspectRatio(if (wide) 1.6f else .625f)
+                    .clip(RoundedCornerShape(18.dp)).background(interfaceSurface)) {
+                    RenderedMapPreview(mapPalette(theme), theme, Modifier.fillMaxSize())
+                    PipGuidance(preview, "240 m", kt("Turn right", "Odboč doprava"), preview.lanes, "16:42",
+                        if (Fmt.metric) "73 km/h" else "45 mph", if (Fmt.metric) "90" else "55",
+                        if (Fmt.metric) "18 km" else "11 mi")
                 }
             }
-            if (!minimal && AppSettings.pipShowEta && eta != null) {
-                val etaShape = RoundedCornerShape(if (horizon) 12.dp else 10.dp)
-                Surface(
-                    color = drivePanel,
-                    shape = etaShape,
-                    border = cardBorder,
-                ) {
-                    Text(
-                        eta,
-                        color = if (vela || bold) drivePanelAccent else driveInk,
-                        fontSize = if (compact) 12.sp else 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
+            SettingsGroup(kt("Layout", "Rozložení")) {
+                ToggleRow(kt("Wide window", "Široké okno"), Icons.Filled.CropLandscape, 0x2563EB, wide) { settings.widePip = it }
+                RowDivider()
+                ToggleRow(kt("Minimal mode", "Minimální režim"), Icons.Filled.Minimize, 0x2563EB, settings.pipMinimal) { settings.pipMinimal = it }
+                if (!settings.pipMinimal) {
+                    RowDivider()
+                    ToggleRow(kt("Instruction card at the bottom", "Pokyn dole"), Icons.Filled.VerticalAlignBottom, 0x2563EB,
+                        settings.pipCardAtBottom) { settings.pipCardAtBottom = it }
+                    RowDivider()
+                    ToggleRow(kt("Larger text", "Větší text"), Icons.Filled.TextFields, 0x2563EB,
+                        settings.pipLargeText) { settings.pipLargeText = it }
                 }
             }
+            if (!settings.pipMinimal) {
+                SettingsGroup(kt("Visible information", "Zobrazené údaje")) {
+                    ToggleRow(kt("Turn instructions", "Text pokynu"), Icons.Filled.TurnRight, 0x2563EB, settings.pipTurnText) { settings.pipTurnText = it }
+                    RowDivider()
+                    ToggleRow(kt("Lane guidance", "Doporučené jízdní pruhy"), Icons.Filled.AltRoute, 0x2563EB, settings.pipShowLanes) { settings.pipShowLanes = it }
+                    RowDivider()
+                    ToggleRow(kt("Arrival time", "Čas příjezdu"), Icons.Filled.Schedule, 0x2563EB, settings.pipShowEta) { settings.pipShowEta = it }
+                    RowDivider()
+                    ToggleRow(kt("Current speed", "Aktuální rychlost"), Icons.Filled.Speed, 0x2563EB, settings.pipShowSpeed) { settings.pipShowSpeed = it }
+                    RowDivider()
+                    ToggleRow(kt("Speed limit", "Rychlostní limit"), Icons.Filled.Speed, 0x2563EB, settings.pipShowSpeedLimit) { settings.pipShowSpeedLimit = it }
+                    RowDivider()
+                    ToggleRow(kt("Remaining distance", "Zbývající vzdálenost"), Icons.Filled.Straighten, 0x2563EB,
+                        settings.pipShowRemaining) { settings.pipShowRemaining = it }
+                }
+                SettingsGroup(kt("Card and arrow", "Karta a šipka")) {
+                    PipStyleChoices(kt("Card style", "Styl karty"), settings.pipCardStyle,
+                        GuidanceCardStyle.entries, GuidanceCardStyle::displayName) { settings.pipCardStyle = it }
+                    RowDivider()
+                    PipStyleChoices(kt("Arrow style", "Styl šipky"), settings.pipArrowStyle,
+                        TurnArrowStyle.entries, TurnArrowStyle::displayName) { settings.pipArrowStyle = it }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> PipStyleChoices(title: String, selected: T?, values: List<T>, label: (T) -> String, set: (T?) -> Unit) {
+    var open by remember { androidx.compose.runtime.mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        OutlinedButton({ open = true }, Modifier.fillMaxWidth()) {
+            Text(title, Modifier.weight(1f))
+            Text(selected?.let(label) ?: kt("From navigation", "Z navigace"))
+        }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text(kt("From navigation", "Z navigace")) }, { set(null); open = false })
+            for (value in values) DropdownMenuItem({ Text(label(value)) }, { set(value); open = false })
         }
     }
 }

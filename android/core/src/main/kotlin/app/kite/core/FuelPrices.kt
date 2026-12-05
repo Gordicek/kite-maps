@@ -15,6 +15,12 @@ import java.util.Locale
 import java.util.zip.GZIPInputStream
 
 object FuelPrices {
+    private val request = Regex(
+        """\b(?:benzink\w*|pump(?:a|y|u|ou|e|ach|am|ami)?|cerpac\w*\s+stanic\w*|fuel|petrol|gas\s+stations?|tankstell\w*)\b"""
+    )
+
+    fun isFuelRequest(query: String): Boolean = request.containsMatchIn(Place.fold(query))
+
     data class Quote(val labels: List<String>, val updatedSeconds: Long, val isRegionalAverage: Boolean = false)
     internal data class Station(
         val position: LatLng,

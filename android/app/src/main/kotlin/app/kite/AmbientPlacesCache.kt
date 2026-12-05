@@ -126,18 +126,16 @@ internal object AmbientPlacesCache {
         val now = System.currentTimeMillis()
         synchronized(lock) {
             ensureLoaded(context)
-            val best = entries.values
-                .filter { entry ->
-                    if (now - entry.savedAt > MAX_AGE_MS) return@filter false
-                    val dist = LatLng(entry.lat, entry.lng).distanceTo(center)
-                    val spanRadius = entry.spanM * 0.45
-                    val covers = dist <= maxOf(maxDistanceMeters, spanRadius)
-                    val zoomOk = kotlin.math.abs(entry.zoomBucket - zoomBucket) <= 2 || dist <= spanRadius * 0.75
-                    covers && zoomOk
-                }
-                .minByOrNull { LatLng(it.lat, it.lng).distanceTo(center) }
-                ?: return null
-            return Hit(best.places, fresh = (now - best.savedAt) <= FRESH_MS)
+            val nearby = entries.values.mapNotNull { entry ->
+                if (now - entry.savedAt > MAX_AGE_MS) return@mapNotNull null
+                val distance = LatLng(entry.lat, entry.lng).distanceTo(center)
+                val cellRadius = entry.spanM * 0.45
+                val compatible = kotlin.math.abs(entry.zoomBucket - zoomBucket) <= 1
+                entry.takeIf { compatible && distance <= maxOf(maxDistanceMeters, cellRadius) }?.let { it to distance }
+            }.sortedBy { it.second }.take(4)
+            val (closest, distance) = nearby.firstOrNull() ?: return null
+            val covered = now - closest.savedAt <= FRESH_MS && distance <= closest.spanM * 0.18
+            return Hit(nearby.flatMap { it.first.places }.distinctBy(Place::id), fresh = covered)
         }
     }
 

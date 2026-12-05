@@ -117,10 +117,71 @@ object DemoScript {
         android.util.Log.i("KiteGuidanceTest", "$phase ${if (success) "PASS" else "FAIL"} distance=$distance zoom=$zoom guidance=$guidance")
     }
 
+    /** A local long-drive scenario for the Mapbox and Classic camera, maneuvers and speed signs. */
+    private suspend fun opavaDrive(model: AppModel, step: String) {
+        val origin = LatLng(49.9386, 17.9025)
+        val end = LatLng(49.5922, 17.2518)
+        val destination = Place("demo:olomouc", "Olomouc", end, "demo")
+        AppSettings.navigationEntry = if (step.endsWith("flyover")) NavigationEntry.FLYOVER else NavigationEntry.ANCHORED
+        if (step.endsWith("classic")) AppSettings.standardMap = false
+        LocationService.simulating = true
+        fun fix(at: LatLng, metersPerSecond: Double, bearing: Double) =
+            LocationService.inject(Fix(at.lat, at.lng, 4.0, metersPerSecond, bearing, 0.0, System.currentTimeMillis()))
+        val route = Directions.routes(origin, end, TravelMode.DRIVE, useGoogle = false,
+            engine = RouteEngine.OPENSTREETMAP).routes.firstOrNull() ?: run {
+            android.util.Log.w("KiteGuidanceTest", "Opava–Olomouc: routing unavailable")
+            return
+        }
+        fix(origin, 0.0, -1.0)
+        repeat(40) { if (model.visibleCamera == null) delay(150) }
+        center(model, 49.25, 16.65, 8.0)
+        model.directions = DirectionsState(destination, mode = route.mode, routes = mapOf(route.mode to listOf(route)))
+        model.startNavigation()
+        stampGuidanceStart(model, origin, "opava-start")
+        val navigator = model.nav ?: return
+        var distance = 0.0
+        var speed = 3.0
+        var priorLimit: Double? = null
+        var priorWarning: Double? = null
+        var priorTurn: Double? = null
+        val line = route.polyline
+        val cumulative = Geo.cumulative(line)
+        val total = cumulative.last()
+        for (tick in 0 until 10_800) {
+            if (model.nav !== navigator || navigator.arrived || distance >= total) break
+            val progress = navigator.progress
+            val maneuver = navigator.nextManeuver
+            val limit = navigator.speedLimitKmh
+            val warning = navigator.limitDropAhead
+            if (limit != priorLimit || warning?.kmh != priorWarning || maneuver?.alongMeters != priorTurn) {
+                val gap = progress?.distanceToNext?.toInt()
+                android.util.Log.i("KiteGuidanceTest", "opava t=$tick along=${distance.toInt()} speed=${(speed * 3.6).toInt()} limit=$limit upcoming=$warning next=${maneuver?.instruction} nextMeters=$gap")
+                priorLimit = limit
+                priorWarning = warning?.kmh
+                priorTurn = maneuver?.alongMeters
+            }
+            val roadSpeed = (limit ?: 65.0) / 3.6
+            val target = when {
+                (progress?.distanceToNext ?: Double.MAX_VALUE) < 40 && maneuver?.type != ManeuverType.STRAIGHT ->
+                    minOf(roadSpeed, 7.0)
+                warning?.kmh != null && warning.meters < speed * 7 -> minOf(roadSpeed, warning.kmh / 3.6)
+                else -> roadSpeed
+            }
+            speed += (target - speed).coerceIn(-3.0, 2.0)
+            val old = Geo.point(line, distance, cumulative)
+            distance = (distance + speed).coerceAtMost(total)
+            val next = Geo.point(line, distance, cumulative)
+            fix(next, speed, Geo.bearing(old, next))
+            delay(1_000)
+        }
+        android.util.Log.i("KiteGuidanceTest", "opava-complete arrived=${navigator.arrived} distance=${distance.toInt()}")
+    }
+
     private suspend fun run(model: AppModel, step: String) {
         val st = AppSettings
         delay(6000)
         when (step) {
+            "long:opava-olomouc", "long:opava-olomouc-classic", "long:opava-olomouc-flyover" -> opavaDrive(model, step)
             "guidance-start", "guidance-start-classic" -> {
                 // Exercise the same Go flow with a route and viewport that require no provider response.
                 val origin = LatLng(49.5967, 17.2553)

@@ -4,6 +4,8 @@ import android.net.Uri
 import app.kite.core.*
 import java.util.UUID
 
+data class SavedOuting(val departure: Long, val durationMinutes: Int, val visitMinutes: List<Int>)
+
 /** An editable itinerary. The rendered routes are requested again when it is opened. */
 data class SavedPlan(
     val name: String,
@@ -15,6 +17,7 @@ data class SavedPlan(
     val transitLines: List<String> = emptyList(),
     val reminderAt: Long? = null,
     val offlineTrip: TransitTrip? = null,
+    val outing: SavedOuting? = null,
 ) {
     fun toMap() = buildMap<String, Any?> {
         put("id", id)
@@ -26,6 +29,7 @@ data class SavedPlan(
         put("transitLines", transitLines)
         put("reminderAt", reminderAt)
         offlineTrip?.let { put("offlineTrip", encodeTrip(it)) }
+        outing?.let { put("outing", mapOf("departure" to it.departure, "durationMinutes" to it.durationMinutes, "visits" to it.visitMinutes)) }
     }
     fun shareText(): String {
         fun coords(p: Place) = "${p.location.lat.plain()},${p.location.lng.plain()}"
@@ -145,7 +149,12 @@ data class SavedPlan(
                 transitDeparture = (m["transitDeparture"] as? Number)?.toLong(),
                 transitLines = m["transitLines"].asList().orEmpty().filterIsInstance<String>(),
                 reminderAt = (m["reminderAt"] as? Number)?.toLong(),
-                offlineTrip = m["offlineTrip"]?.asMap()?.let(::decodeTrip))
+                offlineTrip = m["offlineTrip"]?.asMap()?.let(::decodeTrip),
+                outing = m["outing"].asMap()?.let { data ->
+                    val departure = data["departure"].long() ?: return@let null
+                    val duration = data["durationMinutes"].int() ?: return@let null
+                    SavedOuting(departure, duration, data["visits"].asList().orEmpty().mapNotNull { it.int() })
+                })
         }
     }
 }

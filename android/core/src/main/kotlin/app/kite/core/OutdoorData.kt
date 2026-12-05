@@ -125,7 +125,8 @@ object OutdoorData {
         val address = listOfNotNull(tags["addr:street"] as? String, tags["addr:housenumber"] as? String)
             .joinToString(" ").takeIf(String::isNotBlank)
         Place("osm:${(row["type"] as? String)?.firstOrNull()?.uppercaseChar() ?: 'N'}$id", name, location, "osm",
-            category = label, address = address, website = tags["website"] as? String)
+            category = label, address = address, website = tags["website"] as? String,
+            wikidataId = tags["wikidata"] as? String, wikipediaTag = tags["wikipedia"] as? String)
     }
 
     fun combine(google: List<Place>, open: List<Place>): List<Place> {

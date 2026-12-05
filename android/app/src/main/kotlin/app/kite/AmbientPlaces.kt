@@ -75,13 +75,21 @@ internal object AmbientPlaces {
             visible += place
             byFoldedName.getOrPut(folded) { ArrayList(2) }.add(place)
         }
-        for (old in retained) {
-            val update = byId[old.id]?.takeIf { rank(it) <= rank(old) && it.location.distanceTo(old.location) < 70 }
-            add(update?.copy(location = old.location) ?: old)
-        }
-        byId.values.asSequence().map { it to it.location.distanceTo(center) }.filter { it.second <= radius }
+        val freshNearby = byId.values.map { it to it.location.distanceTo(center) }
+            .filter { it.second <= radius }
             .sortedWith(compareBy<Pair<Place, Double>> { rank(it.first) }.thenBy { it.second }.thenBy { it.first.id })
-            .forEach { (place) -> add(place, near = true) }
+        val retainedNearby = retained.mapNotNull { old ->
+            val distance = old.location.distanceTo(center)
+            if (distance > radius) return@mapNotNull null
+            val update = byId[old.id]?.takeIf { rank(it) <= rank(old) && it.location.distanceTo(old.location) < 70 }
+            (update?.copy(location = old.location) ?: old) to distance
+        }.sortedBy { it.second }
+
+        // Hold nearby pins steady, but reserve space for newly loaded blocks even in dense cities.
+        val freshQuota = minOf(freshNearby.size, capacity / 2)
+        for ((place, _) in retainedNearby.take(capacity - freshQuota)) add(place, near = true)
+        for ((place, _) in freshNearby) add(place, near = true)
+        for ((place, _) in retainedNearby) add(place, near = true)
         return visible.sortedWith(compareBy(::rank).thenBy { it.id })
     }
 }

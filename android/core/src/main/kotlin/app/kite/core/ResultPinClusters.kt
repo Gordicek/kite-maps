@@ -6,8 +6,17 @@ import kotlin.math.*
 object ResultPinClusters {
     data class Cluster(val indices: List<Int>, val center: LatLng)
 
+    const val DETAIL_ZOOM = 17
+
+    /** First zoom at which the tapped group will show more than one map symbol. */
+    fun expansionZoom(points: List<LatLng>, zoom: Double): Double {
+        val first = (floor(zoom).toInt() + 1).coerceIn(1, DETAIL_ZOOM)
+        val split = (first..DETAIL_ZOOM).first { group(points, it).none { cluster -> cluster.indices.size == points.size } }
+        return max(zoom + 0.65, split + 0.18).coerceAtMost(19.0)
+    }
+
     fun group(points: List<LatLng>, zoom: Int, keepVisible: Int = -1): List<Cluster> {
-        if (zoom >= 15 || points.size < 2) return emptyList()
+        if (zoom >= DETAIL_ZOOM || points.size < 2) return emptyList()
         val pixels = 512.0 * 2.0.pow(zoom.coerceAtLeast(0))
         val radius = 44.0 / pixels
         val mercator = points.map { point ->

@@ -52,15 +52,21 @@ internal class SavedGlyph(
             "favorite" to "Srdce oblíbené", "bookmark" to "Záložka", "phone" to "Telefon",
         )
         private const val BUNDLED_PREFIX = "material:"
+        internal val typeface by lazy {
+            runCatching { androidx.core.content.res.ResourcesCompat.getFont(KiteApp.app, R.font.material_icons) }.getOrNull()
+        }
         private val bundled by lazy {
-            KiteApp.app.assets.open("map-icons/material-icons.codepoints").bufferedReader().useLines { lines ->
-                lines.mapNotNull { line ->
-                    val (key, hex) = line.split(' ', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
-                    val codepoint = hex.trim().toIntOrNull(16)?.takeIf(Character::isValidCodePoint) ?: return@mapNotNull null
-                    val label = key.replace('_', ' ').replaceFirstChar { it.uppercase() }
-                    SavedGlyph(BUNDLED_PREFIX + key, label, czechLabels[key] ?: label, codepoint = codepoint)
-                }.toList()
-            }
+            runCatching {
+                if (typeface == null) return@runCatching emptyList()
+                KiteApp.app.assets.open("map-icons/material-icons.codepoints").bufferedReader().useLines { lines ->
+                    lines.mapNotNull { line ->
+                        val (key, hex) = line.trim().split(' ', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
+                        val codepoint = hex.trim().toIntOrNull(16)?.takeIf { it in 0xE000..0xF8FF } ?: return@mapNotNull null
+                        val label = key.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                        SavedGlyph(BUNDLED_PREFIX + key, label, czechLabels[key] ?: label, codepoint = codepoint)
+                    }.distinctBy(SavedGlyph::name).toList()
+                }
+            }.getOrDefault(emptyList())
         }
         private val bundledByName by lazy { bundled.associateBy(SavedGlyph::name) }
         val catalog by lazy { favourites + bundled.distinctBy(SavedGlyph::codepoint) }

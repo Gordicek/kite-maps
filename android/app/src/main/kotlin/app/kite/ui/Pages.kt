@@ -408,7 +408,10 @@ fun SavedPage(model: AppModel) {
                                     )
                                     var menuOpen by remember(plan.id) { mutableStateOf(false) }
                                     val isTransit = plan.transit
-                                    val detail = plan.transitDeparture?.let {
+                                    val detail = plan.outing?.let {
+                                        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                                            .format(java.util.Date(it.departure)) + " · " + Fmt.duration(it.durationMinutes * 60.0)
+                                    } ?: plan.transitDeparture?.let {
                                         java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
                                             .format(java.util.Date(it))
                                     } ?: plan.points.joinToString(" → ") { it.name }
@@ -1461,8 +1464,8 @@ private fun MapAppearanceSettings(openProvider: () -> Unit, openControls: () -> 
         ToggleRow(kt("Tilt to 3D when opening a place", "Naklonit mapu při otevření místa"), Icons.Filled.ViewInAr,
             0x2874AA, s.tiltPlacePreview) { s.tiltPlacePreview = it }
         RowDivider()
-        ToggleRow(kt("Smooth camera when navigation starts", "Plynulý přechod při spuštění navigace"), Icons.Filled.NearMe,
-            0x2874AA, s.animateNavigationEntry) { s.animateNavigationEntry = it }
+        PickRow(kt("Navigation start animation", "Animace při spuštění navigace"), Icons.Filled.NearMe, 0x2874AA,
+            s.navigationEntry, NavigationEntry.entries, { it.label }) { s.navigationEntry = it }
     }
     SettingsGroup(
         header = kt("Map appearance", "Vzhled mapy"),
@@ -2171,6 +2174,8 @@ private fun NavigationSettings(
         }
     }
     DrivingCameraAndParkingGroups()
+    var editPip by rememberSaveable { mutableStateOf(false) }
+    if (editPip) PipStudio { editPip = false }
     SettingsGroup(header = kt("Navigation features & alerts", "Chytré funkce a upozornění")) {
         ToggleRow("Picture-in-picture", Icons.Filled.PictureInPictureAlt, 0x2563EB, s.navigationPictureInPicture,
             detail = kt("Keeps a small floating map window when switching apps.", "Ponechá malé okno mapy při přepnutí do jiné aplikace.")) {
@@ -2178,29 +2183,7 @@ private fun NavigationSettings(
         }
         if (s.navigationPictureInPicture) {
             RowDivider()
-            ToggleRow(
-                kt("Wide picture-in-picture", "Široký obraz v obraze (na šířku)"),
-                Icons.Filled.CropLandscape,
-                0x2563EB,
-                s.widePip,
-                detail = kt(
-                    "Default is compact portrait PiP. Turn on for a wide horizontal window.",
-                    "Výchozí je portrétní okno na výšku. Zapni pro široké okno na šířku.",
-                ),
-            ) { s.widePip = it }
-            RowDivider()
-            ToggleRow(kt("Minimal picture-in-picture", "Minimální obraz v obraze"), Icons.Filled.Minimize, 0x2563EB, s.pipMinimal,
-                detail = kt("Map, next turn and distance.", "Mapa, příští odbočení a vzdálenost.")) { s.pipMinimal = it }
-            if (!s.pipMinimal) {
-                RowDivider()
-                ToggleRow(kt("Turn instructions", "Text pokynu"), Icons.Filled.TurnRight, 0x2563EB, s.pipTurnText) { s.pipTurnText = it }
-                RowDivider()
-                ToggleRow(kt("Lane guidance", "Doporučené jízdní pruhy"), Icons.Filled.AltRoute, 0x2563EB, s.pipShowLanes) { s.pipShowLanes = it }
-                RowDivider()
-                ToggleRow(kt("Arrival time", "Čas příjezdu"), Icons.Filled.Schedule, 0x2563EB, s.pipShowEta) { s.pipShowEta = it }
-                RowDivider()
-                ToggleRow(kt("Current speed", "Aktuální rychlost"), Icons.Filled.Speed, 0x2563EB, s.pipShowSpeed) { s.pipShowSpeed = it }
-            }
+            MapSettingLink(kt("Picture-in-picture studio", "Studio obrazu v obraze"), Icons.Filled.Tune, 0x2563EB) { editPip = true }
         }
         RowDivider()
         ToggleRow("Hold anywhere to add a stop", Icons.Filled.AddLocationAlt, 0x0F766E, s.navigationHoldAnywhere,
@@ -2363,7 +2346,6 @@ private fun CamerasAndLiveSettings() {
 @Composable
 private fun RoadAheadPageSettings() {
     val s = AppSettings
-    var editRoadAhead by rememberSaveable { mutableStateOf(false) }
     var editRoadReports by rememberSaveable { mutableStateOf(false) }
     SettingsGroup(
         header = "Road ahead strip",
@@ -2376,46 +2358,40 @@ private fun RoadAheadPageSettings() {
             ToggleRow("Hide an empty road-ahead strip", Icons.Filled.VisibilityOff, 0x0F766E, s.hideQuietRoadAhead,
                 detail = kt("Automatically hides the bar when the road ahead is clear.", "Automaticky skryje lištu, když před vámi nic není.")) { s.hideQuietRoadAhead = it }
         }
-        RowDivider()
-        MapSettingLink("Road ahead and map alerts", Icons.Filled.Tune, 0xAD362C) { editRoadAhead = true }
     }
     SettingsGroup(kt("Road-ahead icons", "Ikony na liště událostí")) {
         ToggleRow(kt("Place icons beside the line", "Zobrazovat ikony vedle čáry"), Icons.Filled.ViewStream, 0x0F766E,
             s.roadStripIconsBeside) { s.roadStripIconsBeside = it }
     }
     RoadStripDesignSettings()
-    if (editRoadAhead) TripSheet("Road ahead and map", "Done", { editRoadAhead = false }) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-            SettingsGroup(header = "Road ahead and map", footer = "Choose which events appear on your route during navigation.") {
-                ToggleRow("Traffic and jams", Icons.Filled.Traffic, 0xAD362C, s.aheadTraffic) { s.aheadTraffic = it }
-                RowDivider()
-                ToggleRow("Traffic lights", Icons.Filled.Traffic, 0x1D4ED8, s.aheadSignals) { s.aheadSignals = it }
-                RowDivider()
-                ToggleRow("Stop signs", Icons.Filled.StopCircle, 0xB91C1C, s.aheadStops) { s.aheadStops = it }
-                RowDivider()
-                ToggleRow("Railroad crossings", Icons.Filled.Train, 0x92400E, s.aheadRail) { s.aheadRail = it }
-                RowDivider()
-                ToggleRow("Pedestrian crossings", Icons.AutoMirrored.Filled.DirectionsWalk, 0x126782, s.aheadCrossings) { s.aheadCrossings = it }
-                RowDivider()
-                ToggleRow("Waze road reports", Icons.Filled.Warning, 0x0F766E, s.aheadWaze) { s.aheadWaze = it }
-                RowDivider()
-                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).tap { editRoadReports = true }.padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    SettingLabel("Waze report types", Icons.Filled.Tune, 0x0F766E, Modifier.weight(1f))
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText)
-                }
-                RowDivider()
-                ToggleRow("Cameras on the route", Icons.Filled.PhotoCamera, 0x6D4EB0, s.aheadCameras) { s.aheadCameras = it }
-            }
-            SettingsGroup(kt("Mapped warning signs", "Zmapované výstražné značky"),
-                footer = kt("Shows signs available in OpenStreetMap for your direction of travel.",
-                    "Zobrazuje značky, které jsou v OpenStreetMap dostupné pro váš směr jízdy.")) {
-                Overpass.ControlKind.entries.filter { it.warning }.forEachIndexed { index, kind ->
-                    if (index > 0) RowDivider()
-                    ToggleRow(warningSignLabel(kind), warningSignIcon(kind), 0xA95515, kind in s.roadWarningSigns) { on ->
-                        s.roadWarningSigns = if (on) s.roadWarningSigns + kind else s.roadWarningSigns - kind
-                    }
-                }
+    SettingsGroup(header = "Road ahead and map", searchAnchor = "Road ahead and map alerts", footer = "Choose which events appear on your route during navigation.") {
+        ToggleRow("Traffic and jams", Icons.Filled.Traffic, 0xAD362C, s.aheadTraffic) { s.aheadTraffic = it }
+        RowDivider()
+        ToggleRow("Traffic lights", Icons.Filled.Traffic, 0x1D4ED8, s.aheadSignals) { s.aheadSignals = it }
+        RowDivider()
+        ToggleRow("Stop signs", Icons.Filled.StopCircle, 0xB91C1C, s.aheadStops) { s.aheadStops = it }
+        RowDivider()
+        ToggleRow("Railroad crossings", Icons.Filled.Train, 0x92400E, s.aheadRail) { s.aheadRail = it }
+        RowDivider()
+        ToggleRow("Pedestrian crossings", Icons.AutoMirrored.Filled.DirectionsWalk, 0x126782, s.aheadCrossings) { s.aheadCrossings = it }
+        RowDivider()
+        ToggleRow("Waze road reports", Icons.Filled.Warning, 0x0F766E, s.aheadWaze) { s.aheadWaze = it }
+        RowDivider()
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).tap { editRoadReports = true }.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            SettingLabel("Waze report types", Icons.Filled.Tune, 0x0F766E, Modifier.weight(1f))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText)
+        }
+        RowDivider()
+        ToggleRow("Cameras on the route", Icons.Filled.PhotoCamera, 0x6D4EB0, s.aheadCameras) { s.aheadCameras = it }
+    }
+    SettingsGroup(kt("Mapped warning signs", "Zmapované výstražné značky"),
+        footer = kt("Shows signs available in OpenStreetMap for your direction of travel.",
+            "Zobrazuje značky, které jsou v OpenStreetMap dostupné pro váš směr jízdy.")) {
+        Overpass.ControlKind.entries.filter { it.warning }.forEachIndexed { index, kind ->
+            if (index > 0) RowDivider()
+            ToggleRow(warningSignLabel(kind), warningSignIcon(kind), 0xA95515, kind in s.roadWarningSigns) { on ->
+                s.roadWarningSigns = if (on) s.roadWarningSigns + kind else s.roadWarningSigns - kind
             }
         }
     }
@@ -3717,6 +3693,44 @@ private fun wazeStatusSummary(status: Waze.Status): String {
     }
 }
 
+@Composable
+internal fun WazeConnectionStatus() {
+    fun statusText(status: Waze.Status?, closures: Boolean): Pair<String, Color> {
+        val label = if (closures) kt("Closures", "Uzavírky") else kt("Driver reports", "Hlášení řidičů")
+        if (status == null) return "$label · " + kt("Checked at city zoom", "Kontrola po přiblížení na město") to Color.Gray
+        val minutes = ((System.currentTimeMillis() - status.atMillis) / 60_000).toInt()
+        val time = if (minutes < 1) kt("just now", "právě teď") else kt("$minutes min ago", "před $minutes min")
+        val (message, color) = when (status.code) {
+            200 -> (if (closures) kt("Reports: ${status.count}", "Počet hlášení: ${status.count}") else wazeStatusSummary(status)) to hex(0x188038)
+            0 -> kt("No connection", "Bez připojení") to hex(0xF59E0B)
+            401, 403 -> kt("Waze declined the request", "Waze požadavek odmítl") to Color.Red
+            440 -> kt("Reconnecting to Waze", "Obnovuje se připojení k Waze") to hex(0xF59E0B)
+            -1 -> kt("Unreadable response from Waze", "Odpověď Waze se nepodařilo přečíst") to Color.Red
+            else -> kt("Waze error ${status.code}", "Chyba Waze ${status.code}") to hex(0xF59E0B)
+        }
+        return "$label · $message · $time" to color
+    }
+    val connection = statusText(Waze.lastStatus, closures = true)
+    val live = statusText(WazeLive.lastStatus, closures = false)
+
+    SettingsGroup(kt("Waze connection", "Připojení k Waze"), footer = Waze.lastStatus?.takeIf { it.code != 200 }?.let { kt("Details", "Podrobnosti") + " · " + WazeWeb.note }) {
+        for ((text, color) in listOf(connection, live)) {
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+                Text(text, fontSize = KType.subheadline, color = primaryText)
+            }
+        }
+        Waze.lastStatus?.takeIf { it.code == 200 }?.let { st ->
+            RowDivider()
+            // What Waze actually sent, so it's easy to see if a kind has gone missing.
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Text(localizeLabel("Closures, last answer"), fontSize = KType.subheadline, color = primaryText, modifier = Modifier.weight(1f))
+                Text(wazeStatusSummary(st), fontSize = KType.subheadline, color = secondaryText)
+            }
+        }
+    }
+}
+
 /** Settings › Road alerts: which live Waze reports to show and warn about, the police heat map and police aircraft. */
 @Composable
 private fun WazeSettings() {
@@ -3733,45 +3747,12 @@ private fun WazeSettings() {
         val minutes = ((System.currentTimeMillis() - at) / 60_000).toInt()
         return if (minutes < 1) kt("just now", "právě teď") else kt("$minutes min ago", "před $minutes min")
     }
-    fun statusText(status: Waze.Status?, closures: Boolean): Pair<String, Color> {
-        val label = if (closures) kt("Closures", "Uzavírky") else kt("Driver reports", "Hlášení řidičů")
-        if (status == null) return "$label · " + kt("Checked at city zoom", "Kontrola po přiblížení na město") to Color.Gray
-        val time = whenText(status.atMillis)
-        val (message, color) = when (status.code) {
-            200 -> (if (closures) kt("Reports: ${status.count}", "Počet hlášení: ${status.count}") else wazeStatusSummary(status)) to hex(0x188038)
-            0 -> kt("No connection", "Bez připojení") to hex(0xF59E0B)
-            401, 403 -> kt("Waze declined the request", "Waze požadavek odmítl") to Color.Red
-            440 -> kt("Reconnecting to Waze", "Obnovuje se připojení k Waze") to hex(0xF59E0B)
-            -1 -> kt("Unreadable response from Waze", "Odpověď Waze se nepodařilo přečíst") to Color.Red
-            else -> kt("Waze error ${status.code}", "Chyba Waze ${status.code}") to hex(0xF59E0B)
-        }
-        return "$label · $message · $time" to color
-    }
-    val connection = statusText(Waze.lastStatus, closures = true)
-    val live = statusText(WazeLive.lastStatus, closures = false)
-
     SettingsGroup(footer = if (s.noGoogle) "Off while \"Use Kite without Google\" is on, since Waze belongs to Google."
         else "Kite asks Waze for drivers' reports the way the Waze app does, for the map on screen and along your route, with an anonymous account Waze makes for it (no name, email or phone). Closures also come from the Waze live map. Waze sees roughly where you are, anonymously. It doesn't allow other apps to do this, so it may stop working one day.") {
         ToggleRow("Use Waze reports", Icons.Filled.NotificationsActive, 0x0F766E, s.waze, enabled = !s.noGoogle) { s.waze = it }
     }
     if (s.wazeOn) {
-        // What the hidden live map page saw, to send to whoever looks into it.
-        SettingsGroup("Connection", footer = Waze.lastStatus?.takeIf { it.code != 200 }?.let { kt("Details", "Podrobnosti") + " · " + WazeWeb.note }) {
-            for ((text, color) in listOf(connection, live)) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(color))
-                    Text(text, fontSize = KType.subheadline, color = primaryText)
-                }
-            }
-            Waze.lastStatus?.takeIf { it.code == 200 }?.let { st ->
-                RowDivider()
-                // What Waze actually sent, so it's easy to see if a kind has gone missing.
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                    Text(localizeLabel("Closures, last answer"), fontSize = KType.subheadline, color = primaryText, modifier = Modifier.weight(1f))
-                    Text(wazeStatusSummary(st), fontSize = KType.subheadline, color = secondaryText)
-                }
-            }
-        }
+        WazeConnectionStatus()
         SettingsGroup("Show and warn about") {
             // Only what Waze still shares: no switches that can't do anything.
             kinds.filter { it.first in Waze.shares }.forEachIndexed { i, (k, label) ->

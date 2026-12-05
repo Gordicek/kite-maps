@@ -526,8 +526,6 @@ object MapIcons {
         return images
     }
 
-    private val savedIconFont by lazy { androidx.core.content.res.ResourcesCompat.getFont(KiteApp.app, R.font.material_icons) }
-
     internal fun savedGlyph(glyph: SavedGlyph, colorHex: String): Bitmap {
         val color = android.graphics.Color.parseColor(colorHex)
         glyph.vector?.let { return dot(it, color) }
@@ -537,7 +535,7 @@ object MapIcons {
             canvas.drawCircle(14f, 14f, 12.5f, fill)
             val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = Color.WHITE
-                typeface = savedIconFont
+                typeface = SavedGlyph.typeface
                 textSize = 17f
                 textAlign = Paint.Align.CENTER
             }
@@ -999,6 +997,49 @@ object MapIcons {
             cv.drawRoundRect(rect, 12f, 12f, paint(if (selected) colors.onAccent else colors.accent,
                 Paint.Style.STROKE, if (selected) 1.2f else 1.55f))
             cv.drawText(label, w / 2f, rect.centerY() - (text.ascent() + text.descent()) / 2f, text)
+        }
+    }
+
+    fun resultBadge(
+        label: String, selected: Boolean, cluster: Boolean, colors: BadgeColors, icon: String, price: String? = null,
+    ): Bitmap {
+        val key = icon.removePrefix("search-")
+        val category = if (key.startsWith("open-")) osmIcons[key.removePrefix("open-")] else null
+        val kind = kindsByName[key]
+        val glyph = category?.first ?: kind?.icon ?: Icons.Filled.Place
+        val foreground = if (selected) colors.onAccent else colors.text
+        val fill = if (selected) colors.accent else colors.surface
+        val labelFill = if (cluster) 0xFF246481.toInt() else if (selected) colors.onAccent else colors.accent
+        val labelInk = if (cluster) Color.WHITE else if (selected) colors.accent else colors.onAccent
+        val text = badgeText(labelInk, true).apply { textSize = 12f }
+        val textLabel = if (cluster) "×$label" else label
+        val halfWidth = maxOf(8f, text.measureText(textLabel) / 2 + 5.5f)
+        val priceText = badgeText(foreground, false).apply { textSize = 14f }
+        val priceWidth = price?.let { priceText.measureText(it) + 13f } ?: 0f
+        val side = if (price == null) 26f else 19f + priceWidth
+        return image(side * 2f, 64f) { canvas ->
+            canvas.translate(side - 22f, 0f)
+            if (price != null) {
+                val priceBox = RectF(38f, 22f, 38f + priceWidth, 42f)
+                canvas.drawRoundRect(priceBox, 7f, 7f, paint(fill))
+                canvas.drawRoundRect(priceBox, 7f, 7f, paint(colors.accent, Paint.Style.STROKE, 1.4f))
+                canvas.drawText(price, priceBox.centerX(), priceBox.centerY() - (priceText.ascent() + priceText.descent()) / 2f, priceText)
+            }
+            if (cluster) {
+                canvas.drawCircle(25f, 32f, 15f, paint(labelFill))
+                canvas.drawCircle(25f, 32f, 14f, paint(Color.WHITE, Paint.Style.STROKE, 1.5f))
+            }
+            canvas.drawCircle(22f, 33f, 14.5f, paint(0x350D1822))
+            canvas.drawCircle(22f, 32f, 14f, paint(fill))
+            canvas.drawCircle(22f, 32f, 14f, paint(if (cluster) labelFill else colors.accent, Paint.Style.STROKE,
+                if (selected || cluster) 2.5f else 1.6f))
+            drawIcon(canvas, glyph, RectF(13.5f, 23.5f, 30.5f, 40.5f),
+                if (selected || cluster) foreground else category?.second?.let { 0xFF000000.toInt() or it } ?: kind?.color ?: foreground)
+            val center = if (cluster) 24f else 33f
+            val tag = RectF(center - halfWidth, 8f, center + halfWidth, 23f)
+            val corner = if (cluster) 5f else 8f
+            canvas.drawRoundRect(tag, corner, corner, paint(labelFill))
+            canvas.drawText(textLabel, center, tag.centerY() - (text.ascent() + text.descent()) / 2, text)
         }
     }
 

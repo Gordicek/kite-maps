@@ -29,9 +29,27 @@ class AiProfile(val provider: AiProvider, val model: String, val key: String, va
             }
     }
 
-    val valid: Boolean get() = model.isNotBlank() && key.isNotBlank() &&
-        key.all { it in '!'..'~' } && endpoint() != null
+    val canListModels: Boolean get() = validKey && modelListEndpoint() != null
+    private val validKey get() = key.isNotBlank() && key.all { it in '!'..'~' }
+
+    internal fun modelListEndpoint(): HttpUrl? = when (provider) {
+        AiProvider.GEMINI -> "https://generativelanguage.googleapis.com/v1beta/models".toHttpUrlOrNull()
+        AiProvider.OPENROUTER -> "https://openrouter.ai/api/v1/models?output_modalities=text".toHttpUrlOrNull()
+        AiProvider.COMPATIBLE -> endpoint()?.let { url ->
+            url.newBuilder().encodedPath(url.encodedPath.removeSuffix("/chat/completions") + "/models").build()
+        }
+    }
+
+    internal fun headers(url: HttpUrl): Map<String, String> = when {
+        provider == AiProvider.GEMINI -> mapOf("x-goog-api-key" to key)
+        url.isHttps -> mapOf("Authorization" to "Bearer $key")
+        else -> emptyMap()
+    }
+
+    val valid: Boolean get() = model.isNotBlank() && validKey && endpoint() != null
 }
+
+data class AssistantModel(val id: String, val label: String)
 
 data class AssistantQuery(
     val terms: List<String>, val maxMinutes: Int?, val requiredName: String? = null,
@@ -56,6 +74,38 @@ object MapAssistant {
     private val word = Regex("[\\p{L}\\p{N}]+")
     private val minutes = Regex("""(?:\b(?:max(?:imum|imalne)?|within|under|do)\s*\+?\s*|\+\s*)(\d{1,3})\s*[- ]?\s*min""", RegexOption.IGNORE_CASE)
 
+    suspend fun models(profile: AiProfile): List<AssistantModel> {
+        require(profile.canListModels)
+        val endpoint = requireNotNull(profile.modelListEndpoint())
+        val result = mutableListOf<AssistantModel>()
+        val seen = mutableSetOf<String>()
+        var page: String? = null
+        repeat(if (profile.provider == AiProvider.GEMINI) 6 else 1) {
+            val url = endpoint.newBuilder().apply {
+                page?.let { addQueryParameter("pageToken", it) }
+            }.build()
+            val response = Http.get(url.toString(), profile.headers(url), client)
+            if (!response.ok) throw ProviderError(response.code)
+            val root = Json.obj(response.body) ?: error("Invalid model list")
+            result += parseModelList(profile.provider, root)
+            page = (root["nextPageToken"] as? String)?.takeIf(String::isNotBlank)?.takeIf(seen::add)
+            if (page == null) return result.distinctBy(AssistantModel::id).sortedBy { it.label.lowercase() }
+        }
+        return result.distinctBy(AssistantModel::id).sortedBy { it.label.lowercase() }
+    }
+
+    internal fun parseModelList(provider: AiProvider, root: Map<String, Any?>): List<AssistantModel> {
+        val gemini = provider == AiProvider.GEMINI
+        return root[if (gemini) "models" else "data"].asMaps().orEmpty().mapNotNull { item ->
+            if (gemini && "generateContent" !in item["supportedGenerationMethods"].asList().orEmpty()) return@mapNotNull null
+            val id = (item[if (gemini) "name" else "id"] as? String)?.removePrefix(if (gemini) "models/" else "")
+                ?.trim()?.takeIf { it.isNotBlank() && it.length <= 180 && it.none(Char::isISOControl) } ?: return@mapNotNull null
+            val label = (item[if (gemini) "displayName" else "name"] as? String)?.trim()
+                ?.takeIf(String::isNotBlank)?.take(150) ?: id
+            AssistantModel(id, label)
+        }
+    }
+
     fun suggest(text: String): Boolean = word.findAll(text).take(4).count() >= 4
 
     fun explicitLimit(text: String): Int? =
@@ -71,7 +121,7 @@ object MapAssistant {
         val folded = Place.fold(words)
         if (Regex("""\b(and|or|a|nebo|anebo)\b""").containsMatchIn(folded)) return null
         val parsed = queryFromAnswer(words, emptyMap(), language)
-        return parsed.takeIf { it.climbingGym || it.requiredName != null || FuelStopAccess.isFuelRequest(words) }
+        return parsed.takeIf { it.climbingGym || it.requiredName != null || FuelPrices.isFuelRequest(words) }
     }
 
     suspend fun parse(profile: AiProfile, words: String, language: String): AssistantQuery {
@@ -103,7 +153,7 @@ object MapAssistant {
         val climbing = raw["climbingGym"] == true || Regex("""boulder|(?:lezeck.{0,6}\s+sten)|climbing gym|kletterhalle""").containsMatchIn(request)
         val knownFuel = listOf("Shell", "OMV", "Orlen", "MOL", "Benzina", "EuroOil", "Aral", "Esso", "Q8")
             .firstOrNull { brand -> Regex("""\b${Place.fold(brand)}\b""").containsMatchIn(request) }
-            ?.takeIf { FuelStopAccess.isFuelRequest(words) || listOf("paliv", "tankov").any(request::contains) }
+            ?.takeIf { FuelPrices.isFuelRequest(words) || listOf("paliv", "tankov").any(request::contains) }
         val modelName = (raw["requiredName"] as? String)?.trim()?.takeIf {
             it.length in 2..40 && Place.fold(it) in request
         }
@@ -112,7 +162,7 @@ object MapAssistant {
             .map { it.trim().take(100) }.filter { it.isNotBlank() }
         val specific = when {
             knownFuel != null -> listOf("$knownFuel fuel station", knownFuel)
-            FuelStopAccess.isFuelRequest(words) -> listOf(if (language.startsWith("cs")) "benzínka" else "gas station")
+            FuelPrices.isFuelRequest(words) -> listOf(if (language.startsWith("cs")) "benzínka" else "gas station")
             climbing && language.startsWith("cs") -> listOf("boulder centrum", "lezecká stěna", "rock climbing gym")
             climbing -> listOf("bouldering gym", "rock climbing gym")
             else -> emptyList()
@@ -194,16 +244,11 @@ object MapAssistant {
         return Json.obj(clean)
     }
 
-    private suspend fun ask(profile: AiProfile, instructions: String, data: Any): Map<String, Any?> {
+    internal suspend fun ask(profile: AiProfile, instructions: String, data: Any): Map<String, Any?> {
         require(profile.valid)
         val endpoint = requireNotNull(profile.endpoint())
-        val headers = when {
-            profile.provider == AiProvider.GEMINI -> mapOf("x-goog-api-key" to profile.key)
-            endpoint.isHttps -> mapOf("Authorization" to "Bearer ${profile.key}")
-            else -> emptyMap() // Never put a credential on a cleartext connection to a local model.
-        }
         val result = Http.post(endpoint.toString(), Json.write(body(profile, instructions, data)).toByteArray(),
-            "application/json", headers, client)
+            "application/json", profile.headers(endpoint), client)
         if (!result.ok) throw ProviderError(result.code)
         return Json.obj(result.body)?.let { answer(profile.provider, it) } ?: error("Invalid model response")
     }

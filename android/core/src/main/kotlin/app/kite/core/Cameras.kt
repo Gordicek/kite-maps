@@ -108,9 +108,10 @@ object Overpass {
 
     private fun warningNodes(filter: String): String {
         val pattern = WARNING_TAG.replace("\\", "\\\\")
-        return listOf("traffic_sign", "traffic_sign:forward", "traffic_sign:backward").joinToString("") { key ->
+        val signs = listOf("traffic_sign", "traffic_sign:forward", "traffic_sign:backward").joinToString("") { key ->
             """node["$key"~"$pattern",i]$filter;"""
         }
+        return signs + """node["traffic_calming"~"^(bump|hump|table)$"]$filter;"""
     }
 
     private fun warningKind(signs: String): ControlKind? = when (
@@ -182,7 +183,7 @@ object Overpass {
             val verifiedWay = if (directional) node.roads.any {
                 controlApproachMatches(it, node.at, relative, line, cum, hit)
             } else false
-            val hasRoadContext = verifiedWay || node.kind.warning && node.roads.isEmpty() && bearings != null && hit.offset <= 10
+            val hasRoadContext = verifiedWay || node.kind.warning && node.roads.isEmpty() && bearings != null && hit.offset <= 15
             if (directional && !fromRouter &&
                 ((node.roads.isNotEmpty() || relative != 0) && !hasRoadContext || hit.offset > radius && !hasRoadContext))
                 return@mapNotNull null
@@ -419,11 +420,13 @@ object Overpass {
                 val direction = tags["traffic_sign:direction"] ?: tags["direction"]
                 val sign = tags["traffic_sign"].orEmpty()
                 val isStop = tags["highway"] == "stop"
+                val hump = tags["traffic_calming"] in setOf("bump", "hump", "table")
                 val kind = when {
                     tags["highway"] == "traffic_signals" -> ControlKind.SIGNAL
                     isStop || stopSignTag.containsMatchIn(sign) -> ControlKind.STOP
                     tags["railway"] == "level_crossing" -> ControlKind.RAIL
                     tags["highway"] == "crossing" || tags["railway"] == "crossing" -> ControlKind.CROSSING
+                    hump -> ControlKind.BUMP
                     else -> warningKind(sign)
                 }
                 if (kind != null) {
@@ -433,7 +436,7 @@ object Overpass {
                         else -> null
                     } ?: direction
                     add(RoadsideNode(kind, at, controlDirection, ways,
-                        signOnly = kind.warning || kind == ControlKind.STOP && !isStop,
+                        signOnly = kind.warning && !hump || kind == ControlKind.STOP && !isStop,
                         sectionMeters = if (kind.warning) warningLength(sign) else null))
                 }
                 for (relative in listOf("forward", "backward")) {

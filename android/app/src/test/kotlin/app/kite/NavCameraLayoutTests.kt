@@ -51,9 +51,35 @@ class NavCameraLayoutTests {
 
     @Test fun animatedNavigationStartsAtGuidanceScale() {
         assertEquals(320.0, NavGlide.entryAcross(320.0, progress = 1.0))
-        assertEquals(368.0, NavGlide.entryAcross(320.0, progress = 0.0))
-        assertEquals(344.0, NavGlide.entryAcross(320.0, progress = 0.5))
-        assertEquals(765.0, NavGlide.entryAcross(700.0, progress = 0.0))
+        assertEquals(486.4, NavGlide.entryAcross(320.0, progress = 0.0), 0.01)
+        assertEquals(403.2, NavGlide.entryAcross(320.0, progress = 0.5), 0.01)
+        assertEquals(1020.0, NavGlide.entryAcross(700.0, progress = 0.0))
+    }
+
+    @Test fun longNavigationEntryHasTimeToEaseIntoPitch() {
+        val short = NavGlide.entryDurationMs(8_000.0)
+        val long = NavGlide.entryDurationMs(124_000.0)
+        assertEquals(950L, short)
+        assertEquals(1600L, long)
+        assertEquals(NavGlide.entryEase(0.5), NavGlide.entryTiltWeight(0.5, short))
+        assertTrue(NavGlide.entryTiltWeight(0.5, long) < NavGlide.entryEase(0.5))
+        assertEquals(1.0, NavGlide.entryTiltWeight(1.0, long))
+    }
+
+    @Test fun aLongRouteStartsAtStreetLevelEvenBeforeTheTilt() {
+        val arrow = LatLng(49.592, 17.252)
+        val firstZoom = MapCam.zoomFor(NavGlide.entryAcross(350.0, progress = 0.0), arrow.lat, 400f) + 0.45
+        assertTrue(firstZoom in 15.0..18.0)
+        assertFalse(NavGlide.isNearGuidanceCamera(arrow, arrow, 8.0, firstZoom))
+        assertEquals(0.0, NavGlide.entryTiltWeight(0.0, NavGlide.entryDurationMs(124_000.0)))
+    }
+
+    @Test fun flyoverTravelsFromTheActualMapToTheArrowAcrossTheDateLine() {
+        val start = LatLng(49.0, 179.0)
+        val arrow = LatLng(50.0, -179.0)
+        assertEquals(start, NavGlide.entryCenter(start, arrow, NavGlide.entryEase(0.0)))
+        assertEquals(LatLng(49.5, -180.0), NavGlide.entryCenter(start, arrow, NavGlide.entryEase(0.5)))
+        assertEquals(arrow, NavGlide.entryCenter(start, arrow, NavGlide.entryEase(1.0)))
     }
 
     @Test fun startupRejectsAnOldPreviewCenterOrZoom() {

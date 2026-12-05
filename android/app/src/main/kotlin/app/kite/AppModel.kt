@@ -247,6 +247,8 @@ class AppModel {
     var transitAlternatives by mutableStateOf<List<TransitTrip>?>(null)
     var transitAlternativesLoading by mutableStateOf(false)
     var transitAlternativesError by mutableStateOf<String?>(null)
+    var navAlternativePreview by mutableStateOf<Route?>(null)
+        private set
     var navAlternatives by mutableStateOf<List<Route>?>(null)
     var navAlternativesLoading by mutableStateOf(false)
     var navAlternativesError by mutableStateOf<String?>(null)
@@ -356,7 +358,11 @@ class AppModel {
     var browseLook by mutableStateOf(settings.defaultBrowseLook)
     /** Whether the browse map is following you in 3D or 2D; dragging the map stops it. */
     var browseFollowing by mutableStateOf(false)
-    /** Temporary toggle to hide all ambient Google & OSM map POI icons (e.g. for Street View blue lines). */
+    val allowsAmbientPlaces: Boolean by androidx.compose.runtime.derivedStateOf {
+        val city = selected ?: results.firstOrNull()
+        !searching && (results.isEmpty() || (city != null && CityBoundaryLookup.isGeographicCandidate(city)))
+    }
+    /** Temporary toggle to hide ambient place icons while choosing Street View coverage. */
     var hideMapPois by mutableStateOf(false)
     /** Street View opened from a place. */
     var streetView by mutableStateOf<StreetViewRequest?>(null)
@@ -1165,6 +1171,10 @@ class AppModel {
         }
     }
 
+    internal var preloadPlaceViewport: ((LatLng, Double) -> Unit)? = null
+
+    private var placeTiltDuration = 440
+
     fun select(place: Place, focus: Boolean = true) {
         closeTransitStop()
         placeResolveJob?.cancel()
@@ -1175,13 +1185,19 @@ class AppModel {
         val m = map?.takeIf { focus }
         val camera = m?.let { visibleCamera?.invoke() ?: it.cameraPosition }
         val zoom = if (camera == null) 0.0 else if (isGeo) {
-            min(camera.zoom.coerceAtMost(12.2), 11.2)
+            val category = Place.fold(p.category.orEmpty()).replace('_', ' ')
+            val broadArea = listOf("country", "continent", "province", "region", "state", "kraj", "okres", "zeme", "stat")
+                .any { it in category.split(' ') }
+            if (broadArea) camera.zoom.coerceIn(5.0, 9.0) else camera.zoom.coerceIn(12.65, 13.3)
         } else {
             max(MapCam.zoomFor(520.0, p.location.lat, mapWidthDp), min(camera.zoom, 19.0))
         }
         val duration = if (camera == null) 0 else MapCam.placeDuration(
             camera.target?.kite()?.distanceTo(p.location) ?: 0.0, zoom - camera.zoom)
-        placeFocusUntil = android.os.SystemClock.elapsedRealtime() + duration
+        val tiltPlace = settings.tiltPlacePreview && !isGeo && !isGuiding
+        val animationMillis = if (settings.reducedMotion) 0 else duration
+        if (tiltPlace && camera != null && kotlin.math.abs(camera.tilt - 42.0) > 0.5) placeTiltDuration = animationMillis
+        placeFocusUntil = android.os.SystemClock.elapsedRealtime() + animationMillis
         selected = p
         boundaryJob?.cancel()
         highlightedArea = null
@@ -1192,20 +1208,22 @@ class AppModel {
                 } ?: return@launch
                 ensureActive()
                 val cur = selected
-                if (cur != null && (cur.id == p.id || (CityBoundaryLookup.isGeographicCandidate(cur) && Place.fold(cur.name) == Place.fold(p.name)))) {
+                if (cur != null && (directions == null || directions?.destination?.id == cur.id) &&
+                    (cur.id == p.id || (CityBoundaryLookup.isGeographicCandidate(cur) && Place.fold(cur.name) == Place.fold(p.name)))) {
                     highlightedArea = boundary
                     mapTick++
                     val span = LatLng(boundary.bounds.s, boundary.bounds.w).distanceTo(LatLng(boundary.bounds.n, boundary.bounds.e))
-                    frame(
-                        listOf(
-                            LatLng(boundary.bounds.s, boundary.bounds.w),
-                            LatLng(boundary.bounds.n, boundary.bounds.e),
-                        ),
-                        bottomFraction = if (span > 150_000.0) 0.36f else 0.45f,
-                        flat = true,
-                        marginZoom = 0.25,
-                        duration = 420,
-                    )
+                    if (span > 65_000 && android.os.SystemClock.elapsedRealtime() <= placeFocusUntil + 900 &&
+                        !glide.mapTouched) {
+                        frame(
+                            listOf(
+                                LatLng(boundary.bounds.s, boundary.bounds.w),
+                                LatLng(boundary.bounds.n, boundary.bounds.e),
+                            ),
+                            bottomFraction = 0.36f, flat = true, marginZoom = 0.25,
+                            duration = if (settings.reducedMotion) 0 else 420,
+                        )
+                    }
                 }
             }
         }
@@ -1213,11 +1231,12 @@ class AppModel {
         if (m != null && camera != null) {
             browseFollowing = false
             MapCam.animate(m, CameraPosition.Builder(camera).target(p.location.ml()).zoom(zoom)
-                .tilt(if (settings.tiltPlacePreview && !isGeo && !isGuiding) 42.0 else browsePitch)
+                .tilt(if (tiltPlace) 42.0 else browsePitch)
                 .bearing(if (browseLook == MapLook.NORTH) 0.0 else camera.bearing).build(),
                 padding = intArrayOf(0, 120, 0, (mapHeightDp * 0.49f).toInt()),
-                ms = duration, native = nativeCamera)
+                ms = animationMillis, native = nativeCamera)
         }
+        if (isGeo && m != null && camera != null) preloadPlaceViewport?.invoke(p.location, zoom)
         scope.launch {
             delay(100)
             settings.addRecentPlace(place)
@@ -1324,20 +1343,20 @@ class AppModel {
             map?.let { m ->
                 val camera = visibleCamera?.invoke() ?: m.cameraPosition
                 MapCam.animate(m, CameraPosition.Builder(camera).tilt(browsePitch).build(),
-                    ms = 260, native = nativeCamera)
+                    ms = if (settings.reducedMotion) 0 else placeTiltDuration, native = nativeCamera, keepPadding = true)
             }
         }
         if (results.isNotEmpty()) {
             detent = SheetDetent.HALF
             if (!restoreViewport) return
-            frameSearchResults(results)
+            frameSearchResults(results, if (wasTilted) placeTiltDuration else 360)
         } else {
             query = ""
             suggestions = SuggestParser.Result()
         }
     }
 
-    private fun frameSearchResults(places: List<Place>) {
+    private fun frameSearchResults(places: List<Place>, duration: Int = 360) {
         val anchor = searchCenter
         val nearestToAnchor = if (anchor != null) places.minOfOrNull { anchor.distanceTo(it.location) } ?: Double.MAX_VALUE else Double.MAX_VALUE
         if (anchor != null && places.size > 1 && nearestToAnchor <= 35_000.0) {
@@ -1359,14 +1378,14 @@ class AppModel {
                     add(LatLng(mirrorLat, mirrorLng))
                 }
             }
-            frame(symmetric, flat = true)
+            frame(symmetric, flat = true, duration = if (settings.reducedMotion) 0 else duration)
             return
         }
         val first = places.firstOrNull()?.location ?: return
         val tight = places.take(6).filter { first.distanceTo(it.location) <= 8_000.0 }
         val cluster = if (tight.size >= 2 || places.size == 1) tight
         else places.take(6).filter { first.distanceTo(it.location) <= 18_000.0 }.ifEmpty { listOf(places.first()) }
-        frame(cluster.map { it.location }, flat = true)
+        frame(cluster.map { it.location }, flat = true, duration = if (settings.reducedMotion) 0 else duration)
     }
 
     /** A tap on a place the basemap draws: look it up on Google by name at that spot. */
@@ -1519,6 +1538,13 @@ class AppModel {
 
     // Directions
 
+    private fun clearUnrelatedArea(destination: Place) {
+        if (selected?.id == destination.id) return
+        boundaryJob?.cancel()
+        boundaryJob = null
+        highlightedArea = null
+    }
+
     fun openDirections(place: Place, mode: TravelMode = settings.defaultMode, startNow: Boolean = false) {
         closeTransitStop()
         closeDeparturePreview(restorePlace = false)
@@ -1530,6 +1556,7 @@ class AppModel {
         if (resumeOffer != null) dismissResume()
         resetPlanRequests()
         val useHere = startNow || userLatLng?.distanceTo(place.location)?.let { it < 350_000.0 } != false
+        clearUnrelatedArea(place)
         directions = DirectionsState(destination = place, mode = mode, startRequested = startNow, useCurrentOrigin = useHere)
         detent = SheetDetent.HALF
         if (!useHere) frame(listOf(place.location))
@@ -1610,7 +1637,7 @@ class AppModel {
     }
 
     fun saveRoadPlan(plan: SavedPlan) {
-        if (settings.savedPlans.none { !it.transit && it.points == plan.points && it.mode == plan.mode }) {
+        if (settings.savedPlans.none { !it.transit && it.points == plan.points && it.mode == plan.mode && it.outing == plan.outing }) {
             settings.savedPlans = listOf(plan) + settings.savedPlans
         }
     }
@@ -1747,7 +1774,7 @@ class AppModel {
         val job = scope.launch {
             try {
                 val quick = MapAssistant.quickQuery(q, language)
-                val fuel = OutdoorData.kind(q) == "fuel" || FuelStopAccess.isFuelRequest(q)
+                val fuel = OutdoorData.kind(q) == "fuel" || FuelPrices.isFuelRequest(q)
                 val intent = quick ?: assistant?.run { MapAssistant.parse(it, q, language) }
                 val terms = (intent?.terms ?: listOf(q)).let { if (fuel) it.take(1) else it }
                 val limit = listOfNotNull(intent?.maxMinutes, MapAssistant.explicitLimit(q), maxDetour).minOrNull()
@@ -1842,23 +1869,8 @@ class AppModel {
                     val exitMeters = candidates.map { min(end, requireNotNull(it.routeMeters) + distance) }
                     val entries = entryMeters.map { Geo.point(line, it, cum) }
                     val rejoin = exitMeters.map { Geo.point(line, it, cum) }
-                    val considered = if (fuel && route.mode == TravelMode.DRIVE) {
-                        val gate = kotlinx.coroutines.sync.Semaphore(3)
-                        coroutineScope {
-                            candidates.take(8).mapIndexed { index, candidate ->
-                                async {
-                                    gate.acquire()
-                                    try { index to FuelStopAccess.find(candidate.place).firstOrNull()?.waypoint }
-                                    finally { gate.release() }
-                                }
-                            }.awaitAll().mapNotNull { (index, point) -> point?.let { index to it } }
-                        }
-                    } else candidates.mapIndexed { index, candidate -> index to candidate.place.location }
-                    val detours = OSRM.detours(considered.map { entries[it.first] }, considered.map { it.second },
-                        considered.map { rejoin[it.first] }, route.mode,
-                        considered.map { OSRM.bearing(line, cum, entryMeters[it.first]) },
-                        considered.map { OSRM.bearing(line, cum, exitMeters[it.first]) })
-                    return considered.map { candidates[it.first] }.zip(detours.orEmpty()).mapNotNull { (candidate, seconds) ->
+                    val detours = OSRM.detours(entries, candidates.map { it.place.location }, rejoin, route.mode)
+                    return candidates.zip(detours.orEmpty()).mapNotNull { (candidate, seconds) ->
                         seconds?.let { candidate.place.id to it }
                     }.toMap()
                 }
@@ -1885,11 +1897,12 @@ class AppModel {
                     closeStopSearch(restore = false)
                     return@launch
                 }
+                val first = ordered.firstOrNull().takeIf { route != null && !parking }
                 stopSearch = search.copy(loading = false, results = ordered,
-                    selected = ordered.firstOrNull().takeIf { driving?.following == true && !parking },
+                    selected = first,
                     detours = times, maxDetour = limit, reasons = reasons,
                     detoursUnavailable = limit != null && results.isNotEmpty() && times.isEmpty())
-                if (ordered.isNotEmpty() && driving?.following != true) showStopOverview()
+                first?.let(::showStopPin)
                 if (!parking) launch {
                     val prices = FuelPrices.ukQuotes(ordered.map { it.place })
                     if (prices.isNotEmpty()) stopSearch?.takeIf { it.id == search.id }?.let {
@@ -1919,28 +1932,51 @@ class AppModel {
         if (draft) stopDraftJob = job else stopSearchJob = job
     }
 
-    fun selectStopPin(id: String?) {
+    fun selectStopPin(id: String) {
+        val candidate = stopSearch?.visibleResults?.firstOrNull { it.place.id == id } ?: return
+        showStopPin(candidate)
+    }
+
+    fun filterOpenStops(enabled: Boolean) {
         val search = stopSearch ?: return
-        val selected = search.results.firstOrNull { it.place.id == id }
-        if (search.selected != selected) stopSearch = search.copy(selected = selected)
+        val filtered = search.copy(onlyOpen = enabled)
+        stopSearch = filtered.copy(selected = search.selected?.takeIf { it in filtered.visibleResults })
     }
 
     fun showStopPin(candidate: StopCandidate) {
-        selectStopPin(candidate.place.id)
+        val search = stopSearch ?: return
+        if (search.selected != candidate || search.overview) stopSearch = search.copy(selected = candidate, overview = false)
         nav?.following = false
-        frame(listOf(candidate.place.location), bottomFraction = 0.27f, top = 170)
+        val zoom = MapCam.zoomFor(420.0, candidate.place.location.lat, mapWidthDp).coerceIn(15.7, 17.2)
+        frame(listOf(candidate.place.location), bottomFraction = 0.30f, top = 170, flat = true,
+            duration = if (settings.reducedMotion) 0 else 310, singlePointZoom = zoom)
+    }
+
+    fun returnFromStopPreview() {
+        val search = stopSearch ?: return
+        if (nav == null) return
+        if (search.overview) stopSearch = search.copy(overview = false)
+        recenterNav()
     }
 
     fun showStopOverview() {
         val search = stopSearch ?: return
-        val driving = nav
-        val route = driving?.route ?: directions?.route
-        val line = if (driving != null && route != null) {
-            Geo.slice(route.polyline, driving.progress?.alongMeters ?: 0.0, Geo.length(route.polyline))
-        } else route?.polyline.orEmpty()
-        if (line.isEmpty() && search.results.isEmpty()) return
-        driving?.following = false
-        frame(line + search.results.map { it.place.location }, bottomFraction = 0.37f, top = 166, flat = true)
+        val points = search.visibleResults.map { it.place.location }
+        if (points.isEmpty()) return
+        stopSearch = search.copy(overview = true)
+        nav?.following = false
+        val activeRoute = nav?.route?.polyline.orEmpty()
+        frame(points + activeRoute, bottomFraction = if (search.selected == null) 0.17f else 0.34f,
+            top = if (nav == null) 135 else 180, flat = true,
+            duration = if (settings.reducedMotion) 0 else 470, singlePointZoom = 16.5)
+    }
+
+    fun showBrowseResultsOnMap() {
+        val points = visibleResults.map { it.location }
+        if (points.isEmpty()) return
+        detent = SheetDetent.PEEK
+        frame(points, bottomFraction = 0.29f, top = 140, flat = true,
+            duration = if (settings.reducedMotion) 0 else 470, singlePointZoom = 16.5)
     }
 
     fun closeStopSearch(restore: Boolean = true) {
@@ -1952,15 +1988,6 @@ class AppModel {
             else if (nav == null) frameRoute()
         }
     }
-
-    private data class PlannerDetour(
-        val plan: DirectionsState,
-        val stopIds: List<String>,
-        val baseline: Route,
-        val maxMinutes: Int,
-    )
-
-    private var plannerDetour: PlannerDetour? = null
 
     fun acceptStop(candidate: StopCandidate) {
         val driving = nav
@@ -1979,26 +2006,16 @@ class AppModel {
             existing.indexOfFirst { Geo.project(it.location, route.polyline, cum).along > along }
                 .takeIf { it >= 0 } ?: existing.size
         }
-        val search = stopSearch
         closeStopSearch(restore = driving != null)
-        if (driving != null) driving.addStop(candidate.place, idx, search?.detours?.get(candidate.place.id), search?.maxDetour)
-        else addStop(candidate.place, idx, search?.maxDetour)
+        if (driving != null) driving.addStop(candidate.place, idx) else addStop(candidate.place, idx)
         addingStop = false
     }
 
-    fun addStop(p: Place, index: Int = directions?.stops?.size ?: 0, maxMinutes: Int? = null) {
+    fun addStop(p: Place, index: Int = directions?.stops?.size ?: 0) {
         val d = directions ?: return
         if (d.stops.size >= 8) return
         val insertion = (if (d.reversed) d.stops.size - index else index).coerceIn(0, d.stops.size)
-        val stops = d.stops.toMutableList().apply { add(insertion, p) }
-        val baseline = d.route
-        if (maxMinutes != null && baseline == null) {
-            notice = kt("A route is needed to verify the detour.", "K ověření zajížďky je potřeba vypočtená trasa.")
-            return
-        }
-        plannerDetour = if (maxMinutes != null && baseline != null) PlannerDetour(d, stops.map(Place::id), baseline, maxMinutes)
-            else null
-        edit { it.copy(stops = stops, stopsOptimized = false) }
+        edit { it.copy(stops = it.stops.toMutableList().apply { add(insertion, p) }, stopsOptimized = false) }
         reloadRoutes()
     }
 
@@ -2165,6 +2182,7 @@ class AppModel {
 
     fun setDestination(place: Place) {
         val plan = directions ?: return
+        clearUnrelatedArea(place)
         directions = plan.replacingDestination(place)
         reloadRoutes()
     }
@@ -2197,19 +2215,13 @@ class AppModel {
         if (r.polyline.size < 2) return
         val name = ask.road ?: "that road"
         val points = d.avoid + ask.point
-        val endpoint = d.orderedPlaces().lastOrNull()?.id
-        val via = (if (d.reversed) d.stops.reversed() else d.stops).map {
-            r.fuelApproaches[it.id]?.waypoint ?: it.location
-        }
-        val from = r.polyline.first()
-        val to = r.fuelApproaches[endpoint]?.waypoint ?: r.polyline.last()
+        val via = (if (d.reversed) d.stops.reversed() else d.stops).map { it.location }
+        val from = r.polyline.first(); val to = r.polyline.last()
         val destId = d.destination.id
         avoidJob?.cancel()
         avoidBusy = true
         avoidJob = scope.launch {
-            val found = Directions.avoiding(from, to, via, points)?.takeIf { candidate ->
-                r.fuelApproaches.all { (id, approach) -> approach.isReachedBy(candidate.polyline, destination = id == endpoint) }
-            }?.copy(fuelApproaches = r.fuelApproaches)
+            val found = Directions.avoiding(from, to, via, points)
             ensureActive()
             avoidBusy = false
             if (directions?.destination?.id != destId) return@launch
@@ -2294,16 +2306,7 @@ class AppModel {
                 }
             }
         }
-        val ordered = d.orderedPlaces()
-        val viaPlaces = ordered.drop(1).dropLast(1).filterNotNull()
-        val via = viaPlaces.map { it.location }
-        val targetPlace = ordered.lastOrNull()
-        val fuelPlaces = (viaPlaces + listOfNotNull(targetPlace)).filter(FuelPrices::isStation).distinctBy(Place::id)
-        val detour = plannerDetour?.takeIf {
-            it.stopIds == d.stops.map(Place::id) && it.plan.start == d.start && it.plan.destination == d.destination &&
-                it.plan.reversed == d.reversed
-        }
-        plannerDetour = detour
+        val via = d.orderedPlaces().drop(1).dropLast(1).filterNotNull().map { it.location }
         val heading = navigationFix?.takeIf { !d.reversed && d.start == null && it.speed >= 4 && it.courseKnown }?.course
         val modes = if (d.startRequested) listOf(d.mode) else TravelMode.entries.filter { it !in d.routes }.sortedBy { it != d.mode }
         if (modes.isEmpty()) return
@@ -2338,7 +2341,7 @@ class AppModel {
                 val engine = engines.getValue(mode)
                 var door: LatLng? = null
                 val result = try {
-                    suspend fun routeTo(target: LatLng, stops: List<LatLng> = via) = Directions.routes(from, target, mode, hw, tolls, google, stops,
+                    suspend fun routeTo(target: LatLng) = Directions.routes(from, target, mode, hw, tolls, google, via,
                         heading.takeIf { mode == TravelMode.DRIVE }, alternatives = !d.startRequested, mapboxToken = mapboxToken,
                         engine = engine)
                     if (mode == TravelMode.WALK && !d.reversed && d.destination.source in setOf("osm", "mapbox", "google") &&
@@ -2359,44 +2362,14 @@ class AppModel {
                             null
                         }
                     }
-                    val needsFuelAccess = mode == TravelMode.DRIVE && fuelPlaces.isNotEmpty()
-                    val preferred = when {
-                        needsFuelAccess -> {
-                            val approaches = coroutineScope {
-                                fuelPlaces.map { place -> async { place.id to FuelStopAccess.find(place) } }.awaitAll().toMap()
-                            }
-                            val routes = if (approaches.values.any { it.isEmpty() }) emptyList() else {
-                                val first = approaches.mapValues { it.value.first() }
-                                val alternatives = listOf(first) + approaches.entries.mapNotNull { (id, options) ->
-                                    options.getOrNull(1)?.let { first + (id to it) }
-                                }
-                                val verified = mutableListOf<Route>()
-                                for (selection in alternatives.take(3)) {
-                                    val target = selection[targetPlace?.id]
-                                    val stops = viaPlaces.map { selection[it.id]?.waypoint ?: it.location }
-                                    val result = routeTo(target?.waypoint ?: to, stops)
-                                    verified += result.routes.filter { candidate ->
-                                        selection.all { (id, approach) ->
-                                            approach.isReachedBy(candidate.polyline, destination = id == targetPlace?.id)
-                                        }
-                                    }.map { it.copy(fuelApproaches = selection) }
-                                    if (verified.isNotEmpty()) break
-                                }
-                                verified
-                            }
-                            Directions.Result(routes, kt("Couldn't verify the drive to the fuel station.",
-                                "Nepodařilo se ověřit příjezd k čerpací stanici."))
-                        }
-                        entranceRoute != null && entranceRoute.routes.isNotEmpty() -> entranceRoute
-                        else -> {
-                            door = null
-                            routeTo(to)
-                        }
+                    val preferred = if (entranceRoute != null && entranceRoute.routes.isNotEmpty()) entranceRoute else {
+                        door = null
+                        routeTo(to)
                     }
                     if (mode == TravelMode.DRIVE && d.avoid.isNotEmpty()) {
                         val clear = preferred.routes.filterNot { Directions.touches(it.polyline, d.avoid) }
                         if (clear.isNotEmpty()) Directions.Result(clear)
-                        else if (engine == RouteEngine.AUTO && !needsFuelAccess) {
+                        else if (engine == RouteEngine.AUTO) {
                             Directions.avoiding(from, to, via, d.avoid)?.let { Directions.Result(listOf(it)) }
                                 ?: Directions.Result(emptyList(), "No route found.")
                         } else Directions.Result(emptyList(), "The selected engine did not find a route that skips those roads.")
@@ -2412,26 +2385,10 @@ class AppModel {
                     if (engine == RouteEngine.AUTO) Directions.deduplicateAndRank(adjusted)
                     else adjusted.sortedBy { it.durationSeconds }
                 }
-                if (detour != null && plannerDetour === detour && mode == detour.baseline.mode) {
-                    val comparable = routes.filter { it.source == detour.baseline.source }
-                    routes = comparable.filter { it.typicalSeconds - detour.baseline.typicalSeconds <= detour.maxMinutes * 60 }
-                    plannerDetour = null
-                    if (routes.isEmpty()) {
-                        val activePlan = directions ?: return@launch
-                        resetPlanRequests()
-                        directions = detour.plan.copy(mode = activePlan.mode, transit = activePlan.transit)
-                        val maxMinutes = detour.maxMinutes
-                        notice = if (comparable.isEmpty()) kt("Couldn't verify the detour for the selected route.",
-                            "Pro vybranou trasu se nepodařilo ověřit délku zajížďky.")
-                        else kt("The detour exceeds $maxMinutes min.", "Zajížďka přesahuje $maxMinutes min.")
-                        frameRoute()
-                        return@launch
-                    }
-                }
                 if (routes.isNotEmpty()) {
                     val primaryRoute = routes.first()
                     scope.launch(Dispatchers.IO) { OfflineStore.cacheRoute(KiteApp.app, primaryRoute) }
-                } else if (!Connectivity.online && (mode != TravelMode.DRIVE || fuelPlaces.isEmpty())) {
+                } else if (!Connectivity.online) {
                     val offlineRoute = withContext(Dispatchers.Default) {
                         OfflineStore.planOffline(KiteApp.app, from, to, mode, via)
                     }
@@ -2450,17 +2407,11 @@ class AppModel {
                 }
                 else if (directions?.let { !it.transit && it.mode == mode } == true) frameRoute()
                 if (mode == TravelMode.DRIVE && !d.startRequested && !tolls && settings.offerTollFreeRoute &&
-                    routes.isNotEmpty() && d.avoid.isEmpty() && detour == null) {
-                    val access = routes.first().fuelApproaches
+                    routes.isNotEmpty() && d.avoid.isEmpty()) {
                     addTollFreeAlternative(routes) {
-                        Directions.routes(from, access[targetPlace?.id]?.waypoint ?: to, mode, hw, avoidTolls = true, useGoogle = google,
-                            via = viaPlaces.map { access[it.id]?.waypoint ?: it.location },
-                            alternatives = false, mapboxToken = mapboxToken, engine = engine)
-                            .routes.firstOrNull { candidate ->
-                                access.all { (id, approach) ->
-                                    approach.isReachedBy(candidate.polyline, destination = id == targetPlace?.id)
-                                }
-                            }?.copy(fuelApproaches = access)
+                        Directions.routes(from, to, mode, hw, avoidTolls = true, useGoogle = google,
+                            via = via, alternatives = false, mapboxToken = mapboxToken, engine = engine)
+                            .routes.firstOrNull()
                     }
                 }
             }
@@ -2986,10 +2937,37 @@ class AppModel {
         }
     }
 
+    fun previewNavAlternatives(route: Route) {
+        val n = nav?.takeUnless { it.arrived } ?: return
+        val alternatives = navAlternatives.orEmpty()
+        if (alternatives.none { it.id == route.id }) return
+        navigationPlace = null
+        navigatingStep = null
+        n.following = false
+        navAlternativePreview = route
+        val remaining = n.progress?.let { Geo.slice(n.route.polyline, it.alongMeters, Geo.length(n.route.polyline)) }
+            ?: n.route.polyline
+        frame((alternatives.flatMap { it.polyline } + remaining).filter(LatLng::isWebMercatorCoordinate),
+            bottomFraction = 0.26f, top = 72, flat = true, duration = if (settings.reducedMotion) 0 else 480)
+        mapTick++
+    }
+
+    fun selectNavAlternative(id: String) {
+        if (navAlternativePreview == null) return
+        navAlternatives?.firstOrNull { it.id == id }?.let { navAlternativePreview = it }
+    }
+
+    fun closeNavAlternativePreview() {
+        navAlternativePreview = null
+        recenterNav()
+        mapTick++
+    }
+
     /** Switch active turn-by-turn navigation to [route] without interrupting GPS or voice guidance. */
     fun switchNavRoute(route: Route) {
         val n = nav ?: return
         navAltJob?.cancel()
+        navAlternativePreview = null
         navAlternatives = null
         navAlternativesLoading = false
         navAlternativesError = null
@@ -3074,7 +3052,7 @@ class AppModel {
             is RoadStart.ConnectToPlan -> {
                 resetPlanRequests()
                 directions = DirectionsState(start.destination, mode = d.mode, stops = start.stops, startRequested = true,
-                    avoid = d.avoid, avoidNames = d.avoidNames)
+                    avoid = d.avoid, avoidNames = d.avoidNames, engineOverride = d.engineOverride)
                 centerForNavigationStart(fix)
                 loadPlan()
             }
@@ -3087,6 +3065,9 @@ class AppModel {
         val recalculateWhenOffRoute = d.readyToStartRouteId == route.id &&
             d.routeOrigins[d.mode]?.distanceTo(fix.coord)?.let { it > 95.0 } == true
 
+        val flyFrom = if (settings.navigationEntry == NavigationEntry.FLYOVER && !settings.reducedMotion && !glide.mapTouched) {
+            visibleCamera?.invoke() ?: map?.cameraPosition
+        } else null
         endCruise()
         resetPlanRequests()
         directions = null
@@ -3119,7 +3100,7 @@ class AppModel {
         resumeOffer = null
         // Match first fix and take control smoothly with one camera update instead of two back-to-back.
         n.handle(fix)
-        followCamera(n, fix)
+        followCamera(n, fix, flyFrom)
         rememberTrip(n)
         location.setNavigating(true)
         location.requestGuidanceFix()
@@ -3151,9 +3132,13 @@ class AppModel {
         browseFollowing = false
         val mode = directions?.mode
         m.cancelTransitions()
+        val metersAcross = if (mode == TravelMode.WALK) 155.0 else 320.0
+        if (settings.navigationEntry == NavigationEntry.FLYOVER && !settings.reducedMotion) return
+        val animated = settings.navigationEntry != NavigationEntry.IMMEDIATE && !settings.reducedMotion
+        val initialAcross = NavGlide.entryAcross(metersAcross, if (animated) 0.0 else 1.0)
         MapCam.animate(m, CameraPosition.Builder().target(fix.coord.ml())
-            .zoom(MapCam.zoomFor(if (mode == TravelMode.WALK) 155.0 else 320.0, fix.lat, mapWidthDp))
-            .tilt(0.0).bearing(0.0).build(), ms = 0, native = nativeCamera)
+            .zoom(MapCam.zoomFor(initialAcross, fix.lat, mapWidthDp) + 0.45)
+            .tilt(0.0).bearing(0.0).padding(0.0, 0.0, 0.0, 0.0).build(), ms = 0, native = nativeCamera)
     }
 
     fun endNavigation() {
@@ -3172,6 +3157,7 @@ class AppModel {
         transitAlternatives = null
         transitAlternativesLoading = false
         transitAlternativesError = null
+        navAlternativePreview = null
         navAlternatives = null
         navAlternativesLoading = false
         navAlternativesError = null
@@ -3197,6 +3183,7 @@ class AppModel {
 
     fun recenterNav(closer: Boolean = false) {
         navigatingStep = null
+        navAlternativePreview = null
         val n = mapNavigator ?: return
         if (closer) navZoomSteps = max(navZoomSteps, 5)
         if (transitGuidance?.walking != null) {
@@ -3468,7 +3455,7 @@ class AppModel {
         }
     }
 
-    private fun followCamera(n: Navigator, f: Fix) {
+    private fun followCamera(n: Navigator, f: Fix, flyFrom: CameraPosition? = null) {
         val p = n.progress
         // Further out on long stretches, closer in and flatter just before a turn (see NavZoom).
         // Then the zoom setting (Closer, Normal, Wider) and the 3D, 2D or north-up button.
@@ -3486,7 +3473,7 @@ class AppModel {
         val across = if (n.route.mode == TravelMode.DRIVE && android.os.SystemClock.elapsedRealtime() < navigationCameraUntil)
             min(view.across, 350.0 * settings.mapZoom.scale) else view.across
         glide.setManualZoomScale(1.0 / 1.24.pow(navZoomSteps))
-        glide.fix(n, f, across, view.pitch, animateEntry = settings.animateNavigationEntry && !settings.reducedMotion)
+        glide.fix(n, f, across, view.pitch, animateEntry = settings.navigationEntry != NavigationEntry.IMMEDIATE && !settings.reducedMotion, flyFrom = flyFrom)
     }
 
     /** 2D or 3D perspective, saved for the next drive. */
@@ -3936,6 +3923,15 @@ class AppModel {
             .onFailure { android.util.Log.w("KiteTransit", "Could not fit transit route", it) }
     }
 
+    fun expandResultGroup(points: List<LatLng>, zoom: Double, inGuidance: Boolean) {
+        if (mapNavigator?.following == true || points.isEmpty()) return
+        val center = MapCam.fitBoundsMath(points.minOf { it.lat }, points.minOf { it.lng },
+            points.maxOf { it.lat }, points.maxOf { it.lng }, mapWidthDp, mapHeightDp, intArrayOf(24, 0, 24, 0)).center
+        frame(listOf(center), bottomFraction = if (inGuidance) 0.32f else 0.36f,
+            top = if (inGuidance) 168 else 138, flat = true,
+            duration = if (settings.reducedMotion) 0 else 420, singlePointZoom = zoom)
+    }
+
     fun frame(points: List<LatLng>, bottomFraction: Float = 0.45f, top: Int = 130, flat: Boolean = false,
               marginZoom: Double = 0.0, duration: Int = 360, singlePointZoom: Double? = null) {
         if (mapNavigator?.following == true) return
@@ -3948,7 +3944,7 @@ class AppModel {
         val bottomInset = (mapHeightDp * bottomFraction + 20).toInt().coerceAtMost((mapHeightDp * 0.55f).toInt())
         if (points.all { it == first }) {
             MapCam.animate(m, CameraPosition.Builder().target(first.ml()).zoom(singlePointZoom ?: MapCam.zoomFor(1200.0, first.lat, mapWidthDp))
-                .tilt(pitch).bearing(0.0).build(), padding = intArrayOf(0, topInset, 0, bottomInset), ms = 300, native = nativeCamera)
+                .tilt(pitch).bearing(0.0).build(), padding = intArrayOf(0, topInset, 0, bottomInset), ms = duration, native = nativeCamera)
             return
         }
         val b = LatLngBounds.Builder().apply { points.forEach { include(it.ml()) } }.build()
@@ -3982,6 +3978,8 @@ data class StopSearch(
     val parking: Boolean = false,
     val results: List<StopCandidate> = emptyList(),
     val selected: StopCandidate? = null,
+    val overview: Boolean = false,
+    val onlyOpen: Boolean = false,
     val detours: Map<String, Double> = emptyMap(),
     val fuelQuotes: Map<String, FuelPrices.Quote> = emptyMap(),
     val maxDetour: Int? = null,
@@ -3991,6 +3989,10 @@ data class StopSearch(
     val reasons: Map<String, String> = emptyMap(),
     val id: String = java.util.UUID.randomUUID().toString(),
 ) {
+    val visibleResults: List<StopCandidate> = if (!onlyOpen) results else results.filter { candidate ->
+        val place = candidate.place
+        !place.permanentlyClosed && (place.openNow == true || place.hours.singleOrNull()?.trim() == "24/7")
+    }
     val assisted: Boolean get() = assistantSessionId != null
     companion object { const val PINS = "kite-stop-candidates" }
 }

@@ -640,7 +640,8 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     androidx.activity.compose.BackHandler(onBack = back)
                     key(voiceQuery) {
                         NearbyAssistant(model, session, voiceQuery ?: model.query, submitOnOpen || voiceQuery != null, onBack = back,
-                            onPlace = { place -> voiceQuery = null; dismiss(); model.select(place) })
+                            onPlace = { place -> voiceQuery = null; dismiss(); model.select(place) },
+                            onOuting = { plan -> voiceQuery = null; dismiss(); model.openSavedPlan(plan) })
                     }
                 } else {
                     SearchBar(model, editing = true, onOpen = {}, onBack = { keyboard?.hide(); dismiss() }, finish = finish,

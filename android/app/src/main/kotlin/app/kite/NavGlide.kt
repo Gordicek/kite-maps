@@ -37,6 +37,8 @@ class NavGlide : Choreographer.FrameCallback {
     private var centeredViewport = false
     private var waitingForCameraAnchor = false
     private var zoomEntryAt = 0L
+    private var entryFrom: CameraPosition? = null
+    val flyingToArrow: Boolean get() = entryFrom != null
     private var viewportInsetsBlend by mutableFloatStateOf(1f)
     private var surfaceVisible = false
 
@@ -121,12 +123,14 @@ class NavGlide : Choreographer.FrameCallback {
 
     fun restoreFollowingCamera() {
         if (nav?.following != true || mapTouched) return
+        if (flyingToArrow) step(0.0)
         val camera = lastCamera
         if (camera == null) step(0.0) else outputCamera(camera, synchronize = true)
     }
 
     fun recenter() {
         zoomEntryAt = 0L
+        entryFrom = null
         mapTouched = false
         mapGestureMoved = false
         lastCamera = null
@@ -185,9 +189,25 @@ class NavGlide : Choreographer.FrameCallback {
 
         /** The first frame always uses navigation scale at GPS, regardless of the previous map. */
         internal fun entryAcross(targetAcross: Double, progress: Double): Double {
-            val t = progress.coerceIn(0.0, 1.0)
-            return targetAcross + min(65.0, targetAcross * 0.15) * (1 - t * t * (3 - 2 * t))
+            return targetAcross + min(320.0, targetAcross * 0.52) * (1 - entryEase(progress))
         }
+
+        internal fun entryDurationMs(routeMeters: Double): Long =
+            950L + ((routeMeters - 28_000.0) / 140.0).coerceIn(0.0, 650.0).toLong()
+
+        internal fun entryEase(progress: Double): Double {
+            val t = progress.coerceIn(0.0, 1.0)
+            return t * t * (3.0 - 2.0 * t)
+        }
+
+        internal fun entryCenter(from: LatLng, arrow: LatLng, weight: Double): LatLng {
+            val lngDelta = (arrow.lng - from.lng + 540.0) % 360.0 - 180.0
+            return LatLng(from.lat + (arrow.lat - from.lat) * weight,
+                (from.lng + lngDelta * weight + 540.0) % 360.0 - 180.0)
+        }
+
+        internal fun entryTiltWeight(progress: Double, durationMs: Long): Double =
+            if (durationMs <= 950L) entryEase(progress) else entryEase((progress - 0.30) / 0.70)
 
         internal fun easePitch(current: Double, target: Double, dt: Double, takingOff: Boolean): Double {
             val value = current + (target - current) * (1 - exp(-dt / if (takingOff) 0.42 else 0.29))
@@ -270,7 +290,8 @@ class NavGlide : Choreographer.FrameCallback {
     private var shownPitch = 50.0
 
     /** Called on every GPS fix while navigating. */
-    fun fix(n: Navigator, loc: Fix, across: Double, pitch: Double, animateEntry: Boolean = true) {
+    fun fix(n: Navigator, loc: Fix, across: Double, pitch: Double, animateEntry: Boolean = true,
+            flyFrom: CameraPosition? = null) {
         val starting = nav !== n
         val reliable = reliableFix(loc.ageMs, loc.accuracy)
         val newlyLocated = !starting && shownCoord?.let {
@@ -322,8 +343,11 @@ class NavGlide : Choreographer.FrameCallback {
             markerBearing = if (onRoute) roadBearing(fixAlong, behind = 3.0, ahead = 14.0) else fixBearing
             shownAcross = across
             filteredAcross = across
-            if (starting && animateEntry) zoomEntryAt = System.nanoTime()
-            val lift = starting && animateEntry && look == MapLook.TILTED && pitch > 1
+            if (starting && animateEntry) {
+                entryFrom = flyFrom?.takeIf { it.target?.kite()?.isWebMercatorCoordinate() == true && it.zoom.isFinite() }
+                zoomEntryAt = fixAt
+            }
+            val lift = starting && animateEntry && !flyingToArrow && look == MapLook.TILTED && pitch > 1
             shownPitch = if (lift) 0.0 else pitch
             takeoffUntil = if (lift) System.nanoTime() + 1_500_000_000L else 0L
             northBlend = if (look == MapLook.NORTH) 1.0 else 0.0
@@ -344,6 +368,7 @@ class NavGlide : Choreographer.FrameCallback {
         pauseFrames()
         nav = null
         zoomEntryAt = 0L
+        entryFrom = null
         shownAlong = null
         shownCoord = null
         takeoffUntil = 0L
@@ -367,13 +392,14 @@ class NavGlide : Choreographer.FrameCallback {
 
     private fun publishPuck(marker: Feature?) {
         publishedPuck = marker
-        // Skip 60 fps GeoJSON uploads to hidden MapLibre whenever Mapbox Standard is rendering.
-        if (cameraOutput == null) {
+        val output = onMapPuck
+        if (output != null) {
+            output(marker)
+        } else {
             val source = map?.style?.getSource(PUCK) as? GeoJsonSource
             if (marker == null) source?.setGeoJson(org.maplibre.geojson.FeatureCollection.fromFeatures(emptyList()))
             else source?.setGeoJson(marker)
         }
-        onMapPuck?.invoke(marker)
     }
 
     private fun start() {
@@ -389,7 +415,7 @@ class NavGlide : Choreographer.FrameCallback {
         lastFrame = frameTimeNanos
         step(dt)
         if (running) {
-            val stationary = !waitingForCameraAnchor && viewportInsetsBlend >= 0.999f &&
+            val stationary = zoomEntryAt == 0L && !waitingForCameraAnchor && viewportInsetsBlend >= 0.999f &&
                 fixSpeed <= 0.5 && abs(shownPitch - targetPitch) < 0.15 &&
                 abs(northBlend - if (look == MapLook.NORTH) 1.0 else 0.0) < 0.005 &&
                 abs(shownAcross - targetAcross) < 1 &&
@@ -470,13 +496,20 @@ class NavGlide : Choreographer.FrameCallback {
                 manualZoomShown = manualZoomTarget
             }
         }
+        val durationMs = if (zoomEntryAt == 0L) 0L else entryDurationMs(n.route.distanceMeters)
+        val now = System.nanoTime()
+        val entryProgress = if (durationMs == 0L) 1.0 else
+            ((now - zoomEntryAt) / (durationMs * 1_000_000.0)).coerceIn(0.0, 1.0)
         if (!waitingForCameraAnchor) {
-            shownPitch = easePitch(shownPitch, targetPitch, dt, System.nanoTime() < takeoffUntil)
+            val pitch = if (entryProgress < 1.0 && takeoffUntil != 0L) {
+                targetPitch * entryTiltWeight(entryProgress, durationMs)
+            } else targetPitch
+            shownPitch = easePitch(shownPitch, pitch, dt, now < takeoffUntil)
             val blend = viewportInsetsBlend + (1f - viewportInsetsBlend) * (1 - exp(-dt / 0.15)).toFloat()
             viewportInsetsBlend = if (blend > 0.995f) 1f else blend
         }
 
-        if (n.following && cameraVerified && !useMapMarker) {
+        if (n.following && cameraVerified && !flyingToArrow && !useMapMarker) {
             if (!carOnScreen) carOnScreen = true
             if (puckOnMap) { clearPuck(); puckOnMap = false }
         } else {
@@ -486,7 +519,6 @@ class NavGlide : Choreographer.FrameCallback {
             }
             if (carOnScreen) carOnScreen = false
             // On the map, moved only now and then: each new spot makes the map fade the arrow in again.
-            val now = System.nanoTime()
             val last = puckPushed
             val turned = abs(shortestTurn(puckPushedBearing, markerBearing))
             val markerStyle = if (n.route.mode == TravelMode.DRIVE) AppSettings.driveMarker else DriveMarker.ARROW
@@ -509,6 +541,11 @@ class NavGlide : Choreographer.FrameCallback {
         val northTarget = if (look == MapLook.NORTH && compass == null) 1.0 else 0.0
         northBlend += (northTarget - northBlend) * (if (dt == 0.0) 1.0 else 1 - exp(-dt / 0.3))
         if (abs(northTarget - northBlend) < 0.001) northBlend = northTarget
+        val completedFlight = flyingToArrow && entryProgress >= 1.0
+        if (entryProgress >= 1.0) {
+            zoomEntryAt = 0L
+            entryFrom = null
+        }
         if (n.following && !mapTouched) {
             val d = KiteApp.app.resources.displayMetrics.density.toDouble()
             // North up: the map turns to face north and the car moves up to the middle, as the road
@@ -522,20 +559,31 @@ class NavGlide : Choreographer.FrameCallback {
             carNorth = northBlend.toFloat()
             carSquash = (1 - 0.22 * (shownPitch / 50.0).coerceIn(0.0, 1.0)).toFloat()
             // A pitched camera sees farther than the same zoom flat: zoom in slightly closer for clearer turns.
-            val zoomProgress = if (zoomEntryAt == 0L) 1.0 else (System.nanoTime() - zoomEntryAt) / 550_000_000.0
-            if (zoomProgress >= 1.0) zoomEntryAt = 0L
-            val effectiveAcross = (entryAcross(shownAcross, zoomProgress) * manualZoomShown).coerceIn(22.0, 25_000.0)
+            val effectiveAcross = (entryAcross(shownAcross, if (flyingToArrow) 1.0 else entryProgress) * manualZoomShown).coerceIn(22.0, 25_000.0)
             val across = if (compactViewport) max(54.0, effectiveAcross * 0.42) else effectiveAcross
             val zoom = (MapCam.zoomFor(across, shown.lat, widthDp) + 0.45).coerceAtMost(21.5)
             val top = if (centeredViewport) 0.0 else topInset(heightDp, compactViewport) * (if (compactViewport) 1.0 else 1 - northBlend) * d * viewportInsetsBlend
             val bottom = if (centeredViewport) 0.0 else bottomInset(heightDp, compactViewport) * d * viewportInsetsBlend
-            val camera = CameraPosition.Builder().target(shown.ml()).zoom(zoom).tilt(shownPitch).bearing(heading)
-                .padding(0.0, top, 0.0, bottom).build()
+            val approach = entryFrom
+            val camera = if (approach == null) {
+                CameraPosition.Builder().target(shown.ml()).zoom(zoom).tilt(shownPitch).bearing(heading)
+                    .padding(0.0, top, 0.0, bottom).build()
+            } else {
+                val weight = entryEase(entryProgress)
+                val center = approach.target!!.kite()
+                val padding = approach.padding ?: DoubleArray(4)
+                CameraPosition.Builder().target(entryCenter(center, shown, weight).ml())
+                    .zoom(approach.zoom + (zoom - approach.zoom) * weight)
+                    .tilt(approach.tilt + (shownPitch - approach.tilt) * entryTiltWeight(entryProgress, durationMs))
+                    .bearing((approach.bearing + shortestTurn(approach.bearing, heading) * weight + 360.0) % 360.0)
+                    .padding(padding[0] * (1 - weight), padding[1] + (top - padding[1]) * weight,
+                        padding[2] * (1 - weight), padding[3] + (bottom - padding[3]) * weight).build()
+            }
             carTurn = stabilizedCarTurn(camera.bearing, markerBearing, northBlend, compass != null, onRoute)
             val last = lastCamera
-            if (last == null || !nearCamera(last, camera)) {
+            if (last == null || completedFlight || !nearCamera(last, camera)) {
                 lastCamera = camera
-                outputCamera(camera, synchronize = last == null)
+                outputCamera(camera, synchronize = last == null || completedFlight)
             }
         }
         onRouteAlong?.invoke(if (onRoute) shownAlong else n.progress?.alongMeters)

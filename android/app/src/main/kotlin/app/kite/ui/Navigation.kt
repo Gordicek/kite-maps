@@ -93,6 +93,10 @@ private fun hex(v: Long) = Color(0xFF000000 or v)
 @Composable
 fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                       transitWalk: TransitGuidance? = null, onTransitTrip: (() -> Unit)? = null) {
+    model.navAlternativePreview?.takeIf { nav === model.nav }?.let { route ->
+        NavAlternativeMapCard(model, route)
+        return
+    }
     val dark = LocalDark.current
     val ctx = LocalContext.current
     val assistant = AssistantSettings.session
@@ -676,6 +680,16 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                         Text(kt("Refresh", "Obnovit"))
                     }
                 }
+                model.navAlternatives?.firstOrNull()?.let { route ->
+                    OutlinedButton(onClick = {
+                        showAltRoutes = false
+                        model.previewNavAlternatives(route)
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.Map, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(kt("See on the map", "Zobrazit na mapě"))
+                    }
+                }
                 if (model.navAlternativesLoading && model.navAlternatives == null) {
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 24.dp),
@@ -741,6 +755,80 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavAlternativeMapCard(model: AppModel, route: Route) {
+    val alternatives = model.navAlternatives.orEmpty()
+    val nav = model.nav
+    val current = nav?.progress?.remainingSeconds ?: nav?.route?.durationSeconds
+    val delta = current?.let { ((route.durationSeconds - it) / 60.0).roundToInt() }
+    val dark = LocalDark.current
+    val expressive = AppSettings.interfacePalette == InterfacePalette.EXPRESSIVE
+    val shape = RoundedCornerShape(if (expressive) 28.dp else 22.dp)
+    androidx.activity.compose.BackHandler(onBack = model::closeNavAlternativePreview)
+    Box(Modifier.fillMaxSize().systemBarsPadding()) {
+        Surface(
+            modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).widthIn(max = 540.dp).fillMaxWidth(),
+            shape = shape,
+            color = if (expressive) MaterialTheme.colorScheme.surfaceContainerHigh else interfaceSheet,
+            border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.18f)),
+            shadowElevation = 8.dp,
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(interfaceAccent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Filled.AltRoute, null, tint = interfaceAccentText, modifier = Modifier.size(22.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(kt("Alternative routes", "Alternativní trasy"), fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium, color = primaryText)
+                        route.summary?.takeIf(String::isNotBlank)?.let {
+                            Text(it, color = secondaryText, fontSize = KType.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    IconButton(onClick = model::closeNavAlternativePreview) {
+                        Icon(Icons.Filled.Close, kt("Return to navigation", "Zpět k navigaci"), tint = primaryText)
+                    }
+                }
+                if (alternatives.size > 1) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        alternatives.forEachIndexed { index, alternative ->
+                            val selected = route.id == alternative.id
+                            Surface(onClick = { model.selectNavAlternative(alternative.id) },
+                                selected = selected, shape = RoundedCornerShape(15.dp),
+                                color = if (selected) interfaceAccent.copy(alpha = if (dark) 0.18f else 0.12f) else interfaceGround,
+                                border = BorderStroke(1.dp, if (selected) interfaceAccent.copy(alpha = 0.55f) else secondaryText.copy(alpha = 0.15f))) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
+                                    Text(kt("Route ${index + 1}", "Trasa ${index + 1}"), color = secondaryText, fontSize = KType.caption)
+                                    Text(Fmt.duration(alternative.durationSeconds), color = if (selected) interfaceAccentText else primaryText,
+                                        fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${Fmt.duration(route.durationSeconds)} · ${Fmt.distance(route.distanceMeters)}", color = primaryText,
+                            fontWeight = FontWeight.SemiBold)
+                        delta?.let {
+                            val label = when {
+                                it < 0 -> kt("${-it} min faster", "O ${-it} min rychlejší")
+                                it > 0 -> kt("$it min slower", "O $it min pomalejší")
+                                else -> kt("Similar time", "Podobná doba jízdy")
+                            }
+                            Text(label, color = if (it < 0) interfaceAccentText else secondaryText, fontSize = KType.caption)
+                        }
+                    }
+                    Button(onClick = { model.switchNavRoute(route) }, enabled = nav?.arrived == false) {
+                        Text(kt("Use route", "Použít trasu"))
                     }
                 }
             }

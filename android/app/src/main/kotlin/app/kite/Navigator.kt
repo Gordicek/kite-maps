@@ -377,8 +377,6 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
 
     fun stop() {
         stopped = true
-        stopJob?.cancel()
-        dismissStopOffer()
         gpsWatch.cancel()
         tunnelQuery?.cancel()
         roadControlsJob?.cancel()
@@ -403,7 +401,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         demoLimitDrop?.let { return it }
         val p = progress ?: return null
         if (route.mode != TravelMode.DRIVE || arrived || p.offRoute || gpsLost && !estimating) return null
-        val next = route.nextSpeedChange(along, NavZoom.limitHeadsUp(speedMps)) ?: return null
+        val next = route.nextSpeedChange(along, NavZoom.limitHeadsUp(speedMps) + (speedMps * 2.4).coerceIn(30.0, 70.0)) ?: return null
         return LimitDrop(next.kmh, next.startMeters - along)
     }
 
@@ -555,139 +553,12 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         }
     }
 
-    data class StopOffer(val name: String, val extraSeconds: Double)
-
-    private data class StopPlan(
-        val routeId: String,
-        val previousStops: List<Place>,
-        val stops: List<Place>,
-        val place: Place,
-        val approach: FuelStopAccess.Approach,
-        val result: Route,
-    )
-
-    private var stopJob: Job? = null
-    private var pendingStop: StopPlan? = null
-    private val stopApproaches = route0.fuelApproaches.toMutableMap()
-    var stopOffer by mutableStateOf<StopOffer?>(null); private set
-    var stopNotice by mutableStateOf<String?>(null); private set
-
-    fun clearStopNotice() { stopNotice = null }
-
-    /** Keep the active route until the router has demonstrated a driveable approach to the stop. */
-    fun addStop(p: Place, index: Int = 0, estimateSeconds: Double? = null, maxMinutes: Int? = null) {
-        val fix = lastFix ?: return
-        val current = route
-        if (stopped || arrived || stops.size >= 8 || stops.any(p::matchesNearby)) return
-        stopJob?.cancel()
-        dismissStopOffer()
-        val previous = stops
-        val next = previous.toMutableList().apply { add(index.coerceIn(0, size), p) }
-        val mode = current.mode
-        val engine = engineOverride ?: AppSettings.routeEngine(mode)
-        val remaining = progress?.remainingSeconds ?: current.typicalSeconds
-        val course = if (mode == TravelMode.DRIVE) heading(fix) else null
-        val targetApproach = stopApproaches[destination.id]
-        val target = targetApproach?.waypoint ?: destination.location
-        val accessByStop = stopApproaches.toMap()
-        val excludedRoads = avoid
-        stopNotice = kt("Checking access to ${p.name}…", "Ověřuji příjezd k ${p.name}…")
-        stopJob = scope.launch {
-            val verified = withTimeoutOrNull(20_000) {
-                suspend fun routes(via: List<LatLng>): List<Route> = try {
-                    Directions.routes(fix.coord, target, mode, avoidHighways, avoidTolls, !AppSettings.noGoogle,
-                        via, course, mapboxToken = AppSettings.activeMapboxToken, engine = engine).routes
-                        .filter { candidate ->
-                            !Directions.touches(candidate.polyline, excludedRoads) &&
-                                targetApproach?.isReachedBy(candidate.polyline, destination = true) != false
-                        }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                coroutineScope {
-                    val baseline = async { routes(previous.map { accessByStop[it.id]?.waypoint ?: it.location }) }
-                    val approaches = if (mode == TravelMode.DRIVE && FuelPrices.isStation(p)) FuelStopAccess.find(p)
-                        else listOf(FuelStopAccess.Approach(p.location))
-                    val candidates = approaches.map { approach ->
-                        async {
-                            val via = next.map { stop ->
-                                if (stop.id == p.id) approach.waypoint else accessByStop[stop.id]?.waypoint ?: stop.location
-                            }
-                            routes(via).filter { candidate ->
-                                approach.isReachedBy(candidate.polyline) &&
-                                    next.all { accessByStop[it.id]?.isReachedBy(candidate.polyline) != false }
-                            }.minByOrNull { it.typicalSeconds }?.let { StopPlan(current.id, previous, next, p, approach, it) }
-                        }
-                    }
-                    val resolved = candidates.firstNotNullOfOrNull { it.await() }
-                    candidates.forEach { if (!it.isCompleted) it.cancel() }
-                    if (resolved == null) {
-                        baseline.cancel()
-                        return@coroutineScope null
-                    }
-                    val comparable = baseline.await().filter { it.source == resolved.result.source }.minOfOrNull { it.typicalSeconds }
-                    resolved to comparable
-                }
-            }
-            if (stopped || arrived) return@launch
-            val result = verified?.first
-            val baseline = verified?.second
-            if (result == null || !canAdoptStop(result) || maxMinutes != null && baseline == null) {
-                reportStopIssue(kt("Couldn't verify the route to ${p.name}.", "Nepodařilo se ověřit příjezd k ${p.name}."))
-                return@launch
-            }
-            val extra = (result.result.typicalSeconds - (baseline ?: remaining)).coerceAtLeast(0.0)
-            if (maxMinutes != null && extra > maxMinutes * 60) {
-                reportStopIssue(kt("The detour exceeds $maxMinutes min.", "Zajížďka přesahuje $maxMinutes min."))
-            } else if (FuelStopAccess.needsConfirmation(extra, estimateSeconds)) {
-                clearStopNotice()
-                pendingStop = result
-                stopOffer = StopOffer(p.name, extra)
-            } else {
-                useStop(result)
-            }
-        }
-    }
-
-    private fun canAdoptStop(plan: StopPlan): Boolean {
-        if (stopped || arrived || rerouting || route.id != plan.routeId || stops != plan.previousStops) return false
-        val fix = lastFix ?: return false
-        val line = plan.result.polyline
-        val current = Geo.project(fix.coord, Geo.slice(line, 0.0, 1300.0))
-        val stop = Geo.project(plan.approach.waypoint, line)
-        val course = heading(fix)
-        val ahead = Geo.point(line, current.along + 25)
-        val behind = Geo.point(line, (current.along - 10).coerceAtLeast(0.0))
-        return current.offset <= 30 && current.along < stop.along + 20 &&
-            (course == null || Geo.angleGap(course, Geo.bearing(behind, ahead)) < 85)
-    }
-
-    fun dismissStopOffer() {
-        pendingStop = null
-        stopOffer = null
-    }
-
-    fun confirmStopOffer() {
-        val plan = pendingStop ?: return
-        dismissStopOffer()
-        if (canAdoptStop(plan)) useStop(plan)
-        else reportStopIssue(kt("Your route has moved on. Search for the stop again.", "Trasa mezitím pokročila. Vyhledejte zastávku znovu."))
-    }
-
-    private fun useStop(plan: StopPlan) {
-        clearStopNotice()
-        stopApproaches[plan.place.id] = plan.approach
-        stops = plan.stops
-        rerouteRequest++
-        adopt(plan.result)
-        speak(kt("Stop added at ${plan.place.name}.", "Přidal jsem zastávku ${plan.place.name}."))
-    }
-
-    private fun reportStopIssue(message: String) {
-        stopNotice = message
-        speak(message)
+    /** A stop picked on the way (search along the route): go there first, then on. */
+    fun addStop(p: Place, index: Int = 0) {
+        if (stops.size >= 8 || stops.any(p::matchesNearby)) return
+        stops = stops.toMutableList().apply { add(index.coerceIn(0, size), p) }
+        speak(kt("Adding a stop at ${p.name}.", "Přidávám zastávku ${p.name}."))
+        lastFix?.let { reroute(it, quiet = true, adding = p) }
     }
 
     fun removeNextStop() {
@@ -698,10 +569,8 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
 
     private fun checkStops(p: RouteTracker.Progress) {
         val next = stops.firstOrNull() ?: return
-        val approach = stopApproaches[next.id]
-        val at = Geo.project(approach?.waypoint ?: next.location, route.polyline)
-        if (at.offset >= 150 || p.alongMeters < at.along - (if (approach == null) 40 else 12)) return
-        stopApproaches.remove(next.id)
+        val at = Geo.project(next.location, route.polyline)
+        if (at.offset >= 150 || p.alongMeters < at.along - 40) return
         stops = stops.drop(1)
         val following = stops.firstOrNull()?.name ?: destination.name
         speak(kt("You've reached ${next.name}. Continuing to $following.", "Dorazili jste na zastávku ${next.name}. Pokračujte směr $following."))
@@ -738,7 +607,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                 }
             }
             if (route.id != start.id || stopped) return@launch
-            Roundabouts.addMinis(route.deep())?.let { withMinis ->
+            Roundabouts.addMinis(route.deep()) { route.id == start.id && !stopped }?.let { withMinis ->
                 if (route.id == start.id && !stopped) useSteps(withMinis.maneuvers)
             }
         }
@@ -833,10 +702,10 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                 val first = Overpass.alongRoute(start, speed, plate) ?: return@launch
                 if (!stopped && route.id == id && !fullRoadData) {
                     allRoadControls = first.controls
+                    publishRoadControls()
                     val nearLimits = withContext(Dispatchers.Default) { Overpass.speedLimits(first.ways, start) }
                     if (!stopped && route.id == id && !fullRoadData) {
                         postedLimits = nearLimits
-                        publishRoadControls()
                         publishLimits()
                     }
                 }
@@ -1209,10 +1078,8 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         val id = currentRoute.id
         val planned = p.remainingSeconds / trafficScale
         val previousStops = stops
-        val endpoint = destination.id
-        val access = stopApproaches.toMap()
-        val to = access[endpoint]?.waypoint ?: destination.location
-        val via = previousStops.map { access[it.id]?.waypoint ?: it.location }
+        val to = destination.location
+        val via = previousStops.map { it.location }
         val previousTraffic = currentTraffic ?: currentRoute.trafficSpans
         scope.launch {
             val annotationOnly = engine == RouteEngine.OPENSTREETMAP || currentRoute.source == "osm"
@@ -1222,10 +1089,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                 } else {
                     val provider = if (annotationOnly) RouteEngine.GOOGLE else engine
                     val answer = Directions.routes(from, to, TravelMode.DRIVE, avoidHighways, avoidTolls, useGoogle, via, course,
-                        mapboxToken = mapboxToken, engine = provider).routes.firstOrNull { candidate ->
-                        previousStops.all { access[it.id]?.isReachedBy(candidate.polyline) != false } &&
-                            access[endpoint]?.isReachedBy(candidate.polyline, destination = true) != false
-                    }
+                        mapboxToken = mapboxToken, engine = provider).routes.firstOrNull()
                     val missingSpans = (answer?.source ?: currentRoute.source) == "google" && answer?.trafficSpans.isNullOrEmpty()
                     val fallback = if (missingSpans && mapboxToken != null) trafficAlong(currentRoute, p.alongMeters, mapboxToken) else null
                     answer to fallback
@@ -1364,7 +1228,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         recentFixes.removeAll { loc.timeMillis - it.timeMillis > 20_000 }
     }
 
-    private fun reroute(loc: Fix, quiet: Boolean = false, parking: Place? = null, removing: Place? = null) {
+    private fun reroute(loc: Fix, quiet: Boolean = false, adding: Place? = null, parking: Place? = null, removing: Place? = null) {
         Log.i("KiteTrace", "reroute from ${loc.lat},${loc.lng}")
         rerouting = true
         lastReroute = now()
@@ -1380,15 +1244,13 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         val from = loc.coord
         val course = if (route.mode == TravelMode.DRIVE) heading(loc) else null
         val mode = route.mode
-        val targetApproach = stopApproaches[destination.id].takeIf { parking == null }
-        val to = parking?.location ?: targetApproach?.waypoint ?: destination.location
+        val to = parking?.location ?: destination.location
         val engine = engineOverride ?: AppSettings.routeEngine(mode)
         rerouteRequest++
         val req = rerouteRequest
         val avoid = if (mode == TravelMode.DRIVE) this.avoid else emptyList()
         val previousStops = stops
-        val remainingStops = if (removing != null) previousStops.drop(1) else previousStops
-        val waypoints = remainingStops.map { stopApproaches[it.id]?.waypoint ?: it.location }
+        val waypoints = (if (removing != null) previousStops.drop(1) else previousStops).map { it.location }
         scope.launch {
             var r = if (Connectivity.online) {
                 runCatching {
@@ -1405,14 +1267,11 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
             if (stopped || req != rerouteRequest) return@launch
             rerouting = false
             // Parked at the destination while the new route was loading: the trip is over, keep it that way.
-            if (arrived || stops != previousStops) return@launch
-            val fresh = r?.routes?.firstOrNull { candidate ->
-                remainingStops.all { stopApproaches[it.id]?.isReachedBy(candidate.polyline) != false } &&
-                    targetApproach?.isReachedBy(candidate.polyline, destination = true) != false
-            }
+            if (arrived || removing != null && stops != previousStops) return@launch
+            val fresh = r?.routes?.firstOrNull()
             if (fresh == null) {
                 // Offline fallback reroute: guide cleanly back onto the cached route corridor when signal drops abroad.
-                if (parking == null && removing == null && !Connectivity.online) {
+                if (adding == null && parking == null && removing == null && !Connectivity.online) {
                     val offlineJoin = withContext(Dispatchers.Default) {
                         OfflineRouter.rejoinRoute(from, route) ?: OfflineStore.planOffline(KiteApp.app, from, to, mode, waypoints)
                     }
@@ -1424,6 +1283,13 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                     parkingOfferDismissed = false
                     speak(kt("Couldn't route to that parking area. Continuing to ${destination.name}.", "Parkoviště není dostupné. Pokračujte směr ${destination.name}."))
                 }
+                // The stop just added couldn't be routed to: say so, and don't keep it as if it were on the way.
+                val i = if (adding != null) stops.indexOfFirst { it.id == adding.id } else -1
+                if (adding != null && i >= 0) {
+                    // Only the one just added (at the front), not the same place planned earlier.
+                    stops = stops.toMutableList().also { it.removeAt(i) }
+                    speak(kt("Couldn't add a stop at ${adding.name}. Carrying on to ${stops.firstOrNull()?.name ?: destination.name}.", "Zastávku ${adding.name} se nepodařilo přidat. Pokračujte po původní trase."))
+                }
                 return@launch
             }
             toldNoSignal = false
@@ -1434,7 +1300,6 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                 speak(kt("Routing to ${parking.name}.", "Přepočítávám trasu k parkovišti ${parking.name}."))
             }
             if (removing != null) {
-                stopApproaches.remove(removing.id)
                 stops = previousStops.drop(1)
                 speak(kt("Skipped ${removing.name}.", "Vynechávám zastávku ${removing.name}."))
             }
@@ -1455,8 +1320,8 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         if (e != null && p != null) zoneCarry = if (e.end - p.alongMeters > 20)
             ZoneCarry(e.time, max(0.0, p.alongMeters - e.along), Geo.slice(route.polyline, p.alongMeters, e.end), now(), e.kmh) else null
         currentTraffic = null
-        route = fresh.copy(fuelApproaches = stopApproaches.toMap())
-        tracker = RouteTracker(route)
+        route = fresh
+        tracker = RouteTracker(fresh)
         spokenStage = mutableMapOf()
         toldContinue = mutableSetOf()
         trafficScale = 1.0

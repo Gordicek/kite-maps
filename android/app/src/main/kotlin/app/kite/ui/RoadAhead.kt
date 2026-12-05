@@ -86,7 +86,7 @@ import app.kite.localizeLabel
 import app.kite.interfaceAccent
 import app.kite.interfaceOnAccent
 
-private data class AheadMarker(val distance: Double, val name: String, val icon: ImageVector, val color: Color, val alert: WazeAlert? = null, val scalable: Boolean = alert != null)
+private data class AheadMarker(val distance: Double, val name: String, val icon: ImageVector, val color: Color, val alert: WazeAlert? = null, val scalable: Boolean = alert != null, val warning: Boolean = false)
 
 internal fun warningSignLabel(kind: Overpass.ControlKind): String = when (kind) {
     Overpass.ControlKind.WILDLIFE -> kt("Wildlife", "Zvěř")
@@ -131,7 +131,7 @@ fun RoadAheadStrip(nav: Navigator, modifier: Modifier = Modifier, showLabels: Bo
                 if (dark) Color(0xFFFFCD80) else Color(0xFF835021))
             else -> AheadMarker(distance,
                 warningSignLabel(it.kind) + it.sectionMeters?.let { meters -> " · ${Fmt.distance(meters)}" }.orEmpty(), warningSignIcon(it.kind),
-                if (dark) Color(0xFFFFCB8C) else Color(0xFF92400E))
+                if (dark) Color(0xFFFFCB8C) else Color(0xFF92400E), warning = true)
         }
     }
     val cameras = nav.routeCameras.asSequence().filter { (if (walking) AppSettings.walkingCameras else AppSettings.aheadCameras) && it.along in start..end && !it.camera.quiet }
@@ -242,11 +242,11 @@ private fun RoadAheadContent(
     val origin = LocalMapChrome.current?.accent ?: if (dark) Color(0xFF82E6D8) else Color(0xFF0B8074)
     var opened by remember { mutableStateOf<List<AheadMarker>?>(null) }
     fun action(group: List<AheadMarker>): Modifier = when {
-        group.size > 1 -> Modifier.clickable { opened = group }
+        group.size > 1 || group.first().warning -> Modifier.clickable { opened = group }
         else -> group.first().alert?.let { alert -> Modifier.clickable { onAlert(alert) } } ?: Modifier
     }
     opened?.let { group ->
-        AlertDialog(onDismissRequest = { opened = null }, title = { Text(kt("Road ahead", "Co je před vámi")) },
+        AlertDialog(onDismissRequest = { opened = null }, title = { Text(if (group.size == 1) kt("Traffic sign", "Dopravní značka") else kt("Road ahead", "Co je před vámi")) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(group) { marker ->
@@ -336,8 +336,13 @@ private fun RoadAheadContent(
         else -> railColor
     }
     val shape = RoundedCornerShape(if (vertical) 27.dp else if (isM3) 22.dp else 19.dp)
-    val stripSize = if (vertical) Modifier.width(maxOf(if (isTimeline) 60.dp else 52.dp, 23.dp * iconScale + 22.dp) +
-        if (beside) 12.dp else 0.dp).height(requireNotNull(verticalHeight))
+    val badge = maxOf(32.dp, 23.dp * iconScale + 7.dp)
+    val railRadius = (railWidth + if (isMinimal) 0.dp else 5.dp) / 2
+    val railAt = railRadius + 1.dp
+    val badgeBesideAt = railAt + railRadius + 3.dp
+    val besideInset = badgeBesideAt + badge
+    val stripSize = if (vertical) Modifier.width(if (beside) besideInset + 10.dp else
+        maxOf(if (isTimeline) 60.dp else 52.dp, 23.dp * iconScale + 22.dp)).height(requireNotNull(verticalHeight))
         else Modifier.fillMaxWidth()
     val chrome = when {
         isMinimal -> Modifier
@@ -368,10 +373,9 @@ private fun RoadAheadContent(
                 fontWeight = if (incident != null) FontWeight.SemiBold else FontWeight.Medium,
             )
         }
-        val badge = maxOf(32.dp, 23.dp * iconScale + 7.dp)
         val laneHeight = when {
             markers.isEmpty() -> 14.dp
-            beside -> badge + if (isTimeline) 30.dp else 15.dp
+            beside -> besideInset + if (isTimeline) 15.dp else 0.dp
             isTimeline -> badge + 19.dp
             else -> badge + 6.dp
         }
@@ -380,11 +384,11 @@ private fun RoadAheadContent(
             Canvas(Modifier.fillMaxSize()) {
                 val inset = (badge / 2).toPx()
                 val railY = when {
-                    beside -> size.height - 6.dp.toPx()
+                    beside -> size.height - railAt.toPx()
                     isTimeline && !vertical -> (badge / 2 + 2.dp).toPx()
                     else -> size.height / 2
                 }
-                val railX = if (beside) 6.dp.toPx() else size.width / 2
+                val railX = if (beside) railAt.toPx() else size.width / 2
                 fun point(distance: Double): Offset {
                     val f = (distance / range).coerceIn(0.0, 1.0).toFloat()
                     return if (vertical) Offset(railX, size.height - inset - f * (size.height - 2 * inset))
@@ -417,9 +421,10 @@ private fun RoadAheadContent(
                 val marker = group.firstOrNull { it.alert != null } ?: group.first()
                 val offset = length * (group.first().distance / range).toFloat()
                 val position = when {
-                    vertical && beside -> Modifier.align(Alignment.TopEnd).offset(y = length - offset)
+                    vertical && beside -> Modifier.align(Alignment.TopStart).offset(x = badgeBesideAt, y = length - offset)
                     vertical -> Modifier.align(Alignment.TopCenter).offset(y = length - offset)
-                    beside || isTimeline -> Modifier.align(Alignment.TopStart).offset(x = offset, y = 2.dp)
+                    beside -> Modifier.align(Alignment.TopStart).offset(x = offset, y = if (isTimeline) 0.dp else 1.dp)
+                    isTimeline -> Modifier.align(Alignment.TopStart).offset(x = offset, y = 2.dp)
                     else -> Modifier.align(Alignment.CenterStart).offset(x = offset)
                 }
                 val size = 19.dp * if (marker.scalable) iconScale else 1f
@@ -445,18 +450,18 @@ private fun RoadAheadContent(
                 val backing = if (isMinimal) Modifier else Modifier.background(badgeBg, badgeShape)
                     .border(ring, readable.copy(alpha = if (isHorizon) 0.88f else if (isM3) 0.56f else 0.65f), badgeShape)
                 if (isTimeline && !vertical) {
-                    Column(position.width(badge + 8.dp).then(action(group)), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(position.width(if (beside) badge else badge + 8.dp).then(action(group)),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        val distanceLabel: @Composable () -> Unit = {
+                            Text(Fmt.distance(marker.distance), color = secondaryText, fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 1, lineHeight = 12.sp)
+                        }
+                        if (beside) Box(Modifier.height(15.dp), contentAlignment = Alignment.Center) { distanceLabel() }
                         Box(Modifier.size(badge).then(backing), contentAlignment = Alignment.Center) {
                             RoadGlyph(marker.icon, "${marker.name} · ${Fmt.distance(marker.distance)}", size, readable, material3Rounded = isM3)
                             if (group.size > 1) GroupCount(group.size, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp))
                         }
-                        Text(
-                            Fmt.distance(marker.distance),
-                            color = secondaryText,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
+                        if (!beside) distanceLabel()
                     }
                 } else {
                     Box(position.size(badge).then(backing).then(action(group)), contentAlignment = Alignment.Center) {

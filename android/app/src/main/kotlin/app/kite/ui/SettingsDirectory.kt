@@ -158,7 +158,7 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.MAP, "Mapbox Standard", "Mapbox Standard", "provider 3d poskytovatel"),
     SettingMatch(SettingsScreen.MAP, "Default browsing view", "Výchozí pohled při prohlížení", "2d 3d perspektiva naklonění"),
     SettingMatch(SettingsScreen.MAP, "Default navigation view", "Výchozí pohled při navigaci", "2d 3d předvolba zoom"),
-    SettingMatch(SettingsScreen.MAP, "Smooth camera when navigation starts", "Plynulý přechod při spuštění navigace", "animace kamera zoom přiblížení"),
+    SettingMatch(SettingsScreen.MAP, "Navigation start animation", "Animace při spuštění navigace", "kamera zoom přiblížení přelet flyover"),
     SettingMatch(SettingsScreen.MAP, "Tilt to 3D when opening a place", "Naklonit mapu při otevření místa", "3d karta náhled místa"),
     SettingMatch(SettingsScreen.MAP, "3D buildings", "3D budovy", "patra buildings domy"),
     SettingMatch(SettingsScreen.MAP, "3D terrain", "3D terén", "terrain povrch kopce"),

@@ -291,7 +291,10 @@ class KiteMapSurface(
     private fun removeStandard() {
         val map = standard ?: return
         if (touchTarget === map) cancelMapTouch()
-        if (useStandard && !destroyed) scenery.cameraPosition()?.let { kite.syncFromScenery(it, force = true) }
+        if (useStandard && !destroyed) {
+            val camera = model.glide.followingCamera ?: scenery.cameraPosition()
+            camera?.let { kite.syncFromScenery(it, force = true) }
+        }
         scenery.detach(map)
         removeView(map)
         map.onDestroy()

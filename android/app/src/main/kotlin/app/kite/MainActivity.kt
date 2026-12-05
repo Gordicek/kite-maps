@@ -376,7 +376,8 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     // The Horizon LUT changes the imported style. A short tunnel uses a runtime-compatible night palette.
     val effectiveMapPalette = if (tunnelMap && chosenMapPalette.horizon) MapPalette.tunnelNight
         .change(MapColor.ROUTE, chosenMapPalette[MapColor.ROUTE]) else chosenMapPalette
-    val look = MapboxScenery.Look(mapDark, satellite, detailed && s.terrain3D && model.indoorView == null, s.terrain,
+    val outdoorShade = (s.hikingTrails || s.bikeTrails) && detailed && !satellite && model.indoorView == null
+    val look = MapboxScenery.Look(mapDark, satellite, detailed && s.terrain3D && model.indoorView == null, s.terrain || outdoorShade,
         detailed && s.buildingShadows, detailed && s.streetLamps, s.mapTraffic && !driving,
         effectiveMapPalette, driving, indoor = model.indoorView != null, trees = detailed && s.mapTrees, buildings = s.mapBuildings,
         locale = s.language.locale, guiding = model.isGuiding || driving, tunnel = tunnelMap,
@@ -497,13 +498,16 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     // Redraw the map's layers whenever anything they show changes.
     LaunchedEffect(Unit) {
         snapshotFlow {
-            listOf(model.mapTick, model.results, model.searching, model.selected?.id, model.highlightedArea?.placeId, model.streetView != null, model.directions, model.detent.takeIf { model.directions != null }, model.pathSectionHighlight, model.mapNavigator, model.mapNavigator?.following, model.transitGuidance?.legIndex, model.transitGuidance?.overviewing, model.transitStepPreview, model.transitLive, model.stopSearch, model.measurement, model.nav?.routeWaze, model.mapNavigator?.roadControls, model.nav?.roadTraffic, model.openNowOnly, model.rating4Only, model.priceFilter, model.sort,
+            listOf(model.mapTick, model.results, model.searching, model.selected?.id, model.highlightedArea?.placeId, model.streetView != null, model.directions, model.detent.takeIf { model.directions != null }, model.pathSectionHighlight, model.mapNavigator, model.mapNavigator?.following, model.navAlternativePreview?.id, model.transitGuidance?.legIndex, model.transitGuidance?.overviewing, model.transitStepPreview, model.transitLive, model.stopSearch?.id, model.stopSearch?.results, model.stopSearch?.onlyOpen, model.stopSearch?.overview, model.stopSearch?.fuelQuotes, model.measurement, model.nav?.routeWaze, model.mapNavigator?.roadControls, model.nav?.roadTraffic, model.openNowOnly, model.rating4Only, model.priceFilter, model.sort,
                 s.mapTraffic, s.satellite, s.terrain, s.transitLines, s.streetViewCoverage, s.showBrowsingSpeedCameras, s.speedCameras, s.mapPlateCameras, s.mapBuildings, s.wazeOnMap, s.wazeHeatmap,
                 s.home, s.work, s.parking, s.saved, s.placeFolders, LocationService.authorized, model.tab,
                 s.welcomed, s.noGoogle, s.surveillanceCameras, s.wazeOn, s.wazeKinds, s.wazeMaxAge,
                 s.mapLiveCameras, s.liveCams, s.liveRoadCams, s.liveWebcams, LiveCamStore.version, model.cruise, s.driveMarker, s.routeArrowStyle, model.routeReports,
                 s.aheadSignals, s.aheadStops, s.aheadRail, s.aheadCrossings, s.roadWarningSigns, s.aheadWaze, s.aheadCameras, s.aheadTraffic, s.roadWazeKinds, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups)
         }.collect { kiteMap.render() }
+    }
+    LaunchedEffect(kiteMap, model) {
+        snapshotFlow { model.stopSearch?.selected?.place?.id }.collect { kiteMap.refreshStopSelection() }
     }
     // Kept on while driving; once arrived the phone goes in a pocket, so the screen may sleep (like the iPhone).
     val screenOn = model.transitGuidance?.let { it.phase != TransitGuidance.Phase.COMPLETE }
@@ -818,24 +822,6 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     if (inPip) return
 
     RouteDownloadConfirmation()
-    model.nav?.let { active ->
-        val message = active.stopNotice
-        val context = androidx.compose.ui.platform.LocalContext.current
-        LaunchedEffect(message) {
-            if (message != null) {
-                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
-                active.clearStopNotice()
-            }
-        }
-        active.stopOffer?.let { offer ->
-            AlertDialog(onDismissRequest = active::dismissStopOffer,
-                title = { Text(offer.name) },
-                text = { Text(kt("Verified detour: +${Fmt.duration(offer.extraSeconds)}. Add this stop?",
-                    "Ověřená zajížďka je +${Fmt.duration(offer.extraSeconds)}. Přidat zastávku?")) },
-                confirmButton = { TextButton(active::confirmStopOffer) { Text(kt("Add stop", "Přidat zastávku")) } },
-                dismissButton = { TextButton(active::dismissStopOffer) { Text(kt("Keep route", "Ponechat trasu")) } })
-        }
-    }
     model.surveillanceInfo?.let { cam ->
         val details = listOfNotNull(cam.operatorName?.let { "Operator: $it" }, cam.manufacturer?.let { "Manufacturer: $it" },
             cam.surveillance?.let { "Watches: $it" }, cam.mount?.let { "Mount: $it" }, cam.direction?.let { "Direction: $it" }).joinToString("\n")

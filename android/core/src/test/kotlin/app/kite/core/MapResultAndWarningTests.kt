@@ -9,7 +9,10 @@ class MapResultAndWarningTests {
     @Test fun resultGroupsSplitWhenZoomedAndKeepSelectedPinVisible() {
         val points = listOf(LatLng(49.0, 17.0), LatLng(49.0, 17.0004), LatLng(49.0, 17.001))
         assertEquals(listOf(0, 2), ResultPinClusters.group(points, 12, keepVisible = 1).single().indices)
-        assertTrue(ResultPinClusters.group(points, 15).isEmpty())
+        assertTrue(ResultPinClusters.group(points, ResultPinClusters.DETAIL_ZOOM).isEmpty())
+        val expansion = ResultPinClusters.expansionZoom(points, 12.6)
+        assertTrue(expansion > 12.6)
+        assertTrue(ResultPinClusters.group(points, expansion.toInt()).none { it.indices.size == points.size })
     }
 
     @Test fun nearbyDifferentForecourtsRemainSeparateResults() {
@@ -32,5 +35,16 @@ class MapResultAndWarningTests {
         assertEquals(Overpass.ControlKind.WILDLIFE, warning.kind)
         assertEquals(3_000.0, warning.sectionMeters)
         assertTrue(Overpass.projectControls(signs, route.asReversed()).isEmpty())
+    }
+    @Test fun physicalSpeedHumpAppearsOnlyOnItsRoad() {
+        val data = """
+            {"elements":[
+              {"type":"node","id":11,"lat":49,"lon":17.001,"tags":{"traffic_calming":"hump"}}
+            ]}
+        """.trimIndent().encodeToByteArray()
+        val signs = Overpass.parseRoadControls(data)
+        val route = listOf(LatLng(49.0, 17.0), LatLng(49.0, 17.002))
+        assertEquals(Overpass.ControlKind.BUMP, Overpass.projectControls(signs, route).single().kind)
+        assertTrue(Overpass.projectControls(signs, route.map { it.copy(lat = it.lat + 0.00009) }).isEmpty())
     }
 }

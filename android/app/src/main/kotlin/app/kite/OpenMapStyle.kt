@@ -44,6 +44,25 @@ object OpenMapStyle {
     const val WALK_PATHS = "kite-walk-paths"
     const val BIKE_PATHS = "kite-bike-paths"
 
+    const val HIKING_DETAIL = "kite-hiking-detail"
+    const val CYCLING_DETAIL = "kite-cycling-detail"
+
+    val outdoorPaths = mapOf(
+        HIKING_DETAIL to """["all",["==",["geometry-type"],"LineString"],
+            ["any",["==",["get","class"],"track"],["match",["get","subclass"],["path","footway","steps"],true,false]],
+            ["!=",["get","foot"],"no"],["match",["get","access"],["private","no"],false,true]]""",
+        CYCLING_DETAIL to """["all",["==",["geometry-type"],"LineString"],
+            ["any",["==",["get","subclass"],"cycleway"],
+                ["all",["match",["get","bicycle"],["yes","designated","permissive"],true,false],
+                    ["any",["==",["get","class"],"track"],["match",["get","subclass"],["path","footway","bridleway"],true,false]]]],
+            ["match",["get","bicycle"],["no","dismount"],false,true],["match",["get","access"],["private","no"],false,true]]""",
+    )
+    const val OUTDOOR_PATH_WIDTH = """["interpolate",["linear"],["zoom"],13.5,1.05,17,2.1,20,3.0]"""
+    fun outdoorPathColor(id: String, dark: Boolean) = when (id) {
+        CYCLING_DETAIL -> if (dark) "#7CD5F1" else "#267C9C"
+        else -> if (dark) "#ACC49A" else "#617A55"
+    }
+
     val trailLayers = mapOf(HIKING to "hiking", CYCLING to "cycling")
     fun trailBrightness(dark: Boolean) = if (dark) 0.42 else 0.0
 
@@ -108,7 +127,7 @@ object OpenMapStyle {
         return out.toString()
     }
 
-    fun filter(groups: Set<OpenPlaceGroup>, hiddenNames: Set<String> = emptySet()): String {
+    fun filter(groups: Set<OpenPlaceGroup>, hiddenNames: Set<String> = emptySet(), browsing: Boolean = false): String {
         fun matches(values: Set<OpenPlaceGroup>): String {
             val names = values.joinToString(",") { '"' + it.name + '"' }
             return """["in",$group,["literal",[$names]]]"""
@@ -119,7 +138,9 @@ object OpenMapStyle {
             OpenPlaceGroup.PARKING, OpenPlaceGroup.BIKE, OpenPlaceGroup.TRANSIT))
         fun show(rank: Int, more: String = "false") =
             """["all",$enabled,["any",["<=",["number",["get","rank"],999],$rank],$more]]"""
-        val base = """["step",["zoom"],${show(4)},14,${show(8)},15,${show(18, facilities)},
+        val base = if (browsing) """["step",["zoom"],${show(2)},13.2,${show(5)},14,${show(15)},15,${show(32, facilities)},
+            16,${show(64, closeFacilities)},17,$enabled]"""
+        else """["step",["zoom"],${show(2)},13.2,${show(4)},14,${show(8)},15,${show(18, facilities)},
             16,${show(32, closeFacilities)},17,${show(68, closeFacilities)}]"""
         val suppress = hiddenNames.asSequence().map { it.trim() }.filter { it.length >= 2 }.distinct().take(40).toList()
         if (suppress.isEmpty()) return base
@@ -132,7 +153,7 @@ object OpenMapStyle {
         model.hideMapPois -> emptySet()
         model.nav != null || model.cruise != null ->
             if (AppSettings.navigationPlaces && navigationUsesOsm()) AppSettings.navigationPlaceGroups else emptySet()
-        model.transitGuidance == null && AppSettings.openMapPlaces && !model.searching && model.results.isEmpty() ->
+        model.transitGuidance == null && AppSettings.openMapPlaces && model.allowsAmbientPlaces ->
             AppSettings.openPlaceGroups
         else -> emptySet()
     }

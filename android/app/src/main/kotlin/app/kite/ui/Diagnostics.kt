@@ -99,6 +99,7 @@ fun DiagnosticsSettings(model: AppModel) {
             }
         }
     }
+    if (AppSettings.wazeOn) WazeConnectionStatus()
 }
 
 private suspend fun runDiagnostics(ctx: Context, model: AppModel, includeMap: Boolean, progress: (String) -> Unit): File? {

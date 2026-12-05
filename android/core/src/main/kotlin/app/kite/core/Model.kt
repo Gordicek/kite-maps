@@ -42,6 +42,10 @@ data class Place(
     var fuelStation: Boolean = false,
     var popularTimes: List<BusyDay> = emptyList(),
     val savedIcon: String? = null,
+    val wikidataId: String? = null,
+    val wikipediaTag: String? = null,
+    val wikipediaPageId: Long? = null,
+    val wikipediaLanguage: String? = null,
 ) {
     /** The same nearby named feature across map and search providers. */
     fun matchesNearby(other: Place): Boolean {
@@ -200,7 +204,6 @@ data class Route(
     val id: String = UUID.randomUUID().toString(),
     val roadControls: List<Overpass.RoadControl> = emptyList(),
     val laneApproaches: List<LaneApproach> = emptyList(),
-    val fuelApproaches: Map<String, FuelStopAccess.Approach> = emptyMap(),
 ) {
     val durationSeconds: Double get() = trafficSeconds ?: typicalSeconds
 

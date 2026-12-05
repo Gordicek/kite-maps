@@ -40,6 +40,10 @@ fun ResultsHeader(model: AppModel) {
                     color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${model.visibleResults.size} ${kt("results", "výsledků")}", fontSize = KType.subheadline, color = secondaryText)
             }
+            if (model.detent != SheetDetent.PEEK) {
+                CircleIconButton(Icons.Filled.Map, description = kt("All results on map", "Všechny výsledky na mapě"),
+                    onClick = model::showBrowseResultsOnMap)
+            }
             val expanded = model.detent == SheetDetent.FULL
             CircleIconButton(if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
                 description = if (expanded) "Show more map" else "Expand results") {

@@ -2111,7 +2111,6 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
     }
     var panel by rememberSaveable(search.id) { mutableStateOf(StopPanel.HALF) }
     var returnPanel by rememberSaveable(search.id) { mutableStateOf(StopPanel.HALF) }
-    var onlyOpen by rememberSaveable(search.id) { mutableStateOf(false) }
     val list = key(search.id) { rememberLazyListState() }
     fun expandList() {
         if (panel == StopPanel.FULL) return
@@ -2146,47 +2145,62 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
         val selected = search.selected
         if (panel != StopPanel.MAP && !search.loading && search.results.isNotEmpty()) {
             Box(Modifier.align(Alignment.BottomCenter)) {
-                StopResultsPanel(search, list, onlyOpen, { onlyOpen = it },
+                StopResultsPanel(search, list, model::filterOpenStops,
                     if (panel == StopPanel.FULL) SheetDetent.FULL else SheetDetent.HALF,
                     { if (it == SheetDetent.FULL) expandList() else panel = returnPanel },
-                    height, close = { panel = StopPanel.MAP }) { candidate ->
+                    height, close = { panel = StopPanel.MAP }, overview = {
+                        panel = StopPanel.MAP
+                        model.showStopOverview()
+                    }) { candidate ->
                     model.showStopPin(candidate)
                     panel = StopPanel.MAP
                 }
             }
         } else if (selected != null && !search.loading) {
-            val ordered = if (onlyOpen && selected.place.openNow == true) {
-                search.results.filter { it.place.openNow == true }
-            } else search.results
+            val ordered = remember(search.results, search.onlyOpen) { search.visibleResults }
             val selectedIndex = ordered.indexOfFirst { it.place.id == selected.place.id }.coerceAtLeast(0)
             val pager = rememberPagerState(initialPage = selectedIndex) { ordered.size }
-            LaunchedEffect(pager, selected.place.id, ordered) {
-                if (pager.settledPage != selectedIndex) pager.scrollToPage(selectedIndex)
+            val currentSelection by rememberUpdatedState(search.selected?.place?.id)
+            LaunchedEffect(pager, ordered) {
                 snapshotFlow { pager.settledPage }.drop(1).collect { page ->
-                    ordered.getOrNull(page)?.let {
-                        if (model.nav?.following == true) model.selectStopPin(it.place.id) else model.showStopPin(it)
+                    ordered.getOrNull(page)?.let { candidate ->
+                        if (candidate.place.id != currentSelection) model.showStopPin(candidate)
                     }
                 }
             }
-            HorizontalPager(pager, Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding(),
-                contentPadding = PaddingValues(horizontal = if (ordered.size > 1) 23.dp else 12.dp),
-                pageSpacing = 8.dp, verticalAlignment = Alignment.Bottom,
-                key = { ordered[it].place.id }) { page ->
-                val candidate = ordered[page]
-                var expanded by rememberSaveable { mutableStateOf(false) }
-                Box(Modifier.padding(bottom = 12.dp)) {
-                    StopResultCard(search, candidate, search.results.indexOf(candidate) + 1, expanded,
-                        toggle = { expanded = !expanded }, footer = {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 9.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(::expandList) { Text(stringResource(R.string.all_results)) }
-                                IconButton(model::showStopOverview, Modifier.size(36.dp)) {
-                                    Icon(Icons.Filled.Map, kt("Route on map", "Trasa na mapě"))
+            LaunchedEffect(pager, selectedIndex) {
+                // A pin tap changes pages, but a pager drag must not restart its own animation.
+                if (!pager.isScrollInProgress && pager.currentPage != selectedIndex) pager.scrollToPage(selectedIndex)
+            }
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding(),
+                horizontalAlignment = Alignment.End) {
+                if (model.nav?.following == false) {
+                    FilledTonalButton(model::returnFromStopPreview, Modifier.padding(end = 22.dp, bottom = 8.dp)) {
+                        Icon(Icons.Filled.Navigation, null, Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(kt("Back to navigation", "Zpět k navigaci"))
+                    }
+                }
+                HorizontalPager(pager, Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = if (ordered.size > 1) 23.dp else 12.dp),
+                    pageSpacing = 8.dp, verticalAlignment = Alignment.Bottom,
+                    key = { ordered[it].place.id }) { page ->
+                    val candidate = ordered[page]
+                    var expanded by rememberSaveable { mutableStateOf(false) }
+                    Box(Modifier.padding(bottom = 12.dp)) {
+                        StopResultCard(search, candidate, search.results.indexOf(candidate) + 1, expanded,
+                            toggle = { expanded = !expanded }, footer = {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(::expandList) { Text(stringResource(R.string.all_results)) }
+                                    IconButton(model::showStopOverview, Modifier.size(36.dp)) {
+                                        Icon(Icons.Filled.Map, kt("All results on map", "Všechny výsledky na mapě"))
+                                    }
+                                    if (ordered.size > 1) Text("${page + 1}/${ordered.size}", color = secondaryText, fontSize = KType.caption2)
+                                    Button({ model.acceptStop(candidate) }) { Text(if (search.parking) "Drive here" else "Add stop") }
                                 }
-                                if (ordered.size > 1) Text("${page + 1}/${ordered.size}", color = secondaryText, fontSize = KType.caption2)
-                                Button({ model.acceptStop(candidate) }) { Text(if (search.parking) "Drive here" else "Add stop") }
-                            }
-                        })
+                            })
+                    }
                 }
             }
         } else Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(12.dp)
@@ -2205,7 +2219,15 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                 }, color = primaryText, modifier = Modifier.padding(vertical = 8.dp))
                 else -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(localizeLabel("Choose a pin on the map"), Modifier.weight(1f), color = primaryText)
-                    TextButton(::expandList) { Text("List (${search.results.size})", color = interfaceAccentText) }
+                    IconButton(model::showStopOverview, Modifier.size(40.dp)) {
+                        Icon(Icons.Filled.Map, kt("All results on map", "Všechny výsledky na mapě"))
+                    }
+                    if (model.nav?.following == false) {
+                        IconButton(model::returnFromStopPreview, Modifier.size(40.dp)) {
+                            Icon(Icons.Filled.Navigation, kt("Back to navigation", "Zpět k navigaci"))
+                        }
+                    }
+                    TextButton(::expandList) { Text("List (${search.visibleResults.size})", color = interfaceAccentText) }
                 }
             }
         }

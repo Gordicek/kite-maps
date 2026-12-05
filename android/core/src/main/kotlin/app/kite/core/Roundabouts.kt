@@ -243,7 +243,7 @@ object Roundabouts {
     }
 
     /** Mini-roundabouts on the route, from OpenStreetMap; each one crossed becomes a roundabout step. */
-    suspend fun addMinis(route: Route): Route? {
+    suspend fun addMinis(route: Route, retry: () -> Boolean = { true }): Route? {
         if (route.mode != TravelMode.DRIVE || route.polyline.size < 2) return null
         val line = mutableListOf(route.polyline[0])
         for (p in route.polyline.drop(1)) if (line.last().distanceTo(p) >= 40) line.add(p)
@@ -251,7 +251,10 @@ object Roundabouts {
         val coords = line.take(3000).joinToString(",") { String.format(java.util.Locale.US, "%.5f,%.5f", it.lat, it.lng) }
         val q = "[out:json][timeout:25];node[\"highway\"=\"mini_roundabout\"](around:15,$coords)->.m;.m out;" +
             "way(bn.m)[\"highway\"][\"highway\"!~\"^(footway|cycleway|path|pedestrian|steps|bridleway|corridor|construction|proposed|platform)$\"];out geom;"
-        val data = Overpass.query(q) ?: return null
+        val data = Overpass.query(q) ?: run {
+            kotlinx.coroutines.delay(3_000)
+            if (retry()) Overpass.query(q) else null
+        } ?: return null
         val minis = parseNodes(data)
         if (minis.isEmpty()) return null
         return withMinis(route, minis, parse(data))

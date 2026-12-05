@@ -29,23 +29,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kite.*
 import app.kite.core.FuelPrices
-import app.kite.core.FuelStopAccess
 import app.kite.core.GoogleClient
 import app.kite.core.Place
 import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun StopResultsPanel(
-    search: StopSearch, list: LazyListState, onlyOpen: Boolean, setOnlyOpen: (Boolean) -> Unit,
+    search: StopSearch, list: LazyListState, setOnlyOpen: (Boolean) -> Unit,
     detent: SheetDetent, setDetent: (SheetDetent) -> Unit, height: Dp,
-    close: () -> Unit, showOnMap: (StopCandidate) -> Unit,
+    close: () -> Unit, overview: () -> Unit, showOnMap: (StopCandidate) -> Unit,
 ) {
     var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val onlyOpen = search.onlyOpen
     val numbered = remember(search.results, onlyOpen) {
-        search.results.withIndex().filter { (_, candidate) ->
-            val place = candidate.place
-            !onlyOpen || !place.permanentlyClosed && (place.openNow == true || place.hours.singleOrNull()?.trim() == "24/7")
-        }
+        val visibleIds = search.visibleResults.mapTo(HashSet()) { it.place.id }
+        search.results.withIndex().filter { it.value.place.id in visibleIds }
     }
 
     BottomSheet(detent, setDetent, height, peekHeight = 104.dp, topClearance = 68.dp, opaque = true, allowPeek = false, edgeToEdge = true,
@@ -64,7 +62,7 @@ internal fun StopResultsPanel(
                 IconButton({ setDetent(if (detent == SheetDetent.FULL) SheetDetent.HALF else SheetDetent.FULL) }) {
                     Icon(if (detent == SheetDetent.FULL) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess, "Resize results")
                 }
-                TextButton(close) { Text(localizeLabel("Map")) }
+                TextButton(overview) { Text(localizeLabel("Map")) }
             }
             if (detent != SheetDetent.PEEK) Box(Modifier.padding(start = 16.dp, top = 5.dp, bottom = 8.dp)) {
                 FilterChipLabel("Open now", onlyOpen, menu = false) { setOnlyOpen(!onlyOpen) }
@@ -109,7 +107,7 @@ internal fun StopResultCard(
             emptyList()
         }
     }
-    val fuel = FuelStopAccess.isFuelRequest(search.query) && FuelPrices.isStation(place)
+    val fuel = FuelPrices.isFuelRequest(search.query) && FuelPrices.isStation(place)
     val distance = when {
         search.parking -> "${Fmt.distance(candidate.offset)} from destination"
         fuel -> candidate.ahead?.let { kt("Near your route", "Poblíž trasy") }

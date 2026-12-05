@@ -10,9 +10,9 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.Cookie
 import java.io.IOException
 
-class KiteError(message: String) : IOException(message) {
+class KiteError(message: String, val statusCode: Int? = null) : IOException(message) {
     companion object {
-        fun http(code: Int) = KiteError("The server answered with error $code.")
+        fun http(code: Int) = KiteError("The server answered with error $code.", code)
         fun unexpected() = KiteError("The search answer came back in a shape Kite doesn't understand.")
     }
 }
@@ -81,8 +81,17 @@ class GoogleClient {
 
     /** Deep single-page ambient map POI search (up to 60 results per category, zoom-tracked, slim parsing to prevent OOM). */
     suspend fun searchAmbient(query: String, center: LatLng, spanMeters: Double, pageSize: Int = 60): List<Place> {
-        kotlinx.coroutines.withTimeoutOrNull(850) { warm() }
-        val body = get(searchUrl(query, center, spanMeters, offset = 0, pageSize = pageSize, zoomTrack = true), "https://www.google.com/maps/", true)
+        val url = searchUrl(query, center, spanMeters, offset = 0, pageSize = pageSize, zoomTrack = true)
+        val referer = "https://www.google.com/maps/"
+        val body = try {
+            get(url, referer, true)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: KiteError) {
+            if (error.statusCode != 401 && error.statusCode != 403) throw error
+            kotlinx.coroutines.withTimeoutOrNull(850) { warm() }
+            get(url, referer, true)
+        }
         return ambientParseGate.withPermit {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             SearchParser.parse(GoogleJSON.parse(body) ?: throw KiteError.unexpected(), center, slim = true)
