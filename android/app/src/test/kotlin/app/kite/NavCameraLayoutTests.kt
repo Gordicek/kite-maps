@@ -28,9 +28,9 @@ class NavCameraLayoutTests {
     }
 
     @Test fun openingAPlaceHasABoundedTransition() {
-        assertEquals(440, MapCam.placeDuration(0.0, 0.0))
+        assertEquals(420, MapCam.placeDuration(0.0, 0.0))
         assertTrue(MapCam.placeDuration(1000.0, 1.0) > MapCam.placeDuration(100.0, 0.0))
-        assertEquals(690, MapCam.placeDuration(5_000_000.0, 11.0))
+        assertEquals(1280, MapCam.placeDuration(5_000_000.0, 11.0))
     }
 
     @Test fun drivingCameraKeepsARenderableViewportOnShortScreens() {

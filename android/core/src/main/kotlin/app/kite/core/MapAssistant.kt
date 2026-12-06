@@ -292,6 +292,41 @@ object MapAssistant {
             ?: error("Place answer is empty")
     }
 
+    data class VoiceTurn(val role: String, val text: String)
+    data class VoiceReply(
+        val spoken: String,
+        val action: String = "none",
+        val query: String = "",
+        val onHighwayOnly: Boolean = false,
+    )
+
+    suspend fun converse(
+        profile: AiProfile,
+        history: List<VoiceTurn>,
+        context: Map<String, Any?>,
+        language: String,
+    ): VoiceReply {
+        val payload = mapOf(
+            "context" to context,
+            "conversation" to history.takeLast(8).map { mapOf("role" to it.role, "text" to it.text.take(400)) },
+        )
+        val raw = ask(profile, """
+            You are Kite's friendly, sharp hands-free voice co-pilot in $language (like Google Maps conversational AI).
+            Speak naturally in 1–3 concise, clear sentences with ZERO markdown, bullet points, or asterisks — it will be read aloud via TTS!
+            If the user asks to find a stop along the route (e.g. fuel, coffee, food while navigating), set action="search_stop", query="<short search term>", and onHighwayOnly=true ONLY if they explicitly want directly on the highway / motorway / rest area without exiting.
+            If the user asks to navigate/drive to a place, set action="navigate" and query="<place name>".
+            If the user asks to search/show a place on the map, set action="search_place" and query="<place or category>".
+            Otherwise set action="none" and answer their question helpfully using the provided context (current location, route, destination, ETA, speed).
+            Return ONLY JSON: {"spoken":"...","action":"none|search_stop|navigate|search_place","query":"","onHighwayOnly":false}.
+        """.trimIndent(), payload, fast = true)
+        val spoken = (raw["spoken"] as? String)?.trim()?.take(600)?.takeIf(String::isNotBlank)
+            ?: error("Empty voice reply")
+        val action = (raw["action"] as? String)?.trim()?.lowercase().orEmpty().ifBlank { "none" }
+        val query = (raw["query"] as? String)?.trim()?.take(140).orEmpty()
+        val onHighwayOnly = raw["onHighwayOnly"] == true
+        return VoiceReply(spoken, action, query, onHighwayOnly)
+    }
+
     internal fun body(profile: AiProfile, instructions: String, data: Any, fast: Boolean = false): Map<String, Any> {
         val input = Json.write(data)
         return if (profile.provider == AiProvider.GEMINI) {

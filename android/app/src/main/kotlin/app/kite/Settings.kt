@@ -928,6 +928,47 @@ object AppSettings {
     }, { e, v -> e.putString("recentStopSearches", Json.write(v)) })
     /** Places you opened lately, newest first. */
     var recentPlaces: List<Place> by places("recentPlaces")
+    /** Frequency + last-used timestamps for smart 0ms search suggestions (folded key -> count to lastUsedMs). */
+    var recentUsage: Map<String, Pair<Int, Long>> by Pref("recentUsage", { p ->
+        val raw = p.getString("recentUsage", null)?.let(Json::obj).orEmpty()
+        raw.mapNotNull { (k, v) ->
+            val m = v.asMap() ?: return@mapNotNull null
+            val c = m["c"].int() ?: return@mapNotNull null
+            val t = m["t"].long() ?: 0L
+            k to (c to t)
+        }.toMap()
+    }, { e, v ->
+        e.putString("recentUsage", Json.write(v.mapValues { mapOf("c" to it.value.first, "t" to it.value.second) }))
+    })
+
+    // --- 1.4.0 Navigation, Stop Search, PiP & Pre-Route Card Customization ---
+    /** Driving Road Ahead lookahead in km: 0 = Auto (3 km city / 15 km highway), else 3 / 5 / 10 / 20 / 30 km. */
+    var drivingAheadRangeKm: Int by Pref("drivingAheadRangeKm", { it.getInt("drivingAheadRangeKm", 0) }, { e, v -> e.putInt("drivingAheadRangeKm", v) })
+    /** Show only same-side-of-road gas stations during navigation (both ambient icons & on-route search). */
+    var navFuelSameSideOnly: Boolean by bool("navFuelSameSideOnly", false)
+    /** Default presentation when searching stops while driving: MAP_AHEAD or LIST_FIRST. */
+    var stopSearchStartView: StopSearchStartView by Pref("stopSearchStartView",
+        { p -> StopSearchStartView.entries.firstOrNull { it.name == p.getString("stopSearchStartView", null) } ?: StopSearchStartView.MAP_AHEAD },
+        { e, v -> e.putString("stopSearchStartView", v.name) })
+    /** Map badge style for stops found along the route during navigation. */
+    var stopPinBadgeStyle: StopPinBadgeStyle by Pref("stopPinBadgeStyle",
+        { p -> StopPinBadgeStyle.entries.firstOrNull { it.name == p.getString("stopPinBadgeStyle", null) } ?: StopPinBadgeStyle.CALLOUT_CARD },
+        { e, v -> e.putString("stopPinBadgeStyle", v.name) })
+    /** Style of bottom telemetry numbers in Picture-in-Picture navigation. */
+    var pipMetricsStyle: PipMetricsStyle by Pref("pipMetricsStyle",
+        { p -> PipMetricsStyle.entries.firstOrNull { it.name == p.getString("pipMetricsStyle", null) } ?: PipMetricsStyle.SIGN_AND_SPEED },
+        { e, v -> e.putString("pipMetricsStyle", v.name) })
+    /** Pre-route Directions card overall density/layout. */
+    var directionsCardStyle: DirectionsCardStyle by Pref("directionsCardStyle",
+        { p -> DirectionsCardStyle.entries.firstOrNull { it.name == p.getString("directionsCardStyle", null) } ?: DirectionsCardStyle.CLASSIC },
+        { e, v -> e.putString("directionsCardStyle", v.name) })
+    var directionsShowAlternatives: Boolean by bool("directionsShowAlternatives", true)
+    var directionsStepsExpanded: Boolean by bool("directionsStepsExpanded", false)
+    var directionsShowTimePicker: Boolean by bool("directionsShowTimePicker", true)
+    var directionsShowArrivalInfo: Boolean by bool("directionsShowArrivalInfo", true)
+    var directionsShowLiveCams: Boolean by bool("directionsShowLiveCams", true)
+    var directionsShowRehearse: Boolean by bool("directionsShowRehearse", true)
+    var directionsShowOfflineDownload: Boolean by bool("directionsShowOfflineDownload", true)
 
     /** Countries where apps may not warn of speed cameras (France, Germany, Switzerland and a few more). */
     val camerasRestricted: Boolean get() = Locale.getDefault().country in setOf("FR", "DE", "CH", "CY", "SK", "TR")
@@ -988,10 +1029,61 @@ object AppSettings {
         saved = saved.map { if (it.id == id) it.copy(name = n) else it }
     }
 
+    private fun recordUsage(raw: String) {
+        val key = Place.fold(raw).trim()
+        if (key.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val prev = recentUsage[key]
+        val updated = LinkedHashMap(recentUsage)
+        updated[key] = ((prev?.first ?: 0) + 1) to now
+        recentUsage = if (updated.size <= 60) updated else updated.entries
+            .sortedByDescending { it.value.first * 3.0 + (it.value.second / 86_400_000.0) }
+            .take(60).associate { it.key to it.value }
+    }
+
+    /** Instant 0ms local history & saved-place matches ranked by prefix match, frequency, and recency. */
+    fun localHistoryMatches(query: String, user: LatLng?): Pair<List<Place>, List<String>> {
+        val folded = Place.fold(query).trim()
+        if (folded.isEmpty()) return emptyList<Place>() to emptyList()
+        val now = System.currentTimeMillis()
+        fun usageScore(label: String): Double {
+            val key = Place.fold(label).trim()
+            val u = recentUsage[key]
+            val freq = (u?.first ?: 1).toDouble()
+            val ageDays = if (u != null) ((now - u.second).coerceAtLeast(0L) / 86_400_000.0) else 30.0
+            val recency = 6.0 / (1.0 + ageDays * 0.25)
+            val prefix = when {
+                key == folded -> 40.0
+                key.startsWith(folded) -> 24.0
+                key.split(' ', '-', ',').any { it.startsWith(folded) } -> 14.0
+                else -> 4.0
+            }
+            return prefix + freq * 4.5 + recency
+        }
+        val pool = (recentPlaces + saved).distinctBy { Place.fold(it.name) }
+        val matchedPlaces = pool.filter { p ->
+            val fn = Place.fold(p.name)
+            val fa = Place.fold(p.address.orEmpty())
+            fn.startsWith(folded) || fn.contains(folded) || (folded.length >= 2 && fa.contains(folded))
+        }.sortedByDescending { p ->
+            val savedBonus = if (isSaved(p)) 4.0 else 0.0
+            usageScore(p.name) + savedBonus
+        }.take(4).map { p ->
+            if (user != null) p.copy(distanceMeters = user.distanceTo(p.location)) else p
+        }
+        val placeNames = matchedPlaces.mapTo(HashSet()) { Place.fold(it.name) }
+        val matchedQueries = recents.filter { r ->
+            val fr = Place.fold(r)
+            fr !in placeNames && (fr.startsWith(folded) || (folded.length >= 2 && fr.contains(folded)))
+        }.sortedByDescending(::usageScore).take(3)
+        return matchedPlaces to matchedQueries
+    }
+
     fun addRecentPlace(p: Place) {
         if (listOf("pin:", "link:", "parking", "tap:", "demo").any { p.id.startsWith(it) }) return
+        recordUsage(p.name)
         val slim = p.copy(distanceMeters = null, photoUrls = p.photoUrls.take(1), about = emptyList(), featuredReview = null)
-        recentPlaces = (listOf(slim) + recentPlaces.filter { it.id != p.id && it.name != p.name }).take(15)
+        recentPlaces = (listOf(slim) + recentPlaces.filter { it.id != p.id && it.name != p.name }).take(30)
     }
 
     fun addRecentStopSearch(q: String) {
@@ -1002,9 +1094,17 @@ object AppSettings {
     }
 
     fun addRecent(q: String) {
-        recents = (listOf(q) + recents.filterNot { it.equals(q, ignoreCase = true) }).take(12)
+        val clean = q.trim()
+        if (clean.isEmpty()) return
+        recordUsage(clean)
+        recents = (listOf(clean) + recents.filterNot { it.equals(clean, ignoreCase = true) }).take(25)
     }
 }
+
+enum class StopSearchStartView { MAP_AHEAD, LIST_FIRST }
+enum class StopPinBadgeStyle { CALLOUT_CARD, COMPACT_PRICE, CLASSIC_PIN }
+enum class PipMetricsStyle { COMPACT_TEXT, SIGN_AND_SPEED, HUD_PILLS }
+enum class DirectionsCardStyle { CLASSIC, CLEAN_VELA }
 
 /** A drive in progress: where to, by way of where, and when it was last being driven. */
 data class SavedTrip(val destination: Place, val stops: List<Place>, val mode: Int, val atMillis: Long) {

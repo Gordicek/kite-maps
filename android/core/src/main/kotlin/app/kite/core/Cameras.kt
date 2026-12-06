@@ -271,7 +271,11 @@ object Overpass {
             val waze = async { if (speed) WazeCameras.along(line) else null }
             val mapped = alongRouteMapped(line, speed, plate, limits)
             val extra = waze.await() ?: emptyList()
-            mapped?.copy(cameras = WazeCameras.merge(mapped.cameras, extra))
+            when {
+                mapped != null -> mapped.copy(cameras = WazeCameras.merge(mapped.cameras, extra))
+                extra.isNotEmpty() -> AlongRoute(extra, emptyList(), emptyList(), emptyList(), emptyList())
+                else -> null
+            }
         }
 
     private suspend fun alongRouteMapped(line: List<LatLng>, speed: Boolean, plate: Boolean, limits: Boolean): AlongRoute? {
@@ -282,8 +286,13 @@ object Overpass {
         val signals = mutableListOf<LatLng>()
         val roadside = mutableSetOf<RoadsideNode>()
         var answered = false
-        for (piece in pieces(line, 40_000.0)) {
-            val data = alongQuery(piece, speed, plate, limits) ?: continue
+        val failedPieces = mutableListOf<List<LatLng>>()
+        suspend fun processPiece(piece: List<LatLng>, retryFailed: Boolean) {
+            val data = alongQuery(piece, speed, plate, limits)
+            if (data == null) {
+                if (retryFailed) failedPieces += piece
+                return
+            }
             answered = true
             val found = parse(data) ?: emptyList()
             val w = parseWays(data)
@@ -297,6 +306,9 @@ object Overpass {
             // This stretch's answer is the whole truth about its cameras: one the map has dropped goes.
             RoadCache.shared.forgetCameras(piece, found.map { it.id }.toSet(), speed, plate)
         }
+        for (piece in pieces(line, 40_000.0)) processPiece(piece, retryFailed = true)
+        // Retry any highway chunk that timed out once before giving up on that stretch.
+        for (piece in failedPieces) processPiece(piece, retryFailed = false)
         if (!answered) return null
         return withContext(Dispatchers.Default) {
             val onRoute = signalsOnRoute(signals, line)
@@ -335,7 +347,7 @@ object Overpass {
         val parts = mutableListOf<String>()
         if (speed) parts.add("node[\"highway\"=\"speed_camera\"](around:150,$c);")
         if (plate) parts.add("node[\"surveillance:type\"=\"ALPR\"](around:150,$c);")
-        if (limits) parts.add("way[\"highway\"][\"maxspeed\"](around:12,$c);")
+        if (limits) parts.add("way[\"highway\"][\"maxspeed\"](around:28,$c);")
         if (speed) parts.add("relation[\"enforcement\"=\"average_speed\"](around:200,$c);")
         val controls = """(node["highway"="traffic_signals"](around:30,$c);${stopNodes("(around:22,$c)")}${warningNodes("(around:22,$c)")}node["railway"="level_crossing"](around:22,$c);)->.controls;"""
         val q = "[out:json][timeout:40];$controls(" + parts.joinToString("") +
@@ -536,6 +548,14 @@ object Overpass {
             "national", "gb:nsl_single", "uk:nsl_single" -> return 60 * 1.609344
             "gb:nsl_dual", "uk:nsl_dual", "gb:motorway", "uk:motorway" -> return 70 * 1.609344
             "gb:nsl_restricted", "uk:nsl_restricted", "gb:urban" -> return 30 * 1.609344
+            "cz:motorway", "sk:motorway", "at:motorway" -> return 130.0
+            "pl:motorway" -> return 140.0
+            "cz:trunk", "pl:trunk" -> return 110.0
+            "cz:urban_motorway", "cz:urban_trunk" -> return 80.0
+            "cz:rural", "sk:rural", "pl:rural" -> return 90.0
+            "at:rural", "de:rural" -> return 100.0
+            "cz:urban", "sk:urban", "at:urban", "de:urban", "pl:urban" -> return 50.0
+            "cz:living_street", "sk:living_street", "at:living_street", "pl:living_street" -> return 20.0
         }
         val m = Regex("^\\d+(\\.\\d+)?").find(s) ?: return null
         val n = m.value.toDoubleOrNull() ?: return null

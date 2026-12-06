@@ -256,7 +256,7 @@ object Waze {
     }
 
     /** Where each report sits along [line]: close to the road, and made by someone driving the same way. */
-    fun project(alerts: List<WazeAlert>, line: List<LatLng>, maxOffset: Double = 40.0): List<PlacedAlert> {
+    fun project(alerts: List<WazeAlert>, line: List<LatLng>, maxOffset: Double = 65.0): List<PlacedAlert> {
         if (line.size < 2) return emptyList()
         val cum = Geo.cumulative(line)
         val out = mutableListOf<PlacedAlert>()

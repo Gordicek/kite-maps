@@ -259,6 +259,11 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                             }
                         }, onSteps = { if (onTransitTrip != null) onTransitTrip() else showSteps = true })
                 }
+                // Tapped Waze hazard card docks cleanly directly below the guidance card (just like live approach alerts).
+                val tappedWaze = model.wazeInfo?.takeIf { model.stopSearch == null && !model.addingStop && !model.placingStop }
+                if (tappedWaze != null) {
+                    WazeInfoToast(model, tappedWaze, Modifier.fillMaxWidth())
+                } else {
                 // One warning at a time; the others wait in the pill under it.
                 when (mainAlert) {
                     NavAlert.CAMERA -> nav.cameraAhead?.let { CameraCard(it, nav.speedMps * 3.6, nav.speedLimitKmh) }
@@ -325,6 +330,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                             }
                         }
                     }
+                }
                 }
                 if (showMapbox) MapboxAttribution(Modifier.align(Alignment.End))
                 if (listening) AssistChip(onClick = dictate, label = { Text(kt("Listening…", "Poslouchám…")) },
@@ -1102,12 +1108,15 @@ object Banner {
     /** "At the end of the road, turn left onto Burgess Road" is "At the end of the road, turn left" and "Burgess Road". */
     fun split(text: String): Pair<String, String>? {
         if (text.length <= 26) return null
-        for (word in listOf(" onto ", " towards ", " toward ")) {
+        for (word in listOf(" onto ", " towards ", " toward ", " směrem na ", " směr ", " na ")) {
             val i = text.lastIndexOf(word)
             if (i < 0) continue
             val place = text.substring(i + word.length).trim()
-            // "Take the exit toward" keeps its last word, so it still reads as a sentence.
-            val action = if (word == " onto ") text.substring(0, i) else text.substring(0, i + word.length).trim()
+            val action = if (word == " onto " || word == " směrem na " || word == " směr " || word == " na ") {
+                text.substring(0, i).trim()
+            } else {
+                text.substring(0, i + word.length).trim()
+            }
             if (place.isEmpty() || action.length < 4) continue
             return action to place
         }
@@ -1175,8 +1184,8 @@ private fun DrivingTurns(
                         it.alongMeters > along + 5 && it.alongMeters <= along + 750
                     }
                 } else nav.route.laneApproaches.firstOrNull {
-                    it.alongMeters > along + 5 && it.alongMeters <= along + 350 &&
-                        it.alongMeters < (next?.alongMeters ?: Double.POSITIVE_INFINITY) - 12
+                    it.alongMeters > along + 2 && it.alongMeters <= along + 380 &&
+                        it.alongMeters <= (next?.alongMeters ?: Double.POSITIVE_INFINITY) - 2
                 }
             } else null
             DrivingBanner(turn ?: nav.nextManeuver, distance, nav.thenManeuver.takeIf { page == 0 },
@@ -2944,8 +2953,12 @@ internal fun stripDisplayedRoadRefs(text: String?, refs: List<String>): String? 
         .replace(Regex("""\s*[/·,;:\-]+\s*$"""), "")
         .replace(Regex("""\s{2,}"""), " ")
         .trim()
-    // Trim dangling prepositions left behind right before a stripped road ref ("Odbočte vpravo na" -> "Odbočte vpravo").
-    out = out.replace(Regex("""\s+(?:na|po|k|ke|do|směr|on|onto|to|toward)\s*$""", RegexOption.IGNORE_CASE), "").trim()
+    // Trim dangling single- or multi-word prepositions left behind right before a stripped road ref
+    // ("Zařaďte se do provozu směrem na" -> "Zařaďte se do provozu", "Držte se vlevo směrem" -> "Držte se vlevo").
+    out = out.replace(
+        Regex("""(?:\s+(?:směrem\s+(?:na|k|ke|do)|směrem|směr|na|po|k|ke|do|on|onto|to|toward|towards))+\s*$""", RegexOption.IGNORE_CASE),
+        "",
+    ).trim()
     return out.takeIf { it.isNotEmpty() }
 }
 

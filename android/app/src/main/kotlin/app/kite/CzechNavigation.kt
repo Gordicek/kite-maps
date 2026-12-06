@@ -40,7 +40,15 @@ internal fun Maneuver.czechInstruction(): String {
     if (sign != null && type != ManeuverType.DEPART && type != ManeuverType.ARRIVE && sign != name) {
         return "$action směr $sign"
     }
-    return if (name != null && type != ManeuverType.DEPART && type != ManeuverType.ARRIVE) "$action směrem na $name" else action
+    if (name != null && type != ManeuverType.DEPART && type != ManeuverType.ARRIVE) {
+        return when (type) {
+            ManeuverType.MERGE -> "Zařaďte se na $name"
+            ManeuverType.FORK_LEFT, ManeuverType.KEEP_LEFT, ManeuverType.FORK_RIGHT, ManeuverType.KEEP_RIGHT -> "$action na $name"
+            ManeuverType.RAMP_LEFT, ManeuverType.RAMP_RIGHT -> "$action na $name"
+            else -> "$action na $name"
+        }
+    }
+    return action
 }
 
 internal fun announcedIn(distance: Double, instruction: String): String =

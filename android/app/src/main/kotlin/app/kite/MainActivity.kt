@@ -798,16 +798,21 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             },
             label = "vehicle card") { v -> v?.let { TransitVehicleCard(it, model::closeTransitVehicle, Modifier) } }
 
-        val info = model.wazeInfo?.takeIf { !inPip && panorama == null && model.tab == AppTab.MAP && model.stopSearch == null && !model.addingStop && !model.placingStop }
-        val wazePlacement = if (nav == null) {
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 84.dp)
-        } else Modifier.align(Alignment.Center)
-        AnimatedContent(info, modifier = wazePlacement, contentKey = { it?.id },
+        val info = model.wazeInfo?.takeIf { !inPip && panorama == null && nav == null && model.tab == AppTab.MAP && model.stopSearch == null && !model.addingStop && !model.placingStop }
+        AnimatedContent(info, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 84.dp), contentKey = { it?.id },
             transitionSpec = {
                 if (reducedMotion) (EnterTransition.None togetherWith ExitTransition.None)
                 else fadeIn(tween(95)) togetherWith fadeOut(tween(85))
             },
             label = "road report") { alert -> alert?.let { WazeInfoToast(model, it, Modifier) } }
+
+        if (model.voiceAssistantOpen && !inPip) {
+            VoiceAssistantOverlay(
+                model = model,
+                onClose = { model.voiceAssistantOpen = false },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
 
         val cam = model.liveCam?.takeIf { !inPip && panorama == null && nav == null && model.tab == AppTab.MAP }
         AnimatedContent(cam, modifier = Modifier.align(Alignment.TopCenter), contentKey = { it?.id },

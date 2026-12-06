@@ -12,20 +12,26 @@ internal object NavigationDrawing {
 
     fun isExitApproach(turn: Maneuver): Boolean =
         turn.type == ManeuverType.RAMP_LEFT || turn.type == ManeuverType.RAMP_RIGHT ||
-            turn.type in setOf(ManeuverType.KEEP_LEFT, ManeuverType.KEEP_RIGHT, ManeuverType.FORK_LEFT, ManeuverType.FORK_RIGHT) &&
-            (turn.instruction.contains("exit", ignoreCase = true) || turn.instruction.contains("slip road", ignoreCase = true))
+            turn.exitCode != null ||
+            turn.type in setOf(ManeuverType.FORK_LEFT, ManeuverType.FORK_RIGHT) ||
+            (turn.type in setOf(ManeuverType.KEEP_LEFT, ManeuverType.KEEP_RIGHT) &&
+                (turn.instruction.contains("exit", ignoreCase = true) ||
+                    turn.instruction.contains("slip road", ignoreCase = true) ||
+                    turn.instruction.contains("výjezd", ignoreCase = true) ||
+                    turn.instruction.contains("nájezd", ignoreCase = true) ||
+                    !turn.signDestination.isNullOrBlank()))
 
     fun junctionFocus(distance: Double?, speed: Double): Double {
-        val lead = (speed * 12.0).coerceIn(145.0, 360.0)
+        val lead = (speed * 18.0).coerceIn(180.0, 650.0)
         return if (distance == null || distance < 0.0) 0.0
-        else ((lead - distance) / (lead * 0.66)).coerceIn(0.0, 1.0)
+        else ((lead - distance) / (lead * 0.72)).coerceIn(0.0, 1.0)
     }
 
     /** Use the lane approach when available, otherwise give a speed-appropriate lead on ramps. */
     fun arrowStart(turn: Maneuver, lanes: List<LaneApproach>, speed: Double): Double {
         val at = turn.alongMeters
-        if (!isExitApproach(turn)) return (at - 50).coerceAtLeast(0.0)
-        val lead = (speed * 10).coerceIn(145.0, 330.0)
+        if (!isExitApproach(turn)) return (at - 65).coerceAtLeast(0.0)
+        val lead = (speed * 18.0).coerceIn(180.0, 650.0)
         return minOf(at - lead, exitLanes(turn, lanes)?.alongMeters ?: at).coerceAtLeast(0.0)
     }
 

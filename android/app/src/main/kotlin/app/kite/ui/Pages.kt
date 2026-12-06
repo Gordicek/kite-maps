@@ -911,7 +911,13 @@ fun SettingsPage(model: AppModel) {
                                 )
                                 SettingsScreen.CAMERAS -> CamerasAndLiveSettings()
                                 SettingsScreen.ROAD_AHEAD -> RoadAheadPageSettings()
-                                SettingsScreen.APPEARANCE -> AppearanceSettings()
+                                SettingsScreen.APPEARANCE -> AppearanceSettings(
+                                    openGuidanceStyle = { open(SettingsScreen.GUIDANCE_STYLE) },
+                                    openPlaceCardStudio = { open(SettingsScreen.PLACE_CARD_STUDIO) },
+                                    openRoadAhead = { open(SettingsScreen.ROAD_AHEAD) },
+                                    openControls = { openControls(MapControlMode.BROWSE) },
+                                    openRouteCard = { open(SettingsScreen.ROUTING) },
+                                )
                                 SettingsScreen.PLACES -> PlacesSettings(
                                     model = model,
                                     openStudio = { open(SettingsScreen.PLACE_CARD_STUDIO) },
@@ -1291,6 +1297,58 @@ private fun RoutePlanningSettings(openProviders: () -> Unit) {
         ToggleRow("My car meets clean air zone rules", Icons.Filled.Eco, 0x16A34A, s.cleanCar,
             detail = kt("Allows routes through low-emission city zones.", "Povolí průjezd nízkoemisními zónami ve městech.")) { s.cleanCar = it }
     }
+    SettingsGroup(header = kt("Pre-route card & steps", "Karta před trasou a kroky")) {
+        PickRow(
+            kt("Card layout style", "Styl karty před trasou"),
+            Icons.Filled.ViewAgenda,
+            0x2563EB,
+            s.directionsCardStyle,
+            DirectionsCardStyle.entries,
+            { when (it) { DirectionsCardStyle.CLASSIC -> kt("Classic (detailed)", "Klasický (detailní)"); DirectionsCardStyle.CLEAN_VELA -> kt("Clean (Vela style)", "Čistý (Vela styl)") } },
+        ) { s.directionsCardStyle = it }
+        RowDivider()
+        ToggleRow(kt("Show alternative route cards", "Zobrazovat karty alternativních tras"), Icons.Filled.AltRoute, 0x0F766E, s.directionsShowAlternatives,
+            detail = kt("Turn off to pick alternative routes directly on the map.", "Vypni, pokud alternativy raději vybíráš kliknutím přímo na mapě.")) { s.directionsShowAlternatives = it }
+        RowDivider()
+        ToggleRow(kt("Expand steps by default", "Rozbalit kroky trasy automaticky"), Icons.Filled.FormatListNumbered, 0x2563EB, s.directionsStepsExpanded) { s.directionsStepsExpanded = it }
+        RowDivider()
+        ToggleRow(kt("Depart / arrive time picker", "Výběr času odjezdu / příjezdu"), Icons.Filled.Schedule, 0x0284C7, s.directionsShowTimePicker) { s.directionsShowTimePicker = it }
+        RowDivider()
+        ToggleRow(kt("Arrival info & parking", "Informace o příjezdu a parkování"), Icons.Filled.LocalParking, 0x16A34A, s.directionsShowArrivalInfo) { s.directionsShowArrivalInfo = it }
+        RowDivider()
+        ToggleRow(kt("Traffic cameras along route", "Dopravní kamery na trase"), Icons.Filled.Videocam, 0x7C3AED, s.directionsShowLiveCams) { s.directionsShowLiveCams = it }
+        RowDivider()
+        ToggleRow(kt("Rehearse route button", "Tlačítko Přehrát trasu nanečisto"), Icons.Filled.PlayArrow, 0xD97706, s.directionsShowRehearse) { s.directionsShowRehearse = it }
+        RowDivider()
+        ToggleRow(kt("Offline map download button", "Tlačítko Stáhnout mapu podél trasy"), Icons.Filled.Download, 0x0F766E, s.directionsShowOfflineDownload) { s.directionsShowOfflineDownload = it }
+    }
+    SettingsGroup(header = kt("In-drive stop & fuel search", "Vyhledávání benzínek a zastávek za jízdy")) {
+        ToggleRow(
+            kt("Fuel stations on my side only", "Benzínky jen na mojí straně cesty"),
+            Icons.Filled.LocalGasStation,
+            0x0F766E,
+            s.navFuelSameSideOnly,
+            detail = kt("Hides opposite-carriageway highway gas stations while navigating.", "Při navigaci skryje benzínky v protisměru dálnice."),
+        ) { s.navFuelSameSideOnly = it }
+        RowDivider()
+        PickRow(
+            kt("After searching stops", "Po vyhledání zastávek"),
+            Icons.Filled.Map,
+            0x2563EB,
+            s.stopSearchStartView,
+            StopSearchStartView.entries,
+            { when (it) { StopSearchStartView.MAP_AHEAD -> kt("Map corridor ahead", "Přehled mapy před sebou"); StopSearchStartView.LIST_FIRST -> kt("Results list first", "Nejdřív seznam výsledků") } },
+        ) { s.stopSearchStartView = it }
+        RowDivider()
+        PickRow(
+            kt("Stop badge style on map", "Styl štítků zastávek na mapě"),
+            Icons.Filled.Label,
+            0x7C3AED,
+            s.stopPinBadgeStyle,
+            StopPinBadgeStyle.entries,
+            { when (it) { StopPinBadgeStyle.CALLOUT_CARD -> kt("Detail card (name, price, +min)", "Karta s detaily (název, cena, +min)"); StopPinBadgeStyle.COMPACT_PRICE -> kt("Compact price bubble", "Kompaktní cena"); StopPinBadgeStyle.CLASSIC_PIN -> kt("Classic numbered pin", "Klasický číslovaný pin") } },
+        ) { s.stopPinBadgeStyle = it }
+    }
     SettingsGroup(header = kt("Route preview", "Náhled trasy")) {
         ToggleRow(kt("Offer a route without tolls", "Nabízet trasu bez mýta"), Icons.Filled.Toll, 0x0F766E,
             s.offerTollFreeRoute,
@@ -1314,9 +1372,39 @@ private fun RoutePlanningSettings(openProviders: () -> Unit) {
 }
 
 @Composable
-private fun AppearanceSettings() {
+private fun AppearanceSettings(
+    openGuidanceStyle: () -> Unit = {},
+    openPlaceCardStudio: () -> Unit = {},
+    openRoadAhead: () -> Unit = {},
+    openControls: () -> Unit = {},
+    openRouteCard: () -> Unit = {},
+) {
     val s = AppSettings
     val context = LocalContext.current
+    var showPipStudio by rememberSaveable { mutableStateOf(false) }
+    if (showPipStudio) PipStudio { showPipStudio = false }
+    SettingsGroup(
+        header = kt("Design studios", "Designová studia"),
+        footer = kt("All visual editors and studios unified in one place.", "Všechna designová studia a editory vzhledu na jednom místě."),
+    ) {
+        MapSettingLink(kt("Guidance style studio", "Studio navigační karty"), Icons.Filled.Navigation, 0x2563EB,
+            detail = kt("Turn card, arrows, lane strip & colors", "Styl navigační karty, šipek a pruhů"), open = openGuidanceStyle)
+        RowDivider()
+        MapSettingLink(kt("Place card studio", "Studio karty místa"), Icons.Filled.Place, 0x0F766E,
+            detail = kt("Action bar, tabs & flyover button", "Tlačítka akcí, záložky a flyover"), open = openPlaceCardStudio)
+        RowDivider()
+        MapSettingLink(kt("Road ahead studio", "Studio lišty událostí"), Icons.Filled.Traffic, 0xD97706,
+            detail = kt("Strip design, side placement & lookahead km", "Styl lišty událostí, pozice a dosah km"), open = openRoadAhead)
+        RowDivider()
+        MapSettingLink(kt("Picture-in-picture studio", "Studio obrazu v obraze (PiP)"), Icons.Filled.PictureInPictureAlt, 0x7C3AED,
+            detail = kt("Mini window layout, speed sign & numbers", "Vzhled PiP okna, dopravní značka a čísla"), open = { showPipStudio = true })
+        RowDivider()
+        MapSettingLink(kt("Map controls editor", "Editor ovládacích prvků mapy"), Icons.Filled.Tune, 0x475569,
+            detail = kt("Arrange floating buttons on the map", "Rozložení tlačítek na mapě"), open = openControls)
+        RowDivider()
+        MapSettingLink(kt("Pre-route card layout", "Vzhled karty před trasou"), Icons.Filled.ViewAgenda, 0x16A34A,
+            detail = kt("Classic vs Vela clean style, steps & alternatives", "Klasický vs čistý Vela styl, kroky a alternativy"), open = openRouteCard)
+    }
     SettingsGroup(
         header = stringResource(R.string.appearance),
         footer = kt(
@@ -1765,6 +1853,8 @@ private fun RoadStripDesignSettings() {
     SettingsGroup(header = kt("Road ahead studio", "Studio lišty událostí"), searchAnchor = "Road ahead design") {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             RoadAheadPreview(s.wazeStripPercent, showMapBackdrop = true)
+            ToggleRow(kt("Place icons beside the line", "Zobrazovat ikony vedle čáry"), Icons.Filled.ViewStream, 0x0F766E,
+                s.roadStripIconsBeside) { s.roadStripIconsBeside = it }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 RoadStripStyle.entries.chunked(2).forEach { pair ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2355,13 +2445,18 @@ private fun RoadAheadPageSettings() {
         ToggleRow("Road ahead strip", Icons.Filled.Traffic, 0x0F766E, s.roadAheadStrip) { s.roadAheadStrip = it }
         if (s.roadAheadStrip) {
             RowDivider()
+            PickRow(
+                kt("Lookahead distance", "Dosah lišty dopředu"),
+                Icons.Filled.Straighten,
+                0x2563EB,
+                s.drivingAheadRangeKm,
+                listOf(0, 3, 5, 10, 20, 30),
+                { km -> if (km == 0) kt("Auto (3 km city / 15 km highway)", "Auto (3 km město / 15 km dálnice)") else "$km km" },
+            ) { s.drivingAheadRangeKm = it }
+            RowDivider()
             ToggleRow("Hide an empty road-ahead strip", Icons.Filled.VisibilityOff, 0x0F766E, s.hideQuietRoadAhead,
                 detail = kt("Automatically hides the bar when the road ahead is clear.", "Automaticky skryje lištu, když před vámi nic není.")) { s.hideQuietRoadAhead = it }
         }
-    }
-    SettingsGroup(kt("Road-ahead icons", "Ikony na liště událostí")) {
-        ToggleRow(kt("Place icons beside the line", "Zobrazovat ikony vedle čáry"), Icons.Filled.ViewStream, 0x0F766E,
-            s.roadStripIconsBeside) { s.roadStripIconsBeside = it }
     }
     RoadStripDesignSettings()
     SettingsGroup(header = "Road ahead and map", searchAnchor = "Road ahead and map alerts", footer = "Choose which events appear on your route during navigation.") {

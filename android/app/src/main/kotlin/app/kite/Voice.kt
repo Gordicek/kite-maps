@@ -84,10 +84,10 @@ object Voice {
             }
             t.setSpeechRate(0.97f)
             t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?) {}
-                override fun onDone(id: String?) = finished()
-                @Deprecated("old API") override fun onError(id: String?) = finished()
-                override fun onStop(id: String?, interrupted: Boolean) = finished()
+                override fun onStart(id: String?) { main.post { speakingNow = true } }
+                override fun onDone(id: String?) = finished(id)
+                @Deprecated("old API") override fun onError(id: String?) = finished(id)
+                override fun onStop(id: String?, interrupted: Boolean) = finished(id)
             })
         }.onFailure { noVoice(request); return }
         main.post {
@@ -120,16 +120,59 @@ object Voice {
         if (!open("com.android.settings.TTS_SETTINGS")) open(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
     }
 
-    private fun finished() {
+    var speakingNow by mutableStateOf(false)
+        private set
+    private val waiters = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Unit>>()
+
+    private fun finished(utteranceId: String? = null) {
+        utteranceId?.let { waiters.remove(it)?.complete(Unit) }
         main.postDelayed({
             speaking = maxOf(0, speaking - 1)
-            if (speaking == 0 && tts?.isSpeaking != true) am.abandonAudioFocusRequest(focus)
+            if (speaking == 0 && tts?.isSpeaking != true) {
+                speakingNow = false
+                am.abandonAudioFocusRequest(focus)
+            }
         }, 300)
     }
 
     val isSpeaking: Boolean get() = tts?.isSpeaking == true
 
     private val audioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** Says [text] and suspends until speech finishes (or is interrupted) — used by Conversational Voice AI. */
+    suspend fun sayAndWait(text: String, urgent: Boolean = true) {
+        val clean = text.trim()
+        if (clean.isEmpty() || silent) return
+        warmUp()
+        // Wait briefly for TTS engine to initialize on cold start.
+        var tries = 0
+        while (!ready && !missing && tries < 25) {
+            kotlinx.coroutines.delay(100)
+            tries++
+        }
+        val t = tts
+        if (t == null || !ready) return
+        val said = if (czechUi) clean else SpokenText.forVoice(clean)
+        val id = "kite${System.nanoTime()}"
+        val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+        waiters[id] = done
+        speaking++
+        main.post { speakingNow = true }
+        val mode = if (urgent) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        audioExecutor.execute {
+            runCatching {
+                am.requestAudioFocus(focus)
+                t.speak(said, mode, null, id)
+            }.onFailure {
+                waiters.remove(id)?.complete(Unit)
+            }
+        }
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(35_000L) { done.await() }
+        } finally {
+            waiters.remove(id)
+        }
+    }
 
     /** Says [text]; [urgent] cuts off whatever is being said first. */
     fun say(text: String, urgent: Boolean = false) {
@@ -155,6 +198,9 @@ object Voice {
         pending.clear()
         tts?.stop()
         speaking = 0
+        speakingNow = false
+        waiters.values.forEach { it.complete(Unit) }
+        waiters.clear()
         am.abandonAudioFocusRequest(focus)
     }
 

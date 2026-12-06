@@ -778,6 +778,11 @@ private fun SearchBar(
             }
         }
         if (editing && onAssistant != null) AssistantChip(onAssistant)
+        if (!editing && AssistantSettings.session != null && model.query.isEmpty() && model.results.isEmpty() && model.selected == null) {
+            Box(Modifier.size(40.dp).clip(CircleShape).tap { model.voiceAssistantOpen = true }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.AutoAwesome, kt("Talk to Kite AI", "Mluvit s AI"), tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+            }
+        }
         when {
             editing && model.query.isNotBlank() -> IconButton({ finish(); model.search() }) {
                 Icon(Icons.Filled.Search, kt("Search for ${model.query}", "Hledat ${model.query}"), tint = mapControlTint)

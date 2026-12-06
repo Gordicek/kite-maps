@@ -17,9 +17,9 @@ object NavZoom {
     const val NEAR_START = 560.0
     const val NEAR_END = 75.0
 
-    /** Speed-aware approach distance: starts smoothly zooming in earlier when moving faster. */
+    /** Speed-aware approach distance: starts smoothly zooming in earlier on highways so exits never feel last-minute. */
     fun turnApproachStart(speed: Double): Double =
-        min(840.0, max(NEAR_START, 480.0 + max(0.0, speed) * 12.0))
+        min(1350.0, max(NEAR_START, 520.0 + max(0.0, speed) * 23.0))
 
     /** The view for driving at [speed] m/s with the next maneuver [toNext] meters away, or a fixed close view on foot or by bike. */
     fun view(speed: Double, toNext: Double?, next: ManeuverType?, driving: Boolean): View {
@@ -33,9 +33,9 @@ object NavZoom {
                 next != ManeuverType.DEPART && next != ManeuverType.UNKNOWN
             val nearStart = turnApproachStart(v)
             if (turning && d < nearStart) {
-                // C2 quintic smootherstep from nearStart down to NEAR_END: zero jerk entering and leaving the turn glide.
+                // Smooth ease-out curve so highway exits begin zooming in noticeably ~900–1200 m ahead.
                 val t = ((d - NEAR_END) / (nearStart - NEAR_END)).coerceIn(0.0, 1.0)
-                val f = t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+                val f = t * (0.45 + 0.55 * t)
                 val close = max(if (next == ManeuverType.ROUNDABOUT) 230.0 else 190.0, v * 9.2)
                 if (close < across) across = close + (across - close) * f
                 pitch = 35.0 + 15.0 * f

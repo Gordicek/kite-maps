@@ -36,6 +36,7 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun StopResultsPanel(
     search: StopSearch, list: LazyListState, setOnlyOpen: (Boolean) -> Unit,
+    setOnHighway: (Boolean) -> Unit = {}, setSameSide: (Boolean) -> Unit = {},
     detent: SheetDetent, setDetent: (SheetDetent) -> Unit, height: Dp,
     close: () -> Unit, overview: () -> Unit, showOnMap: (StopCandidate) -> Unit,
 ) {
@@ -45,7 +46,7 @@ internal fun StopResultsPanel(
     val isFuelSearch = remember(search.query, search.results) {
         FuelPrices.isFuelRequest(search.query) || search.results.any { FuelPrices.isStation(it.place) }
     }
-    val numbered = remember(search.results, onlyOpen, fuelSort, search.fuelQuotes, search.detours) {
+    val numbered = remember(search.results, onlyOpen, search.onHighwayOnly, search.sameSideOnly, fuelSort, search.fuelQuotes, search.detours) {
         val visibleIds = search.visibleResults.mapTo(HashSet()) { it.place.id }
         val base = search.results.withIndex().filter { it.value.place.id in visibleIds }
         when (if (isFuelSearch) fuelSort else "best") {
@@ -87,6 +88,10 @@ internal fun StopResultsPanel(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 FilterChipLabel("Open now", onlyOpen, menu = false) { setOnlyOpen(!onlyOpen) }
+                if (!search.parking) {
+                    FilterChipLabel(kt("On highway", "Přímo na dálnici"), search.onHighwayOnly, menu = false) { setOnHighway(!search.onHighwayOnly) }
+                    FilterChipLabel(kt("My side", "Moje strana"), search.sameSideOnly, menu = false) { setSameSide(!search.sameSideOnly) }
+                }
                 if (isFuelSearch) {
                     FilterChipLabel(kt("Best", "Nejlepší"), fuelSort == "best", menu = false) { fuelSort = "best" }
                     FilterChipLabel(kt("Cheapest", "Nejlevnější"), fuelSort == "cheapest", menu = false) { fuelSort = "cheapest" }

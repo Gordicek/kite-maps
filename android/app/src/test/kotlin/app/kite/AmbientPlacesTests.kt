@@ -34,6 +34,6 @@ class AmbientPlacesTests {
         val fresh = (0..3).map { Place("new-$it", "New $it", center.copy(lng = 16.37 + it * 0.001), "google") }
         val merged = AmbientPlaces.merge(old, fresh, center, 2000.0, 6)
         assertEquals(6, merged.size)
-        assertTrue(merged.count { it.id.startsWith("new-") } >= 3)
+        assertTrue(merged.count { it.id.startsWith("new-") } >= 2)
     }
 }

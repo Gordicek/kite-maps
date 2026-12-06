@@ -12,6 +12,7 @@ object MapboxDirections {
     suspend fun routes(
         from: LatLng, to: LatLng, via: List<LatLng>, heading: Double?,
         avoidHighways: Boolean, avoidTolls: Boolean, alternatives: Boolean, token: String, mode: TravelMode = TravelMode.DRIVE,
+        departAtIso: String? = null,
     ): List<Route> {
         if (!isPublicToken(token) || via.size > 23) return emptyList()
         val points = listOf(from) + via + to
@@ -20,7 +21,10 @@ object MapboxDirections {
             "access_token=$token", "overview=full", "geometries=polyline6", "steps=true",
             "roundabout_exits=true", "banner_instructions=true", "alternatives=$alternatives",
         )
-        if (mode == TravelMode.DRIVE) query += "annotations=congestion,maxspeed"
+        if (mode == TravelMode.DRIVE) {
+            query += "annotations=congestion,maxspeed"
+            if (!departAtIso.isNullOrBlank()) query += "depart_at=$departAtIso"
+        }
         val profile = when (mode) {
             TravelMode.DRIVE -> "driving-traffic"
             TravelMode.WALK -> "walking"

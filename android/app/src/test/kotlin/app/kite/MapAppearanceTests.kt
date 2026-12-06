@@ -99,8 +99,7 @@ class MapAppearanceTests {
 
     @Test fun zoomedInPoiExpressionsUseDiscreteStepAndCappedOsmSuppression() {
         val iconSize = KiteMap.ambientIconSize(1.0)
-        assertTrue("Expected discrete step icon-size expression, got $iconSize", iconSize.startsWith("""["step",["zoom"]"""))
-        assertEquals(false, iconSize.contains("interpolate"))
+        assertTrue("Expected smooth linear interpolate icon-size expression, got $iconSize", iconSize.startsWith("""["interpolate",["linear"],["zoom"]"""))
 
         val manyNames = (1..120).map { "place-name-$it" }.toSet()
         val filter = OpenMapStyle.filter(setOf(OpenPlaceGroup.FOOD, OpenPlaceGroup.SHOP), manyNames)

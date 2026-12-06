@@ -17,8 +17,8 @@ data class LatLng(val lat: Double, val lng: Double) {
 
 fun LatLng.isWebMercatorCoordinate(): Boolean = lat in -85.051129..85.051129 && lng in -180.0..180.0
 
-/** Where a point falls on a line: meters along it, and how far off it. */
-data class Projection(val along: Double, val offset: Double)
+/** Where a point falls on a line: meters along it, distance off it, and side (+1 right, -1 left, 0 on axis). */
+data class Projection(val along: Double, val offset: Double, val side: Int = 0)
 
 /** Swift's truncatingRemainder: keeps the sign of the dividend, like Kotlin's %. */
 fun Double.rem360(): Double = this % 360.0
@@ -97,6 +97,7 @@ object Geo {
         val k = cos(p.lat * PI / 180) * 111_320.0
         var bestAlong = 0.0
         var bestOff = Double.MAX_VALUE
+        var bestSide = 0
         for (i in 0 until line.size - 1) {
             val a = line[i]
             val b = line[i + 1]
@@ -114,10 +115,23 @@ object Geo {
             if (d < bestOff) {
                 bestOff = d
                 bestAlong = c[i] + t * (c[i + 1] - c[i])
+                // Vector from a -> p is (-ax, -ay); cross = dx*(-ay) - dy*(-ax) = dy*ax - dx*ay.
+                // Positive cross => p is to the LEFT of a->b; negative cross => p is to the RIGHT of a->b.
+                val cross = dy * ax - dx * ay
+                bestSide = when {
+                    d < 4.0 -> 0
+                    cross < 0.0 -> 1
+                    cross > 0.0 -> -1
+                    else -> 0
+                }
             }
         }
-        return Projection(bestAlong, bestOff)
+        return Projection(bestAlong, bestOff, bestSide)
     }
+
+    /** True when [side] (+1 right, -1 left, 0 axis) matches the driving-direction side of the road at [at]. */
+    fun isSameSide(at: LatLng, side: Int): Boolean =
+        side == 0 || (if (drivesOnLeft(at)) side < 0 else side > 0)
 
     /**
      * Which side of the road [p] is on at the end of [line] ("your destination is on the left"):

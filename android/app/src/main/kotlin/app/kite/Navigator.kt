@@ -814,7 +814,8 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
             wazeAhead = null
             return
         }
-        if (since(wazeAt) > 90) loadWaze()
+        val wazeRefreshSec = if (speedMps >= 22.0) 45.0 else 75.0
+        if (since(wazeAt) > wazeRefreshSec) loadWaze()
         wazeAhead?.let { ahead ->
             val hit = routeWaze.firstOrNull { it.alert.id == ahead.alert.id && s.shows(it.alert) }
             wazeAhead = if (hit != null && hit.along > p.alongMeters - 10) {

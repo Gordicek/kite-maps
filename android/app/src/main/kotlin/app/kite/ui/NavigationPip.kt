@@ -253,31 +253,106 @@ private fun PipGuidance(
             }
         }
 
-        val metrics = if (minimal) emptyList() else listOfNotNull(
-            eta?.takeIf { AppSettings.pipShowEta },
-            speed?.takeIf { AppSettings.pipShowSpeed },
-            limit?.takeIf { AppSettings.pipShowSpeedLimit }?.let { "($it)" },
-            remaining?.takeIf { AppSettings.pipShowRemaining },
-        )
+        val showEta = !minimal && eta != null && AppSettings.pipShowEta
+        val showSpeed = !minimal && speed != null && AppSettings.pipShowSpeed
+        val showLimit = !minimal && limit != null && AppSettings.pipShowSpeedLimit
+        val showRemaining = !minimal && remaining != null && AppSettings.pipShowRemaining
+        val hasAnyMetric = showEta || showSpeed || showLimit || showRemaining
         if (attribution) {
             Box(Modifier.align(if (cardAtBottom) Alignment.TopStart else Alignment.BottomStart)
-                .padding(start = 5.dp, top = if (cardAtBottom && metrics.isNotEmpty()) 28.dp else 4.dp,
-                    bottom = if (!cardAtBottom && metrics.isNotEmpty()) 28.dp else 4.dp)) {
+                .padding(start = 5.dp, top = if (cardAtBottom && hasAnyMetric) 30.dp else 4.dp,
+                    bottom = if (!cardAtBottom && hasAnyMetric) 30.dp else 4.dp)) {
                 MapboxAttribution(compact = true)
             }
         }
-        if (metrics.isNotEmpty()) {
-            Surface(
-                modifier = Modifier.align(if (cardAtBottom) Alignment.TopEnd else Alignment.BottomEnd)
-                    .padding(5.dp).widthIn(max = (maxWidth - 10.dp).coerceAtLeast(1.dp)),
-                color = drivePanel.copy(alpha = 0.94f), shape = CircleShape, border = cardBorder,
-            ) {
-                val label = metrics.joinToString(" · ")
-                val fontSize = minOf(if (compact) 10.5f else 12f,
-                    ((maxWidth.value - 22f) / (label.length * 0.56f)).coerceAtLeast(9.5f))
-                Text(label, color = driveInk, fontWeight = FontWeight.Bold, fontSize = fontSize.sp,
-                    lineHeight = (fontSize + 2).sp, overflow = TextOverflow.Ellipsis, maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp))
+        if (hasAnyMetric) {
+            val align = if (cardAtBottom) Alignment.TopEnd else Alignment.BottomEnd
+            when (AppSettings.pipMetricsStyle) {
+                PipMetricsStyle.COMPACT_TEXT -> {
+                    val metrics = listOfNotNull(
+                        eta.takeIf { showEta },
+                        speed.takeIf { showSpeed },
+                        limit?.takeIf { showLimit }?.let { "($it)" },
+                        remaining.takeIf { showRemaining },
+                    )
+                    Surface(
+                        modifier = Modifier.align(align)
+                            .padding(5.dp).widthIn(max = (maxWidth - 10.dp).coerceAtLeast(1.dp)),
+                        color = drivePanel.copy(alpha = 0.94f), shape = CircleShape, border = cardBorder,
+                    ) {
+                        val label = metrics.joinToString(" · ")
+                        val fontSize = minOf(if (compact) 10.5f else 12f,
+                            ((maxWidth.value - 22f) / (label.length * 0.56f)).coerceAtLeast(9.5f))
+                        Text(label, color = driveInk, fontWeight = FontWeight.Bold, fontSize = fontSize.sp,
+                            lineHeight = (fontSize + 2).sp, overflow = TextOverflow.Ellipsis, maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp))
+                    }
+                }
+                PipMetricsStyle.SIGN_AND_SPEED -> {
+                    Row(
+                        modifier = Modifier.align(align).padding(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (showLimit && limit != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (compact) 22.dp else 26.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                                    .border(2.2.dp, Color(0xFFD92D20), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(limit, color = Color(0xFF111111), fontWeight = FontWeight.Black, fontSize = if (compact) 9.sp else 10.5.sp, maxLines = 1)
+                            }
+                        }
+                        if (showSpeed && speed != null) {
+                            Surface(color = drivePanel.copy(alpha = 0.95f), shape = RoundedCornerShape(8.dp), border = cardBorder) {
+                                Text(speed, color = driveInk, fontWeight = FontWeight.ExtraBold, fontSize = if (compact) 10.sp else 11.5.sp,
+                                    maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                            }
+                        }
+                        val tail = listOfNotNull(eta.takeIf { showEta }, remaining.takeIf { showRemaining }).joinToString(" · ")
+                        if (tail.isNotEmpty()) {
+                            Surface(color = drivePanel.copy(alpha = 0.92f), shape = RoundedCornerShape(8.dp), border = cardBorder) {
+                                Text(tail, color = driveInk, fontWeight = FontWeight.Bold, fontSize = if (compact) 9.5.sp else 11.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                            }
+                        }
+                    }
+                }
+                PipMetricsStyle.HUD_PILLS -> {
+                    Row(
+                        modifier = Modifier.align(align).padding(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (showSpeed && speed != null) {
+                            Surface(color = interfaceAccent, shape = CircleShape) {
+                                Text(speed, color = interfaceOnAccent, fontWeight = FontWeight.ExtraBold, fontSize = if (compact) 9.5.sp else 11.sp,
+                                    maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                            }
+                        }
+                        if (showLimit && limit != null) {
+                            Surface(color = Color(0xFFD92D20), shape = CircleShape) {
+                                Text(limit, color = Color.White, fontWeight = FontWeight.Black, fontSize = if (compact) 9.5.sp else 11.sp,
+                                    maxLines = 1, modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 3.dp))
+                            }
+                        }
+                        if (showEta && eta != null) {
+                            Surface(color = drivePanel.copy(alpha = 0.94f), shape = CircleShape, border = cardBorder) {
+                                Text(eta, color = driveInk, fontWeight = FontWeight.Bold, fontSize = if (compact) 9.5.sp else 11.sp,
+                                    maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                            }
+                        }
+                        if (showRemaining && remaining != null) {
+                            Surface(color = drivePanel.copy(alpha = 0.90f), shape = CircleShape, border = cardBorder) {
+                                Text(remaining, color = driveInk, fontWeight = FontWeight.SemiBold, fontSize = if (compact) 9.5.sp else 11.sp,
+                                    maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -314,7 +389,7 @@ internal fun PipStudio(close: () -> Unit) {
                         .background(interfaceSurface)
                         .border(1.5.dp, interfaceAccent.copy(alpha = 0.45f), RoundedCornerShape(18.dp)),
                 ) {
-                    RenderedMapPreview(mapPalette(dark), dark, Modifier.fillMaxSize())
+                    RenderedMapPreview(mapPalette(dark), dark, Modifier.fillMaxSize(), fillContainer = true)
                     // Authentic mini route line & vehicle chevron so preview reflects real driving PiP
                     Canvas(Modifier.fillMaxSize()) {
                         val cx = size.width * 0.52f
@@ -475,7 +550,34 @@ internal fun PipStudio(close: () -> Unit) {
                             settings.pipShowRemaining) { settings.pipShowRemaining = it }
                     }
 
-                    SettingsGroup(kt("Card & arrow style", "Styl karty a šipky")) {
+                    SettingsGroup(kt("Card, numbers & arrow style", "Styl karty, čísel a šipky")) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(kt("Bottom numbers style", "Styl spodních údajů"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = secondaryText)
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                    PipMetricsStyle.SIGN_AND_SPEED to kt("Sign & speed", "Značka + tachometr"),
+                                    PipMetricsStyle.HUD_PILLS to kt("HUD pills", "HUD pilulky"),
+                                    PipMetricsStyle.COMPACT_TEXT to kt("Compact text", "Textový proužek"),
+                                ).forEach { (style, label) ->
+                                    val active = settings.pipMetricsStyle == style
+                                    Surface(
+                                        onClick = { settings.pipMetricsStyle = style },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (active) interfaceAccent else interfaceGround,
+                                        border = BorderStroke(1.dp, if (active) interfaceAccent else secondaryText.copy(alpha = 0.24f)),
+                                    ) {
+                                        Text(
+                                            label,
+                                            color = if (active) interfaceOnAccent else primaryText,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        RowDivider()
                         PipHorizontalStylePicker(
                             title = kt("Card style", "Styl karty"),
                             selected = settings.pipCardStyle,

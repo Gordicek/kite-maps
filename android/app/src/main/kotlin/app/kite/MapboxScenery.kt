@@ -38,7 +38,9 @@ import com.mapbox.maps.extension.style.terrain.generated.removeTerrain
 import com.mapbox.maps.extension.style.terrain.generated.setTerrain
 import com.mapbox.maps.plugin.animation.camera
 import com.mapbox.maps.plugin.animation.easeTo
+import com.mapbox.maps.plugin.animation.flyTo
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
+import com.mapbox.maps.plugin.gestures.gestures
 import com.mapbox.maps.interactions.standard.generated.StandardPoi
 import com.mapbox.maps.MapboxMap
 import com.mapbox.maps.plugin.attribution.AttributionDialogManagerImpl
@@ -604,8 +606,18 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         val map = mapView.mapboxMap
         val initial = model.glide.followingCamera ?: model.map?.cameraPosition ?: kite.startupCamera()
         cameraOptions(initial)?.let(map::setCamera)
-        map.setPrefetchZoomDelta(0)
-        map.setTileCacheBudget(com.mapbox.maps.TileCacheBudget(com.mapbox.maps.TileCacheBudgetInMegabytes(96L)))
+        map.setPrefetchZoomDelta(2)
+        map.setTileCacheBudget(com.mapbox.maps.TileCacheBudget(com.mapbox.maps.TileCacheBudgetInMegabytes(128L)))
+        // Configure buttery-smooth multi-touch gestures (Vela Maps / Google Maps feel: no sticky pinch/rotate thresholds).
+        mapView.gestures.updateSettings {
+            scrollDecelerationEnabled = true
+            pinchToZoomDecelerationEnabled = true
+            rotateDecelerationEnabled = true
+            simultaneousRotateAndPinchToZoomEnabled = true
+            increaseRotateThresholdWhenPinchingToZoom = false
+            increasePinchToZoomThresholdWhenRotating = false
+            quickZoomEnabled = true
+        }
         mapView.logo.enabled = false
         mapView.attribution.enabled = false
         mapView.compass.enabled = false
@@ -628,7 +640,6 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     return@subscribeCameraChangedCoalesced
                 }
                 if (viewportMoving) {
-                    if (cameraEase == null && movingFromTouch) kite.prefetchViewportPlaces(state.center.kite(), state.zoom, moving = true)
                     if (!model.glide.mapTouched && cameraEase == null) scheduleViewportSettled(mapView)
                     return@subscribeCameraChangedCoalesced
                 }
@@ -981,7 +992,9 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                         kotlin.math.abs(cs.zoom - downZoom) > 0.015 ||
                         Geo.diff(cs.bearing, downBearing) > 0.5
                     if (moved) {
-                        kite.prefetchViewportPlaces(cs.center.kite(), cs.zoom)
+                        val liftCenter = cs.center.kite()
+                        val liftZoom = cs.zoom
+                        mapView.post { if (view === mapView) kite.prefetchViewportPlaces(liftCenter, liftZoom) }
                         scheduleViewportSettled(mapView)
                     } else {
                         movingFromTouch = false
@@ -1238,12 +1251,21 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         }
         mapView.removeCallbacks(viewportSettled)
         viewportMoving = true
-        cameraEase = mapView.mapboxMap.easeTo(target, mapAnimationOptions {
-            duration(duration.toLong())
-            interpolator(cameraEasing)
-        })
+        val currentCenter = mapView.mapboxMap.cameraState.center.kite()
+        val targetCenter = position.target?.kite()
+        val useFlyTo = duration >= 750 && targetCenter != null && currentCenter.distanceTo(targetCenter) >= 1_500.0
+        cameraEase = if (useFlyTo) {
+            mapView.mapboxMap.flyTo(target, mapAnimationOptions {
+                duration(duration.toLong())
+            })
+        } else {
+            mapView.mapboxMap.easeTo(target, mapAnimationOptions {
+                duration(duration.toLong())
+                interpolator(cameraEasing)
+            })
+        }
         cameraEaseSync = model.scope.launch {
-            delay(duration + 180L)
+            delay(duration + 40L)
             cameraEase = null
             if (view === mapView && model.mapNavigator?.following != true) viewportSettled.run()
         }
@@ -1282,17 +1304,23 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     }
 
     private var placesOverlayJob: Job? = null
+    private var deferredPlacesJson: String? = null
 
     fun updateOverlay(id: String, json: () -> String) {
         if (id !in overlaySources || view == null) return
-        // Dedicated fast-path for ambient Google places so POIs never queue behind waze/transit/livecams.
+        // Dedicated fast-path for ambient Google places; defer GeoJSON rebuilds during active pan/fling so pins never flicker.
         if (id == "kite-google-places") {
             placesOverlayJob?.cancel()
             placesOverlayJob = model.scope.launch {
                 val value = withContext(Dispatchers.Default) { runCatching { json() }.getOrNull() } ?: return@launch
                 val changed = overlayData.put(id, value) != value
+                if (viewportMoving) {
+                    if (changed) deferredPlacesJson = value
+                    return@launch
+                }
                 val st = style?.takeIf { it.isValid() } ?: return@launch
                 if (changed) {
+                    deferredPlacesJson = null
                     runCatching { st.getSourceAs<GeoJsonSource>(id)?.data(value) }
                 }
             }
@@ -1303,6 +1331,15 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     }
 
     private fun flushOverlays() {
+        if (!viewportMoving) {
+            val pendingPlaces = deferredPlacesJson
+            if (pendingPlaces != null) {
+                deferredPlacesJson = null
+                style?.takeIf { it.isValid() }?.let { st ->
+                    runCatching { st.getSourceAs<GeoJsonSource>("kite-google-places")?.data(pendingPlaces) }
+                }
+            }
+        }
         if (overlayJob?.isActive == true) return
         fun canPublish(source: String) = !viewportMoving || source !in viewportSources
         if (pendingOverlays.keys.none(::canPublish)) return
@@ -1659,7 +1696,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         for (id in overlaySources) {
             val source = GeoJsonSource.Builder(id).data(overlayData[id] ?: EMPTY)
             when (id) {
-                "kite-google-places" -> source.maxzoom(14).buffer(16).tolerance(0.5)
+                "kite-google-places" -> source.maxzoom(14).buffer(64).tolerance(0.5)
                 "vela-mine", "vela-waze", "vela-cameras", "vela-signals", KiteMap.TRANSIT_STOPS -> source.maxzoom(14).buffer(16)
                 "vela-rail" -> source.tolerance(0.65)
                 "vela-route" -> source.lineMetrics(true).maxzoom(18).tolerance(0.12)

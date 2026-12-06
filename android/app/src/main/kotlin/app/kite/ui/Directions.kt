@@ -24,6 +24,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
@@ -754,7 +755,21 @@ fun TripHeader(model: AppModel) {
                     r != null -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(Fmt.duration(r.durationSeconds), fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, color = delayColor(r, dark),
                             maxLines = 1, lineHeight = 48.sp)
-                        Text(kt("${Fmt.distance(r.distanceMeters)} · arrive ${Fmt.arrival(r.durationSeconds)}", "${Fmt.distance(r.distanceMeters)} · příjezd v ${Fmt.arrival(r.durationSeconds)}"), fontSize = 17.sp,
+                        val timeText = when {
+                            d.roadTimeMillis != null && d.roadArriveBy -> {
+                                val depMs = (d.roadTimeMillis - (r.durationSeconds * 1000).toLong()).coerceAtLeast(System.currentTimeMillis())
+                                kt("${Fmt.distance(r.distanceMeters)} · depart ${Fmt.time(Date(depMs))}",
+                                    "${Fmt.distance(r.distanceMeters)} · odjezd v ${Fmt.time(Date(depMs))}")
+                            }
+                            d.roadTimeMillis != null -> {
+                                val arrMs = d.roadTimeMillis + (r.durationSeconds * 1000).toLong()
+                                kt("${Fmt.distance(r.distanceMeters)} · arrive ${Fmt.time(Date(arrMs))}",
+                                    "${Fmt.distance(r.distanceMeters)} · příjezd v ${Fmt.time(Date(arrMs))}")
+                            }
+                            else -> kt("${Fmt.distance(r.distanceMeters)} · arrive ${Fmt.arrival(r.durationSeconds)}",
+                                "${Fmt.distance(r.distanceMeters)} · příjezd v ${Fmt.arrival(r.durationSeconds)}")
+                        }
+                        Text(timeText, fontSize = 17.sp,
                             fontWeight = FontWeight.Medium, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     d.mode in d.loading -> Row(Modifier.height(52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -775,10 +790,70 @@ fun TripHeader(model: AppModel) {
             }
         }
         ModeTabs(model, d)
+        if (!d.transit && d.mode == TravelMode.DRIVE && AppSettings.directionsShowTimePicker) {
+            RoadTimeStrip(model, d)
+        }
         if (!d.transit && d.mode == TravelMode.DRIVE && AppSettings.showVehicleProfileStrip) {
             VehicleProfileQuickStrip(model, d)
         }
     }
+}
+
+@Composable
+private fun RoadTimeStrip(model: AppModel, d: DirectionsState) {
+    val ctx = LocalContext.current
+    val kind = if (d.roadTimeMillis == null) 0 else if (d.roadArriveBy) 2 else 1
+    val whenAt = d.roadTimeMillis ?: System.currentTimeMillis()
+    Row(
+        Modifier.fillMaxWidth().padding(top = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val options = listOf(
+            0 to kt("Now", "Teď"),
+            1 to kt("Depart", "Odjezd v"),
+            2 to kt("Arrive", "Příjezd v"),
+        )
+        options.forEach { (i, label) ->
+            val active = kind == i
+            Surface(
+                onClick = {
+                    if (i == 0) model.setRoadTime(0, System.currentTimeMillis())
+                    else pickDateTime(ctx, whenAt) { picked -> model.setRoadTime(i, picked) }
+                },
+                shape = CircleShape,
+                color = if (active) interfaceAccent.copy(alpha = 0.16f) else interfaceSurface,
+                border = if (active) BorderStroke(1.dp, interfaceAccent) else null,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (i == 0) Icon(Icons.Filled.Schedule, null, Modifier.size(13.dp), tint = if (active) interfaceAccentText else secondaryText)
+                    Text(
+                        if (active && i > 0) "$label ${Fmt.time(Date(whenAt))}" else label,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) interfaceAccentText else secondaryText,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun pickDateTime(ctx: android.content.Context, initialMillis: Long, onPicked: (Long) -> Unit) {
+    val cal = Calendar.getInstance().apply { timeInMillis = initialMillis }
+    android.app.TimePickerDialog(ctx, { _, h, m ->
+        cal.set(Calendar.HOUR_OF_DAY, h)
+        cal.set(Calendar.MINUTE, m)
+        cal.set(Calendar.SECOND, 0)
+        if (cal.timeInMillis < System.currentTimeMillis() - 60_000L) {
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        onPicked(cal.timeInMillis)
+    }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), true).show()
 }
 
 @Composable
@@ -1070,18 +1145,21 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
         when {
             d.transit -> TransitBody(model, d, openTransit)
             r != null -> {
+                val cleanVela = AppSettings.directionsCardStyle == DirectionsCardStyle.CLEAN_VELA
                 ClosingLine(d)
-                val cards = routeCards(d)
-                val mixedSources = d.current.map { it.source.lowercase() }.distinct().size > 1
-                cards.forEach { candidate ->
-                    RouteCard(
-                        candidate,
-                        candidate.id == r.id,
-                        d.tollStatus[candidate.id],
-                        candidate.durationSeconds - d.current.first().durationSeconds,
-                        showSource = mixedSources,
-                    ) {
-                        model.selectRoute(d.current.indexOf(candidate))
+                if (AppSettings.directionsShowAlternatives) {
+                    val cards = routeCards(d)
+                    val mixedSources = d.current.map { it.source.lowercase() }.distinct().size > 1
+                    cards.forEach { candidate ->
+                        RouteCard(
+                            candidate,
+                            candidate.id == r.id,
+                            d.tollStatus[candidate.id],
+                            candidate.durationSeconds - d.current.first().durationSeconds,
+                            showSource = mixedSources,
+                        ) {
+                            model.selectRoute(d.current.indexOf(candidate))
+                        }
                     }
                 }
                 if (r.mode == TravelMode.DRIVE) {
@@ -1103,17 +1181,19 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                             RouteTolls(r)
                             RouteCharges(r)
                             RouteWazeSummary(r, onShow = { model.showSpot(it.location) }, onFound = { model.routeReports = it })
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Icon(Icons.Filled.TouchApp, null, tint = secondaryText, modifier = Modifier.size(17.dp))
-                                Text(localizeLabel("Tap a road on the route to avoid it"), fontSize = KType.caption, color = secondaryText)
+                            if (!cleanVela) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Icon(Icons.Filled.TouchApp, null, tint = secondaryText, modifier = Modifier.size(17.dp))
+                                    Text(localizeLabel("Tap a road on the route to avoid it"), fontSize = KType.caption, color = secondaryText)
+                                }
                             }
                         }
                     }
-                    ArrivalRows(model, d)
-                    RouteLiveCams(model, r)
+                    if (AppSettings.directionsShowArrivalInfo && !cleanVela) ArrivalRows(model, d)
+                    if (AppSettings.directionsShowLiveCams && !cleanVela) RouteLiveCams(model, r)
                 }
                 // More than three routes is rare; the ones past the cards stay reachable here.
-                if (d.current.size > 3) {
+                if (AppSettings.directionsShowAlternatives && d.current.size > 3) {
                     val displayed = routeCards(d)
                     Column {
                         d.current.forEachIndexed { i, alt ->
@@ -1135,24 +1215,27 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                         }
                     }
                 }
-                Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp), modifier = Modifier.amoledBorder(RoundedCornerShape(22.dp))) {
-                    Column {
-                        if (AppSettings.routeWeather) {
-                            RouteWeatherCard(r)
-                            HorizontalDivider(Modifier.padding(horizontal = 14.dp))
+                if (!cleanVela || AppSettings.routeWeather) {
+                    Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp), modifier = Modifier.amoledBorder(RoundedCornerShape(22.dp))) {
+                        Column {
+                            if (AppSettings.routeWeather) {
+                                RouteWeatherCard(r)
+                                HorizontalDivider(Modifier.padding(horizontal = 14.dp))
+                            }
+                            IconRow(Icons.Filled.Terrain, kt("Elevation and surface", "Převýšení a povrch"),
+                                trailing = kt("View", "Zobrazit")) { model.openProfile(r) }
                         }
-                        IconRow(Icons.Filled.Terrain, kt("Elevation and surface", "Převýšení a povrch"),
-                            trailing = kt("View", "Zobrazit")) { model.openProfile(r) }
                     }
                 }
-                if (r.mode == TravelMode.DRIVE) {
+                ExpandableSteps(r, initiallyOpen = AppSettings.directionsStepsExpanded, onStep = model::previewPlannedStep)
+                if (r.mode == TravelMode.DRIVE && AppSettings.directionsShowRehearse) {
                     OutlinedButton({ model.replayRoute(r) }, Modifier.fillMaxWidth()) {
                         Icon(Icons.Filled.PlayArrow, null)
                         Spacer(Modifier.width(6.dp))
                         Text(kt("Rehearse route", "Přehrát trasu nanečisto"))
                     }
                 }
-                if (RouteOfflineStore.enabled) {
+                if (RouteOfflineStore.enabled && AppSettings.directionsShowOfflineDownload) {
                     val pack = RouteOfflineStore.packs[RouteOfflineStore.idFor(r)]
                     OutlinedButton({ RouteOfflineStore.propose(r, d.destination.name) }, Modifier.fillMaxWidth(),
                         enabled = Connectivity.online && RouteOfflineStore.progress == null && pack?.ready != true) {
@@ -1168,7 +1251,6 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                         else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                     }
                 }
-                ExpandableSteps(r, onStep = model::previewPlannedStep)
                 if (d.mode == TravelMode.WALK && d.walkingEntrance != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.DoorFront, null, tint = interfaceAccentText)
@@ -1303,8 +1385,11 @@ fun StepsList(route: Route, from: Int = 0, onStep: ((Maneuver) -> Unit)? = null)
                 onClickLabel = localizeLabel("Show on map"), role = Role.Button, onClick = { onStep(m) })
             Row(Modifier.fillMaxWidth().then(action).padding(vertical = 9.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Icon(maneuverIcon(m.type), null, tint = primaryText, modifier = Modifier.size(30.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(Banner.headline(m), fontSize = 18.sp, fontWeight = FontWeight.Medium, color = primaryText)
+                    if (m.lanes.isNotEmpty()) {
+                        LaneStrip(m.lanes, m.type, null, tileSize = 26.dp, background = interfaceGround)
+                    }
                     m.laneHint?.let { Text(it, fontSize = KType.subheadline, color = secondaryText) }
                     if (m.distanceMeters > 0) Text(Fmt.distance(m.distanceMeters), fontSize = KType.subheadline, color = secondaryText)
                 }
@@ -2109,7 +2194,8 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
     LaunchedEffect(assistant, search.id) {
         if (search.assisted && assistant?.id != search.assistantSessionId) model.closeStopSearch()
     }
-    var panel by rememberSaveable(search.id) { mutableStateOf(StopPanel.HALF) }
+    val startPanel = if (model.nav != null && !search.parking && AppSettings.stopSearchStartView == StopSearchStartView.MAP_AHEAD) StopPanel.MAP else StopPanel.HALF
+    var panel by rememberSaveable(search.id) { mutableStateOf(startPanel) }
     var returnPanel by rememberSaveable(search.id) { mutableStateOf(StopPanel.HALF) }
     val list = key(search.id) { rememberLazyListState() }
     fun expandList() {
@@ -2146,6 +2232,8 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
         if (panel != StopPanel.MAP && !search.loading && search.results.isNotEmpty()) {
             Box(Modifier.align(Alignment.BottomCenter)) {
                 StopResultsPanel(search, list, model::filterOpenStops,
+                    setOnHighway = model::filterHighwayStops,
+                    setSameSide = model::filterSameSideStops,
                     if (panel == StopPanel.FULL) SheetDetent.FULL else SheetDetent.HALF,
                     { if (it == SheetDetent.FULL) expandList() else panel = returnPanel },
                     height, close = { panel = StopPanel.MAP }, overview = {

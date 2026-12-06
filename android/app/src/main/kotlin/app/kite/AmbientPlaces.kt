@@ -75,19 +75,21 @@ internal object AmbientPlaces {
             visible += place
             byFoldedName.getOrPut(folded) { ArrayList(2) }.add(place)
         }
+        // Use 1.25x hysteresis radius for already-visible places so pins near screen edges never abruptly vanish on small pans/zooms.
+        val retainRadius = radius * 1.25
         val freshNearby = byId.values.map { it to it.location.distanceTo(center) }
             .filter { it.second <= radius }
             .sortedWith(compareBy<Pair<Place, Double>> { rank(it.first) }.thenBy { it.second }.thenBy { it.first.id })
         val retainedNearby = retained.mapNotNull { old ->
             val distance = old.location.distanceTo(center)
-            if (distance > radius) return@mapNotNull null
+            if (distance > retainRadius) return@mapNotNull null
             val update = byId[old.id]?.takeIf { rank(it) <= rank(old) && it.location.distanceTo(old.location) < 70 }
             (update?.copy(location = old.location) ?: old) to distance
-        }.sortedBy { it.second }
+        }.sortedWith(compareBy<Pair<Place, Double>> { rank(it.first) }.thenBy { it.second }.thenBy { it.first.id })
 
-        // Hold nearby pins steady, but reserve space for newly loaded blocks even in dense cities.
-        val freshQuota = minOf(freshNearby.size, capacity / 2)
-        for ((place, _) in retainedNearby.take(capacity - freshQuota)) add(place, near = true)
+        // Hold already-visible pins rock-steady (up to 78% of capacity) so new batches enrich the map instead of evicting visible pins.
+        val keepLimit = (capacity * 0.78).toInt().coerceAtLeast(1)
+        for ((place, _) in retainedNearby.take(keepLimit)) add(place, near = true)
         for ((place, _) in freshNearby) add(place, near = true)
         for ((place, _) in retainedNearby) add(place, near = true)
         return visible.sortedWith(compareBy(::rank).thenBy { it.id })

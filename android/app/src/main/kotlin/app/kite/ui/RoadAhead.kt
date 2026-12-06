@@ -126,7 +126,11 @@ fun RoadAheadStrip(nav: Navigator, modifier: Modifier = Modifier, showLabels: Bo
     if ((progress?.offsetMeters ?: 0.0) > 120 || (progress?.remainingMeters ?: nav.route.distanceMeters) <= 0) return
     val start = progress?.alongMeters ?: 0.0
     val walking = nav.route.mode == TravelMode.WALK
-    val range = (progress?.remainingMeters ?: nav.route.distanceMeters).coerceIn(1.0, if (walking) AppSettings.walkingAheadRange.coerceIn(300, 1000).toDouble() else 3_000.0)
+    val drivingRange = when (val km = AppSettings.drivingAheadRangeKm) {
+        0 -> if (nav.speedMps >= 22.0 || (nav.speedLimitKmh ?: 0.0) >= 100.0) 15_000.0 else 3_000.0
+        else -> (km.coerceIn(2, 50) * 1_000).toDouble()
+    }
+    val range = (progress?.remainingMeters ?: nav.route.distanceMeters).coerceIn(1.0, if (walking) AppSettings.walkingAheadRange.coerceIn(300, 1000).toDouble() else drivingRange)
     val end = start + range
     val dark = LocalDark.current
     val traffic = nav.roadTraffic.takeIf { AppSettings.aheadTraffic }.orEmpty().filter { it.startMeters < end && it.startMeters + it.lengthMeters > start }

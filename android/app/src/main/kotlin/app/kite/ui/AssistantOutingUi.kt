@@ -57,7 +57,7 @@ internal fun AssistantOutingScreen(
 ) {
     var request by remember { mutableStateOf(initial) }
     var followUp by remember { mutableStateOf("") }
-    var plan by remember { mutableStateOf<OutingPlanner.Measured?>(null) }
+    var plan by remember { mutableStateOf<OutingPlanner.Measured?>(if (initial.isBlank()) model.lastOutingPlan else null) }
     var status by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf(false) }
@@ -82,7 +82,9 @@ internal fun AssistantOutingScreen(
         error = null
         scope.launch {
             try {
-                plan = calculator.measure(draft)
+                val measured = calculator.measure(draft)
+                plan = measured
+                model.lastOutingPlan = measured
                 saved = false
                 if (initialMeasure) selectedTab = 0
             } catch (e: CancellationException) {

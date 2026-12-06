@@ -127,8 +127,12 @@ class CameraTests {
     @Test fun maxspeed() {
         assertEquals(50.0, Overpass.maxspeedKmh("50"))
         assertEquals(48.28, Overpass.maxspeedKmh("30 mph")!!, 0.01)
-        assertNull(Overpass.maxspeedKmh("DE:urban"))
+        assertEquals(130.0, Overpass.maxspeedKmh("CZ:motorway"))
+        assertEquals(110.0, Overpass.maxspeedKmh("CZ:trunk"))
+        assertEquals(90.0, Overpass.maxspeedKmh("CZ:rural"))
+        assertEquals(50.0, Overpass.maxspeedKmh("DE:urban"))
         assertNull(Overpass.maxspeedKmh("none"))
+        assertNull(Overpass.maxspeedKmh("signals"))
     }
 
     @Test fun speedLimitsAlongRoute() {

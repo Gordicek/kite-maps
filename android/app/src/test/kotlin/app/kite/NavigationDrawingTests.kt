@@ -22,9 +22,9 @@ class NavigationDrawingTests {
             LaneApproach(710.0, exitLanes),
             LaneApproach(940.0, listOf(Lane(listOf("straight"), true))),
         )
-        assertEquals(710.0, NavigationDrawing.arrowStart(ramp, lanes, 25.0))
-        assertEquals(680.0, NavigationDrawing.arrowStart(ramp, emptyList(), 32.0))
-        assertEquals(950.0, NavigationDrawing.arrowStart(ramp.copy(type = ManeuverType.TURN_RIGHT), lanes, 32.0))
+        assertEquals(550.0, NavigationDrawing.arrowStart(ramp, lanes, 25.0))
+        assertEquals(424.0, NavigationDrawing.arrowStart(ramp, emptyList(), 32.0))
+        assertEquals(935.0, NavigationDrawing.arrowStart(ramp.copy(type = ManeuverType.TURN_RIGHT), lanes, 32.0))
     }
 
     @Test fun roundingARampKeepsTheRouteDistanceAndDoesNotCutAcrossLanes() {

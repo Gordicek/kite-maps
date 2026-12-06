@@ -61,7 +61,13 @@ private val frames = LruCache<PreviewLook, PreviewFrame>(12)
 private var libertyJson: String? = null
 
 @Composable
-internal fun RenderedMapPreview(palette: MapPalette, dark: Boolean, modifier: Modifier = Modifier, zoomOffset: Double = 0.0) {
+internal fun RenderedMapPreview(
+    palette: MapPalette,
+    dark: Boolean,
+    modifier: Modifier = Modifier,
+    zoomOffset: Double = 0.0,
+    fillContainer: Boolean = false,
+) {
     val context = LocalContext.current.applicationContext
     val settings = AppSettings
     val token = settings.activeMapboxToken.takeIf { settings.standardMap }
@@ -88,7 +94,9 @@ internal fun RenderedMapPreview(palette: MapPalette, dark: Boolean, modifier: Mo
     val holder = if (dark) Color(0xFF222A34) else Color(0xFFE6E8EB)
     val messageColor = guidanceInk(holder)
     val rendered = frame
-    Box(modifier.aspectRatio(WIDTH.toFloat() / HEIGHT).clip(RoundedCornerShape(18.dp)).background(holder), contentAlignment = Alignment.Center) {
+    val boxMod = if (fillContainer) modifier.clip(RoundedCornerShape(18.dp)).background(holder)
+        else modifier.aspectRatio(WIDTH.toFloat() / HEIGHT).clip(RoundedCornerShape(18.dp)).background(holder)
+    Box(boxMod, contentAlignment = Alignment.Center) {
         if (rendered != null) {
             val image = remember(rendered.bitmap) { rendered.bitmap.asImageBitmap() }
             Image(image, kt("Map preview of Olomouc", "Náhled mapy Olomouce"), Modifier.fillMaxSize(),

@@ -120,7 +120,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             return """["step",["zoom"],"",$z,["get","name"]]"""
         }
         fun ambientIconSize(scale: Double) =
-            """["step",["zoom"],${scale * 0.72},15,${scale * 0.85},17,${scale * 0.96}]"""
+            """["interpolate",["linear"],["zoom"],13,${scale * 0.70},15,${scale * 0.84},17.5,${scale * 0.98}]"""
         const val GOOGLE_UNREVIEWED = "kite-google-unreviewed"
         const val TRANSIT_STOPS = "kite-transit-stops"
         internal fun routeFillWidth(): String =
@@ -607,8 +607,14 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private var stopRequest: ViewRequest? = null
     private var stopRequestWide = false
     private var shownStopPins: StopPinKey? = null
-    private data class StopPinKey(val results: List<StopCandidate>,
-                                  val quotes: Map<String, FuelPrices.Quote>, val fuel: Boolean, val zoom: Int)
+    private data class StopPinKey(
+        val results: List<StopCandidate>,
+        val quotes: Map<String, FuelPrices.Quote>,
+        val detours: Map<String, Double>,
+        val fuel: Boolean,
+        val zoom: Int,
+        val badgeStyle: StopPinBadgeStyle,
+    )
     private val shownResultSelections = mutableMapOf<String, Feature?>()
     private val browsePinClusters = mutableMapOf<String, List<LatLng>>()
     private val stopPinClusters = mutableMapOf<String, List<LatLng>>()
@@ -1534,8 +1540,19 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         suspend fun publish(fresh: List<Place>, settled: Boolean, anchor: LatLng = center) {
             // ALWAYS merge against LIVE googlePlaces so concurrent tiles never wipe out newer destination POIs!
             val liveRetained = googlePlaces.takeUnless { previous?.driving != driving }.orEmpty()
+            val navLine = if (driving && AppSettings.navFuelSameSideOnly) model.mapNavigator?.route?.polyline else null
             val built = withContext(Dispatchers.Default) {
-                val visible = AmbientPlaces.merge(liveRetained, fresh, anchor, radius, poiLimit)
+                val merged = AmbientPlaces.merge(liveRetained, fresh, anchor, radius, poiLimit)
+                val visible = if (navLine != null && navLine.size >= 2) {
+                    val navCum = Geo.cumulative(navLine)
+                    merged.filter { p ->
+                        if (!FuelPrices.isStation(p)) true
+                        else {
+                            val proj = Geo.project(p.location, navLine, navCum)
+                            proj.offset > 350.0 || Geo.isSameSide(p.location, proj.side)
+                        }
+                    }
+                } else merged
                 val feats = buildAmbientFeatures(visible)
                 val names = if (settled && driving) AmbientPlaces.osmSuppressionNames(visible) else null
                 Triple(visible, feats, names)
@@ -1633,7 +1650,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     if (chunk.isNotEmpty()) found += chunk
                     val finished = batch == tileFetchTerms.lastIndex
                     val changed = found.size > latestCount
-                    if (!finished && (!changed || now() - publishedAt < 50L)) return@repeat
+                    if (!finished && (!changed || now() - publishedAt < 220L)) return@repeat
                     publishedAt = now()
                     latestCount = found.size
                     val liveCenter = lastPlaceViewportCenter ?: center
@@ -2641,17 +2658,34 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (style != null || scenery?.ready == true) renderStopPins(style)
     }
 
+    private fun stopCalloutMapBadge(
+        style: Style?, place: Place, price: String?, detourMin: Int?, selected: Boolean, isFuel: Boolean,
+    ): String = mapBadge(
+        style,
+        "kite-stop-callout-${badgeColors.hashCode()}-${place.id}-${price.hashCode()}-$detourMin-$selected-$isFuel",
+    ) {
+        MapIcons.stopCalloutBadge(place.name, place.rating, price, detourMin, selected, badgeColors, isFuel)
+    }
+
     private fun renderStopPins(style: Style?, zoom: Int = resultPinZoom()) {
         val search = model.stopSearch
         val results = search?.visibleResults.orEmpty()
         val selected = search?.selected?.place?.id.takeUnless { search?.overview == true }
         val quotes = search?.fuelQuotes.orEmpty()
+        val detours = search?.detours.orEmpty()
         val isFuel = search != null && (OutdoorData.kind(search.query) == "fuel" || FuelPrices.isFuelRequest(search.query))
-        val key = StopPinKey(results, quotes, isFuel, zoom)
+        val badgeStyle = AppSettings.stopPinBadgeStyle
+        val key = StopPinKey(results, quotes, detours, isFuel, zoom, badgeStyle)
         val activeIndex = results.indexOfFirst { it.place.id == selected }
         fun feature(index: Int, active: Boolean, rank: Int): Feature {
             val place = results[index].place
-            val icon = placeResultBadge(style, rank.toString(), active, resultIcon(place), fuelBubblePrice(place, quotes))
+            val price = fuelBubblePrice(place, quotes)
+            val detourMin = detours[place.id]?.let { kotlin.math.ceil(it / 60.0).toInt() }
+            val icon = when (badgeStyle) {
+                StopPinBadgeStyle.CALLOUT_CARD -> stopCalloutMapBadge(style, place, price, detourMin, active, isFuel)
+                StopPinBadgeStyle.COMPACT_PRICE -> placeResultBadge(style, rank.toString(), active, resultIcon(place), price)
+                StopPinBadgeStyle.CLASSIC_PIN -> placeResultBadge(style, rank.toString(), active, resultIcon(place), null)
+            }
             return point(place.location, mapOf("id" to place.id, "icon" to icon, "priority" to -index))
         }
         if (shownStopPins != key) {
@@ -2711,7 +2745,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             sel.add(point(destination, mapOf("id" to (target?.id ?: "destination"), "icon" to "pin-selected",
                 "anchor" to "bottom", "label" to (target?.name ?: "Your location"))))
         }
-        stops.forEachIndexed { i, stop -> sel.add(point(stop.location, mapOf("id" to "stop$i", "icon" to "pin-stop", "anchor" to "center", "label" to stop.name))) }
+        stops.forEachIndexed { i, stop ->
+            val stopIcon = if (stops.size >= 2 || model.lastOutingPlan != null) {
+                placeResultBadge(style, (i + 1).toString(), true, resultIcon(stop))
+            } else "pin-stop"
+            sel.add(point(stop.location, mapOf("id" to "stop$i", "icon" to stopIcon, "anchor" to "center", "label" to "${i + 1}. ${stop.name}")))
+        }
         origin?.let { sel.add(point(it, mapOf("id" to "origin", "icon" to "pin-origin", "anchor" to "center", "label" to ""))) }
         setShape(style, "vela-selected", sel)
     }
@@ -2796,7 +2835,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     private fun applyRouteTrim(alongMeters: Double?) {
         val trim = if (alongMeters == null || model.mapNavigator == null ||
-            model.navigatingStep != null || model.stopSearch != null || model.transitGuidance?.overviewing == true
+            model.navigatingStep != null || model.transitGuidance?.overviewing == true
         ) 0.0 else RouteTrim.trimFraction(alongMeters, activeRouteSliceStart, activeRouteSliceGeo, activeRouteSliceMerc)
         if (abs(trim - lastAppliedTrim) < 0.00003 && (trim > 0.0 || lastAppliedTrim == 0.0)) return
         lastAppliedTrim = trim

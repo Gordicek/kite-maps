@@ -1042,6 +1042,91 @@ object MapIcons {
         }
     }
 
+    fun stopCalloutBadge(
+        name: String,
+        rating: Double?,
+        price: String?,
+        detourMinutes: Int?,
+        selected: Boolean,
+        colors: BadgeColors,
+        isFuel: Boolean,
+    ): Bitmap {
+        val fill = if (selected) colors.accent else colors.surface
+        val titleInk = if (selected) colors.onAccent else colors.text
+        val subInk = if (selected) colors.onAccent.copyAlpha(0.86f) else colors.text.copyAlpha(0.72f)
+        val accentInk = if (selected) colors.onAccent else colors.accent
+        val titlePaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = titleInk
+            textSize = 13f
+            typeface = Typeface.create(calloutTypeface, Typeface.BOLD)
+        }
+        val subPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = subInk
+            textSize = 11.5f
+            typeface = calloutTypeface
+        }
+        val metaPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentInk
+            textSize = 11.5f
+            typeface = Typeface.create(calloutTypeface, Typeface.BOLD)
+        }
+        val title = android.text.TextUtils.ellipsize(name, titlePaint, 134f, android.text.TextUtils.TruncateAt.END).toString()
+        val line2Parts = buildList {
+            rating?.let { add("★ ${String.format(java.util.Locale.US, "%.1f", it)}") }
+            price?.let { add(it) }
+        }
+        val line2 = line2Parts.joinToString(" · ")
+        val detourLabel = detourMinutes?.let { "+$it min" }.orEmpty()
+        val textW = maxOf(
+            titlePaint.measureText(title),
+            if (line2.isNotEmpty()) subPaint.measureText(line2) else 0f,
+            if (detourLabel.isNotEmpty()) metaPaint.measureText(detourLabel) else 0f,
+        )
+        val iconCol = 22f
+        val width = (iconCol + textW + 22f).coerceIn(88f, 178f)
+        val hasLine2 = line2.isNotEmpty()
+        val hasDetour = detourLabel.isNotEmpty()
+        val boxH = when {
+            hasLine2 && hasDetour -> 52f
+            hasLine2 || hasDetour -> 40f
+            else -> 28f
+        }
+        val totalH = boxH + 10f
+        val glyph = if (isFuel) Icons.Filled.LocalGasStation else Icons.Filled.Place
+        return image(width, totalH) { canvas ->
+            val mid = width / 2f
+            val box = RectF(1.5f, 1.5f, width - 1.5f, boxH)
+            val pointer = Path().apply {
+                moveTo(mid - 6f, boxH - 1f)
+                lineTo(mid + 6f, boxH - 1f)
+                lineTo(mid, totalH - 1.5f)
+                close()
+            }
+            val shadow = paint(0x360A131C)
+            canvas.drawRoundRect(RectF(2.5f, 3f, width - 0.5f, boxH + 1.5f), 10f, 10f, shadow)
+            val borderPaint = paint(if (selected) colors.onAccent else colors.accent, Paint.Style.STROKE, if (selected) 2f else 1.4f)
+            val fillPaint = paint(fill)
+            canvas.drawRoundRect(box, 10f, 10f, borderPaint)
+            canvas.drawPath(pointer, borderPaint)
+            canvas.drawRoundRect(box, 10f, 10f, fillPaint)
+            canvas.drawPath(pointer, fillPaint)
+            drawIcon(canvas, glyph, RectF(8f, 8f, 23f, 23f), accentInk)
+            val tx = 27f
+            canvas.drawText(title, tx, 17.5f, titlePaint)
+            var y = 31.5f
+            if (hasLine2) {
+                canvas.drawText(line2, tx, y, subPaint)
+                y += 13.5f
+            }
+            if (hasDetour) {
+                canvas.drawText(detourLabel, tx, y, metaPaint)
+            }
+        }
+    }
+
+    private fun Int.copyAlpha(alpha: Float): Int =
+        (this and 0x00FFFFFF) or (((alpha.coerceIn(0f, 1f) * 255).toInt()) shl 24)
+
     fun streetCallout(name: String, fill: Int, ink: Int, border: Int): Bitmap {
         val text = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink

@@ -123,8 +123,9 @@ object WazeCameras {
             val kind = b[o + 10].toInt() and 0xFF; val kmh = b[o + 11].toInt() and 0xFF
             val number = (b[o + 12].toInt() and 0xFF) or ((b[o + 13].toInt() and 0xFF) shl 8)
             o += 16
-            // Only a plain speed camera, and only where the piece itself is: anything else isn't one.
-            if (kind != 2 || lat < south - 0.001 || lat > south + 0.011 || lng < west - 0.001 || lng > west + 0.011) continue
+            // Accept speed, average-speed, and red-light/speed combo cameras inside the tile bounds.
+            val isSpeedCamera = kind == 2 || (kind in setOf(0, 1, 3, 4) && kmh > 0)
+            if (!isSpeedCamera || lat < south - 0.001 || lat > south + 0.011 || lng < west - 0.001 || lng > west + 0.011) continue
             out.add(RoadCamera(-(tile.toLong() * 100_000 + number + 1), RoadCamera.Kind.SPEED, LatLng(lat, lng),
                 maxspeedKmh = if (kmh > 0) kmh.toDouble() else null))
         }

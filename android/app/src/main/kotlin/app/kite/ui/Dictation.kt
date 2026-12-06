@@ -38,13 +38,24 @@ private fun dictationIntent(): Intent =
             if (AppSettings.czechVoiceSearch) "cs-CZ" else AppSettings.language.locale.toLanguageTag())
         .putExtra(RecognizerIntent.EXTRA_PROMPT, kt("Say an address or place", "Vyslovte adresu nebo název místa"))
 
-internal class InlineDictation(private val context: Context, private val words: (String) -> Unit, private val error: () -> Unit) {
+internal class InlineDictation(
+    private val context: Context,
+    private val words: (String) -> Unit,
+    private val error: () -> Unit,
+    private val onErrorCode: ((Int) -> Unit)? = null,
+) {
     var listening by mutableStateOf(false)
+        private set
+    var partialText by mutableStateOf("")
+        private set
+    var rmsLevel by mutableFloatStateOf(0f)
         private set
     private var recognizer: SpeechRecognizer? = null
 
     fun start(preferOnDevice: Boolean = true) {
         cancel()
+        partialText = ""
+        rmsLevel = 0f
         try {
             val onDevice = preferOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
@@ -52,16 +63,25 @@ internal class InlineDictation(private val context: Context, private val words: 
                 onDevice ->
                     SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
                 SpeechRecognizer.isRecognitionAvailable(context) -> SpeechRecognizer.createSpeechRecognizer(context)
-                else -> { error(); return }
+                else -> { error(); onErrorCode?.invoke(SpeechRecognizer.ERROR_CLIENT); return }
             }
             recognizer = speech
             speech.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = Unit
                 override fun onBeginningOfSpeech() = Unit
-                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onRmsChanged(rmsdB: Float) {
+                    if (recognizer === speech) rmsLevel = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                }
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = Unit
-                override fun onPartialResults(partialResults: Bundle?) = Unit
+                override fun onEndOfSpeech() {
+                    if (recognizer === speech) rmsLevel = 0f
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (recognizer !== speech) return
+                    val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()?.trim()
+                    if (!partial.isNullOrEmpty()) partialText = partial
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
                 override fun onError(errorCode: Int) {
                     if (recognizer !== speech) return
@@ -70,7 +90,7 @@ internal class InlineDictation(private val context: Context, private val words: 
                         start(preferOnDevice = false)
                     } else {
                         cancel()
-                        error()
+                        onErrorCode?.invoke(errorCode) ?: error()
                     }
                 }
                 override fun onResults(results: Bundle?) {
@@ -78,14 +98,17 @@ internal class InlineDictation(private val context: Context, private val words: 
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()?.trim()
                     cancel()
-                    if (!text.isNullOrEmpty()) words(text) else error()
+                    if (!text.isNullOrEmpty()) words(text) else (onErrorCode?.invoke(SpeechRecognizer.ERROR_NO_MATCH) ?: error())
                 }
             })
             listening = true
-            speech.startListening(dictationIntent())
+            val intent = dictationIntent().apply {
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            }
+            speech.startListening(intent)
         } catch (_: RuntimeException) {
             cancel()
-            error()
+            onErrorCode?.invoke(SpeechRecognizer.ERROR_CLIENT) ?: error()
         }
     }
 
@@ -93,6 +116,7 @@ internal class InlineDictation(private val context: Context, private val words: 
         val speech = recognizer
         recognizer = null
         listening = false
+        rmsLevel = 0f
         speech?.cancel()
         speech?.destroy()
     }

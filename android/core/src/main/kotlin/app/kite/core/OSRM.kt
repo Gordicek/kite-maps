@@ -52,14 +52,21 @@ object OSRM {
     /** Compares each stop between two nearby points on the planned route using the current travel mode. */
     suspend fun detours(
         entries: List<LatLng>, places: List<LatLng>, rejoin: List<LatLng>, mode: TravelMode,
+        entryBearings: List<Double?>? = null,
     ): List<Double?>? {
         val n = places.size
         if (n == 0 || entries.size != n || rejoin.size != n) return emptyList()
         val coords = (entries + places + rejoin).joinToString(";") { "${it.lng.plain()},${it.lat.plain()}" }
         val sources = (0 until 2 * n).joinToString(";")
         val destinations = (n until 3 * n).joinToString(";")
+        val bearingsParam = entryBearings?.takeIf { it.size == n }?.let { bList ->
+            val parts = bList.map { b -> b?.let { "${Math.floorMod(it.roundToInt(), 360)},45" }.orEmpty() } +
+                List(n) { "" } +
+                bList.map { b -> b?.let { "${Math.floorMod(it.roundToInt(), 360)},45" }.orEmpty() }
+            "&bearings=" + parts.joinToString(";")
+        }.orEmpty()
         val url = "https://routing.openstreetmap.de/${mode.osrmBackend}/table/v1/${mode.osrmProfile}/$coords" +
-            "?sources=$sources&destinations=$destinations&annotations=duration"
+            "?sources=$sources&destinations=$destinations&annotations=duration$bearingsParam"
         return try {
             val r = Http.get(url, mapOf("User-Agent" to userAgent), client)
             if (r.ok) parseDetours(r.body, n, individualEntries = true) else null
@@ -210,13 +217,15 @@ object OSRM {
                         exitCode = banner?.exitCode ?: signs.number,
                     )
                     man.lanes = lanes(step)
+                    // Fallback to the approach intersection at the end of the previous step (e.g., traffic-light stop line before a left/right turn).
+                    if (man.lanes.isEmpty() && si > 0 && type != "arrive" && type != "depart" && type != "exit roundabout" && type != "exit rotary") {
+                        steps[si - 1]["intersections"].asMaps()?.lastOrNull()?.let { prevInt ->
+                            val direct = intersectionLanes(prevInt)
+                            man.lanes = if (direct.isNotEmpty()) direct else approachLanes(prevInt, at, modifier, Geo.drivesOnLeft(at))
+                        }
+                    }
                     man.exit = exit
                     if (type == "roundabout" || type == "rotary") {
-                        if (man.lanes.isEmpty() && si > 0) {
-                            steps[si - 1]["intersections"].asMaps()?.lastOrNull()?.let {
-                                man.lanes = approachLanes(it, at, modifier, Geo.drivesOnLeft(at))
-                            }
-                        }
                         val exitStep = steps.getOrNull(si + 1)?.takeIf {
                             it["maneuver"].asMap()?.get("type") in setOf("exit roundabout", "exit rotary")
                         }
@@ -597,11 +606,12 @@ object Directions {
         avoidHighways: Boolean = false, avoidTolls: Boolean = false,
         useGoogle: Boolean = true, via: List<LatLng> = emptyList(), heading: Double? = null,
         alternatives: Boolean = false, mapboxToken: String? = null, engine: RouteEngine = RouteEngine.AUTO,
+        departAtIso: String? = null,
     ): Result = withContext(Dispatchers.Default) {
         if (engine == RouteEngine.GOOGLE && !useGoogle) return@withContext Result(emptyList(), "Google routing is disabled.")
         suspend fun mapbox(): List<Route> {
             val token = mapboxToken ?: return emptyList()
-            return MapboxDirections.routes(a, b, via, heading, avoidHighways, avoidTolls, alternatives, token, mode)
+            return MapboxDirections.routes(a, b, via, heading, avoidHighways, avoidTolls, alternatives, token, mode, departAtIso)
                 .filter { reaches(it.polyline, a, b) }
         }
         fun finish(routes: List<Route>) = routes.map { StepMerge.tidy(it.maneuvers); Roundabouts.settle(it) }
