@@ -660,6 +660,7 @@ fun FullScreenDialog(onDismiss: () -> Unit, dismissOnBack: Boolean = true, conte
                 w.setBackgroundDrawableResource(android.R.color.transparent)
                 w.setDimAmount(0f)
                 androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
+                androidx.core.view.ViewCompat.requestApplyInsets(w.decorView)
                 if (android.os.Build.VERSION.SDK_INT >= 30) w.attributes = w.attributes.apply {
                     layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 } else if (android.os.Build.VERSION.SDK_INT >= 28) w.attributes = w.attributes.apply {

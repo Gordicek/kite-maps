@@ -268,6 +268,9 @@ class KiteMapSurface(
         val target = touchTarget ?: return
         if (target === standard) scenery.touch(event)
         target.dispatchTouchEvent(event)
+        if (target !== standard && (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)) {
+            post { kite.onClassicTouchReleased() }
+        }
     }
 
     private fun clearMapTouch() {

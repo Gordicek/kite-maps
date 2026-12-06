@@ -669,10 +669,14 @@ class AppModel {
         if (openNowOnly) r = r.filter { it.openNow == true }
         if (rating4Only) r = r.filter { (it.rating ?: 0.0) >= 4 }
         priceFilter?.let { lvl -> r = r.filter { it.priceLevel == lvl } }
+        val distAnchor = userLatLng ?: searchCenter
         when (sort) {
             SortMode.RELEVANCE -> r
-            SortMode.DISTANCE -> r.sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
-            SortMode.RATING -> r.sortedByDescending { it.rating ?: 0.0 }
+            SortMode.DISTANCE -> r.sortedBy { it.distanceMeters ?: distAnchor?.distanceTo(it.location) ?: Double.MAX_VALUE }
+            SortMode.RATING -> r.sortedWith(
+                compareByDescending<Place> { it.rating ?: -1.0 }
+                    .thenByDescending { it.reviewCount ?: 0 },
+            )
             SortMode.PRICE_LOW -> r.sortedWith(
                 compareBy<Place> { it.priceSortValue == null }
                     .thenBy { it.priceSortValue ?: Double.MAX_VALUE }
@@ -680,7 +684,7 @@ class AppModel {
             )
             SortMode.PRICE_HIGH -> r.sortedWith(
                 compareBy<Place> { it.priceSortValue == null }
-                    .thenByDescending { it.priceSortValue ?: Double.MIN_VALUE }
+                    .thenByDescending { it.priceSortValue ?: -Double.MAX_VALUE }
                     .thenByDescending { it.priceLevel ?: Int.MIN_VALUE },
             )
         }
@@ -1854,7 +1858,9 @@ class AppModel {
                     searchStopsInternal(q, named, parking, draft = false, maxDetour, assistant)
                     return@launch
                 }
-                val needTimes = limit != null
+                val isFuel = !parking && (FuelPrices.isFuelRequest(q) ||
+                    (results.isNotEmpty() && results.count { FuelPrices.isStation(it.place) } >= max(1, results.size / 2)))
+                val needTimes = limit != null || isFuel
                 suspend fun estimateTimes(): Map<String, Double> {
                     if (parking || route == null || span <= 0) return emptyMap()
                     val distance = when (route.mode) {
@@ -1874,9 +1880,48 @@ class AppModel {
                         seconds?.let { candidate.place.id to it }
                     }.toMap()
                 }
-                val times = if (needTimes || (assistant != null && !parking)) estimateTimes() else emptyMap()
-                val eligible = results.filter { limit == null || (times[it.place.id]?.let { seconds -> seconds <= limit * 60 } == true) }
-                    .let { if (limit == null) it else it.sortedBy { candidate -> times[candidate.place.id] } }
+                val (times, initialFuelQuotes) = coroutineScope {
+                    val timesJob = async {
+                        if (needTimes || (assistant != null && !parking)) estimateTimes() else emptyMap()
+                    }
+                    val fuelJob = async {
+                        if (!isFuel) emptyMap()
+                        else withTimeoutOrNull(5_500) {
+                            FuelPrices.quotes(results.map { it.place })
+                        }.orEmpty()
+                    }
+                    timesJob.await() to fuelJob.await()
+                }
+                val enrichedResults = if (initialFuelQuotes.isEmpty()) results else results.map { candidate ->
+                    val quote = initialFuelQuotes[candidate.place.id]
+                    val liveLabel = quote?.labels?.joinToString(" · ")
+                    if (liveLabel != null) candidate.copy(place = candidate.place.copy(fuelPrice = liveLabel)) else candidate
+                }
+                val eligible = enrichedResults
+                    .filter { limit == null || (times[it.place.id]?.let { seconds -> seconds <= limit * 60 } == true) }
+                    .let { list ->
+                        when {
+                            isFuel -> {
+                                val knownPrices = list.mapNotNull { FuelPrices.cheapestPrice(initialFuelQuotes[it.place.id], it.place.fuelPrice) }
+                                val medianPrice = knownPrices.sorted().let { sorted ->
+                                    if (sorted.isEmpty()) 36.0 else sorted[sorted.size / 2]
+                                }
+                                // Composite score (lower is better): real live price + detour penalty + closed penalty - rating bonus.
+                                list.sortedWith(
+                                    compareBy<StopCandidate> { c ->
+                                        val price = FuelPrices.cheapestPrice(initialFuelQuotes[c.place.id], c.place.fuelPrice)
+                                        val effectivePrice = price ?: (medianPrice + 2.8)
+                                        val detourMin = (times[c.place.id] ?: (c.offset / 12.0)).coerceAtLeast(0.0) / 60.0
+                                        val closedPenalty = if (c.place.openNow == false) 8.0 else 0.0
+                                        val ratingBonus = ((c.place.rating ?: 4.0) - 3.5).coerceIn(-1.0, 1.5) * 0.45
+                                        effectivePrice + detourMin * 0.45 + closedPenalty - ratingBonus
+                                    }.thenBy { times[it.place.id] ?: Double.MAX_VALUE }
+                                )
+                            }
+                            limit != null -> list.sortedBy { candidate -> times[candidate.place.id] }
+                            else -> list
+                        }
+                    }
                 val toRank = if (assistant == null) eligible else eligible.take(18)
                 val matches = if (assistant == null || toRank.isEmpty()) emptyList() else try {
                     withTimeoutOrNull(8_500) {
@@ -1900,11 +1945,11 @@ class AppModel {
                 val first = ordered.firstOrNull().takeIf { route != null && !parking }
                 stopSearch = search.copy(loading = false, results = ordered,
                     selected = first,
-                    detours = times, maxDetour = limit, reasons = reasons,
+                    detours = times, fuelQuotes = initialFuelQuotes, maxDetour = limit, reasons = reasons,
                     detoursUnavailable = limit != null && results.isNotEmpty() && times.isEmpty())
                 first?.let(::showStopPin)
-                if (!parking) launch {
-                    val prices = FuelPrices.ukQuotes(ordered.map { it.place })
+                if (!parking && !isFuel) launch {
+                    val prices = FuelPrices.quotes(ordered.map { it.place })
                     if (prices.isNotEmpty()) stopSearch?.takeIf { it.id == search.id }?.let {
                         stopSearch = it.copy(fuelQuotes = prices)
                     }

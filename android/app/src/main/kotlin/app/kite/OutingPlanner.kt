@@ -21,6 +21,8 @@ internal object OutingPlanner {
         val finish: Place?,
         val visits: List<AssistantOuting.Candidate>,
         val candidatePool: List<Place> = emptyList(),
+        val intro: String = "",
+        val tips: List<String> = emptyList(),
     ) {
         fun points(): List<Place> = listOf(start) + visits.map { it.place } + listOfNotNull(finish)
     }
@@ -127,21 +129,21 @@ internal object OutingPlanner {
             result
         }
         if (places.isEmpty()) throw Unavailable(Problem.NO_PLACES)
-        val chosen = try {
-            withTimeoutOrNull(16_000) {
-                AssistantOuting.choose(profile, input, places, start, request, finish, language)
-            }.orEmpty()
+        val selection = try {
+            withTimeoutOrNull(18_000) {
+                AssistantOuting.chooseWithGuide(profile, input, places, start, request, finish, language)
+            } ?: AssistantOuting.Selection(emptyList())
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            emptyList()
+            AssistantOuting.Selection(emptyList())
         }
         val fallback = options.mapNotNull { list -> list.firstOrNull { it in places } }.distinctBy { it.id }
-        val suggested = chosen.ifEmpty {
+        val suggested = selection.stops.ifEmpty {
             (fallback + places).distinctBy { it.id }.take(3).map { AssistantOuting.Candidate(it, 35) }
         }
         val title = area?.name ?: request.area ?: kt("Day trip", "Jednodenní výlet")
-        return Draft(title, request, start, finish, suggested, candidatePool = places)
+        return Draft(title, request, start, finish, suggested, candidatePool = places, intro = selection.intro, tips = selection.tips)
     }
 
     /** Conversational follow-up edit of an existing outing draft (e.g. "keep the castle, swap museum for lunch"). */
@@ -174,11 +176,16 @@ internal object OutingPlanner {
             }
         } else emptyList()
         val pool = (draft.candidatePool + extra).distinctBy { it.id }
-        val updated = withTimeoutOrNull(16_000) {
-            AssistantOuting.refine(profile, instruction, draft.visits, pool, draft.start, draft.request, draft.finish, language)
-        }.orEmpty()
-        if (updated.isEmpty()) throw Unavailable(Problem.NO_PLACES)
-        return draft.copy(visits = updated, candidatePool = pool)
+        val updated = withTimeoutOrNull(18_000) {
+            AssistantOuting.refineWithGuide(profile, instruction, draft.visits, pool, draft.start, draft.request, draft.finish, language)
+        } ?: AssistantOuting.Selection(emptyList())
+        if (updated.stops.isEmpty()) throw Unavailable(Problem.NO_PLACES)
+        return draft.copy(
+            visits = updated.stops,
+            candidatePool = pool,
+            intro = updated.intro.ifBlank { draft.intro },
+            tips = updated.tips.ifEmpty { draft.tips },
+        )
     }
 
     private suspend fun resolve(name: String, center: LatLng, source: SearchSource, span: Double): Place? {

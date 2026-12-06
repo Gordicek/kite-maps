@@ -22,6 +22,19 @@ object FuelPrices {
     fun isFuelRequest(query: String): Boolean = request.containsMatchIn(Place.fold(query))
 
     data class Quote(val labels: List<String>, val updatedSeconds: Long, val isRegionalAverage: Boolean = false)
+
+    private val priceNumber = Regex("""(\d+(?:[.,]\d+)?)""")
+
+    /** Extracts the lowest numeric fuel price from live [quote] labels or a Google fallback label. */
+    fun cheapestPrice(quote: Quote?, fallbackLabel: String? = null): Double? {
+        val sources = quote?.labels?.takeIf { it.isNotEmpty() } ?: listOfNotNull(fallbackLabel)
+        return sources.mapNotNull { label ->
+            // Skip octane numbers like "95", "98", "E10", "B7" by stripping common fuel-type prefixes first.
+            val cleaned = label.replace(Regex("""\b(?:Natural|BA|N|E|B)\s*\d+\b""", RegexOption.IGNORE_CASE), "")
+            priceNumber.find(cleaned)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
+                ?.takeIf { it > 0.5 && it < 500.0 }
+        }.minOrNull()
+    }
     internal data class Station(
         val position: LatLng,
         val quote: Quote,
@@ -494,12 +507,12 @@ object FuelPrices {
         val hasOno = candidates.any { "ono" in Place.fold(it.name) }
         val minTtl = if (forceRefresh) 2 * 60L else 30 * 60L
 
-        // Cluster candidates into at most 3 spatial tiles (radius 10 km covers ~20 km diameter each).
+        // Cluster candidates into at most 6 spatial tiles (radius 10 km covers ~20 km diameter each) so highway corridors get full coverage.
         val tileAnchors = mutableListOf<LatLng>()
         for (p in candidates) {
             if (tileAnchors.none { it.distanceTo(p.location) <= 8_000.0 }) {
                 tileAnchors += p.location
-                if (tileAnchors.size >= 3) break
+                if (tileAnchors.size >= 6) break
             }
         }
 

@@ -40,10 +40,27 @@ internal fun StopResultsPanel(
     close: () -> Unit, overview: () -> Unit, showOnMap: (StopCandidate) -> Unit,
 ) {
     var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var fuelSort by rememberSaveable(search.id) { mutableStateOf("best") }
     val onlyOpen = search.onlyOpen
-    val numbered = remember(search.results, onlyOpen) {
+    val isFuelSearch = remember(search.query, search.results) {
+        FuelPrices.isFuelRequest(search.query) || search.results.any { FuelPrices.isStation(it.place) }
+    }
+    val numbered = remember(search.results, onlyOpen, fuelSort, search.fuelQuotes, search.detours) {
         val visibleIds = search.visibleResults.mapTo(HashSet()) { it.place.id }
-        search.results.withIndex().filter { it.value.place.id in visibleIds }
+        val base = search.results.withIndex().filter { it.value.place.id in visibleIds }
+        when (if (isFuelSearch) fuelSort else "best") {
+            "cheapest" -> base.sortedWith(
+                compareBy<IndexedValue<StopCandidate>> {
+                    FuelPrices.cheapestPrice(search.fuelQuotes[it.value.place.id], it.value.place.fuelPrice) ?: Double.MAX_VALUE
+                }.thenBy { search.detours[it.value.place.id] ?: Double.MAX_VALUE }
+            )
+            "nearest" -> base.sortedWith(
+                compareBy<IndexedValue<StopCandidate>> {
+                    search.detours[it.value.place.id] ?: (it.value.offset / 12.0)
+                }.thenBy { it.value.ahead ?: Double.MAX_VALUE }
+            )
+            else -> base
+        }
     }
 
     BottomSheet(detent, setDetent, height, peekHeight = 104.dp, topClearance = 68.dp, opaque = true, allowPeek = false, edgeToEdge = true,
@@ -64,8 +81,17 @@ internal fun StopResultsPanel(
                 }
                 TextButton(overview) { Text(localizeLabel("Map")) }
             }
-            if (detent != SheetDetent.PEEK) Box(Modifier.padding(start = 16.dp, top = 5.dp, bottom = 8.dp)) {
+            if (detent != SheetDetent.PEEK) FlowRow(
+                Modifier.padding(start = 16.dp, end = 16.dp, top = 5.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 FilterChipLabel("Open now", onlyOpen, menu = false) { setOnlyOpen(!onlyOpen) }
+                if (isFuelSearch) {
+                    FilterChipLabel(kt("Best", "Nejlepší"), fuelSort == "best", menu = false) { fuelSort = "best" }
+                    FilterChipLabel(kt("Cheapest", "Nejlevnější"), fuelSort == "cheapest", menu = false) { fuelSort = "cheapest" }
+                    FilterChipLabel(kt("Smallest detour", "Nejmenší zajížďka"), fuelSort == "nearest", menu = false) { fuelSort = "nearest" }
+                }
             }
         }, content = {
             if (detent != SheetDetent.PEEK) LazyColumn(
@@ -210,15 +236,19 @@ private fun StopResultDetails(
         }
         summary?.let { Text(it, fontSize = KType.footnote, color = primaryText, maxLines = 4, overflow = TextOverflow.Ellipsis) }
         if (FuelPrices.isStation(place)) {
-            val value = ukQuote?.labels?.joinToString(" · ") ?: price ?: "Price unavailable"
+            val value = ukQuote?.labels?.joinToString(" · ") ?: price ?: kt("Price unavailable", "Cena nedostupná")
+            val isUkQuote = ukQuote != null && ukQuote.labels.any { it.contains("p/l", ignoreCase = true) || it.contains("£") }
+            val dateStr = ukQuote?.let {
+                java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(it.updatedSeconds * 1000))
+            }
             val source = when {
-                ukQuote != null -> "UK Fuel Finder · " + java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
-                    .format(java.util.Date(ukQuote.updatedSeconds * 1000))
-                price != null -> "Reported by Google Maps"
+                isUkQuote -> "UK Fuel Finder · $dateStr"
+                ukQuote != null -> kt("Live fuel prices · $dateStr", "Živé ceny paliv · $dateStr")
+                price != null -> kt("Reported by Google Maps", "Z Google Maps")
                 else -> null
             }
             PlaceInfoCard(Icons.Filled.LocalGasStation, "Fuel prices", listOfNotNull(value, source).joinToString("\n"))
-            if (ukQuote != null) Text("Contains public sector information licensed under the Open Government Licence v3.0.",
+            if (isUkQuote) Text("Contains public sector information licensed under the Open Government Licence v3.0.",
                 fontSize = KType.caption2, color = secondaryText)
         }
         place.address?.let { PlaceInfoCard(Icons.Outlined.Place, "Address", it) }

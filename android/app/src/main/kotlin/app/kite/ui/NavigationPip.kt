@@ -307,12 +307,12 @@ internal fun PipStudio(close: () -> Unit) {
             ) {
                 Box(
                     Modifier
-                        .width(if (wide) 264.dp else 156.dp)
-                        .aspectRatio(if (wide) 1.62f else 0.68f)
-                        .shadow(10.dp, RoundedCornerShape(20.dp))
-                        .clip(RoundedCornerShape(20.dp))
+                        .width(if (wide) 224.dp else 136.dp)
+                        .aspectRatio(if (wide) 1.62f else 0.72f)
+                        .shadow(10.dp, RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(interfaceSurface)
-                        .border(1.5.dp, interfaceAccent.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
+                        .border(1.5.dp, interfaceAccent.copy(alpha = 0.45f), RoundedCornerShape(18.dp)),
                 ) {
                     RenderedMapPreview(mapPalette(dark), dark, Modifier.fillMaxSize())
                     // Authentic mini route line & vehicle chevron so preview reflects real driving PiP
@@ -380,7 +380,10 @@ internal fun PipStudio(close: () -> Unit) {
             Column(
                 Modifier
                     .weight(1f)
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -490,7 +493,7 @@ internal fun PipStudio(close: () -> Unit) {
                         )
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(64.dp))
             }
         }
     }

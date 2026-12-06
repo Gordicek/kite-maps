@@ -37,6 +37,7 @@ internal object AmbientPlacesCache {
         val places: List<Place>,
         val fresh: Boolean,
         val hasSecondary: Boolean = false,
+        val localPrimary: Boolean = false,
     )
 
     private data class Entry(
@@ -178,27 +179,32 @@ internal object AmbientPlacesCache {
         val exactKey = cellKey(center, zoomBucket)
         synchronized(lock) {
             if (!loaded) ensureLoaded(context)
-            val exact = entries[exactKey]?.takeIf { now - it.savedAt <= MAX_AGE_MS }
+            val exact = entries[exactKey]?.takeIf { now - it.savedAt <= MAX_AGE_MS && it.places.isNotEmpty() }
             val nearby = entries.values.mapNotNull { entry ->
-                if (now - entry.savedAt > MAX_AGE_MS) return@mapNotNull null
+                if (now - entry.savedAt > MAX_AGE_MS || entry.places.isEmpty()) return@mapNotNull null
                 val distance = LatLng(entry.lat, entry.lng).distanceTo(center)
-                val cellRadius = maxOf(entry.spanM * 0.65, maxDistanceMeters)
+                val cellRadius = maxOf(entry.spanM * 0.60, maxDistanceMeters)
                 entry.takeIf { distance <= cellRadius }?.let { it to distance }
             }.sortedBy { it.second }.take(9)
             if (nearby.isEmpty() && exact == null) return null
-            val closest = exact ?: nearby.first().first
-            val closestDist = if (exact != null) 0.0 else nearby.first().second
-            val isFreshTime = now - closest.savedAt <= FRESH_MS
-            val isFreshGeo = exact != null || closestDist <= closest.spanM * 0.42
-            val hasSec = exact?.hasSecondary == true || nearby.any { it.first.hasSecondary && it.second <= it.first.spanM * 0.42 }
-            val covered = isFreshTime && isFreshGeo && (!needSecondary || hasSec)
+            // Freshness requires a SAME-zoomBucket entry genuinely close to the current center
+            // (never a 4km-away neighboring town's z13 entry or opposite tile corner!).
+            val sameBucketClosest = nearby.firstOrNull { it.first.zoomBucket == zoomBucket }
+            val exactClose = exact?.takeIf { LatLng(it.lat, it.lng).distanceTo(center) <= minOf(it.spanM * 0.30, 1_100.0) }
+            val freshAnchor = exactClose ?: sameBucketClosest?.takeIf { (e, d) ->
+                d <= minOf(e.spanM * 0.28, 1_100.0)
+            }?.first
+            val isFreshTime = freshAnchor != null && (now - freshAnchor.savedAt <= FRESH_MS)
+            val hasSec = freshAnchor?.hasSecondary == true
+            val localPrimary = isFreshTime && freshAnchor.places.size >= 6
+            val covered = isFreshTime && (!needSecondary || hasSec)
             val merged = buildList {
                 if (exact != null) addAll(exact.places)
                 for ((e, _) in nearby) {
                     if (e !== exact) addAll(e.places)
                 }
             }.distinctBy(Place::id)
-            return Hit(merged, fresh = covered, hasSecondary = hasSec)
+            return Hit(merged, fresh = covered, hasSecondary = hasSec, localPrimary = localPrimary)
         }
     }
 
@@ -213,9 +219,11 @@ internal object AmbientPlacesCache {
         spanM: Double = 3_800.0,
         hasSecondary: Boolean = false,
     ) {
+        // NEVER cache empty results — transient network/429 failures must be retried on next pan!
+        val trimmed = places.asSequence().filter { it.location.isWebMercatorCoordinate() }.take(MAX_PLACES_PER_CELL).toList()
+        if (trimmed.isEmpty()) return
         val key = cellKey(center, zoomBucket)
         val now = System.currentTimeMillis()
-        val trimmed = places.asSequence().filter { it.location.isWebMercatorCoordinate() }.take(MAX_PLACES_PER_CELL).toList()
         synchronized(lock) {
             if (!loaded) ensureLoaded(context)
             val existing = entries[key]
@@ -267,8 +275,7 @@ internal object AmbientPlacesCache {
     }
 
     /** Silently prefetches Google POIs around a target location (e.g., chosen destination or search target). */
-    suspend fun prefetch(context: Context, target: LatLng, spanM: Double = 3_600.0) {
-        val zoomBucket = zoomBucket(14.5)
+    suspend fun prefetch(context: Context, target: LatLng, spanM: Double = 3_600.0, zoomBucket: Int = 14) {
         if (lookupSync(context, target, zoomBucket, 600.0)?.fresh == true) return
         val terms = listOf("places", "restaurants", "coffee", "shops")
         val found = coroutineScope {
@@ -278,9 +285,9 @@ internal object AmbientPlacesCache {
                 }
             }.awaitAll().flatten()
         }
-        val merged = if (found.isNotEmpty()) {
-            AmbientPlaces.merge(emptyList(), found, target, spanM * 0.9, MAX_PLACES_PER_CELL)
-        } else emptyList()
-        put(context, target, zoomBucket, merged, spanM, hasSecondary = false)
+        if (found.isNotEmpty()) {
+            val merged = AmbientPlaces.merge(emptyList(), found, target, spanM * 0.9, MAX_PLACES_PER_CELL)
+            put(context, target, zoomBucket, merged, spanM, hasSecondary = false)
+        }
     }
 }

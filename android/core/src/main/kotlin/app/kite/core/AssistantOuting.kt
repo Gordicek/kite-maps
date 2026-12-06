@@ -12,6 +12,7 @@ object AssistantOuting {
     data class Request(val area: String?, val start: String?, val finish: String?, val mode: TravelMode,
                        val departure: LocalDateTime, val budgetMinutes: Int, val terms: List<String>, val loop: Boolean)
     data class Candidate(val place: Place, val visitMinutes: Int, val reason: String = "")
+    data class Selection(val stops: List<Candidate>, val intro: String = "", val tips: List<String> = emptyList())
     enum class Opening { OPEN, CLOSED, UNKNOWN }
 
     suspend fun understand(profile: AiProfile, input: String, locale: String, now: LocalDateTime): Request {
@@ -54,7 +55,17 @@ object AssistantOuting {
         request: Request? = null,
         finish: Place? = null,
         language: String = "en",
-    ): List<Candidate> {
+    ): List<Candidate> = chooseWithGuide(profile, input, places, start, request, finish, language).stops
+
+    suspend fun chooseWithGuide(
+        profile: AiProfile,
+        input: String,
+        places: List<Place>,
+        start: Place,
+        request: Request? = null,
+        finish: Place? = null,
+        language: String = "en",
+    ): Selection {
         val rows = places.mapIndexed { index, p ->
             buildMap<String, Any?> {
                 put("index", index)
@@ -84,14 +95,17 @@ object AssistantOuting {
             put("candidates", rows)
         }
         val raw = MapAssistant.ask(profile, """
-            You are an expert trip planner. Choose and order 2–5 best stops for this day trip from the supplied candidates.
-            Return ONLY {"stops":[{"index":0,"visitMinutes":45,"reason":"short concrete reason in $language"}]}.
+            You are an enthusiastic, knowledgeable local travel guide planning one effortless day trip in $language.
+            Choose and order 2–5 best stops from the supplied candidates.
+            Return ONLY JSON:
+            {"intro":"2–3 natural, engaging local-guide sentences introducing this trip, its vibe, and why these stops flow well together",
+             "tips":["practical tip 1 (parking, timing, food, or atmosphere)","practical tip 2","practical tip 3"],
+             "stops":[{"index":0,"visitMinutes":45,"reason":"vivid, concrete 1–2 sentence reason in $language"}]}
             Use lat/lng to create a smooth, geographically coherent route from start toward finish (no unnecessary backtracking).
             Respect budgetMinutes (leave enough time for travel between stops) and avoid places whose opening hours show they are closed.
-            Prefer highly rated, notable places matching the user's request and give a concrete 1-sentence reason per stop in $language.
-            Do not invent places or indices outside the candidates list.
+            Prefer highly rated, notable places matching the user's request. Do not invent places or indices outside the candidates list.
         """.trimIndent(), payload)
-        return parseStops(raw, places)
+        return parseSelection(raw, places)
     }
 
     suspend fun refine(
@@ -103,7 +117,18 @@ object AssistantOuting {
         request: Request,
         finish: Place?,
         language: String,
-    ): List<Candidate> {
+    ): List<Candidate> = refineWithGuide(profile, instruction, currentStops, pool, start, request, finish, language).stops
+
+    suspend fun refineWithGuide(
+        profile: AiProfile,
+        instruction: String,
+        currentStops: List<Candidate>,
+        pool: List<Place>,
+        start: Place,
+        request: Request,
+        finish: Place?,
+        language: String,
+    ): Selection {
         val allPlaces = (currentStops.map { it.place } + pool).distinctBy { it.id }
         val currentSummary = currentStops.mapIndexed { i, c ->
             mapOf("order" to i, "index" to allPlaces.indexOfFirst { it.id == c.place.id }, "name" to c.place.name, "visitMinutes" to c.visitMinutes)
@@ -133,13 +158,24 @@ object AssistantOuting {
             put("candidates", rows)
         }
         val raw = MapAssistant.ask(profile, """
-            Edit the existing day trip according to the user's follow-up instruction.
+            Edit the existing day trip according to the user's follow-up instruction in $language.
             Keep stops the user wants to keep, remove stops they want to skip, and add/swap stops from candidates as requested.
             Maintain a geographically coherent order using lat/lng and stay within budgetMinutes.
-            Return ONLY {"stops":[{"index":0,"visitMinutes":40,"reason":"short concrete reason in $language"}]}.
+            Return ONLY JSON:
+            {"intro":"2–3 engaging sentences summarizing the updated trip and what changed",
+             "tips":["practical tip 1","practical tip 2"],
+             "stops":[{"index":0,"visitMinutes":40,"reason":"vivid, concrete 1–2 sentence reason in $language"}]}
             Use only valid indices from candidates.
         """.trimIndent(), payload)
-        return parseStops(raw, allPlaces)
+        return parseSelection(raw, allPlaces)
+    }
+
+    internal fun parseSelection(raw: Map<String, Any?>, places: List<Place>): Selection {
+        val stops = parseStops(raw, places)
+        val intro = (raw["intro"] as? String).orEmpty().trim().take(600)
+        val tips = raw["tips"].asList().orEmpty().filterIsInstance<String>()
+            .map { it.trim().take(220) }.filter(String::isNotBlank).distinct().take(4)
+        return Selection(stops, intro, tips)
     }
 
     internal fun parseStops(raw: Map<String, Any?>, places: List<Place>): List<Candidate> =
@@ -147,7 +183,7 @@ object AssistantOuting {
             val idx = item["index"].num()?.takeIf { it % 1.0 == 0.0 && it in 0.0..places.lastIndex.toDouble() }?.toInt()
                 ?: return@mapNotNull null
             val minutes = item["visitMinutes"].num()?.takeIf(Double::isFinite)?.roundToInt()?.coerceIn(5, 180) ?: 30
-            val reason = (item["reason"] as? String).orEmpty().trim().take(180)
+            val reason = (item["reason"] as? String).orEmpty().trim().take(260)
             Candidate(places[idx], minutes, reason)
         }.distinctBy { it.place.id }.take(6)
 

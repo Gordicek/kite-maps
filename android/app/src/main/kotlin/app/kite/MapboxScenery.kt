@@ -623,7 +623,10 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     lastHeading = state.bearing
                     kite.noteVisibleHeading(state.bearing)
                 }
-                if (now - compassWriteAt < 600L) return@subscribeCameraChangedCoalesced
+                val centerNow = state.center.kite()
+                if (now - compassWriteAt < 600L && compassWriteCenter?.let { it.distanceTo(centerNow) < 15.0 } == true) {
+                    return@subscribeCameraChangedCoalesced
+                }
                 if (viewportMoving) {
                     if (cameraEase == null && movingFromTouch) kite.prefetchViewportPlaces(state.center.kite(), state.zoom, moving = true)
                     if (!model.glide.mapTouched && cameraEase == null) scheduleViewportSettled(mapView)
@@ -1206,10 +1209,13 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .padding(EdgeInsets(padding[1], padding[0], padding[3], padding[2])).build()
     }
 
+    private var compassWriteCenter: LatLng? = null
+
     fun rotateBearing(bearing: Double): Boolean {
         val map = view?.mapboxMap ?: return false
         if (!flyoverActive && cameraEase == null && !model.glide.mapTouched && Geo.diff(map.cameraState.bearing, bearing) >= 0.1) {
             compassWriteAt = android.os.SystemClock.elapsedRealtime()
+            compassWriteCenter = map.cameraState.center.kite()
             map.setCamera(CameraOptions.Builder().bearing(bearing).build())
         }
         return true
@@ -1284,8 +1290,9 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             placesOverlayJob?.cancel()
             placesOverlayJob = model.scope.launch {
                 val value = withContext(Dispatchers.Default) { runCatching { json() }.getOrNull() } ?: return@launch
+                val changed = overlayData.put(id, value) != value
                 val st = style?.takeIf { it.isValid() } ?: return@launch
-                if (overlayData.put(id, value) != value) {
+                if (changed) {
                     runCatching { st.getSourceAs<GeoJsonSource>(id)?.data(value) }
                 }
             }

@@ -840,6 +840,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (WazeHistory.onChange === storeChanged) WazeHistory.onChange = null
         if (LiveCamStore.onChange === storeChanged) LiveCamStore.onChange = null
         googlePlacesJob?.cancel()
+        inFlightPlaceTiles.values.forEach { it.second.cancel() }
+        inFlightPlaceTiles.clear()
         badgeAnchorJob?.cancel()
         badgeRoutes = emptyList()
         transitStopsJob?.cancel()
@@ -1457,7 +1459,19 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     }
 
     private val inFlightPlaceTiles = mutableMapOf<String, Pair<LatLng, Job>>()
+    private val ambientHttpGate = Semaphore(6)
     private var lastPlaceViewportCenter: LatLng? = null
+
+    fun onClassicTouchReleased() {
+        val m = map ?: return
+        if (standardVisible) return
+        val cam = m.cameraPosition
+        val c = cam.target?.kite()
+        if (c != null && c.isWebMercatorCoordinate()) {
+            loadGooglePlaces(m, c to cam.zoom, moving = false)
+        }
+        queueViewportRefresh(delayMillis = 90)
+    }
 
     fun prefetchViewportPlaces(center: LatLng, zoom: Double, moving: Boolean = false) {
         if (model.showLayers || !center.isWebMercatorCoordinate()) return
@@ -1482,6 +1496,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (!googlePlacesEnabled() || zoom < ambientDotMinZoom() || !(driving || browsing) || model.tab != AppTab.MAP) {
             if (!moving) {
                 googlePlacesJob?.cancel()
+        inFlightPlaceTiles.values.forEach { it.second.cancel() }
+        inFlightPlaceTiles.clear()
                 inFlightPlaceTiles.values.forEach { it.second.cancel() }
                 inFlightPlaceTiles.clear()
                 googleArea = null
@@ -1515,11 +1531,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val radius = if (driving) 4_200.0 else (span * 0.92).coerceIn(1_850.0, 6_200.0)
         googleArea = request
 
-        val old = googlePlaces.takeUnless { previous?.driving != driving }.orEmpty()
-
-        suspend fun publish(retained: List<Place>, fresh: List<Place>, settled: Boolean, anchor: LatLng = center): List<Place> {
+        suspend fun publish(fresh: List<Place>, settled: Boolean, anchor: LatLng = center) {
+            // ALWAYS merge against LIVE googlePlaces so concurrent tiles never wipe out newer destination POIs!
+            val liveRetained = googlePlaces.takeUnless { previous?.driving != driving }.orEmpty()
             val built = withContext(Dispatchers.Default) {
-                val visible = AmbientPlaces.merge(retained, fresh, anchor, radius, poiLimit)
+                val visible = AmbientPlaces.merge(liveRetained, fresh, anchor, radius, poiLimit)
                 val feats = buildAmbientFeatures(visible)
                 val names = if (settled && driving) AmbientPlaces.osmSuppressionNames(visible) else null
                 Triple(visible, feats, names)
@@ -1537,7 +1553,6 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 if (!driving || !viewportMoving) showGooglePlaces(map?.style?.takeIf { styleReady })
                 else queueViewportRefresh(delayMillis = 50)
             }
-            return visible
         }
 
         // 1. Instant 0 ms synchronous RAM spatial cache hit — renders immediately even while dragging/flinging!
@@ -1552,21 +1567,21 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (ramHit != null && ramHit.places.isNotEmpty()) {
             googlePlacesJob?.cancel()
             googlePlacesJob = scope.launch {
-                publish(old, ramHit.places, settled = ramHit.fresh)
+                publish(ramHit.places, settled = ramHit.fresh)
             }
         }
 
         if (ramHit?.fresh == true) {
-            // Current tile is already fresh! Quietly pre-warm 1 neighbor tile in the pan direction when settled.
+            // Current tile is genuinely fresh! Quietly pre-warm 1 neighbor tile in the pan direction when settled.
             if (!moving && !driving && prevCenter != null && prevCenter.distanceTo(center) > 250.0) {
                 val dLat = center.lat - prevCenter.lat
                 val dLng = center.lng - prevCenter.lng
                 val ahead = LatLng((center.lat + dLat * 0.65).coerceIn(-85.0, 85.0), center.lng + dLng * 0.65)
-                val aheadKey = AmbientPlacesCache.tileKey(ahead, zoomBucket)
+                val aheadKey = "${AmbientPlacesCache.tileKey(ahead, zoomBucket)}:p"
                 if (aheadKey !in inFlightPlaceTiles && AmbientPlacesCache.lookupSync(context, ahead, zoomBucket, 600.0)?.fresh != true) {
                     val job = scope.launch(Dispatchers.IO) {
                         try {
-                            AmbientPlacesCache.prefetch(context, ahead, span.coerceAtLeast(3_200.0))
+                            AmbientPlacesCache.prefetch(context, ahead, span.coerceAtLeast(3_200.0), zoomBucket)
                         } finally {
                             withContext(Dispatchers.Main.immediate) { inFlightPlaceTiles.remove(aheadKey) }
                         }
@@ -1577,21 +1592,21 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             return
         }
 
-        // 2. Cancel only stale far-away (>20 km) tile fetches; NEVER cancel nearby in-flight tiles on pan!
+        // 2. Cancel stale far-away (>12 km) tile fetches; NEVER cancel nearby in-flight tiles on pan!
         val staleKeys = inFlightPlaceTiles.entries
-            .filter { (_, pair) -> pair.first.distanceTo(center) > 20_000.0 }
+            .filter { (_, pair) -> pair.first.distanceTo(center) > 12_000.0 }
             .map { it.key }
         staleKeys.forEach { k ->
             inFlightPlaceTiles.remove(k)?.second?.cancel()
         }
 
-        // 3. Tile-keyed non-cancelling fetch (Wave 1 fast core -> Wave 2 optional secondary).
+        // 3. Tile-keyed non-cancelling fetch using shared ambientHttpGate (never bursts Google 429!).
         val tileKey = if (driving) "drive:${AmbientPlacesCache.tileKey(center, 13)}"
         else "${AmbientPlacesCache.tileKey(center, zoomBucket)}:${if (needSecondary) "s" else "p"}"
         if (inFlightPlaceTiles[tileKey]?.second?.isActive == true) return
 
-        val tileFetchTerms = if (!driving && ramHit != null && !ramHit.hasSecondary && needSecondary && ramHit.places.size >= 12) {
-            // Wave 1 is already cached from lower zoom — only fetch Wave 2 secondary categories!
+        // Only skip primaryTerms if THIS exact local area already has fresh primary places!
+        val tileFetchTerms = if (!driving && ramHit != null && ramHit.localPrimary && !ramHit.hasSecondary && needSecondary) {
             secondaryTerms
         } else terms
 
@@ -1601,12 +1616,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 var publishedAt = 0L
                 var latestCount = 0
                 val batches = Channel<List<Place>>(tileFetchTerms.size)
-                val gate = Semaphore(8)
                 val primarySet = primaryTerms.toSet()
                 for (term in tileFetchTerms) launch(Dispatchers.IO, kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                     val pageSize = if (term in primarySet) 45 else 30
                     val places = try {
-                        gate.withPermit { GoogleClient.shared.searchAmbient(term, center, span, pageSize = pageSize) }
+                        ambientHttpGate.withPermit { GoogleClient.shared.searchAmbient(term, center, span, pageSize = pageSize) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Throwable) {
@@ -1614,30 +1628,23 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     }
                     batches.send(places)
                 }
-                var shown = ramHit?.places?.let { (it + old).distinctBy(Place::id) } ?: old
                 repeat(tileFetchTerms.size) { batch ->
                     val chunk = batches.receive()
                     if (chunk.isNotEmpty()) found += chunk
                     val finished = batch == tileFetchTerms.lastIndex
                     val changed = found.size > latestCount
-                    if (!finished && (!changed || now() - publishedAt < 45L)) return@repeat
+                    if (!finished && (!changed || now() - publishedAt < 50L)) return@repeat
                     publishedAt = now()
                     latestCount = found.size
                     val liveCenter = lastPlaceViewportCenter ?: center
-                    if (liveCenter.distanceTo(center) <= maxOf(radius * 2.2, 8_000.0)) {
-                        shown = publish(shown, found, settled = finished, anchor = liveCenter)
+                    // Only publish to live map if this tile is still close to where the user is looking
+                    if (found.isNotEmpty() && liveCenter.distanceTo(center) <= maxOf(radius * 1.15, 3_500.0)) {
+                        publish(found, settled = finished, anchor = liveCenter)
                     }
                 }
-                if (!driving) {
+                if (!driving && found.isNotEmpty()) {
                     val tilePlaces = AmbientPlaces.merge(ramHit?.places.orEmpty(), found, center, radius, 150)
                     AmbientPlacesCache.put(context, center, zoomBucket, tilePlaces, span, hasSecondary = needSecondary)
-                }
-                if (found.isNotEmpty()) {
-                    googlePlacesCache[request] = PlaceBatch(shown, now() + 300_000)
-                    while (googlePlacesCache.size > 64) {
-                        val oldest = googlePlacesCache.keys.firstOrNull() ?: break
-                        googlePlacesCache.remove(oldest)
-                    }
                 }
             } finally {
                 inFlightPlaceTiles.remove(tileKey)

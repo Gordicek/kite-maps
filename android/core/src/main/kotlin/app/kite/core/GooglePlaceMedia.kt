@@ -47,7 +47,7 @@ object GooglePlaceMedia {
     fun reviewFeedRequest(featureId: String, token: String = ""): String? {
         if (!featureIdPattern.matches(featureId)) return null
         if (token.length > 2000 || token.any { !it.isLetterOrDigit() && it !in "-_=" }) return null
-        val inner = """[[["$featureId"],null,null,null,null,[null,null,null,[[1],[3]]]],[10,"$token"],null,null,[null,null,null,null,null,null,81],null,null,[null,1,1,null,1,null,1,null,null,null,null,[1,1,null,[[1]]]],null,null,[3,1,null,null,null,[2]],null,[1]]"""
+        val inner = """[[["$featureId"],null,null,null,null,[null,null,null,[[1],[3]]]],[20,"$token"],null,null,[null,null,null,null,null,null,81],null,null,[null,1,1,null,1,null,1,null,null,null,null,[1,1,null,[[1]]]],null,null,[3,1,null,null,null,[2]],null,[1]]"""
         return Json.write(listOf(listOf(listOf("qv9Egd", inner, null, "generic"))))
     }
 

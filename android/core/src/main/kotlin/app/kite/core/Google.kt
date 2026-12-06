@@ -280,6 +280,64 @@ class GoogleClient {
         return PlaceReviewPage(emptyList())
     }
 
+    /**
+     * Paginates reviews until at least [targetTextCount] reviews with non-blank text are collected
+     * (or [maxPages] additional pages / end of feed are reached). Used by AI review summaries and Q&A.
+     */
+    suspend fun reviewsForAi(
+        featureId: String,
+        existing: List<PlaceReview>,
+        startToken: String?,
+        targetTextCount: Int = 30,
+        maxPages: Int = 3,
+    ): Pair<List<PlaceReview>, String?> {
+        val merged = existing.toMutableList()
+        val seen = existing.mapTo(HashSet()) { it.id ?: "${it.author}|${it.stars}|${it.text}" }
+        fun textCount() = merged.count { !it.text.isNullOrBlank() }
+        var token = startToken
+        var fetchedPages = 0
+
+        if (merged.isEmpty() && token == null) {
+            val first = runCatching { reviewsPage(featureId) }.getOrElse { e ->
+                if (e is CancellationException) throw e
+                return merged to null
+            }
+            for (r in first.reviews) {
+                val key = r.id ?: "${r.author}|${r.stars}|${r.text}"
+                if (seen.add(key)) merged += r
+            }
+            token = first.nextToken
+            fetchedPages++
+        }
+
+        while (token != null && textCount() < targetTextCount && fetchedPages < maxPages) {
+            val currentToken = token
+            val page = try {
+                reviewsPage(featureId, currentToken)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                break
+            }
+            var added = 0
+            for (r in page.reviews) {
+                val key = r.id ?: "${r.author}|${r.stars}|${r.text}"
+                if (seen.add(key)) {
+                    merged += r
+                    added++
+                }
+            }
+            fetchedPages++
+            val next = page.nextToken
+            if (next == null || next == currentToken || added == 0) {
+                token = null
+                break
+            }
+            token = next
+        }
+        return merged to token
+    }
+
     private suspend fun legacyReviews(url: String, offset: Int): PlaceReviewPage =
         GooglePlaceMedia.legacyReviewPage(GoogleJSON.parse(get(url, "https://www.google.com/", true)), offset)
 

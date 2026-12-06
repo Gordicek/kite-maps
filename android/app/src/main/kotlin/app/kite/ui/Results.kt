@@ -62,7 +62,8 @@ fun ResultsHeader(model: AppModel) {
                     menu = true,
                 ) { openSort = true }
                 DropdownMenu(expanded = openSort, onDismissRequest = { openSort = false }) {
-                    SortMode.entries.forEach { m ->
+                    val sortChoices = SortMode.entries.filter { hasPriceData || (it != SortMode.PRICE_LOW && it != SortMode.PRICE_HIGH) }
+                    sortChoices.forEach { m ->
                         DropdownMenuItem(text = { Text(m.label) }, onClick = { model.sort = m; model.mapTick++; openSort = false },
                             trailingIcon = { if (model.sort == m) Icon(Icons.Filled.Check, null) })
                     }

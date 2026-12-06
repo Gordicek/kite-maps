@@ -308,8 +308,8 @@ internal fun NearbyAssistant(
             Text(kt("Smart place search", "Chytré hledání míst"), color = primaryText,
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
-            verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().imePadding(), state = list,
+            verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 84.dp)) {
             item("query") {
                 Surface(color = interfaceSurface, shape = MaterialTheme.shapes.extraLarge) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -480,10 +480,17 @@ internal fun AssistantChip(onClick: () -> Unit) {
 }
 
 @Composable
-internal fun PlaceAssistantCard(model: AppModel, place: Place, reviews: List<PlaceReview>?) {
+internal fun PlaceAssistantCard(
+    model: AppModel,
+    place: Place,
+    reviews: List<PlaceReview>?,
+    nextReviewToken: String? = null,
+    onReviewsLoaded: (List<PlaceReview>, String?) -> Unit = { _, _ -> },
+) {
     val session = AssistantSettings.session
     key(session, place.id) {
         var loading by remember { mutableStateOf<String?>(null) }
+        var loadingLabel by remember { mutableStateOf<String?>(null) }
         var error by remember { mutableStateOf<String?>(null) }
         var reviewSummary by remember { mutableStateOf(emptyList<String>()) }
         var summarizedCount by remember { mutableIntStateOf(0) }
@@ -498,21 +505,44 @@ internal fun PlaceAssistantCard(model: AppModel, place: Place, reviews: List<Pla
         var qaAnswer by remember { mutableStateOf<Pair<String, String>?>(null) }
         val scope = rememberCoroutineScope()
         val language = AppSettings.language.locale.toLanguageTag()
-        val reviewText = reviews.orEmpty().mapNotNull { r ->
+        fun formatReviewTexts(list: List<PlaceReview>): List<String> = list.mapNotNull { r ->
             val t = r.text?.trim()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
             val stars = r.stars?.let { "${it}★: " }.orEmpty()
             "$stars$t"
-        }.ifEmpty { listOfNotNull(place.featuredReview?.takeIf(String::isNotBlank)) }.distinct().take(24)
+        }.ifEmpty { listOfNotNull(place.featuredReview?.takeIf(String::isNotBlank)) }.distinct().take(35)
+        val reviewText = formatReviewTexts(reviews.orEmpty())
         val uri = LocalUriHandler.current
 
+        suspend fun ensureDeepReviews(): List<String> {
+            val current = reviews.orEmpty()
+            val currentTexts = formatReviewTexts(current)
+            val fid = place.featureId?.takeUnless { AppSettings.noGoogle }
+            if (fid != null && currentTexts.size < 20 && (nextReviewToken != null || current.isEmpty())) {
+                loadingLabel = kt("Fetching more reviews for AI…", "Načítám další recenze pro AI…")
+                val (expanded, nextTok) = runCatching {
+                    app.kite.core.GoogleClient.shared.reviewsForAi(fid, current, nextReviewToken, targetTextCount = 30, maxPages = 3)
+                }.getOrElse { e ->
+                    if (e is CancellationException) throw e
+                    current to nextReviewToken
+                }
+                if (expanded.size > current.size || nextTok != nextReviewToken) {
+                    onReviewsLoaded(expanded, nextTok)
+                }
+                loadingLabel = null
+                return formatReviewTexts(expanded)
+            }
+            return currentTexts
+        }
+
         suspend fun buildRichFacts(): Pair<Map<String, Any?>, PlaceReference.Article?> {
+            val deepReviews = ensureDeepReviews()
             val article = PlaceReference.find(place, language)
             val facts = buildMap<String, Any?> {
                 putAll(MapAssistant.richPlaceFact(place))
                 if (place.about.isNotEmpty()) {
                     put("amenitiesDetailed", place.about.take(10).associate { it.title to it.items.take(10) })
                 }
-                if (reviewText.isNotEmpty()) put("visitorReviews", reviewText.take(14).map { it.take(450) })
+                if (deepReviews.isNotEmpty()) put("visitorReviews", deepReviews.take(24).map { it.take(450) })
                 article?.let { reference ->
                     put("Wikipedia", listOf(reference.extract) + reference.chapters.map { "${it.title}: ${it.excerpt}" })
                 }
@@ -548,14 +578,20 @@ internal fun PlaceAssistantCard(model: AppModel, place: Place, reviews: List<Pla
             val active = session ?: return
             if (loading != null) return
             loading = if (review) "reviews" else "context"
+            loadingLabel = null
             scope.launch {
                 error = null
                 try {
                     if (review) {
-                        reviewSummary = active.snippet(language, Triple(place.id, "review", reviewText)) {
-                            MapAssistant.summarize(it, reviewText, language, place.name, place.category, place.rating, place.reviewCount)
+                        val deepReviews = ensureDeepReviews()
+                        if (deepReviews.isEmpty()) {
+                            error = kt("No written reviews available to summarize.", "Žádné textové recenze k shrnutí.")
+                        } else {
+                            reviewSummary = active.snippet(language, Triple(place.id, "review", deepReviews)) {
+                                MapAssistant.summarize(it, deepReviews, language, place.name, place.category, place.rating, place.reviewCount)
+                            }
+                            summarizedCount = deepReviews.size
                         }
-                        summarizedCount = reviewText.size
                     } else {
                         context = active.snippet(language, Triple(place.id, "context", reviewText.size)) { profile ->
                             val (facts, article) = buildRichFacts()
@@ -568,6 +604,7 @@ internal fun PlaceAssistantCard(model: AppModel, place: Place, reviews: List<Pla
                     error = assistantError(e)
                 } finally {
                     loading = null
+                    loadingLabel = null
                 }
             }
         }
@@ -607,12 +644,17 @@ internal fun PlaceAssistantCard(model: AppModel, place: Place, reviews: List<Pla
                     AssistChip({ if (showingStory) showingStory = false else loadStory() },
                         { Text(kt("Story & nearby", "Příběh a okolí")) })
                     if (session != null) AssistChip({ generate(false) }, { Text(kt("AI overview", "AI přehled")) }, enabled = loading == null)
-                    if (session != null && reviewText.isNotEmpty()) AssistChip({ generate(true) },
+                    val canSummarizeReviews = reviewText.isNotEmpty() ||
+                        (!AppSettings.noGoogle && place.featureId != null && (place.reviewCount ?: 0) > 0)
+                    if (session != null && canSummarizeReviews) AssistChip({ generate(true) },
                         { Text(kt("Summarize reviews", "Shrnout recenze")) }, enabled = loading == null)
                     if (session != null) AssistChip({ showingAsk = !showingAsk },
                         { Text(kt("Ask AI", "Zeptat se AI")) }, enabled = loading == null)
                 }
-                if (loading != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (loading != null) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    loadingLabel?.let { Text(it, color = secondaryText, style = MaterialTheme.typography.labelSmall) }
+                }
                 if (showingAsk && session != null) {
                     Surface(color = interfaceGround, shape = MaterialTheme.shapes.medium) {
                         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

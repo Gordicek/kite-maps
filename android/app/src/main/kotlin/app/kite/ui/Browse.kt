@@ -13,6 +13,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -75,7 +76,9 @@ private data class BrowseSheetFrame(val kind: BrowseSheetKind, val place: Place?
 @Composable
 fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     val resultScroll = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(model.results) { resultScroll.scrollToItem(0) }
+    LaunchedEffect(model.results, model.sort, model.openNowOnly, model.rating4Only, model.priceFilter) {
+        resultScroll.scrollToItem(0)
+    }
     val dark = LocalDark.current
     val ctx = LocalContext.current
     val s = AppSettings
@@ -456,12 +459,6 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 trailingIconContentColor = secondaryText,
             )
             val placesColors = commuteColors
-            if (s.horizonPeaksEnabled && s.horizonPeaksLayer && idle && !showCategories && !searchOpen && model.resumeOffer == null) {
-                AssistChip(onClick = { horizonOpen = true },
-                    label = { Text(kt("Horizon Peaks", "Vrcholy na obzoru")) },
-                    leadingIcon = { Icon(Icons.Filled.Landscape, null, Modifier.size(18.dp)) },
-                    modifier = Modifier.padding(start = 16.dp), colors = commuteColors)
-            }
             @Composable
             fun CommuteChips() {
                 if (!s.quickCommuteChips) return
@@ -592,6 +589,28 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 if (savedTrip != null) ResumeCard(savedTrip, onGo = { model.resumeTrip() }, onClose = { model.dismissResume() })
             }
         }
+        if (s.horizonPeaksEnabled && s.horizonPeaksLayer && idle && !showCategories && !searchOpen && model.resumeOffer == null) {
+            Surface(
+                onClick = { horizonOpen = true },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 14.dp, bottom = 104.dp),
+                shape = CircleShape,
+                color = interfaceSurface.copy(alpha = 0.95f),
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.45f)),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Filled.Landscape, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                    Text(kt("Peaks AR", "Vrcholy AR"), color = primaryText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
     if (DemoScript.step == "searchfocus") LaunchedEffect(Unit) { kotlinx.coroutines.delay(8000); openSearch() }
     androidx.activity.compose.BackHandler(enabled = !searchOpen && (hasSheet || showCategories)) {
@@ -617,10 +636,12 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
             val dark = LocalDark.current
             DisposableEffect(window, searchBackground, dark) {
                 window?.let {
+                    it.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                     it.setWindowAnimations(R.style.Animation_KiteSearch)
                     it.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                     it.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(searchBackground.toArgb()))
                     androidx.core.view.WindowCompat.setDecorFitsSystemWindows(it, false)
+                    androidx.core.view.ViewCompat.requestApplyInsets(it.decorView)
                     androidx.core.view.WindowCompat.getInsetsController(it, it.decorView).apply {
                         isAppearanceLightStatusBars = !dark
                         isAppearanceLightNavigationBars = !dark
