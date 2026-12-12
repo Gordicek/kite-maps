@@ -14,6 +14,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -653,8 +655,12 @@ fun PlaceBody(model: AppModel, place: Place) {
         driveSeconds = r?.minOfOrNull { it.durationSeconds }
     }
     val scroll = rememberScrollState()
+    var tabsTop by remember(place.id) { mutableIntStateOf(0) }
     LaunchedEffect(tab) {
-        scroll.scrollTo(0)
+        withFrameNanos { }
+        val destination = if (tab == "Overview") 0 else tabsTop
+        if (AppSettings.reducedMotion) scroll.scrollTo(destination)
+        else scroll.animateScrollTo(destination, androidx.compose.animation.core.tween(210))
         if (tab != "Reviews") moreJob?.cancel()
     }
     val cardStyle = AppSettings.placeCardStyle
@@ -682,13 +688,14 @@ fun PlaceBody(model: AppModel, place: Place) {
         }
         val selectedTab = tab.takeIf { it in mediaTabs } ?: "Overview"
         val showSv = model.streetView == null
-        if (selectedTab == "Overview") {
-            when (photoStyle) {
+        if (model.placeIndoorPlan?.first == place.id && model.detent == SheetDetent.FULL) {
+            IconRow(Icons.Filled.Apartment, kt("Indoor floors", "Patra uvnitř")) { model.openIndoor(place) }
+        }
+        when (photoStyle) {
                 PlacePhotoStyle.CAROUSEL -> PlacePhotoGallery(photos.take(10), place, model, height = if (isCompact) 158.dp else 196.dp, showStreetView = showSv)
                 PlacePhotoStyle.STRIP -> PhotoStrip(photos.take(10), height = if (isCompact) 118.dp else 138.dp, opensViewer = true, streetView = place.takeIf { showSv }, model = model)
                 PlacePhotoStyle.GRID -> PlacePhotoGrid(photos.take(6), place, model, showStreetView = showSv)
                 PlacePhotoStyle.HIDDEN -> Unit
-            }
         }
         if (mediaTabs.size > 1) {
             val stretch = mediaTabs.size <= 3
@@ -697,6 +704,7 @@ fun PlaceBody(model: AppModel, place: Place) {
                     .fillMaxWidth()
                     .clip(CircleShape)
                     .background(interfaceSurface)
+                    .onGloballyPositioned { tabsTop = it.positionInParent().y.toInt().coerceAtLeast(0) }
                     .then(if (stretch) Modifier else Modifier.horizontalScroll(rememberScrollState()))
                     .padding(5.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),

@@ -1,10 +1,15 @@
 package app.kite.ui
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,24 +70,36 @@ internal fun ObehyDetailSheets(model: AppModel, root: ObehyScreen, close: () -> 
         close()
         model.showObehyRouteOnMap(paths, stops, colorHex, frameRoute = true)
     }
-    // A nested back action changes the screen but leaves the sheet mounted.
-    // Key its animation state so the old dismissal cannot lock the next screen.
-    key(stack.size) {
-        TripSheet(title, if (stack.size > 1) kt("Back", "Zpět") else kt("Done", "Hotovo"), back) {
-            key(screen) {
-                when (screen) {
-                    ObehyScreen.Search -> ObehyCatalogue(open) { stop ->
-                        close()
-                        model.tab = AppTab.MAP
-                        model.showTransitStop(stop)
-                        model.frame(listOf(stop.location), bottomFraction = 0.42f, top = 110, singlePointZoom = 15.0)
+    // One window for the whole drill-down. Never dismiss a child window while its
+    // predictive-back animation or composition polling is still running.
+    FullScreenDialog(back) {
+        var height by remember { mutableStateOf(SheetDetent.FULL) }
+        BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.BottomCenter) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .26f)).tap(back))
+            BottomSheet(height, { height = it }, maxHeight, fullFraction = 1f, edgeToEdge = true,
+                allowPeek = false, opaque = true, onDismiss = back, header = {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, kt("Back", "Zpět"), tint = primaryText) }
+                        Text(title, Modifier.weight(1f), color = primaryText, fontSize = KType.headline,
+                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        IconButton(close) { Icon(Icons.Filled.Close, kt("Close", "Zavřít"), tint = secondaryText) }
                     }
-                    ObehyScreen.Circulations -> ObehyCirculations(open)
-                    is ObehyScreen.Line -> ObehyLine(model, screen, open, ::map)
-                    is ObehyScreen.Trip -> ObehyTrip(model, screen, open, ::map)
-                    is ObehyScreen.TripKey -> ObehyResolvedTrip(screen, open)
-                    is ObehyScreen.Vehicle -> ObehyVehicleDetails(model, screen, open, close)
-                    is ObehyScreen.Alert -> ObehyAlertDetails(screen)
+                }) {
+                key(screen) {
+                    when (screen) {
+                        ObehyScreen.Search -> ObehyCatalogue(open) { stop ->
+                            close()
+                            model.tab = AppTab.MAP
+                            model.showTransitStop(stop)
+                            model.frame(listOf(stop.location), bottomFraction = 0.42f, top = 110, singlePointZoom = 15.0)
+                        }
+                        ObehyScreen.Circulations -> ObehyCirculations(open)
+                        is ObehyScreen.Line -> ObehyLine(model, screen, open, ::map)
+                        is ObehyScreen.Trip -> ObehyTrip(model, screen, open, ::map)
+                        is ObehyScreen.TripKey -> ObehyResolvedTrip(screen, open)
+                        is ObehyScreen.Vehicle -> ObehyVehicleDetails(model, screen, open, close)
+                        is ObehyScreen.Alert -> ObehyAlertDetails(screen)
+                    }
                 }
             }
         }
@@ -262,21 +279,27 @@ private fun ObehyTrip(
     val calls = data?.rows("calls").orEmpty()
     ObehyList {
         if (data != null) item {
-            LineBadge(data.obj("line"))
-            data.string("headsign")?.let { Text(it, color = primaryText, fontWeight = FontWeight.Bold) }
-            val realtime = data.obj("realtime")
-            val delay = realtime["delay_min"].int()
-            val stale = realtime["stale"] == true
-            val note = if (realtime.isEmpty()) transitRealtimeLabel(TransitRealtimeKind.SCHEDULED) else listOfNotNull(
-                if (stale) transitRealtimeLabel(TransitRealtimeKind.STALE) else transitRealtimeLabel(TransitRealtimeKind.ESTIMATED),
-                delay?.let(::transitDelay), realtime.time("updated_at"),
-            ).joinToString(" · ")
-            Text(note, color = secondaryText)
-            val paths = ObehyApi.shape(data["shape"])
-            val stopPlaces = model.obehyStopsFromRecords(calls)
-            val lineColor = data.obj("line").lineColorHex()
-            if (paths.isNotEmpty() || stopPlaces.size >= 2) {
-                OutlinedButton({ showOnMap(paths, stopPlaces, lineColor) }) { Text(kt("See on map", "Zobrazit na mapě")) }
+            Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LineBadge(data.obj("line"))
+                        data.string("headsign")?.let { Text(it, color = primaryText, fontSize = KType.headline, fontWeight = FontWeight.Bold) }
+                    }
+                    val realtime = data.obj("realtime")
+                    val delay = realtime["delay_min"].int()
+                    val stale = realtime["stale"] == true
+                    val note = if (realtime.isEmpty()) transitRealtimeLabel(TransitRealtimeKind.SCHEDULED) else listOfNotNull(
+                        if (stale) transitRealtimeLabel(TransitRealtimeKind.STALE) else transitRealtimeLabel(TransitRealtimeKind.ESTIMATED),
+                        delay?.let(::transitDelay), realtime.time("updated_at"),
+                    ).joinToString(" · ")
+                    Text(note, color = secondaryText, fontSize = KType.footnote)
+                    val paths = remember(data) { ObehyApi.shape(data["shape"]) }
+                    val stopPlaces = model.obehyStopsFromRecords(calls)
+                    val lineColor = data.obj("line").lineColorHex()
+                    if (paths.isNotEmpty() || stopPlaces.size >= 2) {
+                        OutlinedButton({ showOnMap(paths, stopPlaces, lineColor) }, Modifier.fillMaxWidth()) { Text(kt("See on map", "Zobrazit na mapě"), color = primaryText) }
+                    }
+                }
             }
         }
         item {
@@ -294,13 +317,29 @@ private fun ObehyTrip(
         if (data == null) return@ObehyList
         when (tab) {
             TripPanel.STOPS -> {
-                items(calls) { call ->
-                    ObehyRow(call.string("name").orEmpty(), listOfNotNull(
-                        call.time("estimated_departure") ?: call.time("scheduled_departure") ?: call.time("scheduled_arrival"),
+                itemsIndexed(calls) { index, call ->
+                    val time = call.time("estimated_departure") ?: call.time("estimated_arrival")
+                        ?: call.time("scheduled_departure") ?: call.time("scheduled_arrival")
+                    val info = listOfNotNull(
                         call.string("platform")?.let { kt("Platform $it", "Nástupiště $it") },
                         if ("request_stop" in call["flags"].asList().orEmpty()) kt("On request", "Na znamení") else null,
-                        call["delay_min"].int()?.let(::transitDelay),
-                    ).joinToString(" · "))
+                        call["delay_min"].int()?.let(::transitDelay)
+                    )
+                    val terminal = index == 0 || index == calls.lastIndex
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(time ?: "—", Modifier.widthIn(min = 52.dp), color = primaryText,
+                            fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold)
+                        Box(Modifier.size(12.dp), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(if (terminal) 12.dp else 7.dp)
+                                .background(if (terminal) interfaceAccent else secondaryText, CircleShape))
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(call.string("name").orEmpty(), color = primaryText,
+                                fontWeight = if (terminal) FontWeight.Bold else FontWeight.Medium)
+                            if (info.isNotEmpty()) Text(info.joinToString(" · "), color = secondaryText, fontSize = KType.caption)
+                        }
+                    }
                 }
                 items(data.rows("vehicles")) { row ->
                     row.string("vehicle_id")?.let { id -> ObehyRow(kt("Vehicle", "Vozidlo"), row.time("last_seen")) {
@@ -422,7 +461,7 @@ private fun ObehyVehicleDetails(
     ObehyList(provider) {
         item {
             Surface(
-                color = interfaceTonal,
+                color = interfaceSurface,
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -434,7 +473,7 @@ private fun ObehyVehicleDetails(
                             transitous -> kt("Realtime estimate", "Odhad podle zpoždění")
                             last != null -> kt("Last position", "Poslední poloha")
                             else -> null
-                        }, last).joinToString(" · "), fontSize = KType.caption, color = interfaceAccentText,
+                        }, last).joinToString(" · "), fontSize = KType.caption, color = secondaryText,
                         fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         lineLeg?.let { LineChip(it) }
@@ -477,7 +516,7 @@ private fun ObehyVehicleDetails(
                                 },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(16.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = interfaceAccent, contentColor = interfaceOnAccent),
+                                colors = ButtonDefaults.buttonColors(containerColor = interfaceChip, contentColor = primaryText),
                                 contentPadding = PaddingValues(10.dp),
                             ) { Text(kt("Show route", "Ukázat trasu")) }
                         }
@@ -616,7 +655,7 @@ private fun ObehyAlertDetails(screen: ObehyScreen.Alert) {
 private fun ChooseServiceDate(date: String, change: (String) -> Unit) {
     val context = LocalContext.current
     OutlinedButton({
-        val selected = LocalDate.parse(date)
+        val selected = runCatching { LocalDate.parse(date) }.getOrDefault(LocalDate.now())
         android.app.DatePickerDialog(context, { _, y, m, d -> change(LocalDate.of(y, m + 1, d).toString()) },
             selected.year, selected.monthValue - 1, selected.dayOfMonth).show()
     }) { Text(date) }
@@ -641,7 +680,15 @@ private fun ObehyCallPicker(label: String, calls: List<ObehyRecord>, value: Stri
 @Composable
 private fun <T> FilterRail(options: List<T>, selected: T?, label: (T) -> String, choose: (T) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (option in options) FilterChip(selected == option, { choose(option) }, label = { Text(label(option), maxLines = 1) })
+        for (option in options) {
+            val active = option == selected
+            Surface(onClick = { choose(option) }, shape = CircleShape,
+                color = if (active) interfaceTonal else interfaceSurface) {
+                Text(label(option), Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    color = if (active) interfaceAccentText else secondaryText, maxLines = 1)
+            }
+        }
     }
 }
 

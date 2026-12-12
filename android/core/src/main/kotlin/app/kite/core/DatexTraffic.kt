@@ -15,6 +15,14 @@ import kotlin.math.min
  * onto an active navigation route as TrafficSpans.
  */
 object LiveTraffic {
+    // Conservative estimate for routers without traffic times. Never add this to a live ETA.
+    fun delayEstimate(spans: List<TrafficSpan>, fromMeters: Double = 0.0): Double =
+        mergeSpans(spans).sumOf { span ->
+            val length = (span.startMeters + span.lengthMeters - max(fromMeters, span.startMeters)).coerceAtLeast(0.0)
+            length / 1000.0 * when (span.level) { 3 -> 130.0; 2 -> 55.0; else -> 0.0 }
+        }
+
+
     /**
      * Projects [segments] onto [routeLine], respecting travel direction (bearing within 70°)
      * and lateral tolerance (<= 35 m). Merges overlapping spans keeping the highest severity level.
@@ -192,7 +200,7 @@ object DatexTraffic {
                 return@withContext parsed
             }
         }
-        if (cachedUrl == primary && cachedSegments.isNotEmpty()) cachedSegments else null
+        if (cachedUrl == primary && now - cachedAt < 5 * CACHE_TTL_MS && cachedSegments.isNotEmpty()) cachedSegments else null
     }
 
     /** Segments intersecting the given map viewport box. */

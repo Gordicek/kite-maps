@@ -932,7 +932,9 @@ fun SettingsPage(model: AppModel) {
         }
     }
     LaunchedEffect(currentPage) { pageState.animateTo(currentPage) }
+    var settlingBack by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     PredictiveBackHandler(enabled = screen != SettingsScreen.MENU) { events ->
+        settlingBack?.cancel()
         val destination = SettingsPageMotion(previous, depth - 1)
         try {
             events.collect { event ->
@@ -940,7 +942,20 @@ fun SettingsPage(model: AppModel) {
             }
             back()
         } catch (_: CancellationException) {
-            scope.launch { pageState.animateTo(currentPage) }
+            val fraction = pageState.fraction
+            settlingBack = scope.launch {
+                // Seek backwards on the same pair of pages. Reversing the target
+                // would start a second enter/exit animation.
+                if (fraction > 0f && !AppSettings.reducedMotion) {
+                    val start = withFrameNanos { it }
+                    var t = 0f
+                    while (t < 1f) {
+                        t = ((withFrameNanos { it } - start) / 145_000_000f).coerceIn(0f, 1f)
+                        pageState.seekTo(fraction * (1f - t) * (1f - t), destination)
+                    }
+                }
+                pageState.snapTo(currentPage)
+            }
         }
     }
     BackHandler(enabled = screen == SettingsScreen.MENU) {
@@ -1003,9 +1018,13 @@ fun SettingsPage(model: AppModel) {
                     }
                 }
                 scrollMemory.SaveableStateProvider(sc.name) {
+                    val pageScroll = rememberScrollState(initial = model.settingsScroll[sc.name] ?: 0)
+                    DisposableEffect(sc.name, pageScroll) {
+                        onDispose { model.settingsScroll[sc.name] = pageScroll.value }
+                    }
                     if (sc == SettingsScreen.OFFLINE) OfflineMapsPage(model)
                     else if (sc == SettingsScreen.PRE_ROUTE_STUDIO) PreRouteCardStudioSettings()
-                    else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 120.dp),
+                    else Column(Modifier.fillMaxSize().verticalScroll(pageScroll).padding(horizontal = 16.dp).padding(bottom = 120.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         CompositionLocalProvider(LocalSettingTarget provides target.takeIf { sc == screen }) {
                             when (sc) {
@@ -1311,13 +1330,24 @@ private fun TransitSettings() {
             "V Česku chytrý režim doplní spoje z Oběhů o chybějící spojení z Transitous. V zahraničí používá Transitous.",
         ),
     ) {
-        Segmented(CzechTransitSource.entries, settings.czechTransitSource, {
-            when (it) {
-                CzechTransitSource.BOTH -> kt("Both (Smart)", "Obojí (Chytré)")
-                CzechTransitSource.OBEHY -> "Oběhy.cz"
-                CzechTransitSource.TRANSITOUS -> "Transitous"
+        for (source in listOf(CzechTransitSource.BOTH, CzechTransitSource.OBEHY, CzechTransitSource.TRANSITOUS)) {
+            val active = source == settings.czechTransitSource
+            Row(Modifier.fillMaxWidth().tap { settings.czechTransitSource = source }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Icon(if (source == CzechTransitSource.BOTH) Icons.Filled.AutoAwesome else Icons.Filled.DirectionsTransit,
+                    null, Modifier.size(36.dp).clip(CircleShape).background(if (active) interfaceTonal else interfaceChip).padding(8.dp),
+                    tint = if (active) interfaceAccentText else secondaryText)
+                Column(Modifier.weight(1f)) {
+                    Text(when (source) {
+                        CzechTransitSource.BOTH -> kt("Smart", "Chytrý výběr")
+                        CzechTransitSource.OBEHY -> "Oběhy.cz"
+                        CzechTransitSource.TRANSITOUS -> "Transitous"
+                    }, color = primaryText, fontWeight = FontWeight.SemiBold)
+                    if (source == CzechTransitSource.BOTH) Text("Oběhy.cz + Transitous", fontSize = KType.caption, color = secondaryText)
+                }
+                RadioButton(active, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = interfaceAccent))
             }
-        }) { settings.czechTransitSource = it }
+        }
         RowDivider()
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -1897,7 +1927,7 @@ private fun MapAppearanceSettings(openProvider: () -> Unit, openControls: () -> 
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             for (dark in listOf(false, true)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    MapPaletteSwatches(mapPalette(dark), Modifier.fillMaxWidth().height(22.dp))
+                    MapPaletteSwatches(mapPalette(dark), dark, Modifier.fillMaxWidth().height(22.dp))
                     Text(kt(if (dark) "Night" else "Day", if (dark) "Noční mapa" else "Denní mapa"),
                         fontSize = KType.caption, color = secondaryText)
                 }
@@ -2188,6 +2218,7 @@ private fun RoadStripDesignSettings() {
                                 RoadStripStyle.MATERIAL3 -> kt("Tonal M3 circles & rounded icons", "Tónované kroužky a ikony M3")
                                 RoadStripStyle.TIMELINE -> kt("Rail with distance ticks", "Časová osa se vzdálenostmi")
                                 RoadStripStyle.CONTRAST -> kt("Separate event cards", "Samostatné karty událostí")
+                                RoadStripStyle.VELA -> kt("Long line with flat icons", "Dlouhá linka s plochými ikonami")
                                 RoadStripStyle.MINIMAL -> kt("Clean floating line", "Čistá linka bez rámečku")
                             }
                             val shape = RoundedCornerShape(14.dp)
@@ -2297,7 +2328,7 @@ private fun RoadStripMiniPreview(style: RoadStripStyle) {
                     }
                 }
             }
-            RoadStripStyle.MINIMAL -> {
+            RoadStripStyle.VELA, RoadStripStyle.MINIMAL -> {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(5.dp).clip(CircleShape).background(accent))
                     Box(Modifier.weight(1f).height(2.dp).background(accent.copy(alpha = 0.7f)))
@@ -2934,8 +2965,8 @@ private fun TrafficSettings(openCameras: () -> Unit, openRoadAhead: () -> Unit) 
             "Používá výchozí živou dopravu Google / Mapbox na mapě i trase.",
         )
         TrafficProvider.DATEX_II -> kt(
-            "Open European DATEX II feed (default: Czech NDIC / DopravniInfo.cz) for jams, closures and route delays.",
-            "Otevřený evropský standard DATEX II (výchozí: český NDIC / DopravniInfo.cz) pro kolony, uzavírky a zpoždění na trase.",
+            "Traffic and closures from a DATEX II feed. Leave the address blank to try the Czech feed. Availability depends on the provider.",
+            "Kolony a uzavírky z dopravního datového zdroje. Bez vlastní adresy Kite zkusí český zdroj ŘSD. Dostupnost závisí na poskytovateli.",
         )
         TrafficProvider.WAZE_JAMS -> kt(
             "Draws full Waze jam polylines (levels 1–5) on the map and projects them onto your active route (works with OSRM & Valhalla too).",
@@ -3352,10 +3383,10 @@ private fun MapUiColorRow(label: String, current: String?, swatches: Map<String,
 private fun swatchColor(value: String) = Color(android.graphics.Color.parseColor(value))
 
 @Composable
-private fun MapPaletteSwatches(palette: MapPalette, modifier: Modifier) {
+private fun MapPaletteSwatches(palette: MapPalette, dark: Boolean, modifier: Modifier) {
     Row(modifier.clip(RoundedCornerShape(9.dp))) {
         for (field in listOf(MapColor.LAND, MapColor.WATER, MapColor.PARKS, MapColor.STREETS, MapColor.ROUTE)) {
-            val value = palette.previewColor(field, dark = palette.horizon)
+            val value = if (AppSettings.mapboxEnabled) palette.previewColor(field, dark) else palette.libreColor(field, dark)
             Box(Modifier.weight(1f).fillMaxHeight().background(swatchColor(value)))
         }
     }
@@ -3388,7 +3419,7 @@ private fun MapColorsPage(close: () -> Unit) {
             }
             for (saved in favorites) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    MapPaletteSwatches(saved, Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp))
+                    MapPaletteSwatches(saved, dark, Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp))
                         .semantics { contentDescription = kt("Apply palette", "Použít paletu") + " " + saved.colors.joinToString() }
                         .tap { apply(saved) })
                     IconButton(onClick = { storePalettes(favorites - saved) }) {
@@ -3412,7 +3443,7 @@ private fun MapColorsPage(close: () -> Unit) {
                                         else -> apply(preset)
                                     }
                                 }.padding(7.dp)) {
-                                MapPaletteSwatches(preset, Modifier.fillMaxWidth().height(29.dp))
+                                MapPaletteSwatches(preset, dark, Modifier.fillMaxWidth().height(29.dp))
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     Text(name, Modifier.weight(1f), color = primaryText,

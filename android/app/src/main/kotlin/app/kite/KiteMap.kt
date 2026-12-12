@@ -180,8 +180,6 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         const val LIVE_VEHICLE_CARD_ZOOM = 13.0
         const val LIVE_VEHICLE_TAG_ZOOM = 16.0
         const val TRANSIT_LINE_SHIELD_ZOOM = 13.0
-        const val OPENRAILWAYMAP = "kite-openrailwaymap"
-        const val OPENRAILWAYMAP_URL = "https://tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png"
         const val TRANSIT_NETWORK = "kite-transit-network"
 
         internal fun matchesTransitFilter(mode: String?, filters: Set<TransitModeFilter>): Boolean {
@@ -826,12 +824,19 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private fun zoomFromBucket(bucket: Int): Double = bucket / 2.0
 
     private var resultClusterJob: Job? = null
+    private var pendingZoomBucket: Int? = null
+    private var settleStopJob: Job? = null
 
     fun refreshResultZoom(zoom: Double) {
         val bucket = resultPinZoomBucket(zoom)
         val hasStops = model.stopSearch?.visibleResults?.isNotEmpty() == true && shownStopPins?.zoomBucket != bucket
         val hasResults = model.visibleResults.isNotEmpty() && lastResultPinsKey?.zoom != bucket && !model.isGuiding
-        if (!hasStops && !hasResults) return
+        if (pendingZoomBucket == bucket && resultClusterJob?.isActive == true) return
+        if (!hasStops && !hasResults) {
+            resultClusterJob?.cancel()
+            return
+        }
+        pendingZoomBucket = bucket
         resultClusterJob?.cancel()
         resultClusterJob = scope.launch {
             delay(28L)
@@ -850,10 +855,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         sourceId: String,
         targetFeatures: List<Feature>,
         origins: MutableMap<String, LatLng>,
+        hiddenCenters: Map<String, LatLng>,
         isStops: Boolean,
         animate: Boolean,
     ) {
-        val nextTargets = HashMap<String, LatLng>(targetFeatures.size)
+        val nextTargets = HashMap(hiddenCenters)
         val moving = mutableListOf<Triple<Int, LatLng, LatLng>>()
         val priorValues = if (animate && !AppSettings.reducedMotion) origins.values.toList() else emptyList()
         targetFeatures.forEachIndexed { idx, f ->
@@ -879,10 +885,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             return
         }
         val job = scope.launch {
-            val frames = 14
-            val frameMs = 16L
-            for (step in 1..frames) {
-                val p = step.toDouble() / frames
+            val start = kotlinx.coroutines.android.awaitFrame()
+            var p = 0.0
+            while (p < 1.0) {
+                p = ((kotlinx.coroutines.android.awaitFrame() - start) / 280_000_000.0).coerceIn(0.0, 1.0)
                 // Silky cubic ease-out matching Vela Maps cluster expansion/collapse
                 val ease = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p)
                 val frameFeatures = targetFeatures.toMutableList()
@@ -890,11 +896,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     val base = targetFeatures[idx]
                     val lat = src.lat + (dst.lat - src.lat) * ease
                     val lng = src.lng + (dst.lng - src.lng) * ease
+                    origins[base.getStringProperty("id")] = LatLng(lat, lng)
                     val props = base.properties()
                     frameFeatures[idx] = Feature.fromGeometry(Point.fromLngLat(lng, lat), props)
                 }
                 setShape(style, sourceId, frameFeatures)
-                if (step < frames) delay(frameMs)
             }
             origins.clear()
             origins.putAll(nextTargets)
@@ -1149,7 +1155,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                         lastMoveHeadingAt = now
                         noteHeading(m)
                     }
-                    if (scenery?.ready == true && model.mapNavigator?.following != true) scenery?.syncFromKite(m.cameraPosition)
+                    if (standardVisible && scenery?.ready == true && model.mapNavigator?.following != true) scenery?.syncFromKite(m.cameraPosition)
                 }
             }
             WazeHistory.onChange = storeChanged
@@ -1606,7 +1612,6 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 )
             }
         }
-        scenery?.setAmbientPop(freshScale, freshAlpha)
     }
 
     private fun triggerAmbientPopIn(style: Style?) {
@@ -1767,7 +1772,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             // A gesture can return to the original viewport before the queued frame is uploaded.
             pendingGoogleFeatures = null
         }
-        val showTransitMap = !model.isGuiding && (s.transitLines || s.liveTransitVehicles)
+        val showTransitMap = !model.transitFocused && !model.isGuiding && (s.transitLines || s.liveTransitVehicles)
         val stops = if (showTransitMap) {
             transitStops.filter { stop ->
                 val stopMode = if (TransitColors.isCable(null, stop.category)) "CABLE" else TransitMapStop.vehicle(stop)?.name
@@ -1779,7 +1784,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             shownTransitStopsKey = stopsKey
             setShape(style, TRANSIT_STOPS, buildTransitStopFeatures(stops))
         }
-        val networkVisible = if (showTransitMap) transitNetworkLines else emptyList()
+        val networkVisible = when {
+            !showTransitMap -> emptyList()
+            s.liveTransitVehicles -> transitNetworkLines.filter { TransitLeg.Vehicle.of(it.mode) in
+                setOf(TransitLeg.Vehicle.TRAIN, TransitLeg.Vehicle.METRO, TransitLeg.Vehicle.TRAM) }
+            else -> transitNetworkLines
+        }
         val netKey = Triple(networkVisible, s.transitVisibleModes, dark)
         if (shownTransitNetworkKey != netKey) {
             shownTransitNetworkKey = netKey
@@ -1898,6 +1908,14 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         queueViewportRefresh()
     }
 
+    fun chooseTransitHit(vehicleId: String?, stopId: String?): Boolean {
+        if (vehicleId == null || stopId == null || model.transitFocused) return false
+        val stop = transitStops.firstOrNull { it.id == stopId } ?: return false
+        val vehicle = model.liveTransitVehicles.firstOrNull { it.id == vehicleId } ?: return false
+        model.transitTapChoice = stop to vehicle
+        return true
+    }
+
     fun openOutdoorPlace(id: String?): Boolean {
         val place = transitStops.firstOrNull { it.id == id } ?: return false
         model.showTransitStop(place)
@@ -1907,7 +1925,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     /** Fast spatial-RAM-cache loader for MHD transit stops (0ms viewport read + non-cancelling cell fetches). */
     private fun loadTransitStops(m: MapLibreMap, target: Pair<LatLng, Double>? = null, moving: Boolean = false) {
         val s = model.settings
-        val showTransitMap = !model.isGuiding && model.tab == AppTab.MAP && (s.transitLines || s.liveTransitVehicles)
+        val showTransitMap = !model.transitFocused && !model.isGuiding && model.tab == AppTab.MAP && (s.transitLines || s.liveTransitVehicles)
         if (!showTransitMap) return
         val camera = model.visibleCamera?.invoke() ?: m.cameraPosition
         val center = target?.first ?: camera.target?.kite() ?: return
@@ -1975,7 +1993,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (model.tab != AppTab.MAP || model.isGuiding) return
         val camera = model.visibleCamera?.invoke() ?: m.cameraPosition
         val center = camera.target?.kite() ?: return
-        val showTransitMap = s.transitLines || s.liveTransitVehicles
+        val showTransitMap = !model.transitFocused && (s.transitLines || s.liveTransitVehicles)
         if (showTransitMap && camera.zoom >= TRANSIT_STOPS_ZOOM) {
             loadTransitStops(m, center to camera.zoom, moving = viewportMoving)
         }
@@ -2077,7 +2095,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val secondaryTerms = when {
             driving -> emptyList()
             AppSettings.openMapPlaces && zoom < 14.5 -> emptyList()
-            AppSettings.openMapPlaces -> listOf("gas stations", "pharmacy", "park", "hotel", "museum theater")
+            zoom >= 15 && Runtime.getRuntime().maxMemory() >= 256L * 1024 * 1024 ->
+                listOf("grocery store", "gas station", "school", "park", "pharmacy", "gym", "shopping", "services", "beauty salon", "fast food", "bar")
+            AppSettings.openMapPlaces -> listOf("gas stations", "pharmacy", "park", "school", "hotel", "museum theater")
             else -> listOf("grocery store", "gas stations", "fast food", "bar", "pharmacy", "bakery", "park", "hotel", "museum theater")
         }
         val needSecondary = secondaryTerms.isNotEmpty()
@@ -2295,7 +2315,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     }
                 }
                 if (wave2Terms.isNotEmpty()) {
-                    val secondaryFound = fetchWave(wave2Terms, pageSize = 30)
+                    val secondaryFound = fetchWave(wave2Terms, pageSize = 44)
                     val liveCenter = lastPlaceViewportCenter ?: center
                     val stillNear = liveCenter.distanceTo(center) <= maxOf(radius * 1.25, 4_000.0)
                     if (secondaryFound.isNotEmpty()) {
@@ -2383,16 +2403,6 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             circleRadius(13f), circleColor(toColor(get("color"))), circleStrokeWidth(2f), circleStrokeColor(Color.WHITE)))
         style.addLayer(SymbolLayer("$TRANSIT_VEHICLES-label", TRANSIT_VEHICLES).withProperties(
             iconImage(get("icon")), iconAllowOverlap(true), iconIgnorePlacement(true)))
-        // OVERVIEW (z3-10): subtle desaturated OpenRailwayMap underlay below labels (no harsh tiles, no triple stacking).
-        style.addSource(RasterSource(OPENRAILWAYMAP, TileSet("tiles", OPENRAILWAYMAP_URL).apply {
-            minZoom = 3f; maxZoom = 10f; attribution = "© OpenRailwayMap (CC BY-SA)"
-        }, 256))
-        val ormLayer = RasterLayer(OPENRAILWAYMAP, OPENRAILWAYMAP).withProperties(
-            rasterSaturation(-1f),
-            rasterOpacity(if (dark) 0.50f else 0.55f),
-            visibility(Property.NONE),
-        ).also { it.minZoom = 3f; it.maxZoom = 10.0f }
-        firstSymbolLayer(style)?.let { style.addLayerBelow(ormLayer, it) } ?: style.addLayer(ormLayer)
         // CITY (z10-13.5) & DETAIL (z13.5+): clean Publiť-style colored transit network with route line shields.
         src(TRANSIT_NETWORK, maxZoom = 15)
         val netCase = LineLayer("$TRANSIT_NETWORK-case", TRANSIT_NETWORK).withProperties(
@@ -2475,7 +2485,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             .withFilter(raw(OpenMapStyle.RAIL_FILTER)).withProperties(
                 lineColor(raw(OpenMapStyle.railBasePaint(dark))), lineWidth(raw(OpenMapStyle.RAIL_WIDTH)),
                 lineOpacity(0.90f), lineCap(Property.LINE_CAP_ROUND), visibility(Property.NONE),
-            ).also { it.minZoom = 9f }
+            ).also { it.minZoom = 4f; it.maxZoom = TRANSIT_STOPS_ZOOM.toFloat() }
         firstSymbolLayer(style)?.let { style.addLayerBelow(baseRail, it) } ?: style.addLayer(baseRail)
         style.addLayer(SymbolLayer(OpenMapStyle.POIS, openSource).withSourceLayer("poi").withProperties(
             iconImage(raw(OpenMapStyle.icon)), iconSize(0.73f), iconPadding(poiDensity.iconPadding.toFloat()),
@@ -2931,11 +2941,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val outdoorShade = (s.hikingTrails || s.bikeTrails) && !s.lighterMap && model.indoorView == null
         visible(style, "vela-terrain", (s.terrain || outdoorShade) && !s.satellite)
         visible(style, SV_COVERAGE, (s.streetViewCoverage || model.streetView != null) && !s.noGoogle && s.welcomed)
-        val transitActive = (s.transitLines || s.liveTransitVehicles) && !navigating
+        val transitActive = !model.transitFocused && (s.transitLines || s.liveTransitVehicles) && !navigating
         val showRailOverview = transitActive && TransitModeFilter.TRAIN in s.transitVisibleModes && scenery?.ready != true
-        // OVERVIEW (z3-10): subtle desaturated OpenRailwayMap underlay only; never stack 3 rail layers.
-        visible(style, OPENRAILWAYMAP, showRailOverview)
-        for (id in listOf(OpenMapStyle.RAIL_BASE, "vela-rail", "vela-rail-case")) visible(style, id, false)
+        visible(style, OpenMapStyle.RAIL_BASE, showRailOverview)
+        for (id in listOf("vela-rail", "vela-rail-case")) visible(style, id, false)
         val guidance = navigating || driving
         if (styledGuidance != guidance) {
             if (!showingMapbox) repaint()
@@ -3090,10 +3099,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val browseSpeed = s.showBrowsingSpeedCameras
         val waze = (browseSpeed || driving && (s.speedCameras || s.cameraWarnings)) && s.wazeOn
         val onRouteCameras = model.nav?.routeCameras.orEmpty()
-        val key = "$browseSpeed${s.mapPlateCameras}${s.speedCameras}${s.cameraWarnings}${s.plateCameras}${s.aheadCameras}${onRouteCameras.hashCode()}${model.nav?.camerasTick ?: 0}${s.surveillanceCameras}${surveillance.size}${cameras.size}${line.size}${line.firstOrNull()?.lat ?: 0}$waze${WazeCameras.shared.version}$driving"
+        val key = "${model.previewCameras.hashCode()}$browseSpeed${s.mapPlateCameras}${s.speedCameras}${s.cameraWarnings}${s.plateCameras}${s.aheadCameras}${onRouteCameras.hashCode()}${model.nav?.camerasTick ?: 0}${s.surveillanceCameras}${surveillance.size}${cameras.size}${line.size}${line.firstOrNull()?.lat ?: 0}$waze${WazeCameras.shared.version}$driving"
         if (key == lastCameraKey) return
         lastCameraKey = key
-        val mapped = (cameras.values + onRouteCameras.map { it.camera }).distinctBy { it.id }
+        val preview = if (model.directions?.route?.mode == TravelMode.DRIVE && !driving) model.previewCameras else emptyList()
+        val mapped = (cameras.values + preview + onRouteCameras.map { it.camera }).distinctBy { it.id }
 
         // Waze's speed cameras join OpenStreetMap's; one both maps hold shows once.
         val shown = if (waze) WazeCameras.merge(mapped, WazeCameras.shared.known()) else mapped
@@ -3120,7 +3130,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             val onRoute = cam.id in routeIds ||
                 (inBounds && Geo.project(cam.location, line, previewDistances!!).offset < 40)
             val speed = cam.kind == RoadCamera.Kind.SPEED
-            val enabled = if (driving && onRoute) (if (speed) (s.speedCameras || s.cameraWarnings) else s.plateCameras)
+            val enabled = if ((driving || preview.isNotEmpty()) && onRoute) (if (speed) (s.speedCameras || s.cameraWarnings) else s.plateCameras)
                 else if (speed) browseSpeed else s.mapPlateCameras
             if (!enabled) return@mapNotNull null
             point(cam.location, mapOf("icon" to if (cam.kind == RoadCamera.Kind.SPEED) "cam-speed" else "cam-plate",
@@ -3140,16 +3150,17 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private fun renderSignals(style: Style?) {
         val nav = model.mapNavigator
         val from = nav?.progress?.alongMeters ?: 0.0
-        val walking = nav?.route?.mode == TravelMode.WALK
+        val displayed = nav?.route ?: model.directions?.route
+        val walking = displayed?.mode == TravelMode.WALK
         val range = if (walking) 650 else 5000
-        val controls = nav?.roadControls.orEmpty().filter {
-            (nav?.progress?.offsetMeters ?: 0.0) <= 120 && (if (nav?.route?.mode == TravelMode.WALK) model.settings.showsWalkingControl(it.kind) else model.settings.showsControl(it.kind)) &&
+        val controls = (nav?.roadControls ?: model.previewControls.takeIf { displayed != null }.orEmpty()).filter {
+            (nav?.progress?.offsetMeters ?: 0.0) <= 120 && (if (walking) model.settings.showsWalkingControl(it.kind) else model.settings.showsControl(it.kind)) &&
                 it.along in (from - 12)..(from + range) && (walking || it.kind != Overpass.ControlKind.CROSSING)
         }
-        val key = "${nav?.route?.id}|${controls.hashCode()}"
+        val key = "${displayed?.id}|${controls.hashCode()}"
         if (key == lastSignalsKey) return
         lastSignalsKey = key
-        val line = nav?.route?.polyline.orEmpty()
+        val line = displayed?.polyline.orEmpty()
         val cum by lazy(LazyThreadSafetyMode.NONE) { Geo.cumulative(line) }
         val points = controls.map { it.kind to (it.at ?: Geo.point(line, it.along, cum)) }
         setShape(style, "vela-signals", points.map { (kind, at) ->
@@ -3330,7 +3341,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     private var railRequestedBox: RailBox? = null
 
-    /** Rail lines are rendered via desaturated OpenRailwayMap in OVERVIEW (z3-10) and TRANSIT_NETWORK in CITY/DETAIL (z10+). */
+    /** Rail lines are rendered via the basemap vector source in OVERVIEW (z3-10) and TRANSIT_NETWORK in CITY/DETAIL (z10+). */
     fun loadRail(@Suppress("UNUSED_PARAMETER") m: MapLibreMap) {
         if (railFeatures.isNotEmpty()) {
             railFeatures = emptyList()
@@ -3524,10 +3535,20 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     private fun renderStopPins(style: Style?, zoomBucket: Int = resultPinZoomBucket(), animateClusters: Boolean = false) {
         val search = model.stopSearch
+        if (search == null) {
+            settleStopJob?.cancel()
+            lastStopSearchId = null
+        }
         if (search != null && search.id != lastStopSearchId) {
             lastStopSearchId = search.id
             lastStopSearchAtMs = android.os.SystemClock.elapsedRealtime()
             lastStopPinOrigins.clear()
+            settleStopJob?.cancel()
+            settleStopJob = scope.launch {
+                delay(580)
+                while (viewportMoving && model.stopSearch?.id == search.id) delay(100)
+                if (model.stopSearch?.id == search.id) refreshStopSelection()
+            }
         }
         val zoom = zoomFromBucket(zoomBucket)
         val results = search?.visibleResults.orEmpty()
@@ -3536,10 +3557,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val detours = search?.detours.orEmpty()
         val isFuel = search != null && (OutdoorData.kind(search.query) == "fuel" || FuelPrices.isFuelRequest(search.query))
         val badgeStyle = AppSettings.stopPinBadgeStyle
-        val searchSettled = android.os.SystemClock.elapsedRealtime() - lastStopSearchAtMs >= 320L
+        val searchSettled = settleStopJob?.isActive != true || (android.os.SystemClock.elapsedRealtime() - lastStopSearchAtMs >= 560L && !viewportMoving)
         val showZoomedCallouts = searchSettled && ((search?.overview != true && zoom >= 13.5) || zoom >= 14.5)
         // Even a selected stop callout gracefully collapses to a compact selected pin/price pill when zoomed far out.
-        val allowSelectedCallout = zoom >= 12.8
+        val allowSelectedCallout = searchSettled && zoom >= 12.8
         val activeIndex = results.indexOfFirst { it.place.id == selected }
         val key = StopPinKey(results, quotes, detours, isFuel, zoomBucket, showZoomedCallouts, badgeStyle, activeIndex)
         fun feature(index: Int, active: Boolean, rank: Int): Feature {
@@ -3560,14 +3581,16 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             return point(place.location, mapOf("id" to place.id, "icon" to icon, "anchor" to anchor, "priority" to -index))
         }
         if (shownStopPins != key) {
+            val animateChange = animateClusters || shownStopPins?.zoomBucket != zoomBucket
+            val centers = mutableMapOf<String, LatLng>()
             shownStopPins = key
             val ranks = search?.results?.mapIndexed { index, candidate -> candidate.place.id to index + 1 }?.toMap().orEmpty()
             val (clusters, hidden) = resultClusterFeatures(style, results.map { it.place }, zoom,
-                stopPinClusters, fuel = isFuel, keepVisible = activeIndex, origins = lastStopPinOrigins)
+                stopPinClusters, fuel = isFuel, keepVisible = activeIndex, origins = centers)
             val allFeatures = clusters + basePinIndices(results.size, hidden, activeIndex.takeIf { it >= 0 }).map { index ->
                 feature(index, false, ranks[results[index].place.id] ?: index + 1)
             }
-            animateClusterFeatures(style, StopSearch.PINS, allFeatures, lastStopPinOrigins, isStops = true, animate = animateClusters)
+            animateClusterFeatures(style, StopSearch.PINS, allFeatures, lastStopPinOrigins, centers, isStops = true, animate = animateChange)
         }
         publishResultSelection(style, STOP_SELECTED, activeIndex.takeIf { it >= 0 }?.let {
             feature(it, true, (search?.results?.indexOf(results[it]) ?: it) + 1)
@@ -3595,8 +3618,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val zoom = zoomFromBucket(zoomBucket)
         val pinsKey = ResultPinsKey(list, zoomBucket, numbered, fuelQuotes, activeResult)
         if (lastResultPinsKey != pinsKey) {
+            val animateChange = animateClusters || lastResultPinsKey?.zoom != zoomBucket
+            val centers = mutableMapOf<String, LatLng>()
             lastResultPinsKey = pinsKey
-            val (clusters, hidden) = resultClusterFeatures(style, list, zoom, browsePinClusters, fuel = numbered, keepVisible = activeResult ?: -1, origins = lastResultPinOrigins)
+            val (clusters, hidden) = resultClusterFeatures(style, list, zoom, browsePinClusters, fuel = numbered, keepVisible = activeResult ?: -1, origins = centers)
             val resultFeatures = clusters + list.mapIndexedNotNull { i, p ->
                 if (i in hidden || i == activeResult) return@mapIndexedNotNull null
                 val isFuel = FuelPrices.isStation(p)
@@ -3606,7 +3631,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 val label = if (isFuel) "" else listOfNotNull(p.name, rating).joinToString("\n")
                 point(p.location, mapOf("id" to p.id, "_kind" to "search", "icon" to icon, "anchor" to if (price != null) "bottom" else "center", "label" to label, "rank" to -i))
             }
-            animateClusterFeatures(style, "vela-results", resultFeatures, lastResultPinOrigins, isStops = false, animate = animateClusters)
+            animateClusterFeatures(style, "vela-results", resultFeatures, lastResultPinOrigins, centers, isStops = false, animate = animateChange)
         }
         publishResultSelection(style, SEARCH_SELECTED, activeResult?.let { i ->
             val price = fuelBubblePrice(list[i], fuelQuotes)
@@ -3759,7 +3784,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     fun renderTransitOverlays() {
         val style = map?.style?.takeIf { it.isFullyLoaded }
         val filters = model.settings.transitVisibleModes
-        val visible = model.settings.liveTransitVehicles && model.tab == AppTab.MAP && !model.isGuiding
+        val visible = !model.transitFocused && model.settings.liveTransitVehicles && model.tab == AppTab.MAP && !model.isGuiding
         setShape(style, LIVE_TRANSIT_VEHICLES, model.liveTransitVehicles.takeIf { visible }.orEmpty().mapNotNull { vehicle ->
             if (!matchesTransitFilter(vehicle.mode, filters)) return@mapNotNull null
             val at = vehicle.position ?: return@mapNotNull null
@@ -4165,7 +4190,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             return kotlin.math.hypot((pixel.x - tapPixel.x).toDouble(), (pixel.y - tapPixel.y).toDouble())
         }
         if (scenery?.ready != true && model.settings.liveTransitVehicles) {
-            val hit = m.queryRenderedFeatures(box, "$LIVE_TRANSIT_VEHICLES-label", LIVE_TRANSIT_VEHICLES).minByOrNull(::distanceFromTap)
+            val hits = m.queryRenderedFeatures(box, "$LIVE_TRANSIT_VEHICLES-label", LIVE_TRANSIT_VEHICLES, TRANSIT_STOPS, "$TRANSIT_STOPS-dots")
+            val hit = hits.filter { str(it, "_kind") != "transit" }.minByOrNull(::distanceFromTap)
+            val platform = hits.filter { str(it, "_kind") == "transit" }.minByOrNull(::distanceFromTap)
+            if (hit != null && platform != null && chooseTransitHit(str(hit, "id"), str(platform, "id"))) return true
             if (hit != null && model.selectLiveTransitVehicle(str(hit, "id"))) return true
         }
         if (scenery?.ready != true && model.mapTransitTrip == null && model.activeObehyStops.isNotEmpty()) {

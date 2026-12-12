@@ -144,6 +144,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 add(MapControlId.SATELLITE)
                 add(MapControlId.NIGHT_MAP)
                 if (!s.noGoogle) add(MapControlId.STREET_VIEW)
+                add(MapControlId.TRANSIT)
                 add(MapControlId.DEPARTURES)
                 if (s.parkingButton || s.parking != null || MapControlId.PARKING in s.browseControlsLayout) add(MapControlId.PARKING)
                 if (showRisk) add(MapControlId.POLICE_RISK)
@@ -176,6 +177,10 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     MapControlId.LAYERS -> MapFab(Icons.Outlined.Layers, size = 48.dp, controlId = placed.id) {
                         model.placesMenuExpanded = false
                         model.showLayers = true
+                    }
+                    MapControlId.TRANSIT -> MapFab(Icons.Filled.DirectionsBus, size = 48.dp,
+                        tint = if (s.transitLines) interfaceAccentText else null, controlId = placed.id) {
+                        LayerPreset.set(MapLayer.TRANSIT, !s.transitLines)
                     }
                     MapControlId.DEPARTURES -> MapFab(Icons.Filled.DirectionsTransit, size = 48.dp, controlId = placed.id) { model.openNearbyDepartures() }
                     MapControlId.PARKING -> MapFab(Icons.Filled.LocalParking, size = 48.dp, tint = if (s.parking != null) interfaceAccentText else null, controlId = placed.id) {
@@ -274,7 +279,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 if (reducedMotion) (EnterTransition.None togetherWith ExitTransition.None).using(sizeTransform = null)
                 else {
                     val changingSheets = initialState.kind != BrowseSheetKind.MAP && targetState.kind != BrowseSheetKind.MAP
-                    val enter = slideInVertically(tween(185, easing = FastOutSlowInEasing)) { if (changingSheets) it / 10 else it * 2 / 3 }
+                    val enter = slideInVertically(tween(155, easing = androidx.compose.animation.core.LinearOutSlowInEasing)) { if (changingSheets) it / 14 else it / 4 }
                     val exit = slideOutVertically(tween(120, easing = FastOutSlowInEasing)) { if (changingSheets) it / 10 else it * 2 / 3 }
                     ((enter + fadeIn(tween(150))) togetherWith (exit + fadeOut(tween(100)))).using(sizeTransform = null)
                 }
@@ -618,7 +623,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 ) {
                     LiveTransitModeStrip()
                 }
-            } else if (idle && s.categoryMenu) {
+            } else if (idle && !svBarActive && s.categoryMenu) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
                     Row(
                         Modifier.horizontalScroll(rememberScrollState()),
@@ -712,7 +717,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                         }
                     }
                 }
-            } else if (idle) {
+            } else if (idle && !svBarActive) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     CommuteChips()
@@ -723,7 +728,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     }
                 }
             }
-            if ((svBarActive || transitBarActive) && !showCategories && !searchOpen) {
+            if ((svBarActive || transitBarActive) && (!showCategories || svBarActive) && !searchOpen) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -732,6 +737,16 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (s.wazeOn && s.wazeOnMap) {
+                        Surface(onClick = { LayerPreset.set(MapLayer.REPORTS, false) }, shape = CircleShape,
+                            color = interfaceSurface, shadowElevation = 3.dp) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.NotificationsOff, null, Modifier.size(15.dp), tint = interfaceAccentText)
+                                Text(kt("Hide alerts", "Skrýt hlášení"), Modifier.padding(start = 5.dp), color = primaryText,
+                                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                     if (svBarActive) {
                         Surface(
                             onClick = { s.streetViewCoverage = false },
@@ -1304,7 +1319,7 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
         val hasQuery = model.query.isNotBlank()
         androidx.compose.animation.AnimatedContent(
             targetState = when {
-                model.query.isEmpty() && (s.osmOnlySearch || s.noGoogle) -> 0
+                model.query.isBlank() && (s.searchSource == SearchSource.OSM || s.noGoogle) -> 0
                 hasQuery && (sug.places.isNotEmpty() || sug.queries.isNotEmpty()) -> 1
                 hasQuery -> 2
                 else -> 3
@@ -1349,7 +1364,14 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                 }
                 when (mode) {
                     0 -> {
+                        LaunchedEffect(Unit) {
+                            val (center, span) = model.viewport
+                            OpenPlaceSearch.warmFacilities(center, span)
+                        }
                         val osmCategories = listOf(
+                            Category(kt("Recycling", "Tříděný odpad"), Icons.Filled.Recycling, "Recycling"),
+                            Category(kt("Shelter", "Přístřešky"), Icons.Filled.Home, "Shelter"),
+                            Category(kt("Bike repair", "Servis kol"), Icons.Filled.Build, "Bicycle repair station"),
                             Category(kt("Drinking water", "Pitná voda"), Icons.Filled.WaterDrop, "Drinking water"),
                             Category(kt("Public toilets", "Veřejné WC"), Icons.Filled.Wc, "Public toilets"),
                             Category(kt("Parking", "Parkoviště"), Icons.Filled.LocalParking, "Parking"),

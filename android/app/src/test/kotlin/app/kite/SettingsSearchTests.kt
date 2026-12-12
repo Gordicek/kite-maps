@@ -61,12 +61,20 @@ class SettingsSearchTests {
         assertTrue(menuTrail.isEmpty())
     }
 
+    @Test fun libreTonePreservesUserBlackAndRoute() {
+        val night = MapPalette.default(true)
+        assertTrue(night.libreColor(MapColor.BUILDINGS, true) != night[MapColor.BUILDINGS])
+        assertEquals(night[MapColor.ROUTE], night.libreColor(MapColor.ROUTE, true))
+        assertEquals("#000000", night.change(MapColor.LAND, "#000000").libreColor(MapColor.LAND, true))
+    }
+
     @Test fun release0919DesignOptionsAreAvailable() {
         assertEquals(6, DriveMarker.entries.size)
         assertTrue(DriveMarker.MATERIAL3 in DriveMarker.entries)
         assertTrue(DriveMarker.SPORT_GT in DriveMarker.entries)
         assertTrue(DriveMarker.SUV_EV in DriveMarker.entries)
-        assertEquals(6, RoadStripStyle.entries.size)
+        assertEquals(7, RoadStripStyle.entries.size)
+        assertTrue(RoadStripStyle.VELA in RoadStripStyle.entries)
         assertTrue(PlaceCardStyle.HORIZON in PlaceCardStyle.entries)
         assertTrue(PlaceCardStyle.EDITORIAL in PlaceCardStyle.entries)
         assertEquals(7, DirectionsCardStyle.entries.size)

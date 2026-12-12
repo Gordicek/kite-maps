@@ -47,6 +47,7 @@ enum class MapControlId(
     VEHICLE_PROFILE("Vehicle / Vignette", "Profil / Známka", Icons.Filled.Toll, setOf(MapControlMode.BROWSE, MapControlMode.NAV_DRIVE)),
     FUEL_SEARCH("Fuel prices", "Benzínky", Icons.Filled.LocalGasStation, setOf(MapControlMode.BROWSE, MapControlMode.NAV_DRIVE)),
     PARKING("Parking", "Parkování", Icons.Filled.LocalParking, setOf(MapControlMode.BROWSE)),
+    TRANSIT("Public transport", "Veřejná doprava", Icons.Filled.DirectionsBus, setOf(MapControlMode.BROWSE)),
     DEPARTURES("Departures", "Odjezdy", Icons.Filled.DirectionsTransit, setOf(MapControlMode.BROWSE)),
     MEASURE("Measure", "Měření", Icons.Filled.Straighten, setOf(MapControlMode.BROWSE)),
     POLICE_RISK("Police risk", "Riziko policie", Icons.Filled.Shield, setOf(MapControlMode.BROWSE, MapControlMode.NAV_DRIVE, MapControlMode.NAV_BIKE)),

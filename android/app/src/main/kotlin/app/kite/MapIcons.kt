@@ -32,7 +32,7 @@ object MapIcons {
 
     val kinds = listOf(
         Kind("cat-charging", Icons.Filled.EvStation, c(0x0D9488), listOf("charging", "electric vehicle", "dobijeci", "nabijeci", "supercharger", "ionity", "wallbox")),
-        Kind("cat-gas", Icons.Filled.LocalGasStation, c(0x1967D2), listOf("gas station", "fuel", "petrol", "cerpaci", "benzin", "tankovaci", "tankstelle", "pumpa", "service station", "truck stop"), listOf("gas", "lpg", "cng")),
+        Kind("cat-gas", Icons.Filled.LocalGasStation, c(0xDC5346), listOf("gas station", "fuel", "petrol", "cerpaci", "benzin", "tankovaci", "tankstelle", "pumpa", "service station", "truck stop"), listOf("gas", "lpg", "cng")),
         Kind("cat-auto-parts", Icons.Filled.CarRepair, c(0x4E6B8A), listOf("wrecking", "salvage", "junkyard", "autovrakoviste", "vrakoviste", "auto parts", "car parts", "autodily", "nahradni dily", "vrak", "autodemont")),
         Kind("cat-tire", Icons.Filled.TireRepair, c(0x4B6784), listOf("tire", "tyre", "pneuservis", "pneumatik")),
         Kind("cat-carwash", Icons.Filled.LocalCarWash, c(0x0284C7), listOf("car wash", "automycka", "mycka aut", "rucni myti", "detailing")),
@@ -215,7 +215,7 @@ object MapIcons {
         "carwash" to (Icons.Filled.LocalCarWash to 0x0284C7), "salon" to (Icons.Filled.ContentCut to 0xAD568C),
         "pet" to (Icons.Filled.Pets to 0x2E8B7A), "florist" to (Icons.Filled.LocalFlorist to 0xC95680),
         "laundry" to (Icons.Filled.LocalLaundryService to 0x3E82A8), "parcel" to (Icons.Filled.LocalShipping to 0xB36B20),
-        "fuel" to (Icons.Filled.LocalGasStation to 0x1967D2),
+        "fuel" to (Icons.Filled.LocalGasStation to 0xDC5346),
         "charging" to (Icons.Filled.EvStation to 0x0D9488), "medical" to (Icons.Filled.MedicalServices to 0xDC3545),
         "pharmacy" to (Icons.Filled.LocalPharmacy to 0x0F8A6B), "health" to (Icons.Filled.LocalHospital to 0xD93025),
         "transit" to (Icons.Filled.Tram to 0x12859E), "bus" to (Icons.Filled.DirectionsBus to 0x12859E),

@@ -863,6 +863,7 @@ fun mapControlIconTint(id: MapControlId?, explicitTint: Color? = null): Color {
                 MapControlId.VOICE -> Color(0xFF38BDF8)
                 MapControlId.ROUTE_OVERVIEW -> Color(0xFF22C55E)
                 MapControlId.STREET_VIEW -> Color(0xFF0284C7)
+                MapControlId.TRANSIT -> Color(0xFF16877A)
                 MapControlId.DEPARTURES -> Color(0xFF8B5CF6)
                 MapControlId.PARKING -> Color(0xFF2563EB)
                 MapControlId.VEHICLE_PROFILE -> Color(0xFF14B8A6)

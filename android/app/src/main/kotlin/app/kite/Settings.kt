@@ -50,6 +50,7 @@ enum class RoadStripStyle(val label: String, val csLabel: String) {
     MATERIAL3("Material 3", "Material 3"),
     TIMELINE("Timeline", "Časová osa"),
     CONTRAST("Event Cards", "Karty událostí"),
+    VELA("Vela", "Vela"),
     MINIMAL("Bare Line", "Čistá linka");
 
     val displayName: String get() = kt(label, csLabel)

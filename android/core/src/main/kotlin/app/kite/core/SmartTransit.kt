@@ -49,18 +49,28 @@ object SmartTransit {
     fun stops(a: List<Transitous.Stop>, b: List<Transitous.Stop>) =
         fill(a, b, { name(it.name) }) { x, y -> x.at.distanceTo(y.at) < 14 && x.vehicles.containsAll(y.vehicles) }
 
+    // A provider can split a line into several shapes, reverse its geometry or
+    // use a different realtime estimate. Compare services within this viewport,
+    // keeping every variant from the primary feed and only missing lines from the other.
+    private fun service(mode: String, raw: String?) = TransitLeg.Vehicle.of(mode) to
+        line(raw).removePrefix("tramvaj").removePrefix("tram").removePrefix("bus").trimStart('0')
+
     fun lines(a: List<Transitous.MapLine>, b: List<Transitous.MapLine>) =
-        fill(a, b, { it.mode to line(it.line) }) { x, y ->
-            x.points.isNotEmpty() && y.points.isNotEmpty() &&
-                listOf(0, 1, 2).all { x.points[x.points.lastIndex * it / 2].distanceTo(y.points[y.points.lastIndex * it / 2]) < 22 }
+        fill(a, b, { service(it.mode, it.line) }) { x, y ->
+            !x.line.isNullOrBlank() || x.points.isNotEmpty() && y.points.isNotEmpty() &&
+                listOf(0, 1, 2).all { i ->
+                    val pt = x.points[x.points.lastIndex * i / 2]
+                    y.points[y.points.lastIndex * i / 2].distanceTo(pt) < 35 ||
+                        y.points[y.points.lastIndex * (2-i) / 2].distanceTo(pt) < 35
+                }
         }
 
     fun vehicles(a: List<ObehyVehicle>, b: List<ObehyVehicle>) =
-        fill(a, b, { TransitLeg.Vehicle.of(it.mode) to line(it.line) }) { x, y ->
-            x.id == y.id || x.tripId != null && x.tripId == y.tripId ||
-                !x.line.isNullOrBlank() && sameStop(x.headsign, y.headsign) && x.position != null &&
-                y.position != null && x.position.distanceTo(y.position) < 240
-        }
+        fill(a, b, { service(it.mode, it.line) }) { x, y ->
+            !x.line.isNullOrBlank() || x.id == y.id || x.tripId != null && x.tripId == y.tripId ||
+                sameStop(x.headsign, y.headsign) && x.position != null && y.position != null &&
+                x.position.distanceTo(y.position) < 240
+        }.distinctBy { it.id }
 
     // Length prefix leaves opaque MOTIS tokens intact even when they contain separators.
     private fun pair(a: String?, b: String?) = when {

@@ -48,7 +48,8 @@ internal fun MapAppearanceScene(palette: MapPalette, modifier: Modifier = Modifi
                 else lineTo(x * size.width, y * size.height)
             }
         }
-        fun ink(field: MapColor) = previewColor(palette.previewColor(field, dark = palette.horizon))
+        fun ink(field: MapColor) = previewColor(if (AppSettings.mapboxEnabled) palette.previewColor(field, dark = palette.horizon) else
+            palette.libreColor(field, dark = palette.horizon || palette in MapPalette.night.values))
         val land = ink(MapColor.LAND)
         val building = ink(MapColor.BUILDINGS)
         val unit = minOf(size.width, size.height)

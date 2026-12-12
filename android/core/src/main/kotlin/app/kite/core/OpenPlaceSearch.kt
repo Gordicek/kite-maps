@@ -16,6 +16,22 @@ object OpenPlaceSearch {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<AreaQuery, CachedSearch>?) = size > 32
     }
 
+    // A single, short-lived viewport snapshot serves the common OSM chips even
+    // when the map has drifted slightly. A miss still runs the full category query.
+    private data class Snapshot(val center: LatLng, val radius: Double, val cs: Boolean, val time: Long, val rows: List<Place>)
+    @Volatile private var nearby: Snapshot? = null
+
+    suspend fun warmFacilities(center: LatLng, span: Double?) {
+        val cs = PlaceContentLanguage.czech
+        val now = System.nanoTime()
+        val radius = ((span ?: 4000.0) / 2).coerceIn(1200.0, 3000.0)
+        if (nearby?.let { it.cs == cs && it.center.distanceTo(center) < 400 && now - it.time < 300_000_000_000L } == true) return
+        try {
+            val rows = OutdoorData.facilities(center, radius + 400)
+            if (rows.isNotEmpty()) nearby = Snapshot(center, radius + 400, cs, now, rows)
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { /* search still works on demand */ }
+    }
+
     suspend fun search(query: String, center: LatLng, span: Double?): List<Place> {
         val key = AreaQuery(query.trim(), center, span, PlaceContentLanguage.czech)
         val now = System.nanoTime()
@@ -26,9 +42,15 @@ object OpenPlaceSearch {
         val category = OutdoorData.kind(query)
         val found = if (category != null) {
             val radius = ((span ?: 4_000.0) / 2).coerceIn(1_200.0, 6_000.0)
+            nearby?.takeIf { it.cs == key.czech && now - it.time < 300_000_000_000L &&
+                it.center.distanceTo(center) + minOf(radius, 3000.0) <= it.radius }?.let { area ->
+                val hits = area.rows.filter { it.category?.let(OutdoorData::kind) == category && it.location.distanceTo(center) <= radius }
+                    .sortedBy { it.location.distanceTo(center) }.take(35)
+                if (hits.isNotEmpty()) return hits.map { it.copy() }
+            }
             suspend fun nearby(range: Double) = withTimeoutOrNull(6_500) { OutdoorData.find(category, center, range) }.orEmpty()
             if (radius == 6_000.0) nearby(radius)
-            else firstOpenSearchResults(450, { nearby(radius) }, { nearby(max(4_000.0, radius * 2).coerceAtMost(6_000.0)) })
+            else firstOpenSearchResults(250, { nearby(radius) }, { nearby(max(4_000.0, radius * 2).coerceAtMost(6_000.0)) })
         } else {
             val radius = ((span ?: 10_000.0) * 0.6).coerceIn(4_000.0, 25_000.0)
             firstOpenSearchResults(

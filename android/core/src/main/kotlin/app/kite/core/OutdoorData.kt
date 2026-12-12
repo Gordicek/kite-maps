@@ -11,14 +11,15 @@ import kotlin.math.cos
 object OutdoorData {
     const val WATER = "drinking_water"
     const val PARKING = "parking"
-    private val amenities = listOf(WATER, PARKING, "bicycle_parking", "toilets", "shelter", "cafe", "restaurant",
+    private val amenities = listOf("recycling", WATER, PARKING, "bicycle_parking", "toilets", "shelter", "cafe", "restaurant",
         "fast_food", "pharmacy", "fuel", "bench", "bicycle_rental", "bicycle_repair_station", "charging_station")
-    private val names = mapOf(WATER to "Drinking water", PARKING to "Parking", "bicycle_parking" to "Bicycle parking",
+    private val names = mapOf("recycling" to "Recycling", WATER to "Drinking water", PARKING to "Parking", "bicycle_parking" to "Bicycle parking",
         "toilets" to "Public toilets", "shelter" to "Shelter", "bench" to "Bench", "viewpoint" to "Viewpoint",
         "picnic_site" to "Picnic site", "bicycle_repair_station" to "Bicycle repair station",
         "charging_station" to "EV charging stations", "fuel" to "Fuel stations", "pharmacy" to "Pharmacies",
         "rest_area" to "Rest area")
     private val aliases = mapOf(
+        "recycling" to listOf("recycling", "recyklace", "trideny odpad", "kontejnery", "recycling bins"),
         WATER to listOf("drinking water", "water fountain", "water fountains", "water refill", "pitko", "pitka", "pitnou vodu", "pitna voda", "fontanka na piti"),
         PARKING to listOf("parking", "car park", "parking lot", "parking lots", "parkoviste", "parkovani"),
         "bicycle_parking" to listOf("bicycle parking", "bike parking", "parkovani kol", "stojany na kola"),
@@ -40,7 +41,7 @@ object OutdoorData {
     fun kind(query: String): String? = categoryByName[normalize(query)]
 
     fun classicKind(query: String): String? =
-        kind(query)?.takeIf { it == WATER || it == PARKING || it == "bicycle_parking" || it == "toilets" }
+        kind(query)?.takeIf { it == WATER || it == "recycling" || it == PARKING || it == "bicycle_parking" || it == "toilets" }
 
     fun categorySuggestions(query: String): List<String> {
         val term = normalize(query)
@@ -57,6 +58,23 @@ object OutdoorData {
             (at.lat + y).coerceAtMost(90.0), (at.lng + x).coerceAtMost(180.0))
     }
 
+    private fun waterExtras(b: String) = """
+        nwr["drinking_water"="yes"]["man_made"~"^(water_tap|water_well)$"]($b);
+        nwr["drinking_water"="yes"]["amenity"="fountain"]($b);
+        nwr["drinking_water"="yes"]["natural"="spring"]($b);
+    """
+
+    suspend fun facilities(at: LatLng, radius: Double): List<Place> = withContext(Dispatchers.IO) {
+        val box = bounds(at, radius)
+        val b = "${box.s},${box.w},${box.n},${box.e}"
+        val query = """[out:json][timeout:6];(
+            nwr["amenity"~"^(drinking_water|toilets|recycling|bicycle_repair_station|shelter)$"]($b);
+            nwr["tourism"="viewpoint"]($b);
+            ${waterExtras(b)}
+        );out center 650;"""
+        Overpass.queryLocal(query)?.let(::parsePlaces).orEmpty().distinctBy { it.id }
+    }
+
     suspend fun find(kind: String?, at: LatLng, radius: Double): List<Place>? = withContext(Dispatchers.Default) {
         val box = bounds(at, radius)
         val b = String.format(java.util.Locale.US, "%.5f,%.5f,%.5f,%.5f", box.s, box.w, box.n, box.e)
@@ -71,20 +89,9 @@ object OutdoorData {
         }
         val cap = if (kind == null) 1400 else 300
         val primary = if (kind == null) "($selector);" else selector
-        val found = coroutineScope {
-            val main = async { Overpass.queryLocal("[out:json][timeout:8];$primary out center $cap;")?.let(::parsePlaces) }
-            val extra = if (kind == WATER) async {
-                val query = """[out:json][timeout:5];(
-                    nwr["drinking_water"="yes"]["man_made"~"^(water_tap|water_well)$"]($b);
-                    nwr["drinking_water"="yes"]["amenity"="fountain"]($b);
-                    nwr["drinking_water"="yes"]["natural"="spring"]($b);
-                );out center 100;"""
-                withTimeoutOrNull(4_000) { Overpass.queryLocal(query)?.let(::parsePlaces) }
-            } else null
-            val places = main.await()
-            val more = extra?.await()
-            if (places == null && more == null) null else places.orEmpty() + more.orEmpty()
-        } ?: return@withContext null
+        val selected = if (kind == WATER) "($selector${waterExtras(b)});" else primary
+        val found = Overpass.queryLocal("[out:json][timeout:8];$selected out center $cap;")?.let(::parsePlaces)
+            ?: return@withContext null
         found.distinctBy { it.id }.filter { it.location.distanceTo(at) <= radius }
             .sortedBy { it.location.distanceTo(at) }.take(if (kind == null) 300 else 35)
     }

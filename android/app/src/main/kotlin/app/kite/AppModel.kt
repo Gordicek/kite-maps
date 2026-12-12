@@ -302,6 +302,7 @@ class AppModel {
     var offlineSelecting by mutableStateOf(false)
     var offlineSettingsRequested by mutableStateOf(false)
     var preserveSettingsSubscreen by mutableStateOf(false)
+    val settingsScroll = mutableMapOf<String, Int>()
 
     fun resetSettingsRoot() {
         settingsScreenName = "MENU"
@@ -577,6 +578,8 @@ class AppModel {
     var transitVehicleInfo by mutableStateOf<TransitVehicleInfo?>(null)
         private set
     var liveTransitVehicles by mutableStateOf<List<ObehyVehicle>>(emptyList())
+    val transitFocused: Boolean get() = activeObehyLineShape.isNotEmpty() || mapTransitTrip != null
+    var transitTapChoice by mutableStateOf<Pair<Place, ObehyVehicle>?>(null)
     var selectedLiveVehicle by mutableStateOf<ObehyVehicle?>(null)
     var activeObehyLineShape by mutableStateOf<List<List<LatLng>>>(emptyList())
     var activeObehyStops by mutableStateOf<List<Place>>(emptyList())
@@ -792,10 +795,20 @@ class AppModel {
     /** Moves the nav arrow and camera every frame between GPS fixes. */
     val glide = NavGlide()
     private var routePlanJob: Job? = null
-    private var preparedRoadControls: Pair<String, Deferred<List<Overpass.RoadControl>?>>? = null
+    private var preparedRoadControls: Pair<String, Deferred<Overpass.RouteControlsAndLanes?>>? = null
+    var previewControls by mutableStateOf<List<Overpass.RoadControl>>(emptyList())
+        private set
+    var previewCameras by mutableStateOf<List<RoadCamera>>(emptyList())
+        private set
+    private var previewCameraJob: Job? = null
 
     fun prepareRoadControls(route: Route?) {
         val old = preparedRoadControls
+        if (route == null || route.id != old?.first) {
+            previewCameraJob?.cancel()
+            previewControls = emptyList()
+            previewCameras = emptyList()
+        }
         if (route?.id == old?.first) return
         old?.second?.cancel()
         preparedRoadControls = null
@@ -803,7 +816,24 @@ class AppModel {
         preparedRoadControls = route.id to scope.async(Dispatchers.Default) {
             val walking = route.mode == TravelMode.WALK
             val fetchMeters = if (walking) 850.0 else settings.effectiveDrivingAheadFetchMeters()
-            Overpass.controlsOnRoute(Geo.slice(route.polyline, 0.0, fetchMeters), walking)
+            optionalData("Preview controls") {
+                Overpass.controlsAndLanesOnRoute(Geo.slice(route.polyline, 0.0, fetchMeters), walking)
+            }
+        }
+        val preparation = preparedRoadControls!!.second
+        scope.launch {
+            val result = preparation.await()
+            if (directions?.route?.id == route.id) previewControls = result?.controls.orEmpty()
+        }
+        if (route.mode == TravelMode.DRIVE && (settings.speedCameras || settings.plateCameras)) {
+            previewCameraJob = scope.launch {
+                val line = withContext(Dispatchers.Default) { Geo.slice(route.polyline, 0.0, 6000.0) }
+                WazeCameras.enabled = settings.wazeOn
+                val result = optionalData("Preview cameras") {
+                    Overpass.alongRoute(line, settings.speedCameras, settings.plateCameras, limits = false)
+                } ?: return@launch
+                if (directions?.route?.id == route.id) previewCameras = result.cameras
+            }
         }
     }
     private var transitPlanJob: Job? = null
@@ -1419,7 +1449,12 @@ class AppModel {
         val duration = if (camera == null) 0 else MapCam.placeDuration(
             camera.target?.kite()?.distanceTo(p.location) ?: 0.0, zoom - camera.zoom)
         val tiltPlace = settings.tiltPlacePreview && !isGeo && !isGuiding
-        val animationMillis = if (settings.reducedMotion) 0 else duration
+        val animationMillis = when {
+            settings.reducedMotion -> 0
+            camera != null && !isGeo && (camera.target?.kite()?.distanceTo(p.location) ?: Double.MAX_VALUE) < 800 ->
+                duration.coerceAtMost(290)
+            else -> duration
+        }
         if (tiltPlace && camera != null && kotlin.math.abs(camera.tilt - 42.0) > 0.5) placeTiltDuration = animationMillis
         placeFocusUntil = android.os.SystemClock.elapsedRealtime() + animationMillis
         selected = p
@@ -1460,7 +1495,10 @@ class AppModel {
                 padding = intArrayOf(0, 120, 0, (mapHeightDp * 0.49f).toInt()),
                 ms = animationMillis, native = nativeCamera)
         }
-        if (m != null && camera != null) preloadPlaceViewport?.invoke(p.location, zoom)
+        if (m != null && camera != null) scope.launch {
+            delay(animationMillis.toLong())
+            if (selected?.id == p.id && !glide.mapTouched) preloadPlaceViewport?.invoke(p.location, zoom)
+        }
         scope.launch {
             delay(100)
             settings.addRecentPlace(place)
@@ -3442,6 +3480,7 @@ class AppModel {
     private fun planEndpoints(): Pair<LatLng, LatLng>? {
         val d = directions?.takeUnless { it.missingOrigin } ?: return null
         fun fix() = if (d.startRequested) startFix else navigationFix
+        if (d.start == null && (navigationFix?.ageMs ?: Long.MAX_VALUE) > 10_000) location.requestGuidanceFix()
         var here = fix()?.coord
         if (here == null) {
             location.start()
@@ -3488,7 +3527,7 @@ class AppModel {
             }
         }
         val via = d.orderedPlaces().drop(1).dropLast(1).filterNotNull().map { it.location }
-        val heading = navigationFix?.takeIf { !d.reversed && d.start == null && it.speed >= 4 && it.courseKnown }?.course
+        val heading = navigationFix?.takeIf { !d.reversed && d.start == null && it.ageMs <= 5_000 && it.accuracy <= 30 && it.speed >= 4 && it.courseKnown }?.course
         val modes = if (d.startRequested) listOf(d.mode) else TravelMode.entries.filter { it !in d.routes }.sortedBy { it != d.mode }
         if (modes.isEmpty()) return
         routePlanJob?.cancel()
@@ -3527,14 +3566,17 @@ class AppModel {
         routePlanJob = scope.launch {
             for (mode in modes) launch {
                 val engine = engines.getValue(mode)
+                val phased = engine == RouteEngine.VALHALLA && mode == TravelMode.DRIVE &&
+                    !d.startRequested && via.isEmpty() && d.avoid.isEmpty()
+                val fuelStop = mode == TravelMode.DRIVE && FuelPrices.isStation(d.destination)
                 var door: LatLng? = null
                 var smartDrivingEntrance: ArrivalHelp.DrivingEntrance? = null
                 val result = try {
                     suspend fun routeTo(target: LatLng) = Directions.routes(from, target, mode, hw, tolls, google, via,
-                        heading.takeIf { mode == TravelMode.DRIVE }, alternatives = !d.startRequested, mapboxToken = mapboxToken,
-                        engine = engine, departAtIso = departAtIso.takeIf { mode == TravelMode.DRIVE })
+                        heading.takeIf { mode == TravelMode.DRIVE }, alternatives = !d.startRequested && !phased, mapboxToken = mapboxToken,
+                        engine = engine, departAtIso = departAtIso.takeIf { mode == TravelMode.DRIVE }, preciseDestination = fuelStop)
                     // Smart entrance is opt-in: when disabled, go straight to routeTo(to) with zero delay.
-                    if (d.smartEntranceEnabled && !d.reversed && !d.useRawDestination &&
+                    if (d.smartEntranceEnabled && !fuelStop && !d.reversed && !d.useRawDestination &&
                         d.destination.category?.equals("Address", ignoreCase = true) != true) {
                         if (mode == TravelMode.WALK && d.destination.source in setOf("osm", "mapbox", "google")) {
                             door = withTimeoutOrNull(3_600) {
@@ -3630,7 +3672,7 @@ class AppModel {
                         TravelMode.DRIVE -> updated.copy(
                             drivingEntrance = smartDrivingEntrance.takeIf { routes.isNotEmpty() },
                             smartEntranceSearching = false,
-                            smartEntranceNotFound = it.smartEntranceEnabled && smartDrivingEntrance == null,
+                            smartEntranceNotFound = it.smartEntranceEnabled && !fuelStop && smartDrivingEntrance == null,
                         )
                         else -> updated
                     }
@@ -3640,6 +3682,30 @@ class AppModel {
                     if (directions?.let { !it.transit && it.mode == mode && it.startRequested } == true) startNavigation()
                 }
                 else if (directions?.let { !it.transit && it.mode == mode } == true) frameRoute()
+                // Publish the first route immediately. Never change selection while filling the list.
+                if (phased && !shouldStart && routes.isNotEmpty()) {
+                    val first = routes.first()
+                    val extra = optionalData("Valhalla alternatives") {
+                        Directions.routes(from, door ?: to, mode, hw, tolls, google, via, heading,
+                            alternatives = true, engine = engine).routes
+                    }.orEmpty()
+                    ensureActive()
+                    if (directions?.routes?.get(mode)?.firstOrNull()?.id == first.id && directions?.startRequested == false) {
+                        routes = withContext(Dispatchers.Default) {
+                            val combined = routes.toMutableList()
+                            for (candidate in VehicleProfiles.adjustForVehicle(extra, vehicleProfile)) {
+                                if (candidate.polyline.size >= 2 && combined.none {
+                                    Directions.sameRoads(it.polyline, candidate.polyline)
+                                }) combined += candidate
+                            }
+                            combined.toList()
+                        }
+                        edit { live ->
+                            if (live.startRequested || live.routes[mode]?.firstOrNull()?.id != first.id) live
+                            else live.copy(routes = live.routes + (mode to routes))
+                        }
+                    }
+                }
                 if (mode == TravelMode.DRIVE && !d.startRequested && !tolls && settings.offerTollFreeRoute &&
                     routes.isNotEmpty() && d.avoid.isEmpty()) {
                     addTollFreeAlternative(routes) {
@@ -4574,7 +4640,7 @@ class AppModel {
             return
         }
         if (!plan.startRequested) restoreRoutePreviewPanels()
-        val fix = startFix
+        val fix = startFix?.takeIf { it.ageMs <= 12_000 }
         if (fix == null) {
             edit { it.copy(startRequested = true, waitingForLocation = true) }
             if (!plan.startRequested) restorePendingStartCamera()
@@ -4583,7 +4649,9 @@ class AppModel {
         }
         edit { it.copy(startRequested = true, waitingForLocation = false) }
         val d = directions ?: return
-        when (val start = d.roadStart(fix.coord)) {
+        val staleOrigin = !d.startRequested && d.start == null && !d.reversed &&
+            d.routeOrigins[d.mode]?.distanceTo(fix.coord)?.let { it > max(30.0, fix.accuracy * 1.5) } == true
+        when (val start = if (staleOrigin) RoadStart.FindRoute else d.roadStart(fix.coord)) {
             RoadStart.WaitForLocation -> edit { it.copy(waitingForLocation = true) }
             RoadStart.FindRoute -> {
                 centerForNavigationStart(fix)
@@ -4618,7 +4686,10 @@ class AppModel {
         val n = Navigator(route, destination, d.stops, scope, rejoinAtStart = recalculateWhenOffRoute,
             engineOverride = d.engineOverride)
         preparedRoadControls?.let { (id, controls) ->
-            if (id == route.id) n.usePreparedControls(controls) else controls.cancel()
+            if (id == route.id) {
+                n.usePreparedControls(controls)
+                n.previewCameras = previewCameras
+            } else controls.cancel()
         }
         preparedRoadControls = null
         if (d.mode == TravelMode.DRIVE) n.avoid = d.avoid
@@ -4880,7 +4951,7 @@ class AppModel {
         if (location.reducedAccuracy || f.accuracy > 200) areaRisk = null
         val waiting = directions?.takeIf { it.waitingForLocation }
         if (waiting != null) {
-            if (waiting.startRequested && !NavGlide.canStartGuidance(f.ageMs, f.accuracy)) return
+            if (waiting.startRequested && (f.ageMs > 12_000 || !NavGlide.canStartGuidance(f.ageMs, f.accuracy))) return
             edit { it.copy(waitingForLocation = false) }
             if (waiting.startRequested) startNavigation() else loadPlan()
             if (isGuiding) return
@@ -5515,12 +5586,13 @@ class AppModel {
     }
 
     fun expandResultGroup(points: List<LatLng>, zoom: Double, inGuidance: Boolean) {
-        if (mapNavigator?.following == true || points.isEmpty()) return
+        if (points.isEmpty()) return
+        if (inGuidance && stopSearch != null) mapNavigator?.following = false
         val center = MapCam.fitBoundsMath(points.minOf { it.lat }, points.minOf { it.lng },
             points.maxOf { it.lat }, points.maxOf { it.lng }, mapWidthDp, mapHeightDp, intArrayOf(24, 0, 24, 0)).center
         frame(listOf(center), bottomFraction = if (inGuidance) 0.32f else 0.36f,
             top = if (inGuidance) 168 else 138, flat = true,
-            duration = if (settings.reducedMotion) 0 else 420, singlePointZoom = zoom)
+            duration = if (settings.reducedMotion) 0 else 540, singlePointZoom = zoom)
     }
 
     fun frame(points: List<LatLng>, bottomFraction: Float = 0.45f, top: Int = 130, flat: Boolean = false,

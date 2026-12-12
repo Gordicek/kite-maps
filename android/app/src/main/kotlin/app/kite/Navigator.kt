@@ -130,7 +130,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
     var averageCheck by mutableStateOf<AverageCheck?>(null); private set
     var roadControls by mutableStateOf(route0.roadControls); private set
     var effectiveLaneApproaches by mutableStateOf(route0.laneApproaches); private set
-    private var preparedControls: Deferred<List<Overpass.RoadControl>?>? = null
+    private var preparedControls: Deferred<Overpass.RouteControlsAndLanes?>? = null
     private var nearRoadControls = emptyList<Overpass.RoadControl>()
     private var allRoadControls = emptyList<Overpass.RoadControl>()
     private var nearSignalLanes = emptyList<LaneApproach>()
@@ -168,7 +168,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         }
     }
 
-    fun usePreparedControls(prepared: Deferred<List<Overpass.RoadControl>?>?) {
+    fun usePreparedControls(prepared: Deferred<Overpass.RouteControlsAndLanes?>?) {
         preparedControls = prepared
     }
 
@@ -190,7 +190,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         roadControlsJob = scope.launch {
             val preparedControlsRes = prepared?.await()
             val localBundle = if (preparedControlsRes != null) {
-                Overpass.RouteControlsAndLanes(preparedControlsRes, emptyList())
+                preparedControlsRes
             } else {
                 withContext(Dispatchers.Default) {
                     val line = Geo.slice(current.polyline, from, along + wantedFetch)
@@ -704,6 +704,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         if (route.speedLimits != limits) route = route.copy(speedLimits = limits)
     }
 
+    internal var previewCameras: List<RoadCamera> = emptyList()
     private fun loadCameras() {
         routeCameras = emptyList()
         cameraAhead = null
@@ -721,6 +722,12 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         if (route.mode != TravelMode.DRIVE) return
         val line = route.polyline; val id = route.id
         val speed = s.speedCameras; val plate = s.plateCameras
+        val preview = previewCameras
+        previewCameras = emptyList()
+        if (preview.isNotEmpty()) {
+            routeCameras = onOurSide(CameraAlerts.project(preview, line))
+            camerasTick++
+        }
         // Waze's speed cameras too, while Waze is switched on.
         WazeCameras.enabled = s.wazeOn
         fullRoadData = false
@@ -753,7 +760,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         suspend fun useKnown() {
             val known = withContext(Dispatchers.Default) {
                 val k = RoadCache.shared.along(line)
-                val cams = CameraAlerts.project(k.cameras.filter { if (it.kind == RoadCamera.Kind.SPEED) speed else plate }, line)
+                val cams = CameraAlerts.project((preview + k.cameras).distinctBy { it.id }.filter { if (it.kind == RoadCamera.Kind.SPEED) speed else plate }, line)
                 cams to if (k.ways.isEmpty()) emptyList() else Overpass.speedLimits(k.ways, line)
             }
             if (route.id != id || fullRoadData) return
@@ -1210,84 +1217,131 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         val via = previousStops.map { it.location }
         val previousTraffic = currentTraffic ?: currentRoute.trafficSpans
         scope.launch {
-            val externalJob = if (hasExternalProvider) {
-                async {
-                    val ahead = withContext(Dispatchers.Default) {
-                        Geo.slice(currentRoute.polyline, max(0.0, p.alongMeters - 250.0), p.alongMeters + 35_000.0)
+            try {
+                val externalJob = if (hasExternalProvider) {
+                    async {
+                        val ahead = withContext(Dispatchers.Default) {
+                            Geo.slice(currentRoute.polyline, max(0.0, p.alongMeters - 250.0), p.alongMeters + 35_000.0)
+                        }
+                        if (ahead.size < 2) null else when (trafficProvider) {
+                            TrafficProvider.DATEX_II -> DatexTraffic.alongRoute(ahead, forceRefresh = adaptiveDue)
+                            TrafficProvider.WAZE_JAMS -> Waze.jamsAlongRoute(ahead)
+                            TrafficProvider.DEFAULT -> null
+                        }
                     }
-                    if (ahead.size < 2) null else when (trafficProvider) {
-                        TrafficProvider.DATEX_II -> DatexTraffic.alongRoute(ahead, forceRefresh = adaptiveDue)
-                        TrafficProvider.WAZE_JAMS -> Waze.jamsAlongRoute(ahead)
-                        TrafficProvider.DEFAULT -> null
-                    }
-                }
-            } else null
+                } else null
 
-            val canQueryRouterTraffic = useGoogle || mapboxToken != null
-            val annotationOnly = engine == RouteEngine.OPENSTREETMAP || engine == RouteEngine.VALHALLA ||
-                currentRoute.source == "osm" || currentRoute.source == "valhalla"
-            val (fresh, mapboxTraffic) = try {
-                if (!canQueryRouterTraffic) {
+                val canQueryRouterTraffic = useGoogle || mapboxToken != null
+                val annotationOnly = engine == RouteEngine.OPENSTREETMAP || engine == RouteEngine.VALHALLA ||
+                    currentRoute.source == "osm" || currentRoute.source == "valhalla"
+                val (fresh, mapboxTraffic) = try {
+                    if (!canQueryRouterTraffic) {
+                        null to null
+                    } else if (annotationOnly && mapboxToken != null) {
+                        null to trafficAlong(currentRoute, p.alongMeters, mapboxToken)
+                    } else {
+                        val provider = if (annotationOnly) RouteEngine.GOOGLE else engine
+                        val answer = Directions.routes(from, to, TravelMode.DRIVE, avoidHighways, avoidTolls, useGoogle, via, course,
+                            mapboxToken = mapboxToken, engine = provider).routes.firstOrNull()
+                        val missingSpans = (answer?.source ?: currentRoute.source) == "google" && answer?.trafficSpans.isNullOrEmpty()
+                        val fallback = if (missingSpans && mapboxToken != null) trafficAlong(currentRoute, p.alongMeters, mapboxToken) else null
+                        answer to fallback
+                    }
+                } catch (e: CancellationException) {
+                    externalJob?.cancel()
+                    throw e
+                } catch (_: Exception) {
                     null to null
-                } else if (annotationOnly && mapboxToken != null) {
-                    null to trafficAlong(currentRoute, p.alongMeters, mapboxToken)
-                } else {
-                    val provider = if (annotationOnly) RouteEngine.GOOGLE else engine
-                    val answer = Directions.routes(from, to, TravelMode.DRIVE, avoidHighways, avoidTolls, useGoogle, via, course,
-                        mapboxToken = mapboxToken, engine = provider).routes.firstOrNull()
-                    val missingSpans = (answer?.source ?: currentRoute.source) == "google" && answer?.trafficSpans.isNullOrEmpty()
-                    val fallback = if (missingSpans && mapboxToken != null) trafficAlong(currentRoute, p.alongMeters, mapboxToken) else null
-                    answer to fallback
                 }
-            } catch (e: CancellationException) {
-                externalJob?.cancel()
-                throw e
-            } catch (_: Exception) {
-                null to null
+
+                val externalSegments = runCatching { externalJob?.await() }.getOrNull()
+                if (externalSegments != null && route.id == id && !stopped && !paused && !rerouting) {
+                    val projectedExternal = withContext(Dispatchers.Default) {
+                        LiveTraffic.projectToRoute(externalSegments, currentRoute.polyline)
+                    }
+                    if (route.id == id && !stopped && !paused && !rerouting) {
+                        providerTraffic = projectedExternal
+                    }
+                }
+
+                val nowP = progress ?: return@launch
+                if (stopped || paused || arrived || route.id != id || stops != previousStops || rerouting || planned <= 0 || nowP.offRoute) return@launch
+
+                // Always project fresh trafficSpans onto the shared geometric section of the active route,
+                // even when sameWay == false (detour suggested ahead) or trafficSeconds == null.
+                val measured = mapboxTraffic ?: fresh?.takeIf { it.source == "mapbox" || it.trafficSpans.isNotEmpty() }
+                if (measured != null) {
+                    val updated = withContext(Dispatchers.Default) {
+                        MapboxDirections.refreshTraffic(currentRoute.polyline, previousTraffic, measured, p.alongMeters, allowPartialPrefix = true)
+                    }
+                    if (updated != null && route.id == id && !stopped && !paused && !rerouting) {
+                        currentTraffic = updated
+                    }
+                }
+                if (annotationOnly || hasExternalProvider) {
+                    // Do not infer the size of a jam from point reports in Road Ahead.
+                    val spans = if (hasExternalProvider && !externalSegments.isNullOrEmpty()) providerTraffic
+                        else if (measured != null) currentTraffic.orEmpty() else emptyList()
+                    val delay = withContext(Dispatchers.Default) { LiveTraffic.delayEstimate(spans, p.alongMeters) }
+                    if (delay > 120 && fasterOffer == null) {
+                        val router = when (currentRoute.source) {
+                            "valhalla" -> RouteEngine.VALHALLA
+                            "osm" -> RouteEngine.OPENSTREETMAP
+                            "mapbox" -> RouteEngine.MAPBOX
+                            else -> engine
+                        }
+                        val candidates = try {
+                            Directions.routes(from, to, TravelMode.DRIVE, avoidHighways, avoidTolls, useGoogle, via, course,
+                                alternatives = true, mapboxToken = mapboxToken, engine = router).routes
+                        } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+                        val (remaining, best) = withContext(Dispatchers.Default) {
+                            val line = currentRoute.polyline
+                            val left = Geo.slice(line, p.alongMeters, Geo.length(line))
+                            val jams = externalSegments?.takeIf { it.isNotEmpty() } ?: spans.filter {
+                                it.level >= 2 && it.startMeters + it.lengthMeters > p.alongMeters
+                            }.map { span ->
+                                LiveTrafficSegment("current-${span.startMeters}", Geo.slice(line,
+                                    max(span.startMeters, p.alongMeters), span.startMeters + span.lengthMeters), span.level)
+                            }
+                            val baseline = max(p.remainingSeconds, planned *
+                                (currentRoute.typicalSeconds / currentRoute.durationSeconds.coerceAtLeast(1.0)) + delay)
+                            left to candidates.mapNotNull { alt ->
+                                if (alt.polyline.size < 2 || alt.polyline.first().distanceTo(from) > 85 ||
+                                    alt.polyline.last().distanceTo(to) > 100 || Directions.touches(alt.polyline, avoid) ||
+                                    Directions.sameRoads(left, alt.polyline)) return@mapNotNull null
+                                val otherDelay = LiveTraffic.delayEstimate(LiveTraffic.projectToRoute(jams, alt.polyline))
+                                val gain = baseline - max(alt.durationSeconds, alt.typicalSeconds + otherDelay)
+                                if (gain > max(120.0, baseline * 0.08) && delay - otherDelay > 60) alt to gain else null
+                            }.maxByOrNull { it.second }
+                        }
+                        val latest = progress ?: return@launch
+                        if (route.id != id || stopped || paused || arrived || rerouting || latest.offRoute ||
+                            stops != previousStops || abs(latest.alongMeters - p.alongMeters) > 300 || fasterOffer != null) return@launch
+                        if (best != null) {
+                            offerFaster(best.first, best.second, latest.remainingMeters, remaining, true)
+                            return@launch
+                        }
+                    }
+                }
+                if (annotationOnly || fresh?.trafficSeconds == null) return@launch
+                val current = nowP.remainingSeconds
+                val saving = current - fresh.durationSeconds
+                val left = withContext(Dispatchers.Default) {
+                    Geo.slice(currentRoute.polyline, p.alongMeters, Geo.length(currentRoute.polyline))
+                }
+                val sameWay = withContext(Dispatchers.Default) { Directions.sameRoads(left, fresh.polyline) }
+                if (route.id != id || stopped || paused || arrived || rerouting || progress?.offRoute == true) return@launch
+                // A faster way back along a road that was tapped away is no offer at all.
+                if (!sameWay && saving > max(120.0, current * 0.08) && !Directions.touches(fresh.polyline, avoid)) {
+                    val activeSpans = currentTraffic ?: previousTraffic
+                    val congestionAhead = activeSpans.any {
+                        it.level >= 2 && it.startMeters + it.lengthMeters >= nowP.alongMeters
+                    }
+                    offerFaster(fresh, saving, nowP.remainingMeters, left, congestionAhead)
+                } else if (sameWay) {
+                    trafficScale = min(3.0, max(0.5, fresh.durationSeconds / planned))
+                }
             } finally { trafficLoading = false }
-
-            val externalSegments = runCatching { externalJob?.await() }.getOrNull()
-            if (externalSegments != null && route.id == id && !stopped && !paused && !rerouting) {
-                val projectedExternal = withContext(Dispatchers.Default) {
-                    LiveTraffic.projectToRoute(externalSegments, currentRoute.polyline)
-                }
-                if (route.id == id && !stopped && !paused && !rerouting) {
-                    providerTraffic = projectedExternal
-                }
-            }
-
-            val nowP = progress ?: return@launch
-            if (stopped || paused || arrived || route.id != id || stops != previousStops || rerouting || planned <= 0 || nowP.offRoute) return@launch
-
-            // Always project fresh trafficSpans onto the shared geometric section of the active route,
-            // even when sameWay == false (detour suggested ahead) or trafficSeconds == null.
-            val measured = mapboxTraffic ?: fresh?.takeIf { it.source == "mapbox" || it.trafficSpans.isNotEmpty() }
-            if (measured != null) {
-                val updated = withContext(Dispatchers.Default) {
-                    MapboxDirections.refreshTraffic(currentRoute.polyline, previousTraffic, measured, p.alongMeters, allowPartialPrefix = true)
-                }
-                if (updated != null && route.id == id && !stopped && !paused && !rerouting) {
-                    currentTraffic = updated
-                }
-            }
-            if (annotationOnly || fresh?.trafficSeconds == null) return@launch
-            val current = nowP.remainingSeconds
-            val saving = current - fresh.durationSeconds
-            val left = withContext(Dispatchers.Default) {
-                Geo.slice(currentRoute.polyline, p.alongMeters, Geo.length(currentRoute.polyline))
-            }
-            val sameWay = withContext(Dispatchers.Default) { Directions.sameRoads(left, fresh.polyline) }
-            if (route.id != id || stopped || paused || arrived || rerouting || progress?.offRoute == true) return@launch
-            // A faster way back along a road that was tapped away is no offer at all.
-            if (!sameWay && saving > max(120.0, current * 0.08) && !Directions.touches(fresh.polyline, avoid)) {
-                val activeSpans = currentTraffic ?: previousTraffic
-                val congestionAhead = activeSpans.any {
-                    it.level >= 2 && it.startMeters + it.lengthMeters >= nowP.alongMeters
-                }
-                offerFaster(fresh, saving, nowP.remainingMeters, left, congestionAhead)
-            } else if (sameWay) {
-                trafficScale = min(3.0, max(0.5, fresh.durationSeconds / planned))
-            }
         }
     }
 

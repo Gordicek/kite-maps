@@ -337,8 +337,10 @@ fun KiteDock(model: AppModel, modifier: Modifier = Modifier) {
                                 .clickable {
                                     if (tab != model.tab && model.tab == AppTab.SETTINGS) {
                                         model.reloadRoutes()
-                                        model.resetSettingsRoot()
-                                    } else if (tab == AppTab.SETTINGS && !model.offlineSettingsRequested) {
+                                        model.preserveSettingsSubscreen = tab == AppTab.MAP && model.settingsScreenName !in listOf("MENU", "OFFLINE")
+                                        if (!model.preserveSettingsSubscreen) model.resetSettingsRoot()
+                                    } else if (tab == AppTab.SETTINGS && !model.offlineSettingsRequested &&
+                                        (model.tab == AppTab.SETTINGS || !model.preserveSettingsSubscreen)) {
                                         model.resetSettingsRoot()
                                     }
                                     model.placesMenuExpanded = false

@@ -179,62 +179,47 @@ internal fun TransitPlannerDetail(model: AppModel, original: TransitTrip, sectio
                     in 2..4 -> kt("${trip.transfers} transfers", "${trip.transfers} přestupy")
                     else -> kt("${trip.transfers} transfers", "${trip.transfers} přestupů")
                 }
-                // Hero card: crisp Departure → Arrival, total duration badge, live countdown, and compact info pills.
                 Surface(
                     color = interfaceSurface,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(24.dp),
                     border = cardBorder,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
                 ) {
-                    Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    "${tripTime(trip.depart)} → ${tripTime(trip.arrive)}",
-                                    color = primaryText,
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                )
-                                trip.depart?.let {
-                                    val day = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(Date(it))
-                                    Text(day, color = secondaryText, fontSize = KType.caption)
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(trip.depart?.let { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
+                                .format(Date(it)) }.orEmpty(), Modifier.weight(1f), color = secondaryText, fontSize = KType.caption)
+                            Text(providerLabel, color = secondaryText, fontSize = KType.caption)
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(kt("Depart", "Odjezd"), color = secondaryText, fontSize = KType.caption)
+                                Text(tripTime(trip.depart), color = primaryText, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Column(Modifier.weight(1.1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(Fmt.duration(trip.durationSeconds), color = interfaceAccentText,
+                                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.weight(1f).height(2.dp).background(interfaceAccent.copy(alpha = 0.45f)))
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = interfaceAccentText)
                                 }
                             }
-                            Surface(
-                                shape = CircleShape,
-                                color = interfaceAccent.copy(alpha = if (dark) 0.22f else 0.14f),
-                                border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.34f)),
-                            ) {
-                                Text(
-                                    Fmt.duration(trip.durationSeconds),
-                                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    color = interfaceAccentText,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text(kt("Arrive", "Příjezd"), color = secondaryText, fontSize = KType.caption)
+                                Text(tripTime(trip.arrive), color = primaryText, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                         LeaveCountdownPill(trip, live)
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(secondaryText.copy(alpha = .14f)))
                         // Compact metadata pills matching Leave now / Options style.
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            PlannerMetaPill(
-                                icon = Icons.Filled.SwapHoriz,
-                                text = changes,
-                                border = pillBorder,
-                            )
-                            PlannerMetaPill(
-                                icon = Icons.AutoMirrored.Filled.DirectionsWalk,
-                                text = "${Fmt.duration(trip.walkSeconds)} " + kt("walk", "pěšky"),
-                                border = pillBorder,
-                            )
+                            Text(changes + "  ·  " + Fmt.duration(trip.walkSeconds) + " " + kt("walk", "pěšky"),
+                                modifier = Modifier.padding(vertical = 5.dp), color = secondaryText,
+                                fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             when {
                                 anyCancelled -> PlannerMetaPill(
                                     icon = Icons.Filled.Cancel,
@@ -279,11 +264,6 @@ internal fun TransitPlannerDetail(model: AppModel, original: TransitTrip, sectio
                                     border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.30f)),
                                 )
                             }
-                            PlannerMetaPill(
-                                icon = Icons.Filled.DirectionsTransit,
-                                text = providerLabel,
-                                border = pillBorder,
-                            )
                         }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),

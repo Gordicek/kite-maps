@@ -43,7 +43,7 @@ object MapStyler {
     internal fun apply(layers: List<Layer>, isDark: Boolean, colors: MapPalette) {
         val standard = if (isDark) dark else light
         // Match the swatch and never add a brightness floor to user-selected colors.
-        fun hex(field: MapColor) = colors.previewColor(field, isDark)
+        fun hex(field: MapColor) = colors.libreColor(field, isDark)
         fun color(field: MapColor) = android.graphics.Color.parseColor(hex(field))
         fun mixedHex(a: String, b: String, fraction: Double) =
             android.graphics.Color.parseColor(mixMapColor(a, b, fraction))

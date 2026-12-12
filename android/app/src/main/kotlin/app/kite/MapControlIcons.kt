@@ -136,7 +136,7 @@ object MapControlIcons {
         MapControlId.VEHICLE_PROFILE -> vehicleProfileGlyph(duotone)
         MapControlId.FUEL_SEARCH -> fuelSearchGlyph(duotone)
         MapControlId.PARKING -> parkingGlyph(duotone)
-        MapControlId.DEPARTURES -> departuresGlyph(duotone)
+        MapControlId.TRANSIT, MapControlId.DEPARTURES -> departuresGlyph(duotone)
         MapControlId.MEASURE -> measureGlyph(duotone)
         MapControlId.POLICE_RISK -> policeRiskGlyph(duotone)
         MapControlId.SPEED_CAMS -> speedCamsGlyph(duotone)

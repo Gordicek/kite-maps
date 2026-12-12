@@ -606,7 +606,7 @@ object Directions {
         avoidHighways: Boolean = false, avoidTolls: Boolean = false,
         useGoogle: Boolean = true, via: List<LatLng> = emptyList(), heading: Double? = null,
         alternatives: Boolean = false, mapboxToken: String? = null, engine: RouteEngine = RouteEngine.AUTO,
-        departAtIso: String? = null,
+        departAtIso: String? = null, preciseDestination: Boolean = false,
     ): Result = withContext(Dispatchers.Default) {
         if (engine == RouteEngine.GOOGLE && !useGoogle) return@withContext Result(emptyList(), "Google routing is disabled.")
         suspend fun mapbox(): List<Route> {
@@ -651,13 +651,15 @@ object Directions {
             if (g.isEmpty()) return emptyList()
             if (!alternatives && g.size > 1) g = g.take(1).toMutableList()
             val viaTasks = g.map { route ->
-                async(Dispatchers.IO) { runCatching { OSRM.routeVia(route.polyline, mode, spacing = 550.0) }.getOrNull() }
+                async(Dispatchers.IO) { runCatching { OSRM.routeVia(route.polyline, mode, spacing = 260.0, maxVias = 24) }.getOrNull() }
             }
             val plain = deadline(4.0) { osrmTask.await().getOrNull() }.orEmpty()
             val vias = deadline(2.0) { viaTasks.awaitAll() }.orEmpty()
             viaTasks.forEach { it.cancel() }
             for (i in g.indices) {
-                val candidates = listOfNotNull(vias.getOrNull(i)) + plain
+                val candidates = (listOfNotNull(vias.getOrNull(i)) + plain)
+                    .filter { it.polyline.size >= 2 }
+                    .sortedBy { it.polyline.first().distanceTo(a) + it.polyline.last().distanceTo(b) }
                 if (mode == TravelMode.DRIVE) {
                     val refined = candidates.firstNotNullOfOrNull { roadGeometry(g[i], it) }
                     if (refined != null) {
@@ -689,6 +691,14 @@ object Directions {
                 g[i] = Roundabouts.settle(g[i])
                 // Britain and Ireland ("slip road" is British).
                 if (a.lat in 49.8..61.0 && a.lng in -11.0..2.0) for (m in g[i].maneuvers) m.instruction = British.words(m.instruction)
+            }
+            // Keep the entire alternative (including its maneuvers) when the forecourt
+            // access differs too much to safely transplant geometry onto Google's directions.
+            if (preciseDestination && alternatives && !avoidHighways && !avoidTolls && mode == TravelMode.DRIVE) {
+                val gap = g.minOf { it.polyline.last().distanceTo(b) }
+                if (gap > 20) plain.filter { it.polyline.size >= 2 && it.polyline.first().distanceTo(a) < 70 &&
+                    it.polyline.last().distanceTo(b) + 12 < gap && it.durationSeconds <= g.first().durationSeconds * 1.25 + 90 }
+                    .minByOrNull { it.polyline.last().distanceTo(b) }?.let { g += it }
             }
             return g
         }

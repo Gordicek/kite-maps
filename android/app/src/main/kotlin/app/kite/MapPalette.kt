@@ -25,6 +25,26 @@ data class MapPalette(val colors: List<String>, val horizon: Boolean = false) {
         }
     }
 
+    /** Liberty paints flat fills. Standard applies lighting to the same style inputs.
+     * Calibrate only untouched preset fields so a custom color always survives an engine change. */
+    internal fun libreColor(field: MapColor, dark: Boolean): String {
+        val raw = this[field]
+        if (field == MapColor.ROUTE || raw == "#000000" || presets(dark).values.none { it[field] == raw }) return raw
+        if (dark && horizon && raw == horizonNight[field]) return when (field) {
+            MapColor.LAND -> "#19212D"
+            MapColor.BUILDINGS -> "#2C3142"
+            MapColor.PARKS -> "#253933"
+            MapColor.STREETS -> "#505969"
+            else -> raw
+        }
+        return when (field) {
+            MapColor.LAND -> mixMapColor(raw, if (dark) "#141B27" else "#F9F9F7", 0.18)
+            MapColor.BUILDINGS -> mixMapColor(raw, if (dark) "#293141" else "#E7E5E4", 0.25)
+            MapColor.STREETS, MapColor.HIGHWAYS -> mixMapColor(raw, if (dark) "#8C96AA" else "#FFFFFF", 0.1)
+            else -> raw
+        }
+    }
+
     /** Calibrated surface albedo sent to Mapbox Standard so night lighting never crushes custom or Expressive dark palettes to black. */
     internal fun mapboxColor(field: MapColor, dark: Boolean): String {
         val raw = this[field]

@@ -405,23 +405,6 @@ private fun EndpointsCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        if (!state.transit && state.stops.size < 8) {
-                            Row(
-                                Modifier
-                                    .weight(1f)
-                                    .height(34.dp)
-                                    .clip(CircleShape)
-                                    .background(interfaceAccent.copy(alpha = if (dark) 0.20f else 0.14f))
-                                    .border(0.8.dp, interfaceAccent.copy(alpha = 0.32f), CircleShape)
-                                    .tap { model.addingStop = true }
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                            ) {
-                                Icon(Icons.Filled.Add, stringResource(R.string.add_stop_title), tint = interfaceAccentText, modifier = Modifier.size(16.dp))
-                                Text(kt("Add stop", "Zastávka"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = interfaceAccentText, maxLines = 1)
-                            }
-                        }
                         Row(
                             Modifier
                                 .weight(1f)
@@ -434,8 +417,25 @@ private fun EndpointsCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         ) {
-                            Icon(Icons.Filled.EditLocationAlt, kt("Edit route", "Upravit"), tint = primaryText, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Edit, kt("Edit route", "Upravit"), tint = primaryText, modifier = Modifier.size(16.dp))
                             Text(kt("Edit route", "Upravit"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 1)
+                        }
+                        if (!state.transit && state.stops.size < 8) {
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(CircleShape)
+                                    .background(subtleBtnBg)
+                                    .border(0.8.dp, if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f), CircleShape)
+                                    .tap { model.addingStop = true }
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            ) {
+                                Icon(Icons.Filled.Add, stringResource(R.string.add_stop_title), tint = primaryText, modifier = Modifier.size(16.dp))
+                                Text(kt("Add stop", "Zastávka"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 1)
+                            }
                         }
                         Box(
                             Modifier
@@ -2251,7 +2251,8 @@ fun ExpandableSteps(route: Route, from: Int = 0, initiallyOpen: Boolean = false,
 
 @Composable
 fun StepsList(route: Route, from: Int = 0, onStep: ((Maneuver) -> Unit)? = null) {
-    val shown = remember(route.maneuvers, from) {
+    val shown = remember(route.id, route.maneuvers, from) {
+        if (route.mode == TravelMode.WALK) return@remember route.walkingSteps(from)
         val out = mutableListOf<Maneuver>()
         for (m in route.maneuvers.drop(from.coerceIn(0, route.maneuvers.size))) {
             if (m.silent && out.isNotEmpty()) out[out.size - 1] = out.last().copy(distanceMeters = out.last().distanceMeters + m.distanceMeters)
@@ -2866,7 +2867,7 @@ fun ArrivalRows(model: AppModel, state: DirectionsState) {
         val note = state.endNote
         if (note != null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(if (note == "Main entrance") Icons.Filled.DoorFront else Icons.Filled.LocalParking, null, tint = Vela.routeBlue, modifier = Modifier.size(20.dp))
+                Icon(if (note == "Main entrance") Icons.Filled.DoorFront else Icons.Filled.LocalParking, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
                 Text(if (note == "Main entrance") "Going to the main entrance" else "Parking at $note", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                     color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Text(localizeLabel("Undo"), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = interfaceAccentText, modifier = Modifier.tap { model.endAt(null, null) })
@@ -2875,16 +2876,16 @@ fun ArrivalRows(model: AppModel, state: DirectionsState) {
             door?.let { dr ->
                 Row(Modifier.fillMaxWidth().tap { model.endAt(dr, "Main entrance") }, verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Filled.DoorFront, null, tint = Vela.routeBlue, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.DoorFront, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
                     Text(localizeLabel("Drive to the main entrance"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = primaryText)
                     Text("${Fmt.distance(dr.distanceTo(place.location))} from the pin", fontSize = 14.sp, color = secondaryText)
                 }
             }
             if (parks.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().tap { showParks = true }, verticalAlignment = Alignment.CenterVertically,
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(interfaceSurface).tap { showParks = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Filled.LocalParking, null, tint = Vela.routeBlue, modifier = Modifier.size(20.dp))
-                    Text("${parks.size} car park${if (parks.size == 1) "" else "s"} near there", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = primaryText)
+                    Icon(Icons.Filled.LocalParking, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                    Text(kt("Nearby parking", "Parkování v okolí") + " · ${parks.size}", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = primaryText)
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText, modifier = Modifier.size(18.dp))
                 }
             }
@@ -2902,7 +2903,7 @@ fun ArrivalRows(model: AppModel, state: DirectionsState) {
                     items(parks, key = { it.id }) { c ->
                         Row(Modifier.fillMaxWidth().tap { showParks = false; model.endAt(c.location, c.name ?: "a car park") },
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Filled.LocalParking, null, tint = Vela.routeBlue, modifier = Modifier.size(28.dp))
+                            Icon(Icons.Filled.LocalParking, null, tint = interfaceAccentText, modifier = Modifier.size(28.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(c.name ?: "Car park", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(listOfNotNull(c.kind, c.spaces?.let { "$it spaces" }, c.fee?.let { if (it) "Paid" else "Free" }).joinToString(" · "),
@@ -3129,10 +3130,6 @@ fun EndpointPicker(model: AppModel, destination: Boolean = false) {
 @Composable
 fun StopPicker(model: AppModel) {
     var query by rememberSaveable { mutableStateOf(model.stopSearch?.query.orEmpty()) }
-    val session = AssistantSettings.session
-    val hasRoute = model.nav?.route != null || model.directions?.route != null
-    var askAlong by remember(session) { mutableStateOf(false) }
-    var limit by rememberSaveable { mutableStateOf(model.stopSearch?.maxDetour) }
     val close = {
         model.stopDraft?.takeIf { !it.loading && it.query == query.trim() }?.let {
             AppSettings.addRecentStopSearch(it.query)
@@ -3148,7 +3145,7 @@ fun StopPicker(model: AppModel) {
             model.searchStops(query, named = OutdoorData.kind(query) == null, draft = true)
         }
     }
-    fun search() { model.searchStops(query, named = OutdoorData.kind(query) == null, maxDetour = limit.takeIf { hasRoute }) }
+    fun search() { model.searchStops(query, named = OutdoorData.kind(query) == null) }
     var detent by rememberSaveable { mutableStateOf(SheetDetent.FULL) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -3191,17 +3188,6 @@ fun StopPicker(model: AppModel) {
                         }
                     }
                     PickerSearchField(query, { query = it }, "Search by name or address", autoFocus = true, onFocused = { resize(SheetDetent.FULL) }, onSearch = ::search)
-                    if (hasRoute) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(kt("Max detour", "Max. zajížďka"), Modifier.weight(1f), color = secondaryText)
-                            DetourChoices(limit) { limit = it }
-                            if (session != null) {
-                                Spacer(Modifier.width(6.dp))
-                                AssistChip({ hideKeyboard(); askAlong = true }, { Text(kt("AI along route", "AI po cestě")) },
-                                    leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, Modifier.size(16.dp)) })
-                            }
-                        }
-                    }
                 }, content = {
                     LazyColumn(Modifier.fillMaxSize().imePadding().navigationBarsPadding(), state = list,
                         contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -3221,10 +3207,10 @@ fun StopPicker(model: AppModel) {
                                 val place = candidate.place
                                 Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                     .clip(RoundedCornerShape(17.dp)).background(interfaceSurface)) {
-                                    val open: () -> Unit = if (limit == null) { { model.acceptStop(candidate) } } else ::search
+                                    val open: () -> Unit = { model.acceptStop(candidate) }
                                     PlaceResultSummary(place, onOpen = open, here = model.userLatLng,
-                                        openLabel = if (limit == null) "Add ${place.name}" else kt("Check detour", "Ověřit zajížďku")) {
-                                        if (limit == null) FilledTonalIconButton(open) {
+                                        openLabel = kt("Add ${place.name}", "Přidat ${place.name}")) {
+                                        FilledTonalIconButton(open) {
                                             Icon(Icons.Filled.Add, "Add ${place.name}")
                                         }
                                     }
@@ -3248,7 +3234,7 @@ fun StopPicker(model: AppModel) {
                             )
                         item {
                             CategoryTileGrid(categories.distinctBy { it.label }, columns = 3, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { c ->
-                                model.searchStops(c.query, maxDetour = limit.takeIf { hasRoute })
+                                model.searchStops(c.query)
                             }
                         }
                         val stopQueries = AppSettings.recentStopSearches.take(5)
@@ -3271,12 +3257,6 @@ fun StopPicker(model: AppModel) {
                         }
                     }
                 })
-        }
-    }
-    if (askAlong && session != null) {
-        AlongRouteAssistant(query, limit, onDismiss = { askAlong = false }) { words ->
-            askAlong = false
-            model.askAlongRoute(words, limit, session)
         }
     }
 }

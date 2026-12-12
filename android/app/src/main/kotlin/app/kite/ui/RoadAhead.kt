@@ -323,7 +323,8 @@ private fun RoadAheadContent(
     val vertical = verticalHeight != null
     val dark = LocalDark.current
     val style = AppSettings.roadStripStyle
-    val beside = AppSettings.roadStripIconsBeside && markers.isNotEmpty()
+    val vela = style == RoadStripStyle.VELA
+    val beside = (vela || AppSettings.roadStripIconsBeside) && markers.isNotEmpty()
     val railColor = interfaceAccent
     val origin = LocalMapChrome.current?.accent ?: if (dark) Color(0xFF82E6D8) else Color(0xFF0B8074)
     var opened by remember { mutableStateOf<List<AheadMarker>?>(null) }
@@ -401,8 +402,9 @@ private fun RoadAheadContent(
     val isHorizon = style == RoadStripStyle.HORIZON
     val isM3 = style == RoadStripStyle.MATERIAL3
     val isTimeline = style == RoadStripStyle.TIMELINE
-    val isMinimal = style == RoadStripStyle.MINIMAL
+    val isMinimal = vela || style == RoadStripStyle.MINIMAL
     val railWidth = when (style) {
+        RoadStripStyle.VELA -> 4.dp
         RoadStripStyle.MINIMAL -> 3.5.dp
         RoadStripStyle.TIMELINE -> 4.dp
         RoadStripStyle.HORIZON -> 5.5.dp
@@ -422,10 +424,10 @@ private fun RoadAheadContent(
         else -> railColor
     }
     val shape = RoundedCornerShape(if (vertical) 27.dp else if (isM3) 22.dp else 19.dp)
-    val badge = maxOf(32.dp, 23.dp * iconScale + 7.dp)
+    val badge = if (vela) maxOf(24.dp, 23.dp * iconScale + 2.dp) else maxOf(32.dp, 23.dp * iconScale + 7.dp)
     val railRadius = (railWidth + if (isMinimal) 0.dp else 5.dp) / 2
     val railAt = railRadius + 1.dp
-    val badgeBesideAt = railAt + railRadius + 3.dp
+    val badgeBesideAt = railAt + railRadius + if (vela) 1.dp else 3.dp
     val besideInset = badgeBesideAt + badge
     val stripSize = if (vertical) Modifier.width(if (beside) besideInset + 10.dp else
         maxOf(if (isTimeline) 60.dp else 52.dp, 23.dp * iconScale + 22.dp)).height(requireNotNull(verticalHeight))
@@ -526,7 +528,7 @@ private fun RoadAheadContent(
                     else -> interfaceSurface
                 }
                 val ring = when (style) {
-                    RoadStripStyle.MINIMAL -> 0.dp
+                    RoadStripStyle.MINIMAL, RoadStripStyle.VELA -> 0.dp
                     RoadStripStyle.TIMELINE -> 1.5.dp
                     RoadStripStyle.MATERIAL3 -> 1.25.dp
                     RoadStripStyle.HORIZON -> 1.5.dp

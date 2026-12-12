@@ -75,7 +75,7 @@ object ValhallaRouter {
             body["costing_options"] = mapOf(costing to costingOpts)
         }
         if (alternatives && via.isEmpty()) {
-            body["alternates"] = 2
+            body["alternates"] = 3
         }
 
         val endpoint = Valhalla.routeEndpoint
@@ -103,7 +103,7 @@ object ValhallaRouter {
             parseTrip(trip, mode)?.let { routes += it }
         }
         root["alternates"].asMaps()?.forEach { alt ->
-            alt["trip"].asMap()?.let { trip ->
+            (alt["trip"].asMap() ?: alt).let { trip ->
                 parseTrip(trip, mode)?.let { routes += it }
             }
         }

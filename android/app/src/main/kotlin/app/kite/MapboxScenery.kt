@@ -292,15 +292,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     st.setStyleLayerProperty(id, "icon-allow-overlap", it)
                 }
                 st.setStyleLayerProperty(id, "icon-ignore-placement", Value.valueOf(false))
-                Value.fromJson(KiteMap.ambientIconOpacity(reviewed, density)).value?.let {
-                    st.setStyleLayerProperty(id, "icon-opacity", it)
-                }
-                Value.fromJson(KiteMap.ambientTextOpacity(reviewed, density)).value?.let {
-                    st.setStyleLayerProperty(id, "text-opacity", it)
-                }
-                Value.fromJson(KiteMap.ambientLabel(reviewed, density)).value?.let {
-                    st.setStyleLayerProperty(id, "text-field", it)
-                }
+                st.setStyleLayerProperty(id, "icon-opacity", Value.valueOf(1.0))
+                Value.fromJson(labelOpacity(reviewed, density)).value?.let { st.setStyleLayerProperty(id, "text-opacity", it) }
             }
             if (st.styleLayerExists(OpenMapStyle.POIS)) {
                 st.setStyleLayerProperty(OpenMapStyle.POIS, "minzoom", Value.valueOf(density.osmMinZoom))
@@ -310,22 +303,12 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         applyOutdoorLayers(lastHiddenOsmNames, lastOsmFillIn)
     }
 
-    fun setAmbientPop(freshScale: Double, freshAlpha: Double) {
-        val st = style?.takeIf { it.isValid() } ?: return
-        val density = AppSettings.mapPoiDensity
-        val sizes = MapPinSizes.read(model.isGuiding)
-        runCatching {
-            Value.fromJson(KiteMap.ambientIconSizeWithPop(sizes.google, freshScale)).value?.let { size ->
-                for (id in listOf(GOOGLE_PLACES, KiteMap.GOOGLE_UNREVIEWED)) {
-                    st.setStyleLayerProperty(id, "icon-size", size)
-                }
-            }
-            for ((id, reviewed) in listOf(GOOGLE_PLACES to true, KiteMap.GOOGLE_UNREVIEWED to false)) {
-                Value.fromJson(KiteMap.ambientIconOpacityWithPop(reviewed, density, freshAlpha)).value?.let { op ->
-                    st.setStyleLayerProperty(id, "icon-opacity", op)
-                }
-            }
-        }
+    // A zoom-dependent text-field changes the symbol identity and makes Mapbox
+    // fade the icon out and in on every label threshold. Only change paint.
+    private fun labelOpacity(reviewed: Boolean, density: MapPoiDensity): String {
+        val z = density.reviewedZoom
+        fun show(score: Int) = """["case",[">=",["number",["get","prominence"],0],$score],1,0]"""
+        return """["step",["zoom"],0,${KiteMap.ambientMarkerZoom(reviewed,density)},${show(6)},${z+2},${show(4)},${z+3},${show(2)},${z+4},1]"""
     }
 
     private fun applyPinSizes(st: Style) {
@@ -364,13 +347,9 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     fun showTransit(show: Boolean) {
         val st = style ?: return
         val showRailOverview = show && app.kite.core.TransitModeFilter.TRAIN in AppSettings.transitVisibleModes
-        if (st.styleLayerExists(KiteMap.OPENRAILWAYMAP)) {
-            st.setStyleLayerProperty(KiteMap.OPENRAILWAYMAP, "visibility", Value.valueOf(if (showRailOverview) "visible" else "none"))
-        }
-        // Keep duplicate rail layers hidden so OVERVIEW uses desaturated OpenRailwayMap and CITY/DETAIL uses TRANSIT_NETWORK.
-        for (id in listOf(OpenMapStyle.RAIL_BASE, "kite-rail-case", "kite-rail")) {
-            if (st.styleLayerExists(id)) st.setStyleLayerProperty(id, "visibility", Value.valueOf("none"))
-        }
+        if (showRailOverview) ensureOutdoorVectorLayers(st)
+        if (st.styleLayerExists(OpenMapStyle.RAIL_BASE)) st.setStyleLayerProperty(OpenMapStyle.RAIL_BASE,
+            "visibility", Value.valueOf(if (showRailOverview) "visible" else "none"))
     }
 
     fun showAmbientPlaces(show: Boolean) {
@@ -460,9 +439,9 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         st.addSource(VectorSource.Builder(OpenMapStyle.SOURCE).url(OpenMapStyle.tileJsonUrl()).build())
         val baseRail = LineLayer(OpenMapStyle.RAIL_BASE, OpenMapStyle.SOURCE).sourceLayer("transportation").slot("middle")
             .filter(Expression.fromRaw(OpenMapStyle.RAIL_FILTER)).lineColor(Expression.fromRaw(OpenMapStyle.railBasePaint(look.dark)))
-            .lineWidth(Expression.fromRaw(OpenMapStyle.RAIL_WIDTH)).minZoom(9.0)
+            .lineWidth(Expression.fromRaw(OpenMapStyle.RAIL_WIDTH)).minZoom(4.0).maxZoom(KiteMap.TRANSIT_STOPS_ZOOM)
             .lineOpacity(0.90).lineCap(LineCap.ROUND).lineEmissiveStrength(1.0)
-            .visibility(if (AppSettings.transitLines && !model.isGuiding) Visibility.VISIBLE else Visibility.NONE)
+            .visibility(if (AppSettings.transitLines && !model.transitFocused && !model.isGuiding && app.kite.core.TransitModeFilter.TRAIN in AppSettings.transitVisibleModes) Visibility.VISIBLE else Visibility.NONE)
         if (st.styleLayerExists("kite-rail-case")) st.addLayerBelow(baseRail, "kite-rail-case") else st.addLayer(baseRail)
         val poiLayer = SymbolLayer(OpenMapStyle.POIS, OpenMapStyle.SOURCE).sourceLayer("poi").slot("top")
             .iconPadding(density.iconPadding).iconOptional(false).iconEmissiveStrength(1.0).textOptional(true).textAnchor(TextAnchor.TOP)
@@ -976,6 +955,11 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         map.queryRenderedFeatures(hitbox, RenderedQueryOptions(existingLayers, null)) { result ->
             if (!current()) return@queryRenderedFeatures
             val hits = result.value.orEmpty()
+            val vehicleHit = hits.firstOrNull { KiteMap.LIVE_TRANSIT_VEHICLES in it.layers || "${KiteMap.LIVE_TRANSIT_VEHICLES}-label" in it.layers }
+            val stopHit = hits.firstOrNull { KiteMap.TRANSIT_STOPS in it.layers || "${KiteMap.TRANSIT_STOPS}-dots" in it.layers }
+            if (vehicleHit != null && stopHit != null && kite.chooseTransitHit(
+                    vehicleHit.queriedFeature.feature.getStringProperty("id"),
+                    stopHit.queriedFeature.feature.getStringProperty("id"))) return@queryRenderedFeatures
             val hit = hits.filter { it.layers.any { layer -> layer in WAZE_HITS } }
                 .minByOrNull { distanceFromTap(map, pixel, it.queriedFeature.feature.geometry() as? Point) }
                 ?: hits.minByOrNull { distanceFromTap(map, pixel, it.queriedFeature.feature.geometry() as? Point) }
@@ -1702,9 +1686,6 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             st.getLayerAs<LineLayer>(OpenMapStyle.RAIL_BASE)?.lineColor(Expression.fromRaw(OpenMapStyle.railBasePaint(look.dark)))
             st.getLayerAs<LineLayer>("kite-rail")?.lineColor(Expression.fromRaw(KiteMap.transitPaint(look.dark)))
             st.getLayerAs<LineLayer>("kite-rail-case")?.lineColor(if (look.dark) "#111826" else "#FFFFFF")
-            if (st.styleLayerExists(KiteMap.OPENRAILWAYMAP)) {
-                st.setStyleLayerProperty(KiteMap.OPENRAILWAYMAP, "raster-opacity", Value.valueOf(if (look.dark) 0.50 else 0.55))
-            }
             st.getLayerAs<LineLayer>("${KiteMap.TRANSIT_NETWORK}-case")
                 ?.lineColor(if (look.dark) 0xD90B121C.toInt() else 0xE0FFFFFF.toInt())
             st.getLayerAs<CircleLayer>("${KiteMap.TRANSIT_STOPS}-dots")
@@ -1924,17 +1905,6 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         st.addLayer(CircleLayer("kite-measure-points", "kite-measure").slot("top")
             .filter(Expression.fromRaw("""["==",["geometry-type"],"Point"]""")).circleRadius(6.5)
             .circleColor(measureAccentHex).circleStrokeColor(Color.WHITE).circleStrokeWidth(2.5).circleEmissiveStrength(1.0))
-        // OVERVIEW (z3-10): subtle desaturated OpenRailwayMap underlay (no triple rail stacking).
-        val showRailNow = (AppSettings.transitLines || AppSettings.liveTransitVehicles) &&
-            app.kite.core.TransitModeFilter.TRAIN in AppSettings.transitVisibleModes && !model.isGuiding
-        st.addSource(RasterSource.Builder(KiteMap.OPENRAILWAYMAP)
-            .tiles(listOf(KiteMap.OPENRAILWAYMAP_URL)).tileSize(256).minzoom(3).maxzoom(10)
-            .attribution("© OpenRailwayMap (CC BY-SA)").build())
-        st.addLayer(RasterLayer(KiteMap.OPENRAILWAYMAP, KiteMap.OPENRAILWAYMAP).slot("middle")
-            .minZoom(3.0).maxZoom(10.0)
-            .rasterSaturation(-1.0)
-            .rasterOpacity(if (look.dark) 0.50 else 0.55)
-            .visibility(if (showRailNow) Visibility.VISIBLE else Visibility.NONE))
         val net = KiteMap.TRANSIT_NETWORK
         st.addLayer(LineLayer("$net-case", net).slot("middle").minZoom(KiteMap.TRANSIT_STOPS_ZOOM)
             .lineColor(if (look.dark) 0xD90B121C.toInt() else 0xE0FFFFFF.toInt())
@@ -2047,20 +2017,14 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .textOffset(listOf(0.0, 1.05)).textSize(11.5).textField(Expression.fromRaw("""["step",["zoom"],"",14.3,["get","name"]]"""))
             .textColor(if (look.dark) 0xFFB9C2CF.toInt() else 0xFF263A4F.toInt())
             .textHaloColor(if (look.dark) 0xFF12161C.toInt() else Color.WHITE).textHaloWidth(1.2).textHaloBlur(if (look.dark) 0.75 else 0.35).minZoom(density.osmMinZoom)
-        val fadeTransition = com.mapbox.maps.extension.style.types.transitionOptions {
-            duration(if (AppSettings.reducedMotion) 0L else 210L)
-            delay(0L)
-        }
         fun googleMarker(id: String, reviewed: Boolean) = SymbolLayer(id, "kite-google-places").slot("top")
             .minZoom(KiteMap.ambientMarkerZoom(reviewed, density))
             .iconImage(Expression.get("icon"))
             .iconSize(Expression.fromRaw(KiteMap.ambientIconSize(MapPinSizes.read(model.isGuiding).google)))
             .iconAllowOverlap(Expression.fromRaw(KiteMap.ambientIconAllowOverlap(density)))
             .iconIgnorePlacement(false)
-            .iconOpacity(Expression.fromRaw(KiteMap.ambientIconOpacity(reviewed, density)))
-            .textOpacity(Expression.fromRaw(KiteMap.ambientTextOpacity(reviewed, density)))
-            .iconOpacityTransition(fadeTransition)
-            .textOpacityTransition(fadeTransition)
+            .iconOpacity(1.0).iconOcclusionOpacity(1.0)
+            .textOpacity(Expression.fromRaw(labelOpacity(reviewed, density)))
             .symbolSortKey(Expression.get("sort"))
             .iconPadding(density.iconPadding)
             .textPadding(2.0)
@@ -2077,7 +2041,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .textHaloBlur(if (look.dark) 0.55 else 0.30)
             .iconEmissiveStrength(1.0)
             .textEmissiveStrength(0.88)
-            .textField(Expression.fromRaw(KiteMap.ambientLabel(reviewed, density)))
+            .textField(Expression.get("name"))
             .filter(Expression.fromRaw(KiteMap.ambientVisibility(reviewed)))
         st.addLayer(googleMarker(KiteMap.GOOGLE_UNREVIEWED, false))
         st.addLayer(googleMarker(GOOGLE_PLACES, true))
@@ -2135,7 +2099,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         // Selected transit stop drawn ABOVE TRANSIT_STOPS (Vela-style centered highlight).
         // Mapbox registers images at display density, ignoring the bitmap's supersampling density.
         val stopPin = KiteMap.SELECTED_TRANSIT_STOP
-        st.addLayer(SymbolLayer(stopPin, stopPin).slot("top").iconSize(1.0 / MapIcons.BADGE_SUPERSAMPLE).iconImage(Expression.get("icon"))
+        st.addLayer(SymbolLayer(stopPin, stopPin).iconOcclusionOpacity(1.0).iconSize(1.0 / MapIcons.BADGE_SUPERSAMPLE).iconImage(Expression.get("icon"))
             .iconAnchor(IconAnchor.CENTER).iconAllowOverlap(true).iconIgnorePlacement(true).iconEmissiveStrength(1.0))
         val selected = "vela-selected"
         st.addLayer(SymbolLayer("kite-vela-selected", selected).slot("top").iconImage(Expression.get("icon"))

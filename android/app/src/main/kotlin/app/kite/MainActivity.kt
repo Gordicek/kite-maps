@@ -418,10 +418,10 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         kiteMap.refreshPoiDensity()
         kiteMap.refreshGooglePlaces()
     }
-    LaunchedEffect(s.googleMapPlaces, s.openMapPlaces, s.openPlaceGroups, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups, s.navFuelSameSideOnly, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, s.transitLines, s.liveTransitVehicles, s.transitVisibleModes, s.czechTransitSource, s.streetViewCoverage, s.streetViewHideIcons, s.transitHideIcons, model.streetView != null, model.hideMapPois, s.noGoogle, model.tab, model.mapNavigator != null, model.transitGuidance != null, model.directions != null, model.cruise != null, model.searching, model.results.isEmpty()) {
+    LaunchedEffect(model.transitFocused, s.googleMapPlaces, s.openMapPlaces, s.openPlaceGroups, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups, s.navFuelSameSideOnly, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, s.transitLines, s.liveTransitVehicles, s.transitVisibleModes, s.czechTransitSource, s.streetViewCoverage, s.streetViewHideIcons, s.transitHideIcons, model.streetView != null, model.hideMapPois, s.noGoogle, model.tab, model.mapNavigator != null, model.transitGuidance != null, model.directions != null, model.cruise != null, model.searching, model.results.isEmpty()) {
         kiteMap.refreshGooglePlaces()
         scenery.applyOutdoorLayers()
-        scenery.showTransit((s.transitLines || s.liveTransitVehicles) && model.nav == null && model.transitGuidance == null)
+        scenery.showTransit(!model.transitFocused && (s.transitLines || s.liveTransitVehicles) && model.nav == null && model.transitGuidance == null)
         kiteMap.refreshPosition()
     }
 
@@ -532,7 +532,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             }
         }
     }
-    LaunchedEffect(model.liveTransitVehicles, model.transitStopInfo, model.activeObehyLineShape, model.activeObehyStops, model.activeObehyColor, AppSettings.transitVisibleModes, model.tab) {
+    LaunchedEffect(model.transitFocused, model.liveTransitVehicles, model.transitStopInfo, model.activeObehyLineShape, model.activeObehyStops, model.activeObehyColor, AppSettings.transitVisibleModes, model.tab) {
         kiteMap.renderTransitOverlays()
         kiteMap.render()
     }
@@ -639,7 +639,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         app.kite.core.Valhalla.baseUrl = s.valhallaUrl
         app.kite.core.DatexTraffic.customUrl = s.datexUrl
         snapshotFlow {
-            listOf(model.mapTick, model.results, model.searching, model.highlightedArea?.placeId, model.streetView != null, model.directions, model.pathSectionHighlight, model.mapNavigator, model.mapNavigator?.following, model.nav?.stops, model.navStopPreview?.id, model.navAlternativePreview?.id, model.transitGuidance?.legIndex, model.transitGuidance?.overviewing, model.transitStepPreview, model.transitLive, model.stopSearch?.id, model.stopSearch?.results, model.stopSearch?.onlyOpen, model.stopSearch?.onHighwayOnly, model.stopSearch?.sameSideOnly, model.stopSearch?.overview, model.stopSearch?.fuelQuotes, model.measurement, model.nav?.routeWaze, model.nav?.camerasTick, model.nav?.routeCameras, model.mapNavigator?.roadControls, model.nav?.roadTraffic, model.openNowOnly, model.rating4Only, model.priceFilter, model.sort,
+            listOf(model.mapTick, model.previewControls, model.previewCameras, model.results, model.searching, model.highlightedArea?.placeId, model.streetView != null, model.directions, model.pathSectionHighlight, model.mapNavigator, model.mapNavigator?.following, model.nav?.stops, model.navStopPreview?.id, model.navAlternativePreview?.id, model.transitGuidance?.legIndex, model.transitGuidance?.overviewing, model.transitStepPreview, model.transitLive, model.stopSearch?.id, model.stopSearch?.results, model.stopSearch?.onlyOpen, model.stopSearch?.onHighwayOnly, model.stopSearch?.sameSideOnly, model.stopSearch?.overview, model.stopSearch?.fuelQuotes, model.measurement, model.nav?.routeWaze, model.nav?.camerasTick, model.nav?.routeCameras, model.mapNavigator?.roadControls, model.nav?.roadTraffic, model.openNowOnly, model.rating4Only, model.priceFilter, model.sort,
                 s.mapTraffic, s.trafficProvider, s.datexUrl, s.satellite, s.terrain, s.transitLines, s.streetViewCoverage, s.showBrowsingSpeedCameras, s.speedCameras, s.cameraWarnings, s.mapPlateCameras, s.mapBuildings, s.wazeOnMap, s.wazeHeatmap,
                 s.home, s.work, s.parking, s.saved, s.placeFolders, LocationService.authorized, model.tab,
                 s.welcomed, s.noGoogle, s.surveillanceCameras, s.wazeOn, s.wazeKinds, s.wazeMaxAge,
@@ -1068,6 +1068,18 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     }
     MapLayersOverlay(model, kiteMap, scenery)
     if (model.addingStop) StopPicker(model)
+    if (!inPip) model.transitTapChoice?.let { (stop, vehicle) ->
+        val dismiss = { model.transitTapChoice = null }
+        AlertDialog(onDismissRequest = dismiss, containerColor = interfaceSheet,
+            title = { Text(stop.name, color = primaryText) },
+            text = { Text(listOfNotNull(vehicle.line, vehicle.headsign).joinToString(" · "), color = secondaryText) },
+            confirmButton = { TextButton({ dismiss(); model.selectLiveTransitVehicle(vehicle.id) }) {
+                Text(kt("Vehicle", "Vozidlo"), color = interfaceAccentText)
+            } },
+            dismissButton = { TextButton({ dismiss(); model.showTransitStop(stop) }) {
+                Text(kt("Stop", "Zastávka"), color = interfaceAccentText)
+            } })
+    }
     if (!inPip) model.obehyScreen?.let { screen ->
         ObehyDetailSheets(model, screen) {
             model.obehyScreen = null
