@@ -146,8 +146,8 @@ private val menu = listOf(
     ),
     MenuEntry(
         SettingsScreen.ASSISTANT,
-        "AI & search", "AI a vyhledávání",
-        "Smart search, summaries, shortcuts, links", "Chytré hledání, přehledy, zkratky, odkazy",
+        "AI assistant", "AI asistent",
+        "Models, summaries and trip planning", "Modely, shrnutí a plánování výletů",
         Icons.Filled.AutoAwesome, 0x9333EA,
     ),
     MenuEntry(
@@ -165,7 +165,7 @@ private val menu = listOf(
     MenuEntry(
         SettingsScreen.PRIVACY,
         "Data sources & advanced", "Zdroje dat a pokročilé",
-        "Mapbox, route providers, privacy, diagnostics", "Mapbox, poskytovatelé tras, soukromí, diagnostika",
+        "Mapbox, route providers and privacy", "Mapbox, poskytovatelé tras a soukromí",
         Icons.Filled.Code, 0x475569,
     ),
 )
@@ -328,10 +328,13 @@ private val searchIndex = listOf(
 
 private fun settingsWords(text: String): List<String> = Place.fold(text).split(wordBreak).filter(String::isNotBlank)
 
-internal fun searchSettings(query: String): List<SettingMatch> {
+internal fun searchSettings(query: String, simple: Boolean = false): List<SettingMatch> {
+    val index = if (!simple) searchIndex else searchIndex.filter { entry ->
+        entry.screen == SettingsScreen.MENU || simpleMenu.any { it.screen == entry.screen }
+    }
     val terms = settingsWords(query)
-    return if (terms.isEmpty()) searchIndex.take(4)
-    else searchIndex.mapNotNull { entry -> entry.score(terms)?.let { entry to it } }
+    return if (terms.isEmpty()) index.take(4)
+    else index.mapNotNull { entry -> entry.score(terms)?.let { entry to it } }
         .sortedByDescending { it.second }.map { it.first }.take(15)
 }
 
@@ -375,16 +378,16 @@ internal fun Modifier.settingsTarget(title: String): Modifier {
 
 @Composable
 internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     androidx.activity.compose.BackHandler(enabled = query.isNotEmpty()) { query = "" }
     val focus = LocalFocusManager.current
     fun visit(screen: SettingsScreen, target: String? = null) {
         focus.clearFocus()
-        open(screen, target)
+        if (screen == SettingsScreen.MENU) query = "" else open(screen, target)
     }
     val hasQuery = remember(query) { settingsWords(query).isNotEmpty() }
-    val matches = remember(query) { searchSettings(query) }
     val simple = AppSettings.simpleMode
+    val matches = remember(query, simple) { searchSettings(query, simple) }
     Box(
         Modifier
             .fillMaxWidth()
@@ -427,21 +430,7 @@ internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
         }
         return
     }
-    // Simple vs. Advanced mode switcher card (always reachable at top of Settings)
-    SettingsGroup(
-        header = kt("Interface mode", "Režim rozhraní"),
-        footer = if (simple) {
-            kt(
-                "Simple mode applies Kite's best defaults (Vela Smart POI, Oběhy + Transitous MHD) and keeps Settings & Layers clean.",
-                "Režim Simple automaticky nastaví nejlepší výchozí volby (Chytrá místa Vela, MHD Oběhy + Transitous) a udržuje Nastavení i Vrstvy přehledné.",
-            )
-        } else {
-            kt(
-                "Advanced mode unlocks all routing & traffic engines, Overpass tuning, pin sliders, card studios and diagnostics.",
-                "Režim Advanced odemyká všechny routing/traffic enginy, detaily Overpass, posuvníky pinů, studia karet i diagnostiku.",
-            )
-        },
-    ) {
+    SettingsGroup {
         Column(
             Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -455,8 +444,8 @@ internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 listOf(
-                    true to kt("Simple", "Simple"),
-                    false to kt("Advanced", "Advanced"),
+                    true to kt("Simple", "Jednoduché"),
+                    false to kt("Advanced", "Pokročilé"),
                 ).forEach { (isSimpleOption, label) ->
                     val active = simple == isSimpleOption
                     Row(
@@ -465,8 +454,8 @@ internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
                             .clip(androidx.compose.foundation.shape.CircleShape)
                             .background(if (active) interfaceAccent else Color.Transparent)
                             .tap {
+                                // Changing how many settings are visible must not reset preferences.
                                 AppSettings.simpleMode = isSimpleOption
-                                if (isSimpleOption) AppSettings.applySimpleModeDefaults()
                             }
                             .padding(vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center,
@@ -490,11 +479,23 @@ internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
             }
         }
     }
-    val entries = if (simple) simpleMenu else menu
-    SettingsGroup {
-        entries.forEachIndexed { index, item ->
-            if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = secondaryText.copy(alpha = 0.10f))
-            SettingsMenuRow(item, item.label, item.detail) { visit(item.screen) }
+    val groups = if (simple) listOf(
+        kt("Everyday", "Běžné volby") to simpleMenu.take(3),
+        kt("Maps & data", "Mapy a data") to simpleMenu.drop(3),
+    ) else listOf(
+        kt("Map & places", "Mapa a místa") to listOf(SettingsScreen.MAP, SettingsScreen.CONTENT,
+            SettingsScreen.PLACES, SettingsScreen.OFFLINE).map(::menuEntryFor),
+        kt("Getting around", "Na cestě") to listOf(SettingsScreen.NAVIGATION, SettingsScreen.TRANSIT,
+            SettingsScreen.TRAFFIC).map(::menuEntryFor),
+        kt("Application", "Aplikace") to listOf(SettingsScreen.APPEARANCE, SettingsScreen.LANGUAGE,
+            SettingsScreen.ASSISTANT, SettingsScreen.PRIVACY, SettingsScreen.BACKUP, SettingsScreen.ABOUT).map(::menuEntryFor),
+    )
+    for ((heading, entries) in groups) {
+        SettingsGroup(heading) {
+            entries.forEachIndexed { index, item ->
+                if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = secondaryText.copy(alpha = 0.10f))
+                SettingsMenuRow(item, item.label, item.detail) { visit(item.screen) }
+            }
         }
     }
 }

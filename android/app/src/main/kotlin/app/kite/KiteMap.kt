@@ -109,6 +109,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         const val GOOGLE_DOTS = "kite-google-dots"
         fun ambientDotMinZoom(density: MapPoiDensity = AppSettings.mapPoiDensity) = density.dotMinZoom
         fun ambientDotMaxZoom(density: MapPoiDensity = AppSettings.mapPoiDensity) = density.dotMaxZoom
+        // Retain a dot under each eligible pin, but avoid an orange carpet at city zoom.
+        fun ambientVisibility(reviewed: Boolean? = null): String {
+            val threshold = """["step",["zoom"],6,12.5,4,13.5,2,14.5,-100]"""
+            val visible = """["any",["==",["get","guidance"],true],[">=",["number",["get","prominence"],0],$threshold]]"""
+            return if (reviewed == null) visible else """["all",["==",["get","reviewed"],$reviewed],$visible]"""
+        }
         fun ambientDotRadius(): String =
             """["interpolate",["linear"],["coalesce",["get","prominence"],0],0.0,2.2,8.0,4.2]"""
         fun ambientDotFade(density: MapPoiDensity = AppSettings.mapPoiDensity): String {
@@ -316,7 +322,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private val ambientStability = AmbientStability()
     private var flightDepth = 0
     private var zoomGestures: MapZoomGestures? = null
-    private var pendingGoogleFeatures: List<Feature>? = null
+    private var pendingGoogleFeatures: Pair<List<Place>, List<Feature>>? = null
     private var declutterFirstJob: Job? = null
     private var declutterSecondJob: Job? = null
     private var osmFillInActive = false
@@ -330,7 +336,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     private fun flushPendingGoogleFeatures() {
         if (viewportMoving) return
-        val pending = pendingGoogleFeatures ?: return
+        val (places, pending) = pendingGoogleFeatures ?: return
+        shownGooglePlaces = places
         pendingGoogleFeatures = null
         setShape(map?.style?.takeIf { styleReady }, "kite-google-places", pending)
         scheduleDeclutter()
@@ -339,7 +346,6 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     fun scheduleDeclutter() {
         declutterFirstJob?.cancel()
         declutterSecondJob?.cancel()
-        val s = model.settings
         val browsing = !model.isGuiding && model.cruise == null &&
             model.directions == null && model.tab == AppTab.MAP
         val driving = OpenMapStyle.googleNavigationActive(model) && model.stopSearch == null && !model.placingStop
@@ -358,37 +364,14 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     private fun applyDeclutterResult(hidden: Set<String>, fillIn: Boolean) {
         val style = map?.style?.takeIf { styleReady }
-        val s = model.settings
-        val viewingTransitRoute = model.directions?.transit == true || model.mapTransitTrip != null || model.activeObehyLineShape.isNotEmpty()
-        val groups = if (viewingTransitRoute) emptySet() else OpenMapStyle.visibleGroups(model)
-        val browsing = !model.isGuiding && model.cruise == null &&
-            model.directions == null && model.tab == AppTab.MAP
-        val changed = hidden != hiddenOsmNames || fillIn != osmFillInActive
+        if (hidden == hiddenOsmNames && fillIn == osmFillInActive) return
         hiddenOsmNames = hidden
         osmFillInActive = fillIn
-        if (!changed || groups.isEmpty()) return
-        val native = standardVisible && scenery?.ready == true
-        if (!native && style != null && style.isFullyLoaded) {
-            runCatching {
-                (style.getLayer(OpenMapStyle.POIS) as? SymbolLayer)?.setFilter(
-                    raw(
-                        OpenMapStyle.filter(
-                            groups,
-                            hidden,
-                            density = s.mapPoiDensity,
-                            osmFillIn = fillIn,
-                            browsing = browsing && s.mapPoiDensity != MapPoiDensity.LESS,
-                        )
-                    )
-                )
-            }
-        }
-        if (native) {
-            scenery?.applyOutdoorLayers(hidden, fillIn)
-        }
+        // Use the same filter as normal rendering. Dropping its name seed flickers duplicate POIs.
+        showGooglePlaces(style)
     }
 
-    private fun runViewportDeclutter() {
+    private suspend fun runViewportDeclutter() {
         val s = model.settings
         val density = s.mapPoiDensity
         val native = standardVisible && scenery?.ready == true
@@ -402,8 +385,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val v = view ?: return
         if (!styleReady || v.width <= 0 || v.height <= 0) return
         val rect = RectF(0f, 0f, v.width.toFloat(), v.height.toFloat())
-        val googleFeats = m.queryRenderedFeatures(rect, "kite-google-places", GOOGLE_UNREVIEWED)
-        val osmFeats = m.queryRenderedFeatures(rect, OpenMapStyle.POIS)
+        val (googleFeats, osmFeats) = m.queryRenderedFeatures(
+            rect, "kite-google-places", GOOGLE_UNREVIEWED, OpenMapStyle.POIS,
+        ).partition { str(it, "_kind") == "google" }
         val googleRendered = googleFeats.mapNotNull { f ->
             val pt = f.geometry() as? Point ?: return@mapNotNull null
             val name = str(f, "name") ?: return@mapNotNull null
@@ -435,7 +419,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 allNames = listOfNotNull(str(f, "name"), str(f, "name:cs"), str(f, "name:en")).distinct(),
             )
         }
-        val declutter = MapDeclutter.hideOpenTwins(osmRendered, googleRendered, density)
+        val declutter = withContext(Dispatchers.Default) {
+            MapDeclutter.hideOpenTwins(osmRendered, googleRendered, density)
+        }
+        if (viewportMoving || map !== m || standardVisible || s.mapPoiDensity != density) return
         applyDeclutterResult(declutter.hiddenOsmNames, declutter.osmFillInRecommended)
     }
     private data class TrailTileKey(val mode: OutdoorRouteTiles.Mode, val tile: OutdoorRouteTiles.Tile)
@@ -1452,7 +1439,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val language = AppSettings.language.locale.language.takeIf { it.matches(Regex("[a-z]{2,3}")) }
         if (language != null) {
             for (layer in style.layers.filterIsInstance<SymbolLayer>()) {
-                if (layer.sourceLayer in setOf("place", "water_name", "transportation_name", "park")) {
+                if (!layer.id.contains("shield") && layer.sourceLayer in setOf("place", "water_name", "transportation_name", "park")) {
                     layer.setProperties(textField(raw("""["coalesce",["get","name:$language"],["get","name_$language"],["get","name"]]""")))
                 }
             }
@@ -1468,7 +1455,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         (style.getLayer("vela-rail-case") as? LineLayer)?.setProperties(lineColor(if (dark) c(0x000000, 0.9f) else c(0xFFFFFF, 0.9f)))
         val text = if (dark) c(0xD5D8DD) else c(0x202124)
         val halo = if (dark) c(0x171A20) else Color.WHITE
-        val landStroke = runCatching { Color.parseColor(mapPalette[MapColor.LAND]) }.getOrDefault(if (dark) c(0x171A20) else Color.WHITE)
+        val landStroke = runCatching { Color.parseColor(mapPalette.previewColor(MapColor.LAND, dark)) }.getOrDefault(if (dark) c(0x171A20) else Color.WHITE)
         (style.getLayer(GOOGLE_DOTS) as? CircleLayer)?.setProperties(circleStrokeColor(landStroke))
         for (id in listOf("kite-google-places", GOOGLE_UNREVIEWED)) {
             (style.getLayer(id) as? SymbolLayer)?.setProperties(
@@ -1650,6 +1637,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     "color" to color,
                     "labelColor" to labelCol,
                     "category_en" to place.category,
+                    "guidance" to (model.isGuiding || model.cruise != null),
                     "reviewed" to AmbientPlaces.reviewed(place),
                     "prominence" to prom,
                     "sort" to sort,
@@ -1714,8 +1702,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val suppress = if (hiddenOsmNames.isNotEmpty() && googleLayer) hiddenOsmNames + quickSuppress else quickSuppress
         val svOn = (s.streetViewCoverage || model.streetView != null) && !s.noGoogle && s.welcomed
         val outdoorDetails = !native && !s.satellite && model.indoorView == null
-        val config = listOf(groups, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, svOn, native, googleLayer, suppress, outdoorDetails, s.mapPoiDensity, osmFillInActive)
-        if (layerOptions != config) {
+        val config = listOf(groups, browsing, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, svOn, native, googleLayer, suppress, outdoorDetails, s.mapPoiDensity, osmFillInActive)
+        if (layerOptions != config && (native || style?.isFullyLoaded == true)) {
             layerOptions = config
             if (style != null && style.isFullyLoaded) {
                 for (id in STOCK_POI) visible(style, id, false)
@@ -1729,7 +1717,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                                     suppress,
                                     density = s.mapPoiDensity,
                                     osmFillIn = osmFillInActive,
-                                    browsing = browsing && s.mapPoiDensity != MapPoiDensity.LESS,
+                                    browsing = browsing,
                                 )
                             )
                         )
@@ -1758,14 +1746,17 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (shown == null || !AmbientPlaces.sameVisualSet(shown, googleVisible)) {
             val feats = if (prebuiltGoogleSource === googleVisible) prebuiltGoogleFeatures
                 else buildAmbientFeatures(googleVisible)
-            if (viewportMoving && shown != null) {
-                pendingGoogleFeatures = feats
+            if (viewportMoving && shown != null && googleVisible.isNotEmpty()) {
+                pendingGoogleFeatures = googleVisible to feats
             } else {
                 shownGooglePlaces = googleVisible
                 pendingGoogleFeatures = null
                 setShape(style, "kite-google-places", feats)
                 scheduleDeclutter()
             }
+        } else {
+            // A gesture can return to the original viewport before the queued frame is uploaded.
+            pendingGoogleFeatures = null
         }
         val showTransitMap = !model.isGuiding && (s.transitLines || s.liveTransitVehicles)
         val stops = if (showTransitMap) {
@@ -2106,7 +2097,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 val liveRetained = googlePlaces.takeUnless { googlePlacesDriving != driving }.orEmpty()
                 val navLine = if (driving && AppSettings.navFuelSameSideOnly) model.mapNavigator?.route?.polyline else null
                 val built = withContext(Dispatchers.Default) {
-                    val merged = AmbientPlaces.merge(liveRetained, fresh, anchor, radius, poiLimit)
+                    val candidates = if (driving) fresh else fresh.filter(OpenMapStyle::ambientDestination)
+                    val merged = AmbientPlaces.merge(liveRetained, candidates, anchor, radius, poiLimit)
                     val visible = if (navLine != null && navLine.size >= 2) {
                         val navCum = Geo.cumulative(navLine)
                         merged.filter { p ->
@@ -2121,7 +2113,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                         return@withContext null
                     }
                     val feats = buildAmbientFeatures(visible)
-                    val names = if (settled && driving) AmbientPlaces.osmSuppressionNames(visible) else null
+                    val names = when {
+                        !driving -> MapDeclutter.quickSuppressionNames(visible)
+                        settled -> AmbientPlaces.osmSuppressionNames(visible)
+                        else -> null
+                    }
                     Triple(visible, feats, names)
                 }
                 if (built == null) {
@@ -2323,7 +2319,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
         MapIcons.registerMapPlaces(style, AppSettings.satellite)
         val poiDensity = AppSettings.mapPoiDensity
-        val landStroke = runCatching { Color.parseColor(mapPalette[MapColor.LAND]) }.getOrDefault(if (dark) c(0x171A20) else Color.WHITE)
+        val landStroke = runCatching { Color.parseColor(mapPalette.previewColor(MapColor.LAND, dark)) }.getOrDefault(if (dark) c(0x171A20) else Color.WHITE)
         style.addSource(GeoJsonSource("kite-google-places", FeatureCollection.fromFeatures(emptyList()), GeoJsonOptions().withMaxZoom(18)))
         val dotsLayer = CircleLayer(GOOGLE_DOTS, "kite-google-places").withProperties(
             circleRadius(raw(ambientDotRadius())),
@@ -2333,6 +2329,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             circleStrokeColor(landStroke),
         ).apply {
             minZoom = poiDensity.dotMinZoom.toFloat()
+            setFilter(raw(ambientVisibility()))
         }
         firstSymbolLayer(style)?.let { style.addLayerBelow(dotsLayer, it) } ?: style.addLayer(dotsLayer)
         fun googleMarkers(id: String, reviewed: Boolean) = SymbolLayer(id, "kite-google-places").withProperties(
@@ -2360,7 +2357,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             textJustify(Property.TEXT_JUSTIFY_AUTO),
         ).also {
             it.minZoom = ambientMarkerZoom(reviewed, poiDensity).toFloat()
-            it.setFilter(eq(get("reviewed"), literal(reviewed)))
+            it.setFilter(raw(ambientVisibility(reviewed)))
             val fadeMs = if (AppSettings.reducedMotion) 0L else 200L
             it.setIconOpacityTransition(TransitionOptions(fadeMs, 0L))
             it.setTextOpacityTransition(TransitionOptions(fadeMs, 0L))
@@ -2470,7 +2467,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             ).also { it.minZoom = 9f }
         firstSymbolLayer(style)?.let { style.addLayerBelow(baseRail, it) } ?: style.addLayer(baseRail)
         style.addLayer(SymbolLayer(OpenMapStyle.POIS, openSource).withSourceLayer("poi").withProperties(
-            iconImage(raw(OpenMapStyle.icon)), iconSize(0.73f), iconPadding(poiDensity.iconPadding.toFloat()), textOptional(true),
+            iconImage(raw(OpenMapStyle.icon)), iconSize(0.73f), iconPadding(poiDensity.iconPadding.toFloat()),
+            iconOptional(false), textOptional(true), symbolSortKey(raw("""["number",["get","rank"],["get","frank"],999]""")),
             textField(step(zoom(), literal(""), stop(15, coalesce(get("name"), literal(""))))),
             textFont(overlayFont), textSize(11f), textAnchor(Property.TEXT_ANCHOR_TOP), textOffset(arrayOf(0f, 1f))
         ).also { it.minZoom = poiDensity.osmMinZoom.toFloat() })

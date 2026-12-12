@@ -83,6 +83,13 @@ object Postcodes {
 
 /** What the app calls: Google first (the full place cards), OpenStreetMap when Google fails. */
 object PlaceSearch {
+    /** Keep provider identities and ordering when a saved alias also matches the query. */
+    fun suggestionsWithHistory(provider: List<Place>, history: List<Place>): List<Place> =
+        (provider + history).distinctBy { p ->
+            val name = Place.fold(p.name)
+            if (name.isBlank()) p.id else "$name:${(p.location.lat * 20).toInt()}:${(p.location.lng * 20).toInt()}"
+        }
+
     data class Result(val places: List<Place>, val googleError: String? = null)
 
     const val nearMeters = 100_000.0
@@ -159,6 +166,10 @@ object PlaceSearch {
         val exactGeo = ranked.firstOrNull {
             CityBoundaryLookup.isGeographicCandidate(it) && Place.fold(it.name.substringBefore(",")) == foldedQuery
         }
+        // A city or country must stay selectable even when local venues use its name.
+        // Keep ambiguous village names subject to local relevance (e.g. Galerie Šantovka).
+        if (exactGeo != null && Place.fold(exactGeo.category.orEmpty()) in
+            setOf("city", "town", "country", "mesto", "stat", "zeme", "hlavni mesto")) return listOf(exactGeo)
         val nearbyRadius = ((spanMeters ?: 20_000.0) * 0.6).coerceIn(12_000.0, 40_000.0)
         val nearby = ranked.filter { it.location.distanceTo(center) <= nearbyRadius }
         if (exactGeo != null && exactGeo.location.distanceTo(center) > nearbyRadius) {

@@ -146,8 +146,9 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
     }
 
     private fun publishLaneApproaches() {
-        val base = route.laneApproaches
-        val merged = base.toMutableList()
+        val merged = route.laneApproaches.filterTo(mutableListOf()) { approach ->
+            approach.lanes.size >= 2 && approach.lanes.any { it.valid }
+        }
         for (extra in (allSignalLanes + nearSignalLanes).sortedBy { it.alongMeters }) {
             if (merged.none { abs(it.alongMeters - extra.alongMeters) < 40.0 }) {
                 merged += extra
@@ -615,8 +616,9 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
 
     fun removeNextStop() {
         val next = stops.firstOrNull() ?: return
-        val fix = lastFix ?: return
-        if (!rerouting && !arrived) reroute(fix, quiet = true, removing = next)
+        val fix = lastFix
+        if (fix == null || paused) updateStops(stops.drop(1))
+        else if (!rerouting && !arrived) reroute(fix, quiet = true, removing = next)
     }
 
     /** Replaces intermediate stops (reorder, remove any stop, or clear) during active or paused navigation. */
@@ -666,7 +668,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                     val steps = route.maneuvers.map { m ->
                         val actual = byStep[m.alongMeters to m.leavesRoundabout]
                             ?.takeIf { m.type == ManeuverType.ROUNDABOUT } ?: return@map m
-                        m.copy(roundabout = actual.roundabout, exit = actual.exit, instruction = actual.instruction)
+                        m.copy(roundabout = actual.roundabout, exit = actual.exit ?: m.exit, instruction = actual.instruction)
                     }.toMutableList()
                     // Geometry and step indices didn't change. Keep the tracker on the current leg.
                     route = route.copy(maneuvers = steps)

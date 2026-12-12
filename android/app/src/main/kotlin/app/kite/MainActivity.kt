@@ -910,7 +910,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         ) { MapSmoothnessMeter(lifecycle, Modifier) }
 
         AnimatedVisibility(
-            visible = showMapHud && s.rainRadar && model.profileRoute == null && model.stopSearch == null &&
+            visible = showMapHud && model.mapNavigator == null && s.rainRadar && model.profileRoute == null && model.stopSearch == null &&
                 (model.isGuiding || model.cruise != null || model.directions?.let { model.detent != SheetDetent.FULL } == true),
             modifier = Modifier.align(Alignment.TopStart)
                 .padding(start = 16.dp, end = 68.dp, top = if (model.isGuiding || model.directions != null) 216.dp else 132.dp),

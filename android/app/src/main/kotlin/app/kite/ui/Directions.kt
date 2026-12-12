@@ -2530,10 +2530,10 @@ private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int,
                     1 -> rows.sortedBy { it.value.arrive ?: Long.MAX_VALUE }
                     2 -> rows.sortedWith(compareBy({ it.value.transfers }, { it.value.durationSeconds }))
                     3 -> rows.sortedWith(compareBy({ it.value.walkSeconds }, { it.value.durationSeconds }))
-                    else -> rows.sortedBy { it.value.durationSeconds }
+                    else -> rows.sortedWith { a, b -> fastestTransitOrder.compare(a.value, b.value) }
                 }
             }
-            val fastest = trips.minByOrNull { it.durationSeconds }?.id
+            val fastest = trips.minWithOrNull(fastestTransitOrder)?.id
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 for ((index, trip) in sorted) {
                     key(trip.id) {

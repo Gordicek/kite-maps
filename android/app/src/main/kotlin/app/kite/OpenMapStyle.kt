@@ -127,6 +127,23 @@ object OpenMapStyle {
         return out.toString()
     }
 
+    // Infrastructure tags are useful for explicit searches, but not as ambient destinations.
+    private val clutterTags = setOf(
+        "waste_basket", "waste_disposal", "waste_transfer_station", "recycling", "recycling_container",
+        "farmland", "farmyard", "field", "meadow", "grass", "orchard", "allotments", "pitch",
+        "parking_space", "parking_entrance", "bench", "post_box", "bollard", "fire_hydrant",
+        "street_lamp", "tree", "utility_pole", "power_pole", "transformer", "crossing", "traffic_signals",
+    )
+    private val clutterLiteral = clutterTags.joinToString(",", "[", "]", transform = ::quote)
+    private val categoryNoise = setOf("trash can", "garbage can", "rubbish bin", "waste bin",
+        "recycling bin", "agricultural field", "pole", "louka", "odpadkovy kos", "kontejner na odpad",
+        "lavicka", "parkovaci misto") + clutterTags.map { it.replace('_', ' ') }
+
+    internal fun ambientDestination(place: Place): Boolean {
+        val category = Place.fold(place.category.orEmpty()).replace('_', ' ').trim()
+        return category !in categoryNoise && (category.isNotEmpty() || Place.fold(place.name).trim() !in categoryNoise)
+    }
+
     fun filter(
         groups: Set<OpenPlaceGroup>,
         hiddenNames: Set<String> = emptySet(),
@@ -138,25 +155,33 @@ object OpenMapStyle {
             val names = values.joinToString(",") { '"' + it.name + '"' }
             return """["in",$group,["literal",[$names]]]"""
         }
-        val enabled = matches(groups)
+        val selected = matches(groups)
+        val enabled = if (!browsing) selected else {
+            val useful = """["any",["!=",["coalesce",["get","name"],["get","name:cs"],["get","name:en"],""],""],["!=", $group,"MORE"]]"""
+            """["all",["!",["in",$category,["literal",$clutterLiteral]]],["!",["in",$classField,["literal",$clutterLiteral]]],$useful,$selected]"""
+        }
         val landmarks = """["in",$category,["literal",["theatre","museum","cinema","castle","attraction","monument","place_of_worship","library","townhall","gallery","arts_centre","stadium","zoo"]]]"""
         val facilities = matches(setOf(OpenPlaceGroup.WATER, OpenPlaceGroup.TOILETS))
         val closeFacilities = matches(setOf(OpenPlaceGroup.WATER, OpenPlaceGroup.TOILETS,
             OpenPlaceGroup.PARKING, OpenPlaceGroup.BIKE, OpenPlaceGroup.TRANSIT))
         fun show(rank: Int, more: String = "false") =
-            """["all",$enabled,["any",["<=",["number",["get","rank"],999],$rank],$more]]"""
+            """["any",["<=",["number",["get","rank"],["get","frank"],999],$rank],$more]"""
         // Vela-style strict per-block zoom-tiered OSM POI rank budgets: clean when zoomed out, rich when zoomed in.
-        val base = when {
+        val budget = when {
             !browsing -> """["step",["zoom"],${show(1, landmarks)},13.5,${show(3, landmarks)},14.5,${show(6, landmarks)},15.5,${show(12, """["any",$landmarks,$facilities]""")},16.5,${show(24, """["any",$landmarks,$closeFacilities]""")},17.5,${show(48, closeFacilities)}]"""
             !osmFillIn -> """["step",["zoom"],${show(1, landmarks)},14.5,${show(2, landmarks)},15.5,${show(4, """["any",$landmarks,$facilities]""")},16.5,${show(8, """["any",$landmarks,$closeFacilities]""")},17.5,${show(18, closeFacilities)}]"""
-            density == MapPoiDensity.LESS -> """["step",["zoom"],${show(1, landmarks)},15.0,${show(3, landmarks)},16.0,${show(6, """["any",$landmarks,$facilities]""")},17.0,${show(12, """["any",$landmarks,$closeFacilities]""")},18.0,$enabled]"""
-            density == MapPoiDensity.BALANCED -> """["step",["zoom"],${show(2, landmarks)},14.0,${show(4, landmarks)},15.0,${show(8, """["any",$landmarks,$facilities]""")},16.0,${show(16, """["any",$landmarks,$closeFacilities]""")},17.5,$enabled]"""
-            else -> """["step",["zoom"],${show(3, landmarks)},13.5,${show(6, landmarks)},14.5,${show(12, """["any",$landmarks,$facilities]""")},15.5,${show(24, """["any",$landmarks,$closeFacilities]""")},17.0,$enabled]"""
+            density == MapPoiDensity.LESS -> """["step",["zoom"],${show(1, landmarks)},15.0,${show(3, landmarks)},16.0,${show(6, """["any",$landmarks,$facilities]""")},17.0,${show(12, """["any",$landmarks,$closeFacilities]""")},18.0,true]"""
+            density == MapPoiDensity.BALANCED -> """["step",["zoom"],${show(2, landmarks)},14.0,${show(4, landmarks)},15.0,${show(8, """["any",$landmarks,$facilities]""")},16.0,${show(16, """["any",$landmarks,$closeFacilities]""")},17.5,true]"""
+            else -> """["step",["zoom"],${show(1, landmarks)},13.5,${show(3, landmarks)},14.5,${show(6, """["any",$landmarks,$facilities]""")},15.5,${show(12, """["any",$landmarks,$closeFacilities]""")},16.5,${show(20, closeFacilities)},17.5,true]"""
         }
+        // Keep category and name expressions outside the zoom branches (one evaluation per feature).
+        val base = """["all",$enabled,$budget]"""
         val suppress = hiddenNames.asSequence().map { it.trim().lowercase() }.filter { it.length >= 2 }.distinct().toList()
         if (suppress.isEmpty()) return base
         val lit = suppress.joinToString(",") { '"' + escapeJson(it) + '"' }
-        val notHidden = """["all",["!",["in",["downcase",["coalesce",["get","name"],""]],["literal",[$lit]]]],["!",["in",["downcase",["coalesce",["get","name:cs"],""]],["literal",[$lit]]]],["!",["in",["downcase",["coalesce",["get","name:en"],""]],["literal",[$lit]]]]]"""
+        // "match" compiles the labels once instead of scanning a list for each point and language.
+        fun unmatched(key: String) = """["match",["downcase",["coalesce",["get","$key"],""]],[$lit],false,true]"""
+        val notHidden = """["all",${unmatched("name")},${unmatched("name:cs")},${unmatched("name:en")}]"""
         return """["all",$base,$notHidden]"""
     }
 

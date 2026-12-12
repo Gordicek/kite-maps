@@ -434,8 +434,14 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     )
                 }
             }
-            val declutter = MapDeclutter.hideOpenTwins(osmRendered, googleRendered, density)
-            onResult(declutter.hiddenOsmNames, declutter.osmFillInRecommended)
+            model.scope.launch {
+                val declutter = withContext(Dispatchers.Default) {
+                    MapDeclutter.hideOpenTwins(osmRendered, googleRendered, density)
+                }
+                if (view === mapView && style === st && !viewportMoving && density == AppSettings.mapPoiDensity) {
+                    onResult(declutter.hiddenOsmNames, declutter.osmFillInRecommended)
+                }
+            }
         }
     }
 
@@ -453,7 +459,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .visibility(if (AppSettings.transitLines && !model.isGuiding) Visibility.VISIBLE else Visibility.NONE)
         if (st.styleLayerExists("kite-rail-case")) st.addLayerBelow(baseRail, "kite-rail-case") else st.addLayer(baseRail)
         val poiLayer = SymbolLayer(OpenMapStyle.POIS, OpenMapStyle.SOURCE).sourceLayer("poi").slot("top")
-            .iconPadding(density.iconPadding).textOptional(true).textAnchor(TextAnchor.TOP)
+            .iconPadding(density.iconPadding).iconOptional(false).iconEmissiveStrength(1.0).textOptional(true).textAnchor(TextAnchor.TOP)
             .textOffset(listOf(0.0, 1.05))
             .textSize(Expression.fromRaw("""["step",["zoom"],11.5,15,13,17,14]"""))
             .textField(Expression.fromRaw("""["step",["zoom"],"",14.3,["get","name"]]"""))
@@ -642,7 +648,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                 lastHiddenOsmNames,
                 density = s.mapPoiDensity,
                 osmFillIn = lastOsmFillIn,
-                browsing = !model.isGuiding && model.cruise == null && s.mapPoiDensity != MapPoiDensity.LESS,
+                browsing = !model.isGuiding && model.cruise == null,
             )
             if (filterJson != lastAppliedOsmFilter) {
                 if (viewportMoving) {
@@ -717,6 +723,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         view?.setMaximumFps(fps.coerceIn(30, 120))
     }
 
+    @OptIn(com.mapbox.maps.MapboxExperimental::class)
     fun attach(context: Context, token: String, maxFps: Int = 60): MapView {
         destroying = false
         submittedCamera = null
@@ -732,6 +739,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         map.setTileCacheBudget(com.mapbox.maps.TileCacheBudget(com.mapbox.maps.TileCacheBudgetInMegabytes(128L)))
         // Configure buttery-smooth multi-touch gestures (Vela Maps / Google Maps feel: no sticky pinch/rotate thresholds).
         mapView.gestures.updateSettings {
+            // Android OverScroller keeps momentum after lift, and stops on the next touch.
+            useNativeFlingDeceleration = true
             scrollDecelerationEnabled = true
             pinchToZoomDecelerationEnabled = true
             rotateDecelerationEnabled = true
@@ -1747,7 +1756,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         }
         if (themeChanged || paletteChanged) {
             if (st.styleLayerExists(KiteMap.GOOGLE_DOTS)) {
-                st.setStyleLayerProperty(KiteMap.GOOGLE_DOTS, "circle-stroke-color", Value.valueOf(look.palette[MapColor.LAND]))
+                st.setStyleLayerProperty(KiteMap.GOOGLE_DOTS, "circle-stroke-color", Value.valueOf(look.palette.previewColor(MapColor.LAND, look.dark)))
             }
             publishStreetLabels(st)
         }
@@ -2044,11 +2053,12 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         val density = AppSettings.mapPoiDensity
         st.addLayer(CircleLayer(KiteMap.GOOGLE_DOTS, "kite-google-places").slot("middle")
             .minZoom(density.dotMinZoom)
+            .filter(Expression.fromRaw(KiteMap.ambientVisibility()))
             .circleRadius(Expression.fromRaw(KiteMap.ambientDotRadius()))
             .circleColor(Expression.toColor(Expression.get("color")))
             .circleOpacity(Expression.fromRaw(KiteMap.ambientDotFade(density)))
             .circleStrokeWidth(1.2)
-            .circleStrokeColor(look.palette[MapColor.LAND])
+            .circleStrokeColor(look.palette.previewColor(MapColor.LAND, look.dark))
             .circleEmissiveStrength(1.0))
         fun marker(id: String, src: String) = SymbolLayer(id, src).slot("top")
             .iconSize(0.74).iconPadding(density.iconPadding).textOptional(true).textAnchor(TextAnchor.TOP)
@@ -2086,7 +2096,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .iconEmissiveStrength(1.0)
             .textEmissiveStrength(0.88)
             .textField(Expression.fromRaw(KiteMap.ambientLabel(reviewed, density)))
-            .filter(Expression.fromRaw("""["==",["get","reviewed"],$reviewed]"""))
+            .filter(Expression.fromRaw(KiteMap.ambientVisibility(reviewed)))
         st.addLayer(googleMarker(KiteMap.GOOGLE_UNREVIEWED, false))
         st.addLayer(googleMarker(GOOGLE_PLACES, true))
         st.addLayer(CircleLayer("${KiteMap.TRANSIT_STOPS}-dots", KiteMap.TRANSIT_STOPS).slot("top")

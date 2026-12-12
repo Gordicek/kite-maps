@@ -38,36 +38,12 @@ object MapStyler {
         label = null, halo = null, roadLabel = c(0x4E535A), roadHalo = c(0xFFFFFF), border = c(0x9AA0A6),
     )
 
-    private fun scaleHex(hex: String, factor: Double, floorHex: String): String {
-        val src = hex.removePrefix("#").toInt(16)
-        val floor = floorHex.removePrefix("#").toInt(16)
-        val value = listOf(16, 8, 0).fold(0) { acc, shift ->
-            val s = (src shr shift) and 255
-            val f = (floor shr shift) and 255
-            val c = (f + s * factor + 0.5).toInt().coerceIn(0, 255)
-            acc or (c shl shift)
-        }
-        return "#" + value.toString(16).padStart(6, '0').uppercase(java.util.Locale.ROOT)
-    }
-
     fun apply(style: Style, isDark: Boolean, colors: MapPalette) = apply(style.layers, isDark, colors)
 
     internal fun apply(layers: List<Layer>, isDark: Boolean, colors: MapPalette) {
         val standard = if (isDark) dark else light
-        // Always derive OSM colors from the selected MapPalette so switching themes/colors visibly
-        // restyles OpenFreeMap (even on Classic or night Horizon palettes, preserving each theme's hue).
-        fun hex(field: MapColor): String {
-            if (colors.horizon && isDark) {
-                return when (field) {
-                    MapColor.LAND -> scaleHex(colors[MapColor.LAND], 0.52, "#080C12")
-                    MapColor.BUILDINGS -> scaleHex(colors[MapColor.BUILDINGS], 0.58, "#101722")
-                    MapColor.STREETS -> scaleHex(colors[MapColor.STREETS], 0.85, "#111824")
-                    MapColor.HIGHWAYS -> scaleHex(colors[MapColor.HIGHWAYS], 0.92, "#161E2C")
-                    else -> colors[field]
-                }
-            }
-            return colors[field]
-        }
+        // Match the swatch and never add a brightness floor to user-selected colors.
+        fun hex(field: MapColor) = colors.previewColor(field, isDark)
         fun color(field: MapColor) = android.graphics.Color.parseColor(hex(field))
         fun mixedHex(a: String, b: String, fraction: Double) =
             android.graphics.Color.parseColor(mixMapColor(a, b, fraction))
@@ -115,7 +91,7 @@ object MapStyler {
         )
         for (layer in layers) {
             val id = layer.id
-            if (id.startsWith("vela") || id.startsWith("hr-heat")) continue
+            if (id.startsWith("vela") || id.startsWith("kite-") || id.startsWith("hr-heat")) continue
             if (id == "natural_earth" || id == "road_area_pattern") { layer.setProperties(visibility(Property.NONE)); continue }
             when (layer) {
                 is BackgroundLayer -> layer.setProperties(backgroundColor(p.land))
@@ -152,7 +128,17 @@ object MapStyler {
                     }
                 }
                 is SymbolLayer -> {
-                    if (id.startsWith("highway-name")) {
+                    if (id == "highway-shield-non-us") {
+                        val prefix = if (isDark) "kite-road-night-" else "road_"
+                        layer.setProperties(
+                            iconImage(org.maplibre.android.style.expressions.Expression.raw(
+                                """["concat","$prefix",["get","ref_length"]]""")),
+                            textColor(c(if (isDark) 0xF1F6FC else 0x26303C)), textHaloWidth(0f),
+                        )
+                    } else if (id.contains("shield")) {
+                        // Preserve the original US sprite and ink pairing.
+                        continue
+                    } else if (id.startsWith("highway-name") || layer.sourceLayer == "transportation_name") {
                         layer.setProperties(textColor(p.roadLabel), textHaloColor(p.roadHalo), textHaloWidth(1.6f))
                     } else if (p.label != null && p.halo != null) {
                         layer.setProperties(textColor(p.label), textHaloColor(p.halo), textHaloWidth(1.3f))
@@ -184,7 +170,9 @@ object MapStyler {
     fun drive(style: Style, on: Boolean) {
         for (layer in style.layers) {
             val id = layer.id
-            if (id.startsWith("vela") || id.startsWith("hr-heat")) continue
+            if (id.startsWith("vela") || id.startsWith("kite-") || id.startsWith("hr-heat")) continue
+            // Stock POIs are replaced by Kite symbols. Never restore the text-only stock layer.
+            if (id.startsWith("poi") || id == "airport") { layer.setProperties(visibility(Property.NONE)); continue }
             if (clutter(id)) { layer.setProperties(visibility(if (on) Property.NONE else Property.VISIBLE)); continue }
             if (layer is SymbolLayer && id.contains("shield")) {
                 if (savedShieldSpacing[id] == null) {

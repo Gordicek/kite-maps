@@ -228,6 +228,8 @@ class AppModel {
         return true
     }
 
+    // Display history only in autocomplete. Passing it to forMap biases city searches toward saved addresses.
+    private var providerSuggestions = emptyList<Place>()
     var suggestions by mutableStateOf(SuggestParser.Result())
     private var suggestTask: Job? = null
     private var suggestedQuery: String? = null
@@ -928,7 +930,7 @@ class AppModel {
         val personalMatches = if (!fromMap && title == null) settings.personalSearchMatches(q, user, limit = 5) else emptyList()
         val sameQuery = !fromMap && suggestedQuery == Place.fold(q)
         val pendingSuggestions = suggestTask.takeIf { sameQuery }
-        val visibleSuggestions = suggestions.places.takeIf { sameQuery }.orEmpty()
+        val visibleSuggestions = providerSuggestions.takeIf { sameQuery }.orEmpty()
         val openPreview = if (osmOnly) PlaceSearch.forMap(q, vp.first, vp.second, emptyList(), visibleSuggestions) else emptyList()
         if (openPreview.isNotEmpty()) {
             resultsTitle = title ?: q
@@ -953,7 +955,7 @@ class AppModel {
                     if (visibleSuggestions.isNotEmpty()) return@async visibleSuggestions
                     if (pendingSuggestions?.isActive == true) {
                         pendingSuggestions.join()
-                        if (suggestedQuery == Place.fold(q)) return@async suggestions.places
+                        if (suggestedQuery == Place.fold(q) && providerSuggestions.isNotEmpty()) return@async providerSuggestions
                     }
                     try {
                         GoogleClient.shared.suggest(q, vp.first, vp.second ?: 20_000.0).places
@@ -983,18 +985,9 @@ class AppModel {
                     offlineUsed = true
                 }
             }
-            if (personalMatches.isNotEmpty()) {
-                val merged = ArrayList<Place>(personalMatches.size + places.size)
-                merged += personalMatches
-                for (remote in places) {
-                    val dup = personalMatches.any { pm ->
-                        pm.id == remote.id || (pm.location.distanceTo(remote.location) < 55.0 &&
-                            Place.fold(pm.name) == Place.fold(remote.name))
-                    }
-                    if (!dup) merged += remote
-                }
-                places = merged
-            }
+            // A personal alias is a fallback, never a replacement for a provider result.
+            val personalOnly = places.isEmpty() && personalMatches.isNotEmpty()
+            if (personalOnly) places = personalMatches
             val isFuel = OutdoorData.kind(q) == "fuel"
             if (isFuel) places = FuelPrices.rankedStations(places, user ?: vp.first)
             ensureActive()
@@ -1028,7 +1021,7 @@ class AppModel {
                 notice = "Google didn't answer, so these results are from OpenStreetMap."
             }
             val exactPersonal = personalMatches.firstOrNull()?.takeIf { pm ->
-                !fromMap && places.size == 1 && (
+                personalOnly && !fromMap && places.size == 1 && (
                     Place.fold(pm.name) == Place.fold(q) ||
                         Place.fold(q) in setOf("home", "domu", "doma", "work", "prace", "praci")
                     )
@@ -1054,6 +1047,7 @@ class AppModel {
 
     fun typed(text: String) {
         suggestTask?.cancel()
+        providerSuggestions = emptyList()
         val q = text.trim()
         suggestedQuery = Place.fold(q)
         if (q.isEmpty() || MapLinks.looksLikeLink(q)) {
@@ -1070,11 +1064,9 @@ class AppModel {
         val osmOnly = searchSource == SearchSource.OSM
         val useBoth = searchSource == SearchSource.BOTH
         fun mergeWithLocal(onlinePlaces: List<Place>, onlineQueries: List<String>): SuggestParser.Result {
-            val mergedPlaces = (localPlaces + onlinePlaces).distinctBy { p ->
-                val f = Place.fold(p.name)
-                if (f.isNotBlank()) "$f:${(p.location.lat * 20).toInt()}:${(p.location.lng * 20).toInt()}" else p.id
-            }
-            val mergedQueries = (localQueries + onlineQueries).distinctBy(Place::fold)
+            providerSuggestions = onlinePlaces
+            val mergedPlaces = PlaceSearch.suggestionsWithHistory(onlinePlaces, localPlaces)
+            val mergedQueries = (onlineQueries + localQueries).distinctBy(Place::fold)
             return SuggestParser.Result(mergedPlaces, mergedQueries)
         }
         suggestTask = scope.launch {
@@ -3468,7 +3460,7 @@ class AppModel {
                     if (page.trips.isEmpty()) return@launch
                     transitLoadedAt = System.currentTimeMillis()
                     edit { live ->
-                        if (live.trips != null) live else live.copy(trips = page.trips,
+                        if (live.trips != null) live else live.copy(trips = page.trips, trip = page.trips.fastestTripIndex(),
                             transitSource = page.provider.wire, transitFallback = page.fallbackReason != null,
                             transitEarlier = page.earlier, transitLater = page.later, transitQueryEndpoints = from to to, tripsError =
                             if (page.trips.isEmpty()) kt("No transit trips found here.", "Pro tuto trasu se nenašlo spojení.") else null)
@@ -3771,8 +3763,12 @@ class AppModel {
                     }
                     val trips = if (cursor == null) page.trips else (existingTrips + page.trips)
                         .distinctBy(GoogleTransitParser::dedupKey).sortedBy { it.depart ?: Long.MAX_VALUE }
-                    val pick = if (cursor == null) trips.indexOfFirst { it.savedLineKeys() == d.preferredTransitLines }
-                    else trips.indexOfFirst { it.id == d.pickedTrip?.id }
+                    val preferred = when {
+                        cursor != null -> trips.indexOfFirst { it.id == d.pickedTrip?.id }
+                        d.preferredTransitLines.isNotEmpty() -> trips.indexOfFirst { it.savedLineKeys() == d.preferredTransitLines }
+                        else -> -1
+                    }
+                    val pick = if (preferred >= 0) preferred else trips.fastestTripIndex()
                     edit { live -> live.copy(trips = trips, trip = pick.coerceAtLeast(0),
                         transitEarlier = if (cursor == d.transitLater && cursor != null) d.transitEarlier else page.earlier,
                         transitLater = if (cursor == d.transitEarlier && cursor != null) d.transitLater else page.later,

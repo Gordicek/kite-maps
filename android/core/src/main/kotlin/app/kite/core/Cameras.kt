@@ -328,7 +328,7 @@ object Overpass {
             val tokens = slot.split(';').map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.isNotEmpty() }
             val mapped = tokens.mapNotNull { t ->
                 when (t) {
-                    "through", "none" -> "straight"
+                    "through" -> "straight"
                     "left" -> "left"
                     "slight_left", "slight left" -> "slight left"
                     "sharp_left", "sharp left" -> "sharp left"
@@ -341,13 +341,15 @@ object Overpass {
                     else -> null
                 }
             }.distinct()
-            mapped.ifEmpty { listOf("straight") }
+            // An unmarked lane is not evidence that travelling straight is permitted.
+            if (mapped.isEmpty()) return null
+            mapped
         }
         val wanted: Set<String> = when {
             abs(turnDeltaDeg) <= 28.0 -> setOf("straight")
             turnDeltaDeg < -28.0 && turnDeltaDeg > -145.0 -> setOf("left", "slight left", "sharp left")
             turnDeltaDeg > 28.0 && turnDeltaDeg < 145.0 -> setOf("right", "slight right", "sharp right")
-            else -> setOf("uturn", "left")
+            else -> setOf("uturn")
         }
         var lanes = indicationsPerLane.map { inds -> Lane(inds, inds.any { it in wanted }) }
         if (lanes.none { it.valid } && abs(turnDeltaDeg) <= 28.0) {

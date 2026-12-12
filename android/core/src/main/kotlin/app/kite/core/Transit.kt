@@ -241,6 +241,14 @@ data class TransitTrip(
     val path: List<LatLng> get() = legs.flatMap { it.path }.filter(LatLng::isWebMercatorCoordinate)
 }
 
+/** Keep provider indices intact for paging, live updates and tapping a sorted row. */
+val fastestTransitOrder: Comparator<TransitTrip> = compareBy<TransitTrip> { it.durationSeconds }
+    .thenBy { it.arrive ?: Long.MAX_VALUE }
+    .thenBy { it.transfers }
+
+fun List<TransitTrip>.fastestTripIndex(): Int =
+    indices.minWithOrNull { a, b -> fastestTransitOrder.compare(this[a], this[b]) } ?: 0
+
 /**
  * One MOTIS server (transitous.org, motis.obehy.cz) with its own endpoints, timeouts, caches and
  * failure cooldown. Every method mirrors the behavior callers know from `Transitous`, just bound

@@ -474,7 +474,18 @@ object MapIcons {
         cv.restore()
     }
 
-    fun register(style: Style, dark: Boolean) = registerImages(dark) { id, bitmap -> style.addImage(id, bitmap) }
+    fun register(style: Style, dark: Boolean) {
+        registerImages(dark) { id, bitmap -> style.addImage(id, bitmap) }
+        // Liberty supplies only light road-number plates. Keep their viewport orientation and spacing.
+        for (digits in 1..6) {
+            val width = 9f + digits * 6.8f
+            style.addImage("kite-road-night-$digits", image(width, 16f) { canvas ->
+                val bounds = RectF(0.5f, 0.5f, width - 0.5f, 15.5f)
+                canvas.drawRoundRect(bounds, 3f, 3f, paint(0xFF202C3A.toInt()))
+                canvas.drawRoundRect(bounds, 3f, 3f, paint(0xFF73879D.toInt(), Paint.Style.STROKE, 1f))
+            })
+        }
+    }
 
     fun transitGlyph(vehicle: Vehicle): ImageVector = when (vehicle) {
         Vehicle.WALK -> Icons.AutoMirrored.Filled.DirectionsWalk

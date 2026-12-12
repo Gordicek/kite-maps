@@ -17,7 +17,7 @@ data class MapPalette(val colors: List<String>, val horizon: Boolean = false) {
 
     /** Display tone for 2D previews, swatches, and fallback styles (maps Horizon LUT inputs to their post-LUT night look). */
     internal fun previewColor(field: MapColor, dark: Boolean): String {
-        if (!dark || !horizon) return this[field]
+        if (!dark || !horizon || this[field] != horizonNight[field]) return this[field]
         return when (field) {
             MapColor.LAND -> mixMapColor("#141B26", this[field], 0.24)
             MapColor.BUILDINGS -> mixMapColor("#1F2837", this[field], 0.24)
@@ -28,7 +28,7 @@ data class MapPalette(val colors: List<String>, val horizon: Boolean = false) {
     /** Calibrated surface albedo sent to Mapbox Standard so night lighting never crushes custom or Expressive dark palettes to black. */
     internal fun mapboxColor(field: MapColor, dark: Boolean): String {
         val raw = this[field]
-        if (!dark || horizon || field == MapColor.ROUTE) return raw
+        if (!dark || horizon || field == MapColor.ROUTE || raw == "#000000") return raw
         return calibrateNightAlbedo(field, raw)
     }
 

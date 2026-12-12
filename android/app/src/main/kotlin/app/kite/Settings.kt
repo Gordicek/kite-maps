@@ -492,6 +492,14 @@ object AppSettings {
     private fun mapColor(key: String) = Pref<String?>(key,
         { it.getString(key, null)?.takeIf { value -> MapPalette.isColor(value) } },
         { e, value -> e.putString(key, value) })
+    var savedSwatches by Pref<List<String>>("savedSwatches",
+        { p -> p.getString("savedSwatches", null).orEmpty().split(',').filter(MapPalette::isColor).distinct() },
+        { e, colors -> e.putString("savedSwatches", colors.joinToString(",")) })
+    private fun paletteLibrary(key: String) = Pref<List<MapPalette>>(key,
+        { p -> p.getString(key, null).orEmpty().split('|').mapNotNull(MapPalette::decode).distinct() },
+        { e, palettes -> e.putString(key, palettes.joinToString("|") { it.encode() }) })
+    var savedDayPalettes by paletteLibrary("savedDayPalettes")
+    var savedNightPalettes by paletteLibrary("savedNightPalettes")
     var mapUiAccent by mapColor("mapUiAccent")
     var mapUiDayPanel by mapColor("mapUiDayPanel")
     var mapUiNightPanel by mapColor("mapUiNightPanel")

@@ -16,6 +16,7 @@ import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
@@ -398,6 +399,24 @@ fun SavedPage(model: AppModel) {
                         }
                     }
                 }
+                // Parking belongs to the current journey, outside the collection filters.
+                s.parking?.takeIf { parkingMatches }?.let { car ->
+                    item("saved-parking") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(RoundedCornerShape(18.dp))
+                                .background(interfaceSurface),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.weight(1f)) {
+                                SavedRow(car.copy(name = kt("Parked car", "Zaparkované auto")), SavedGlyph.PARKING,
+                                    interfaceAccent, distance(car), null, ::show, ::go)
+                            }
+                            IconButton(onClick = { if (s.parking?.id == car.id) model.clearParking() }) {
+                                Icon(Icons.Filled.DeleteOutline, kt("Clear parking spot", "Smazat polohu auta"), tint = secondaryText)
+                            }
+                        }
+                    }
+                }
                 if (foldedQ.isEmpty()) {
                     item("saved-filter-pills") {
                         val pills = listOf(
@@ -429,15 +448,6 @@ fun SavedPage(model: AppModel) {
                                         maxLines = 1,
                                     )
                                 }
-                            }
-                        }
-                    }
-                }
-                s.parking?.let { car ->
-                    if (parkingMatches && (foldedQ.isNotEmpty() || savedFilter == 0 || savedFilter == 1)) {
-                        item("saved-parking") {
-                            Box(Modifier.padding(bottom = 14.dp).clip(RoundedCornerShape(18.dp)).background(interfaceSurface)) {
-                                SavedRow(car, SavedGlyph.PARKING, Vela.routeBlue, distance(car), null, ::show, ::go)
                             }
                         }
                     }
@@ -863,9 +873,6 @@ fun SettingsPage(model: AppModel) {
     val screen = SettingsScreen.entries.firstOrNull { it.name == model.settingsScreenName } ?: SettingsScreen.MENU
     val trail = model.settingsTrail
     val target = model.settingsTarget
-    var goingBack by remember { mutableStateOf(false) }
-    var swipeDirection by remember { mutableIntStateOf(0) }
-    var predictiveProgress by remember { mutableFloatStateOf(0f) }
     val (previous, _) = popSettingsScreen(screen, trail)
     val depth = if (trail.isNotEmpty()) trail.size else when (screen) {
         SettingsScreen.MENU -> 0
@@ -876,7 +883,6 @@ fun SettingsPage(model: AppModel) {
     val pageState = remember { SeekableTransitionState(currentPage) }
     val pageTransition = rememberTransition(pageState, label = "Settings navigation")
     val scope = rememberCoroutineScope()
-    var predictiveBack by remember { mutableStateOf(false) }
     fun openControls(mode: MapControlMode) {
         model.preserveSettingsSubscreen = true
         model.controlsEditorMode = mode
@@ -890,21 +896,14 @@ fun SettingsPage(model: AppModel) {
         val liveScreen = SettingsScreen.entries.firstOrNull { it.name == model.settingsScreenName } ?: SettingsScreen.MENU
         val liveTrail = model.settingsTrail
         if (destination == liveScreen && focus == model.settingsTarget) return
-        goingBack = false
-        predictiveBack = false
-        swipeDirection = 0
-        predictiveProgress = 0f
         val (nextScreen, nextTrail) = pushSettingsScreen(liveScreen, liveTrail, destination)
         model.settingsTrail = nextTrail
         model.settingsTarget = focus
         model.settingsScreenName = nextScreen.name
     }
-    fun back(fromGesture: Boolean = false) {
+    fun back() {
         val liveScreen = SettingsScreen.entries.firstOrNull { it.name == model.settingsScreenName } ?: SettingsScreen.MENU
         val liveTrail = model.settingsTrail
-        goingBack = true
-        predictiveBack = fromGesture
-        predictiveProgress = 0f
         val (prevScreen, nextTrail) = popSettingsScreen(liveScreen, liveTrail)
         model.settingsScreenName = prevScreen.name
         model.settingsTrail = nextTrail
@@ -924,17 +923,8 @@ fun SettingsPage(model: AppModel) {
             }
         }
     }
-    LaunchedEffect(model.settingsScreenName) {
-        if (model.settingsScreenName == SettingsScreen.MENU.name) {
-            goingBack = false
-            predictiveBack = false
-            predictiveProgress = 0f
-        }
-    }
     LaunchedEffect(model.offlineSettingsRequested) {
         if (model.offlineSettingsRequested) {
-            goingBack = false
-            predictiveBack = false
             model.settingsTrail = listOf(SettingsScreen.MENU.name)
             model.settingsScreenName = SettingsScreen.OFFLINE.name
             model.settingsTarget = null
@@ -943,28 +933,14 @@ fun SettingsPage(model: AppModel) {
     }
     LaunchedEffect(currentPage) { pageState.animateTo(currentPage) }
     PredictiveBackHandler(enabled = screen != SettingsScreen.MENU) { events ->
-        goingBack = true
-        predictiveBack = true
-        swipeDirection = 0
         val destination = SettingsPageMotion(previous, depth - 1)
         try {
             events.collect { event ->
-                if (swipeDirection == 0) {
-                    swipeDirection = if (event.swipeEdge == androidx.activity.BackEventCompat.EDGE_RIGHT) -1 else 1
-                }
-                val p = event.progress.coerceIn(0f, 0.94f)
-                predictiveProgress = p
-                pageState.seekTo(p, destination)
+                if (!AppSettings.reducedMotion) pageState.seekTo(event.progress.coerceIn(0f, 1f), destination)
             }
-            back(fromGesture = true)
+            back()
         } catch (_: CancellationException) {
-            // Keep predictiveBack active while animating back to currentPage so the card settles seamlessly with zero flash.
-            scope.launch {
-                pageState.animateTo(currentPage)
-                predictiveBack = false
-                predictiveProgress = 0f
-                goingBack = false
-            }
+            scope.launch { pageState.animateTo(currentPage) }
         }
     }
     BackHandler(enabled = screen == SettingsScreen.MENU) {
@@ -977,35 +953,18 @@ fun SettingsPage(model: AppModel) {
     val reduced = AppSettings.reducedMotion
     Box(Modifier.fillMaxSize().background(interfaceGround)) {
         pageTransition.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = {
-            if (reduced || (goingBack && !predictiveBack)) {
-                // Tapping the Back arrow uses a crisp, instant fade (no Android shrink/predictive animation).
-                (fadeIn(tween(95)) togetherWith fadeOut(tween(80))).using(SizeTransform(clip = false))
-                    .apply { targetContentZIndex = targetState.depth.toFloat() }
-            } else if (goingBack && predictiveBack) {
-                val shift = swipeDirection
-                val emphasized = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
-                val enter = scaleIn(tween(220, easing = emphasized), initialScale = 0.96f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center) +
-                    fadeIn(tween(150))
-                val exit = scaleOut(tween(220, easing = emphasized), targetScale = 0.84f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center) +
-                    slideOutHorizontally(tween(220, easing = emphasized)) { if (shift == 0) 0 else it / 26 * shift } +
-                    fadeOut(tween(130, delayMillis = 80))
-                (enter togetherWith exit).using(SizeTransform(clip = false))
-                    .apply { targetContentZIndex = targetState.depth.toFloat() }
-            } else {
-                // Fast, zero-jank forward transition.
-                (fadeIn(tween(130)) togetherWith fadeOut(tween(100))).using(SizeTransform(clip = false))
-                    .apply { targetContentZIndex = targetState.depth.toFloat() }
-            }
+            // Both pages travel the same distance at the same time. Seeking this transition
+            // keeps their edges flush even when the system back gesture is cancelled.
+            val direction = if (targetState.depth < initialState.depth) -1 else 1
+            val slide = tween<IntOffset>(240, easing = androidx.compose.animation.core.LinearEasing)
+            if (reduced) EnterTransition.None togetherWith ExitTransition.None
+            else (slideInHorizontally(slide) { direction * it } togetherWith
+                slideOutHorizontally(slide) { -direction * it }).using(null)
         }) { page ->
             val sc = page.screen
-            val showGestureRadius = !reduced && predictiveBack && (page != pageTransition.targetState || predictiveProgress > 0.01f)
-            val gestureModifier = if (showGestureRadius) {
-                Modifier.clip(RoundedCornerShape(24.dp))
-            } else Modifier
             Column(
                 Modifier
                     .fillMaxSize()
-                    .then(gestureModifier)
                     .background(interfaceGround)
                     .statusBarsPadding(),
             ) {
@@ -1031,8 +990,7 @@ fun SettingsPage(model: AppModel) {
                                 .background(interfaceSurface)
                                 .tap {
                                     if (sc.name == model.settingsScreenName) {
-                                        swipeDirection = 0
-                                        back(fromGesture = false)
+                                        back()
                                     }
                                 },
                             contentAlignment = Alignment.Center,
@@ -1122,14 +1080,6 @@ fun SettingsPage(model: AppModel) {
                                             openControls = { openControls(MapControlMode.BROWSE) },
                                             openRouteCard = { open(SettingsScreen.PRE_ROUTE_STUDIO) },
                                         )
-                                        SettingsGroup(kt("Regional", "Jazyk a jednotky")) {
-                                            ActionRow(
-                                                kt("Language & units", "Jazyk a jednotky"),
-                                                Icons.Filled.Translate,
-                                                0x136C7C,
-                                                detail = kt("App language, voice and distance units", "Jazyk aplikace, hlas a jednotky vzdálenosti"),
-                                            ) { open(SettingsScreen.LANGUAGE) }
-                                        }
                                     }
                                 }
                                 SettingsScreen.PLACES -> PlacesSettings(
@@ -1140,24 +1090,7 @@ fun SettingsPage(model: AppModel) {
                                 SettingsScreen.PLACE_CARD_STUDIO -> PlaceCardStudioSettings()
                                 SettingsScreen.PRE_ROUTE_STUDIO -> PreRouteCardStudioSettings()
                                 SettingsScreen.INTEGRATIONS -> IntegrationsSettings()
-                                SettingsScreen.ASSISTANT -> {
-                                    AssistantSettingsPage()
-                                    SettingsGroup(kt("Search & links", "Vyhledávání a odkazy")) {
-                                        ActionRow(
-                                            kt("Search & my places", "Vyhledávání a moje místa"),
-                                            Icons.Filled.Search,
-                                            0x117575,
-                                            detail = kt("Search engine, Home/Work, shortcuts & place card", "Vyhledávač, Domů/Práce, zkratky a karta místa"),
-                                        ) { open(SettingsScreen.PLACES) }
-                                        HorizontalDivider(Modifier.padding(start = 52.dp), color = secondaryText.copy(alpha = 0.10f))
-                                        ActionRow(
-                                            kt("Links & quick search", "Odkazy a systémové hledání"),
-                                            Icons.Filled.Link,
-                                            0x2563EB,
-                                            detail = kt("Google Maps links and Quick Search Launcher", "Odkazy Google Map a Quick Search Launcher"),
-                                        ) { open(SettingsScreen.INTEGRATIONS) }
-                                    }
-                                }
+                                SettingsScreen.ASSISTANT -> AssistantSettingsPage()
                                 SettingsScreen.LANGUAGE -> {
                                     LanguageSettings()
                                     if (AppSettings.simpleMode) {
@@ -1177,42 +1110,8 @@ fun SettingsPage(model: AppModel) {
                                     MapboxSettings()
                                     RouteEngineSettings()
                                     PrivacySettings()
-                                    SettingsGroup(kt("System & diagnostics", "Systém a diagnostika")) {
-                                        ActionRow(
-                                            kt("Language & units", "Jazyk a jednotky"),
-                                            Icons.Filled.Translate,
-                                            0x136C7C,
-                                            detail = kt("App language, voice and units", "Jazyk aplikace, hlas a jednotky"),
-                                        ) { open(SettingsScreen.LANGUAGE) }
-                                        HorizontalDivider(Modifier.padding(start = 52.dp), color = secondaryText.copy(alpha = 0.10f))
-                                        ActionRow(
-                                            kt("About", "O aplikaci"),
-                                            Icons.Filled.Info,
-                                            0x526780,
-                                            detail = kt("Version, credits and licenses", "Verze, poděkování a licence"),
-                                        ) { open(SettingsScreen.ABOUT) }
-                                        HorizontalDivider(Modifier.padding(start = 52.dp), color = secondaryText.copy(alpha = 0.10f))
-                                        ActionRow(
-                                            kt("Diagnostics", "Diagnostika"),
-                                            Icons.Filled.BugReport,
-                                            0x64748B,
-                                            detail = kt("Service checks and bug report log", "Kontrola služeb a diagnostický záznam"),
-                                        ) { open(SettingsScreen.DIAGNOSTICS) }
-                                    }
                                 }
-                                SettingsScreen.BACKUP -> {
-                                    if (!AppSettings.simpleMode) {
-                                        SettingsGroup(kt("My places & shortcuts", "Moje místa a zkratky")) {
-                                            ActionRow(
-                                                kt("Search & my places", "Vyhledávání a moje místa"),
-                                                Icons.Filled.Search,
-                                                0x117575,
-                                                detail = kt("Home, Work, shortcuts and search preferences", "Domů, Práce, zkratky a vyhledávání"),
-                                            ) { open(SettingsScreen.PLACES) }
-                                        }
-                                    }
-                                    BackupSettings(model)
-                                }
+                                SettingsScreen.BACKUP -> BackupSettings(model)
                                 SettingsScreen.ABOUT -> AboutSettings(
                                     openDiagnostics = if (AppSettings.simpleMode) null else ({ open(SettingsScreen.DIAGNOSTICS) }),
                                 )
@@ -3509,6 +3408,26 @@ private fun MapColorsPage(close: () -> Unit) {
             Segmented(listOf(false, true), dark, { if (it) kt("Night", "Noc") else kt("Day", "Den") }) { dark = it }
             RenderedMapPreview(palette, dark, Modifier.fillMaxWidth()
                 .semantics { contentDescription = kt("Selected map colors", "Náhled vybraných barev mapy") })
+            val favorites = if (dark) s.savedNightPalettes else s.savedDayPalettes
+            fun storePalettes(values: List<MapPalette>) {
+                if (dark) s.savedNightPalettes = values else s.savedDayPalettes = values
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(kt("My palettes", "Moje palety"), Modifier.weight(1f), color = primaryText, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { storePalettes(listOf(palette) + favorites) }, enabled = palette !in favorites) {
+                    Text(if (palette in favorites) kt("Saved", "Uloženo") else kt("Save palette", "Uložit paletu"))
+                }
+            }
+            for (saved in favorites) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    MapPaletteSwatches(saved, Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp))
+                        .semantics { contentDescription = kt("Apply palette", "Použít paletu") + " " + saved.colors.joinToString() }
+                        .tap { apply(saved) })
+                    IconButton(onClick = { storePalettes(favorites - saved) }) {
+                        Icon(Icons.Filled.DeleteOutline, kt("Remove palette", "Odebrat paletu"), tint = secondaryText)
+                    }
+                }
+            }
             Text(kt("Palettes", "Palety"), color = secondaryText, fontWeight = FontWeight.SemiBold)
             Column(verticalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.selectableGroup()) {
                 for (pair in presets.entries.chunked(2)) {

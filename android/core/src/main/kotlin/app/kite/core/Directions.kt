@@ -122,8 +122,8 @@ object DirectionsParser {
                 foldedStep(node, gstr(at(n, 2, 1)))?.let { out.add(it); return }
                 val s = gstr(at(node, 1))
                 if (s != null && s.contains("<step ") && node.size > 2) {
-                    val m = parseStep(s)
                     val icon = gstr(at(n, 2, 1))
+                    val m = parseStep(s, icon)
                     if (m.sideUnknown && icon != null) {
                         if (icon.contains("-left")) { m.type = ManeuverType.RAMP_LEFT; m.sideUnknown = false }
                         else if (icon.contains("-right")) { m.type = ManeuverType.RAMP_RIGHT; m.sideUnknown = false }
@@ -165,6 +165,7 @@ object DirectionsParser {
         val severity = if (kind.contains("slight")) "SLIGHT" else if (kind.contains("sharp")) "SHARP" else null
         val m = parseStep("<step meters='${meters.toInt()}'>$text</step>")
         m.type = mapType(token.ifEmpty { null }, side, severity)
+        if (m.type == ManeuverType.ROUNDABOUT) m.exit = exitNumber(m.instruction)
         m.road = road
         if (text.isBlank()) m.instruction = phrase(m.type)
         return m
@@ -189,19 +190,23 @@ object DirectionsParser {
 
     private val laneRe = Regex("^(Use (the .+? lanes?|any lane)) to ", RegexOption.IGNORE_CASE)
 
-    fun parseStep(s: String): Maneuver {
-        fun attr(pattern: String): String? {
-            val m = Regex(pattern, RegexOption.IGNORE_CASE).find(s)?.value ?: return null
-            val q1 = m.indexOf('\'')
-            if (q1 < 0) return null
-            return m.substring(q1 + 1).dropLast(1)
+    private val attribute = Regex("""\s([\w-]+)\s*=\s*['"]([^'"]+)['"]""")
+    private val spaces = Regex("""(?:&nbsp;|&#160;|&#xA0;|[\s\p{Zs}])+""", RegexOption.IGNORE_CASE)
+
+    fun parseStep(s: String, icon: String? = null): Maneuver {
+        // Direction and severity can live on a nested <turn>, not just on <step>.
+        val attrs = mutableMapOf<String, String>()
+        for (tag in Regex("<[^>]+>").findAll(s)) {
+            for (match in attribute.findAll(tag.value)) {
+                attrs.putIfAbsent(match.groupValues[1].lowercase(), match.groupValues[2])
+            }
         }
-        val token = attr("maneuver='[^']+'")
-        val side = attr("side='[^']+'")
-        val severity = attr("\\btype='[^']+'")
-        val meters = attr("meters='[0-9]+'")?.toDoubleOrNull() ?: 0.0
+        val token = attrs["maneuver"] ?: if (icon?.contains("dir-tt-roundabout") == true) "ROUNDABOUT" else null
+        val side = attrs["side"]
+        val severity = attrs["type"]
+        val meters = attrs["meters"]?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 } ?: 0.0
         val road = Regex("<road>[^<]+</road>").find(s)?.value?.replace("<road>", "")?.replace("</road>", "")
-        var text = s.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ")
+        var text = s.replace(Regex("<[^>]+>"), " ").replace(spaces, " ")
             .replace("&#39;", "'").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">")
             .replace("&amp;", "&").trim()
         var lane: String? = null
@@ -232,16 +237,31 @@ object DirectionsParser {
             m.type = ManeuverType.RAMP_LEFT
             m.sideUnknown = true
         }
-        if (m.type == ManeuverType.ROUNDABOUT) m.exit = exitNumber(m.instruction)
+        if (m.type == ManeuverType.ROUNDABOUT) {
+            m.exit = exitNumber(m.instruction) ?: (attrs["exit_number"] ?: attrs["exit-number"] ?: attrs["exit"])
+                ?.toIntOrNull()?.takeIf { it in 1..30 }
+        }
         return m
     }
 
-    /** "take the 3rd exit" is 3. */
+    private val numberedExit = Regex("""\b(\d{1,2})\s*(?:(?:st|nd|rd|th)\s+exit|\.?\s*výjezd(?:em|u)?)\b""")
+    private val exitAfter = Regex("""\b(?:take (?:the )?exit|výjezd(?:em)? č\.?)\s+(\d{1,2})\b""")
+    private val namedExit = Regex("""\b(\p{L}+)\s+(?:exit|výjezd(?:em|u)?)\b""")
+    private val ordinals = listOf(
+        listOf("first","první","prvním"), listOf("second","druhý","druhým"),
+        listOf("third","třetí","třetím"), listOf("fourth","čtvrtý","čtvrtým"),
+        listOf("fifth","pátý","pátým"), listOf("sixth","šestý","šestým"),
+        listOf("seventh","sedmý","sedmým"), listOf("eighth","osmý","osmým")
+    )
+
     fun exitNumber(text: String): Int? {
-        val words = listOf("first" to 1, "second" to 2, "third" to 3, "fourth" to 4, "fifth" to 5, "sixth" to 6, "seventh" to 7, "eighth" to 8)
-        val lower = text.lowercase()
-        Regex("(\\d+)(st|nd|rd|th) exit").find(lower)?.let { return it.groupValues[1].toIntOrNull() }
-        for ((w, n) in words) if (lower.contains("$w exit")) return n
+        val lower = text.lowercase().replace(spaces, " ")
+        val number = (numberedExit.find(lower) ?: exitAfter.find(lower))?.groupValues?.get(1)?.toIntOrNull()
+        if (number != null) return number.takeIf { it in 1..30 }
+        for (match in namedExit.findAll(lower)) {
+            val index = ordinals.indexOfFirst { match.groupValues[1] in it }
+            if (index >= 0) return index + 1
+        }
         return null
     }
 

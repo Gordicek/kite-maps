@@ -96,6 +96,28 @@ internal fun MapColorPicker(
                         textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
                         modifier = Modifier.weight(1f))
                 }
+                val favorites = AppSettings.savedSwatches
+                TextButton(enabled = valid, onClick = {
+                    AppSettings.savedSwatches = if (hex in favorites) favorites - hex else listOf(hex) + favorites
+                }) {
+                    Text(if (hex in favorites) kt("Remove saved color", "Odebrat uloženou barvu")
+                        else kt("Save color", "Uložit barvu"))
+                }
+                if (favorites.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        for (code in favorites) {
+                            val swatch = Color(android.graphics.Color.parseColor(code))
+                            Box(Modifier.size(44.dp).clip(CircleShape).background(swatch)
+                                .border(1.dp, secondaryText, CircleShape)
+                                .semantics { contentDescription = code }.clickable { choose(PickerColor.parse(code)) },
+                                contentAlignment = Alignment.Center) {
+                                if (hex == code) Icon(Icons.Filled.Check, kt("Selected", "Vybráno"),
+                                    Modifier.size(21.dp), tint = guidanceInk(swatch))
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = secondaryText.copy(alpha = 0.18f))
+                }
                 if (items.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         for ((name, code) in items) {
