@@ -17,15 +17,118 @@ data class CarPark(
  * The same as the iPhone's ArrivalHelp.
  */
 object ArrivalHelp {
-    /** Places big enough for the pin to be far from the way in. */
-    fun isBigPlace(category: String?): Boolean {
-        val c = (category ?: "").lowercase()
-        return listOf("hospital", "shopping", "mall", "station", "airport", "terminal", "university", "college", "stadium", "arena",
-            "retail park", "outlet", "museum", "zoo", "theme park", "leisure centre", "exhibition", "conference", "campus").any { c.contains(it) }
+    /** A public customer driving entrance or car park for a large venue (never employee/delivery gates or underpass roads). */
+    data class DrivingEntrance(
+        val location: LatLng,
+        val label: String,
+        val kind: String,
+        val fee: Boolean?,
+        val spaces: Int?,
+        val distanceMeters: Double,
+        val score: Double,
+        val reason: String? = null,
+    )
+
+    /** Places big enough for the building pin to snap to a wrong road/underpass or employee gate. */
+    fun isBigPlace(category: String?, name: String? = null): Boolean {
+        val c = Place.fold("${category.orEmpty()} ${name.orEmpty()}")
+        return listOf(
+            "hospital", "nemocnice", "shopping", "mall", "obchodni", "nakupni", "galerie",
+            "supermarket", "hypermarket", "kaufland", "lidl", "globus", "tesco", "albert", "penny", "billa",
+            "ikea", "hornbach", "bauhaus", "obi", "decathlon", "santovka", "olympia", "palladium", "chodov",
+            "station", "nadrazi", "airport", "letiste", "terminal", "university", "univerzita", "college",
+            "stadium", "stadion", "arena", "retail park", "outlet", "museum", "muzeum", "zoo", "aquapark",
+            "theme park", "leisure centre", "exhibition", "conference", "campus",
+        ).any { c.contains(it) }
     }
 
     fun parkingQuery(near: LatLng, radius: Int = 500) =
         "[out:json][timeout:25];nwr[\"amenity\"=\"parking\"](around:$radius,${near.lat},${near.lng});out center tags 60;"
+
+    fun drivingEntranceQuery(near: LatLng, radius: Int = 340) =
+        "[out:json][timeout:8];(" +
+            "nwr[\"amenity\"=\"parking_entrance\"](around:$radius,${near.lat},${near.lng});" +
+            "nwr[\"amenity\"=\"parking\"](around:$radius,${near.lat},${near.lng});" +
+            ");out center tags 80;"
+
+    /**
+     * Extracts and ranks public customer car-park entrances for [place], hard-filtering out
+     * employee/staff/delivery/private gates and penalizing underpass/tunnel traps beneath buildings.
+     */
+    fun parseDrivingEntrances(data: ByteArray, place: Place, limit: Int = 5): List<DrivingEntrance> {
+        val elements = Json.obj(data)?.get("elements").asMaps() ?: return emptyList()
+        val near = place.location
+        val placeTokens = Place.fold(place.name).split(Regex("[^a-z0-9]+")).filter { it.length >= 4 }.toSet()
+        val blockedAccess = setOf("private", "no", "employees", "staff", "delivery", "permit", "residents", "customers_no", "agricultural", "forestry")
+        val blockedNameWords = listOf("zamestnan", "zasobov", "sluzebn", "soukrom", "employee", "staff", "delivery", "service only", "privat", "vjezd zakazan")
+        val blockedParkingKinds = setOf("street_side", "lane", "on_kerb", "half_on_kerb", "layby", "garage_boxes", "carports")
+
+        val raw = mutableListOf<DrivingEntrance>()
+        for (e in elements) {
+            @Suppress("UNCHECKED_CAST") val tags = (e["tags"] as? Map<String, Any?>)?.mapValues { it.value as? String } ?: emptyMap()
+            val amenity = tags["amenity"]?.lowercase() ?: continue
+            if (amenity != "parking_entrance" && amenity != "parking") continue
+            val access = tags["access"]?.lowercase() ?: "yes"
+            val motor = tags["motor_vehicle"]?.lowercase() ?: "yes"
+            if (access in blockedAccess || motor in blockedAccess) continue
+            if (tags["service"]?.lowercase() in setOf("emergency_access", "drive-through")) continue
+            val kind = tags["parking"]?.lowercase()
+            if (kind != null && kind in blockedParkingKinds) continue
+            val rawName = tags["name"]?.trim().orEmpty()
+            val rawDesc = tags["description"]?.trim().orEmpty()
+            val rawOp = tags["operator"]?.trim().orEmpty()
+            val foldedText = Place.fold("$rawName $rawDesc $rawOp")
+            if (blockedNameWords.any(foldedText::contains)) continue
+
+            val center = e["center"].asMap()
+            val lat = (e["lat"] ?: center?.get("lat")).num() ?: continue
+            val lng = (e["lon"] ?: center?.get("lon")).num() ?: continue
+            val at = LatLng(lat, lng)
+            val dist = at.distanceTo(near)
+            if (dist < 15.0 || dist > 340.0) continue
+
+            var score = (360.0 - dist).coerceAtLeast(0.0)
+            if (amenity == "parking_entrance") score += 180.0
+            if (access in setOf("yes", "customers", "public", "permissive")) score += 120.0
+            if (placeTokens.any { it in foldedText }) score += 160.0
+            if (kind in setOf("multi-storey", "surface", "underground")) score += 55.0
+            val spaces = tags["capacity"]?.toIntOrNull()
+            if (spaces != null && spaces >= 25) score += 40.0
+            val fee = when (tags["fee"]?.lowercase()) { "yes", "true" -> true; "no", "false" -> false; else -> null }
+            if (fee == false) score += 25.0
+            val layer = tags["layer"]?.toIntOrNull() ?: 0
+            val isTunnel = tags["tunnel"]?.lowercase() == "yes"
+            if ((layer < 0 || isTunnel) && amenity != "parking_entrance" && kind != "underground") {
+                score -= 220.0
+            }
+
+            val label = rawName.ifBlank {
+                when {
+                    amenity == "parking_entrance" -> "Parking entrance · ${place.name}"
+                    kind == "multi-storey" -> "Multi-storey parking · ${place.name}"
+                    kind == "underground" -> "Underground parking · ${place.name}"
+                    else -> "Customer parking · ${place.name}"
+                }
+            }
+            raw.add(DrivingEntrance(at, label, if (amenity == "parking_entrance") "parking_entrance" else (kind ?: "parking"), fee, spaces, dist, score))
+        }
+        val sorted = raw.sortedByDescending { it.score }
+        val deduped = mutableListOf<DrivingEntrance>()
+        for (c in sorted) {
+            if (deduped.none { it.location.distanceTo(c.location) < 35.0 }) {
+                deduped.add(c)
+                if (deduped.size >= limit) break
+            }
+        }
+        return deduped
+    }
+
+    suspend fun drivingEntrances(place: Place): List<DrivingEntrance> {
+        val data = Overpass.queryLocal(drivingEntranceQuery(place.location))
+            ?: Overpass.query(drivingEntranceQuery(place.location))
+            ?: return emptyList()
+        return parseDrivingEntrances(data, place)
+    }
 
     fun entranceQuery(near: LatLng, radius: Int = 350) =
         "[out:json][timeout:25];node[\"entrance\"=\"main\"](around:$radius,${near.lat},${near.lng});out 30;"

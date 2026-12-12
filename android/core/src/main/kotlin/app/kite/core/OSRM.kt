@@ -625,6 +625,22 @@ object Directions {
             return@withContext Result(routes.map { StepMerge.tidy(it.maneuvers); Roundabouts.settle(it) },
                 "OpenStreetMap did not find a route.".takeIf { routes.isEmpty() })
         }
+        if (engine == RouteEngine.VALHALLA) {
+            val routes = ValhallaRouter.route(
+                a = a,
+                b = b,
+                mode = mode,
+                via = via,
+                heading = heading,
+                avoidHighways = avoidHighways,
+                avoidTolls = avoidTolls,
+                alternatives = alternatives,
+            ).filter { reaches(it.polyline, a, b) }
+            return@withContext Result(
+                routes.map { StepMerge.tidy(it.maneuvers); Roundabouts.settle(it) },
+                "Valhalla did not find a route.".takeIf { routes.isEmpty() },
+            )
+        }
         suspend fun refineGoogle(raw: List<Route>, osrmTask: Deferred<kotlin.Result<List<Route>>>): List<Route> {
             var g = raw.filter { reaches(it.polyline, a, b) }.toMutableList()
             if (heading != null) {

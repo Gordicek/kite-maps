@@ -6,6 +6,7 @@ import androidx.compose.ui.res.stringResource
 import app.kite.R
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -58,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -148,14 +150,24 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
         val (roadPeek, roadHalf) = roadPlannerStops(full.value, model.routePreviewHeaderDp, clearance.value)
         if (!replaying) Box(Modifier.align(Alignment.BottomCenter)) {
             BottomSheet(model.detent, { detent ->
-                if (detent != model.detent) expandedOverFullSheet = false
-                model.detent = detent
+                if (detent != model.detent) {
+                    val wasFull = model.detent == SheetDetent.FULL
+                    expandedOverFullSheet = false
+                    model.detent = detent
+                    if (!transit) {
+                        if (wasFull && detent != SheetDetent.FULL) model.frameRoute()
+                        else model.nudgeCameraForSheetDetent(detent)
+                    }
+                }
             }, full, peekHeight = roadPeek.dp,
                 topClearance = clearance,
                 opaque = true, allowPeek = !transit,
                 halfFraction = if (transit) 0.46f else roadHalf / full.value.coerceAtLeast(1f),
                 detentAnimationMillis = if (transit) null else MAP_CARD_MOTION_MS,
                 onHeaderHeight = if (transit) null else { measured -> model.routePreviewHeaderDp = measured.value },
+                floatingAbove = if (model.detent != SheetDetent.FULL && model.wazeInfo != null) {
+                    { SheetWazeOverlay(model, model.detent) }
+                } else null,
                 header = {
                     when {
                         detail == null -> TripHeader(model)
@@ -213,6 +225,50 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
                                 trailingIcon = { Icon(Icons.Filled.Close, kt("Clear section", "Zrušit úsek"), Modifier.size(16.dp)) },
                                 colors = AssistChipDefaults.assistChipColors(containerColor = interfaceSurface))
                         }
+                        val activeOuting = model.lastOutingPlan
+                        if (activeOuting != null && model.outingDirectionsActive && AssistantSettings.session != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = interfaceSheet.copy(alpha = 0.96f),
+                                border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.45f)),
+                                shadowElevation = 5.dp,
+                                modifier = Modifier.padding(top = 4.dp),
+                            ) {
+                                Row(
+                                    Modifier.padding(start = 8.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    Row(
+                                        Modifier.clip(CircleShape).clickable { model.openOutingPlanner() }.padding(end = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    ) {
+                                        Box(
+                                            Modifier.size(22.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.16f)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(13.dp), tint = interfaceAccentText)
+                                        }
+                                        Text(
+                                            kt("AI Trip · ${activeOuting.draft.title}", "AI výlet · ${activeOuting.draft.title}"),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = primaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 195.dp),
+                                        )
+                                    }
+                                    Box(
+                                        Modifier.size(24.dp).clip(CircleShape).background(interfaceSurface).tap { model.clearOutingPlan() },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Filled.Close, kt("Dismiss", "Zavřít"), Modifier.size(14.dp), tint = secondaryText)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -237,54 +293,162 @@ private fun EndpointsCard(
     onExpand: () -> Unit, onCollapse: () -> Unit, onExpandedHeight: (Int) -> Unit,
 ) {
     val points = state.orderedPlaces()
+    val dark = LocalDark.current
+    val isBlack = dark && interfaceSheet == Color.Black
+    val subtleBtnBg = if (dark) Color.White.copy(alpha = if (isBlack) 0.10f else 0.08f) else interfaceGround
     var edit by remember { mutableStateOf(false) }
     AnimatedContent(compact, transitionSpec = {
         (fadeIn(tween(MAP_CARD_HEADER_MOTION_MS)) togetherWith fadeOut(tween(MAP_CARD_HEADER_MOTION_MS)))
             .using(SizeTransform(clip = true) { _, _ -> tween(MAP_CARD_MOTION_MS, easing = FastOutSlowInEasing) })
     }, label = "Route endpoints") { collapsed ->
-        if (collapsed) {
-            Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(CircleShape, solid = true).padding(end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                IconButton(model::closeDirections) { Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back")) }
-                Text("${if (state.missingOrigin) kt("Choose start", "Vyberte začátek") else points.first().waypointName()} → ${points.last().waypointName()}", color = primaryText,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).tap(onExpand))
-                IconButton(onExpand) { Icon(Icons.Filled.ExpandMore, kt("Expand route places", "Rozbalit start a cíl")) }
-            }
-        } else {
-            Row(Modifier.onSizeChanged { onExpandedHeight(it.height) }.padding(horizontal = 16.dp).fillMaxWidth()
-                .glass(RoundedCornerShape(24.dp), solid = true).padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                IconButton(model::closeDirections) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"), tint = primaryText)
-                }
-                Column(Modifier.weight(1f)) {
-                    if (state.reversed) Endpoint(Icons.Outlined.Circle, Vela.tealLight, points.first().waypointName())
-                    else OriginRow(model, state)
-                    if (points.size > 2) {
-                        Text(points.drop(1).dropLast(1).joinToString(" → ") { it.waypointName() },
-                            color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().tap { edit = true }.padding(start = 30.dp, bottom = 5.dp))
+        Surface(
+            shape = if (collapsed) CircleShape else RoundedCornerShape(24.dp),
+            color = interfaceSheet.copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = if (isBlack) 0.20f else 0.14f) else Color.Black.copy(alpha = 0.08f)),
+            shadowElevation = 9.dp,
+            tonalElevation = 6.dp,
+            modifier = Modifier.padding(horizontal = 14.dp).fillMaxWidth(),
+        ) {
+            if (collapsed) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).background(subtleBtnBg).tap(model::closeDirections),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"), tint = primaryText, modifier = Modifier.size(20.dp))
                     }
-                    HorizontalDivider(Modifier.padding(start = 30.dp))
-                    Box(Modifier.fillMaxWidth().tap { model.pickingDestination = true }) {
-                        Endpoint(Icons.Filled.Place, Vela.closed, points.last().waypointName())
-                    }
-                    if (!state.transit) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (state.stops.size < 8) TextButton({ model.addingStop = true }) {
-                            Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.add_stop_title))
-                        }
-                        if (state.stops.size >= 2 && !state.stopsOptimized) TextButton({ model.optimizeStopOrder() }) {
-                            Icon(Icons.Filled.AutoFixHigh, null, Modifier.size(17.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(kt("Optimize order", "Optimalizovat pořadí"))
-                        }
+                    Text(
+                        "${if (state.missingOrigin) kt("Choose start", "Vyberte začátek") else points.first().waypointName()} → ${points.last().waypointName()}",
+                        color = primaryText,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).tap(onExpand),
+                    )
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).background(subtleBtnBg).tap(onExpand),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.ExpandMore, kt("Expand route places", "Rozbalit start a cíl"), tint = interfaceAccentText, modifier = Modifier.size(20.dp))
                     }
                 }
-                Column {
-                    IconButton({ edit = true }) { Icon(Icons.Filled.Reorder, kt("Edit route", "Upravit trasu"), tint = primaryText) }
-                    IconButton(onCollapse) { Icon(Icons.Filled.ExpandLess, kt("Collapse route places", "Sbalit start a cíl"), tint = primaryText) }
+            } else {
+                Column(
+                    Modifier
+                        .onSizeChanged { onExpandedHeight(it.height) }
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            Modifier.size(38.dp).clip(CircleShape).background(subtleBtnBg).tap(model::closeDirections),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"), tint = primaryText, modifier = Modifier.size(20.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            if (state.reversed) Endpoint(Icons.Outlined.Circle, Vela.tealLight, points.first().waypointName())
+                            else OriginRow(model, state)
+                            if (points.size > 2) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { edit = true }
+                                        .padding(start = 28.dp, top = 2.dp, bottom = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        kt("${points.size - 2} stops · ", "${points.size - 2} zast. · ") +
+                                            points.drop(1).dropLast(1).joinToString(" → ") { it.waypointName() },
+                                        color = interfaceAccentText,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            HorizontalDivider(Modifier.padding(start = 28.dp), color = secondaryText.copy(alpha = 0.16f))
+                            Box(Modifier.fillMaxWidth().tap { model.pickingDestination = true }) {
+                                Endpoint(Icons.Filled.Place, Vela.closed, points.last().waypointName())
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(subtleBtnBg)
+                                .border(0.8.dp, if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f), CircleShape)
+                                .tap(model::reverseDirections),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.SwapVert,
+                                kt("Swap start and destination", "Prohodit start a cíl"),
+                                tint = interfaceAccentText,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 46.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (!state.transit && state.stops.size < 8) {
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(CircleShape)
+                                    .background(interfaceAccent.copy(alpha = if (dark) 0.20f else 0.14f))
+                                    .border(0.8.dp, interfaceAccent.copy(alpha = 0.32f), CircleShape)
+                                    .tap { model.addingStop = true }
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            ) {
+                                Icon(Icons.Filled.Add, stringResource(R.string.add_stop_title), tint = interfaceAccentText, modifier = Modifier.size(16.dp))
+                                Text(kt("Add stop", "Zastávka"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = interfaceAccentText, maxLines = 1)
+                            }
+                        }
+                        Row(
+                            Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .background(subtleBtnBg)
+                                .border(0.8.dp, if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f), CircleShape)
+                                .tap { edit = true }
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        ) {
+                            Icon(Icons.Filled.EditLocationAlt, kt("Edit route", "Upravit"), tint = primaryText, modifier = Modifier.size(16.dp))
+                            Text(kt("Edit route", "Upravit"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 1)
+                        }
+                        Box(
+                            Modifier
+                                .size(38.dp, 34.dp)
+                                .clip(CircleShape)
+                                .background(subtleBtnBg)
+                                .border(0.8.dp, if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f), CircleShape)
+                                .tap(onCollapse),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.ExpandLess, kt("Collapse route places", "Sbalit start a cíl"), tint = secondaryText, modifier = Modifier.size(19.dp))
+                        }
+                    }
                 }
             }
         }
@@ -577,12 +741,53 @@ internal fun roadPlannerStops(height: Float, measuredHeader: Float, upperClearan
     return peek to half
 }
 
+private data class PreRouteTokens(
+    val cardCorner: androidx.compose.ui.unit.Dp,
+    val buttonCorner: androidx.compose.ui.unit.Dp,
+    val buttonHeight: androidx.compose.ui.unit.Dp,
+    val cardBorderAlpha: Float,
+    val accentBorder: Boolean,
+    val softSelection: Boolean,
+    val dense: Boolean,
+)
+
+private fun preRouteTokens(style: DirectionsCardStyle = AppSettings.directionsCardStyle): PreRouteTokens = when (style) {
+    DirectionsCardStyle.CLASSIC -> PreRouteTokens(22.dp, 28.dp, 58.dp, 0f, accentBorder = false, softSelection = false, dense = false)
+    DirectionsCardStyle.CLEAN_VELA -> PreRouteTokens(26.dp, 28.dp, 50.dp, 0.14f, accentBorder = false, softSelection = true, dense = false)
+    DirectionsCardStyle.COMPACT_BAR -> PreRouteTokens(16.dp, 16.dp, 44.dp, 0.12f, accentBorder = false, softSelection = true, dense = true)
+    DirectionsCardStyle.SPLIT_DASHBOARD -> PreRouteTokens(14.dp, 14.dp, 50.dp, 0.18f, accentBorder = false, softSelection = false, dense = false)
+    DirectionsCardStyle.IMMERSIVE_GLASS -> PreRouteTokens(24.dp, 24.dp, 54.dp, 0.30f, accentBorder = true, softSelection = true, dense = false)
+}
+
 @Composable
 private fun PlannerMenu(icon: ImageVector, label: String, items: @Composable ColumnScope.(() -> Unit) -> Unit) {
+    val style = AppSettings.directionsCardStyle
+    val tokens = preRouteTokens(style)
     var menu by remember { mutableStateOf(false) }
+    val shape = when (style) {
+        DirectionsCardStyle.SPLIT_DASHBOARD -> RoundedCornerShape(14.dp)
+        DirectionsCardStyle.COMPACT_BAR -> RoundedCornerShape(12.dp)
+        else -> CircleShape
+    }
+    val size = if (tokens.dense) 40.dp else 46.dp
     Box {
-        Box(Modifier.size(48.dp).clip(CircleShape).background(interfaceChip).tap { menu = true }, contentAlignment = Alignment.Center) {
-            Icon(icon, label, tint = interfaceAccentText, modifier = Modifier.size(22.dp))
+        Surface(
+            onClick = { menu = true },
+            shape = shape,
+            color = when (style) {
+                DirectionsCardStyle.IMMERSIVE_GLASS -> interfaceAccent.copy(alpha = 0.14f)
+                DirectionsCardStyle.CLEAN_VELA -> interfaceSurface
+                else -> interfaceChip
+            },
+            border = if (tokens.cardBorderAlpha > 0f) BorderStroke(
+                1.dp,
+                if (tokens.accentBorder) interfaceAccent.copy(alpha = 0.34f) else secondaryText.copy(alpha = tokens.cardBorderAlpha),
+            ) else null,
+            modifier = Modifier.size(size),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, label, tint = interfaceAccentText, modifier = Modifier.size(if (tokens.dense) 19.dp else 21.dp))
+            }
         }
         DropdownMenu(menu, { menu = false }, containerColor = interfaceSheet) { items { menu = false } }
     }
@@ -628,14 +833,36 @@ private fun PlannerEngineButton(model: AppModel, plan: DirectionsState) {
 
 @Composable
 private fun GoButton(model: AppModel, pending: Boolean = false) {
-    val dark = LocalDark.current
-    Button(model::startNavigation, Modifier.fillMaxWidth().heightIn(min = 60.dp), enabled = !pending,
-        colors = ButtonDefaults.buttonColors(containerColor = interfaceAccent, contentColor = interfaceOnAccent,
-            disabledContainerColor = interfaceChip, disabledContentColor = primaryText)) {
-        if (pending) CircularProgressIndicator(Modifier.size(21.dp), strokeWidth = 2.dp, color = interfaceAccentText)
-        else Icon(Icons.Filled.Navigation, null, modifier = Modifier.size(25.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(if (pending) "Starting navigation…" else "Go", fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
+    val style = AppSettings.directionsCardStyle
+    val tokens = preRouteTokens(style)
+    val shape = RoundedCornerShape(tokens.buttonCorner)
+    Button(
+        onClick = model::startNavigation,
+        modifier = Modifier.fillMaxWidth().heightIn(min = tokens.buttonHeight),
+        enabled = !pending,
+        shape = shape,
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = if (style == DirectionsCardStyle.CLEAN_VELA || style == DirectionsCardStyle.IMMERSIVE_GLASS) 4.dp else 0.dp,
+        ),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = interfaceAccent,
+            contentColor = interfaceOnAccent,
+            disabledContainerColor = interfaceChip,
+            disabledContentColor = primaryText,
+        ),
+    ) {
+        if (pending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = interfaceAccentText)
+        else Icon(Icons.Filled.Navigation, null, modifier = Modifier.size(if (tokens.dense) 20.dp else 23.dp))
+        Spacer(Modifier.width(9.dp))
+        Text(
+            if (pending) kt("Starting navigation…", "Spouštím navigaci…") else kt("Go", "Spustit"),
+            fontSize = when (style) {
+                DirectionsCardStyle.CLASSIC -> 22.sp
+                DirectionsCardStyle.COMPACT_BAR -> 17.sp
+                else -> 19.sp
+            },
+            fontWeight = FontWeight.ExtraBold,
+        )
     }
 }
 
@@ -662,47 +889,183 @@ private fun routeSourceLabel(source: String): String? = when (source.lowercase()
 @Composable
 private fun RouteCard(r: Route, on: Boolean, toll: Boolean? = null, comparison: Double? = null, showSource: Boolean = false, pick: () -> Unit) {
     val dark = LocalDark.current
-    val fg = if (on) interfaceOnAccent else primaryText
+    val style = AppSettings.directionsCardStyle
+    val tokens = preRouteTokens(style)
+    val soft = tokens.softSelection
+    val fg = when {
+        on && !soft -> interfaceOnAccent
+        on && soft -> interfaceAccentText
+        else -> primaryText
+    }
     val tone by androidx.compose.animation.animateColorAsState(
-        if (on) interfaceAccent else interfaceChip, label = "route selection")
+        when {
+            on && soft -> interfaceAccent.copy(alpha = if (style == DirectionsCardStyle.IMMERSIVE_GLASS) 0.22f else 0.13f)
+            on -> interfaceAccent
+            style == DirectionsCardStyle.CLEAN_VELA || style == DirectionsCardStyle.SPLIT_DASHBOARD -> interfaceSurface
+            else -> interfaceChip
+        },
+        label = "route selection",
+    )
+    val border = when {
+        on && soft -> BorderStroke(1.5.dp, interfaceAccent)
+        tokens.cardBorderAlpha > 0f -> BorderStroke(
+            1.dp,
+            if (tokens.accentBorder) interfaceAccent.copy(alpha = 0.28f) else secondaryText.copy(alpha = tokens.cardBorderAlpha),
+        )
+        else -> null
+    }
     val provider = if (showSource) routeSourceLabel(r.source) else null
-    Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).clip(RoundedCornerShape(20.dp)).background(tone)
-        .tap(pick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(r.summary?.let { "via $it" } ?: Fmt.distance(r.distanceMeters), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = fg,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (provider != null) {
+    Surface(
+        onClick = pick,
+        shape = RoundedCornerShape(tokens.cardCorner),
+        color = tone,
+        border = border,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = if (tokens.dense) 52.dp else 60.dp)
+                .padding(horizontal = if (tokens.dense) 12.dp else 16.dp, vertical = if (tokens.dense) 7.dp else 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        provider,
-                        fontSize = 11.sp,
+                        r.summary?.let { kt("via $it", "přes $it") } ?: Fmt.distance(r.distanceMeters),
+                        fontSize = if (tokens.dense) 16.sp else 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (on) fg else interfaceAccentText,
+                        color = if (on && soft) primaryText else fg,
                         maxLines = 1,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (on) fg.copy(alpha = 0.16f) else interfaceSurface)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (provider != null) {
+                        Text(
+                            provider,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (on && !soft) fg else interfaceAccentText,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (on && !soft) fg.copy(alpha = 0.16f) else interfaceAccent.copy(alpha = 0.12f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                if (r.mode == TravelMode.DRIVE && r.trafficSeconds != null) {
+                    Text(
+                        if (r.delayLevel == 0) kt("Traffic is light", "Provoz je plynulý")
+                        else kt("${Fmt.duration(r.durationSeconds - r.typicalSeconds)} slower than usual", "+${Fmt.duration(r.durationSeconds - r.typicalSeconds)} zdržení"),
+                        fontSize = if (tokens.dense) 13.sp else 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (on && !soft) fg else delayColor(r, dark),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Text(
+                        if (r.summary == null) kt("Arrive ${Fmt.arrival(r.durationSeconds)}", "Příjezd v ${Fmt.arrival(r.durationSeconds)}")
+                        else Fmt.distance(r.distanceMeters),
+                        fontSize = if (tokens.dense) 13.sp else 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (on && !soft) fg.copy(alpha = 0.85f) else secondaryText,
+                        maxLines = 1,
+                    )
+                }
+                if (toll != null) {
+                    val difference = comparison?.takeIf { it >= 30.0 }?.let { " · +${Fmt.duration(it)}" }.orEmpty()
+                    Text(
+                        (if (toll) kt("Tolls", "S mýtem") else kt("No tolls", "Bez mýta")) + difference,
+                        fontSize = KType.caption,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (on && !soft) fg else secondaryText,
                     )
                 }
             }
-            if (r.mode == TravelMode.DRIVE && r.trafficSeconds != null) {
-                Text(if (r.delayLevel == 0) "Traffic is light" else "${Fmt.duration(r.durationSeconds - r.typicalSeconds)} slower than usual",
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (on) fg else delayColor(r, dark), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    Fmt.duration(r.durationSeconds),
+                    fontSize = if (tokens.dense) 20.sp else 23.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = fg,
+                    maxLines = 1,
+                    lineHeight = 25.sp,
+                )
+                Text(
+                    kt("arrive ${Fmt.arrival(r.durationSeconds)}", "příjezd v ${Fmt.arrival(r.durationSeconds)}"),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (on && !soft) fg.copy(alpha = 0.82f) else secondaryText,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactGoPill(model: AppModel, starting: Boolean) {
+    Surface(
+        onClick = { if (!starting) model.startNavigation() },
+        shape = CircleShape,
+        color = interfaceAccent,
+        shadowElevation = 3.dp,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (starting) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = interfaceOnAccent)
             } else {
-                Text(if (r.summary == null) "Arrive ${Fmt.arrival(r.durationSeconds)}" else Fmt.distance(r.distanceMeters), fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold, color = if (on) fg.copy(alpha = 0.85f) else secondaryText, maxLines = 1)
+                Icon(Icons.Filled.Navigation, null, Modifier.size(17.dp), tint = interfaceOnAccent)
             }
-            if (toll != null) {
-                val difference = comparison?.takeIf { it >= 30.0 }?.let { " · +${Fmt.duration(it)}" }.orEmpty()
-                Text((if (toll) kt("Tolls", "S mýtem") else kt("No tolls", "Bez mýta")) + difference,
-                    fontSize = KType.caption, fontWeight = FontWeight.SemiBold, color = fg)
-            }
+            Text(
+                if (starting) kt("Starting…", "Spouštím…") else kt("Start", "Jet"),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = interfaceOnAccent,
+            )
         }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(Fmt.duration(r.durationSeconds), fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = fg, maxLines = 1, lineHeight = 26.sp)
-            Text(kt("arrive ${Fmt.arrival(r.durationSeconds)}", "příjezd v ${Fmt.arrival(r.durationSeconds)}"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = fg.copy(alpha = 0.8f), maxLines = 1)
+    }
+}
+
+@Composable
+private fun PreRouteMetricBox(label: String, value: String, tint: Color, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        color = interfaceSurface,
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(label, fontSize = 11.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+/** Trailing circular "X" that dismisses the smart entrance and replans to the raw destination pin. */
+@Composable
+private fun SmartEntranceDismissButton(model: AppModel) {
+    val dark = LocalDark.current
+    Box(
+        Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(interfaceAccent.copy(alpha = if (dark) 0.22f else 0.16f))
+            .clickable { model.dismissSmartEntrance() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Filled.Close,
+            kt("Navigate to original destination", "Navigovat normálně na cíl"),
+            tint = primaryText,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
@@ -711,8 +1074,18 @@ fun TripHeader(model: AppModel) {
     val d = model.directions ?: return
     val dark = LocalDark.current
     val ctx = LocalContext.current
-    Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!d.transit && !d.waitingForLocation && (d.route != null || d.startRequested)) GoButton(model, d.startRequested)
+    val cardStyle = AppSettings.directionsCardStyle
+    val compact = AppSettings.directionsCompactHeader || cardStyle == DirectionsCardStyle.COMPACT_BAR
+    val fullStart = AppSettings.directionsFullWidthStart && cardStyle != DirectionsCardStyle.COMPACT_BAR
+    val canStart = !d.transit && !d.waitingForLocation && (d.route != null || d.startRequested)
+
+    Column(
+        Modifier
+            .padding(horizontal = if (cardStyle == DirectionsCardStyle.CLEAN_VELA) 16.dp else 18.dp)
+            .padding(bottom = if (compact) 6.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+    ) {
+        if (canStart && fullStart && cardStyle == DirectionsCardStyle.CLASSIC) GoButton(model, d.startRequested)
         if (d.transit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f)) {
@@ -731,65 +1104,426 @@ fun TripHeader(model: AppModel) {
             ModeTabs(model, d)
             return
         }
-        Row(verticalAlignment = Alignment.Top) {
-            Box(Modifier.weight(1f)) {
-                val r = d.route
-                when {
-                    d.missingOrigin -> Column {
-                        Text(localizeLabel("Choose where to start"), color = primaryText, fontWeight = FontWeight.Bold)
-                        TextButton({ model.pickingOrigin = true }) { Text(localizeLabel("Set starting point")) }
+        val r = d.route
+        // Smart entrance: 5 clean states (searching, driving hit, walking hit, miss notice, opt-in offer).
+        if (d.mode == TravelMode.DRIVE || d.mode == TravelMode.WALK) {
+            when {
+                d.smartEntranceSearching -> Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = interfaceAccent.copy(alpha = if (dark) 0.16f else 0.11f),
+                    border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.28f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = interfaceAccentText)
+                        Text(
+                            kt("Finding smart entrance…", "Hledám chytrý vjezd…"),
+                            fontSize = KType.caption,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        SmartEntranceDismissButton(model)
                     }
-                    d.waitingForLocation -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(when {
-                            model.location.denied -> AppModel.LOCATION_OFF_TEXT
-                            model.location.systemOff -> "Turn on Location to start from where you are."
-                            model.location.reducedAccuracy -> kt("Allow precise location to start navigation.", "Pro navigaci povol přesnou polohu.")
-                            else -> kt("Waiting for your location…", "Čekám na aktuální polohu…")
-                        }, fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = primaryText)
-                        if (model.location.denied || model.location.systemOff || model.location.reducedAccuracy)
-                            TextButton({ LocationService.openSettings(ctx) }) { Text(localizeLabel("Location settings")) }
-                        else if (d.startRequested) TextButton(model::startNavigation) {
-                            Text(kt("Refresh position", "Zkusit načíst polohu znovu"))
+                }
+                d.mode == TravelMode.DRIVE && d.drivingEntrance != null -> {
+                    val entrance = d.drivingEntrance
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = interfaceAccent.copy(alpha = if (dark) 0.16f else 0.11f),
+                        border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.28f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Filled.LocalParking, null, tint = interfaceAccentText, modifier = Modifier.size(16.dp))
+                            Text(
+                                kt("Smart entrance: ${entrance.reason ?: entrance.label}", "Chytrý vjezd: ${entrance.reason ?: entrance.label}"),
+                                fontSize = KType.caption,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SmartEntranceDismissButton(model)
                         }
                     }
-                    r != null -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(Fmt.duration(r.durationSeconds), fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, color = delayColor(r, dark),
-                            maxLines = 1, lineHeight = 48.sp)
-                        val timeText = when {
-                            d.roadTimeMillis != null && d.roadArriveBy -> {
-                                val depMs = (d.roadTimeMillis - (r.durationSeconds * 1000).toLong()).coerceAtLeast(System.currentTimeMillis())
-                                kt("${Fmt.distance(r.distanceMeters)} · depart ${Fmt.time(Date(depMs))}",
-                                    "${Fmt.distance(r.distanceMeters)} · odjezd v ${Fmt.time(Date(depMs))}")
-                            }
-                            d.roadTimeMillis != null -> {
-                                val arrMs = d.roadTimeMillis + (r.durationSeconds * 1000).toLong()
-                                kt("${Fmt.distance(r.distanceMeters)} · arrive ${Fmt.time(Date(arrMs))}",
-                                    "${Fmt.distance(r.distanceMeters)} · příjezd v ${Fmt.time(Date(arrMs))}")
-                            }
-                            else -> kt("${Fmt.distance(r.distanceMeters)} · arrive ${Fmt.arrival(r.durationSeconds)}",
-                                "${Fmt.distance(r.distanceMeters)} · příjezd v ${Fmt.arrival(r.durationSeconds)}")
+                }
+                d.mode == TravelMode.WALK && d.walkingEntrance != null -> Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = interfaceAccent.copy(alpha = if (dark) 0.16f else 0.11f),
+                    border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.28f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.DoorFront, null, tint = interfaceAccentText, modifier = Modifier.size(16.dp))
+                        Text(
+                            kt("Smart entrance: building door", "Chytrý vstup: vchod do budovy"),
+                            fontSize = KType.caption,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        SmartEntranceDismissButton(model)
+                    }
+                }
+                d.smartEntranceNotFound -> Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f),
+                    border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            kt("No better entrance found · standard route", "Lepší vjezd nenalezen · standardní trasa"),
+                            fontSize = KType.caption,
+                            fontWeight = FontWeight.SemiBold,
+                            color = secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            Modifier.size(28.dp).clip(CircleShape).background(secondaryText.copy(alpha = 0.14f))
+                                .clickable { model.clearSmartEntranceNotice() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Close, kt("Dismiss notice", "Skrýt upozornění"), tint = secondaryText, modifier = Modifier.size(15.dp))
                         }
-                        Text(timeText, fontSize = 17.sp,
-                            fontWeight = FontWeight.Medium, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    d.mode in d.loading -> Row(Modifier.height(52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 3.dp, color = interfaceAccent)
-                        Text(localizeLabel("Finding routes…"), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = primaryText)
-                    }
-                    else -> Column(Modifier.heightIn(min = 52.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(d.errors[d.mode] ?: kt("No route found.", "Trasa nebyla nalezena."), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = secondaryText)
-                        if (model.location.denied) PillButton(kt("Open Settings", "Otevřít nastavení"), Icons.Filled.MyLocation, filled = true) { LocationService.openSettings(ctx) }
-                        else if (d.errors[d.mode] != null) PillButton(kt("Try again", "Zkusit znovu"), Icons.Filled.Refresh) { model.reloadRoutes() }
+                }
+                AppSettings.directionsShowSmartParking && !d.reversed && r != null &&
+                    d.destination.category?.equals("Address", ignoreCase = true) != true &&
+                    (d.mode == TravelMode.DRIVE || (d.mode == TravelMode.WALK && d.destination.source in setOf("osm", "mapbox", "google"))) -> {
+                    Surface(
+                        onClick = model::activateSmartEntrance,
+                        shape = CircleShape,
+                        color = interfaceAccent.copy(alpha = if (dark) 0.15f else 0.10f),
+                        border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.25f)),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                if (d.mode == TravelMode.DRIVE) Icons.Filled.LocalParking else Icons.Filled.DoorFront,
+                                null, tint = interfaceAccentText, modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                if (d.mode == TravelMode.DRIVE) kt("Find Smart Parking", "Najít chytrý vjezd")
+                                else kt("Find building entrance", "Najít vchod"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = interfaceAccentText,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            if (!d.transit) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        }
+        fun routeClockText(route: Route): String = when {
+            d.roadTimeMillis != null && d.roadArriveBy -> {
+                val depMs = (d.roadTimeMillis - (route.durationSeconds * 1000).toLong()).coerceAtLeast(System.currentTimeMillis())
+                kt("depart ${Fmt.time(Date(depMs))}", "odjezd v ${Fmt.time(Date(depMs))}")
+            }
+            d.roadTimeMillis != null -> {
+                val arrMs = d.roadTimeMillis + (route.durationSeconds * 1000).toLong()
+                kt("arrive ${Fmt.time(Date(arrMs))}", "příjezd v ${Fmt.time(Date(arrMs))}")
+            }
+            else -> kt("arrive ${Fmt.arrival(route.durationSeconds)}", "příjezd v ${Fmt.arrival(route.durationSeconds)}")
+        }
+        fun routeTrafficLabel(route: Route): String? = when {
+            route.trafficSeconds == null -> null
+            route.delayLevel == 0 -> kt("Light traffic", "Plynulý provoz")
+            else -> "+${Fmt.duration((route.durationSeconds - route.typicalSeconds).coerceAtLeast(0.0))}"
+        }
+
+        if (r != null && cardStyle == DirectionsCardStyle.IMMERSIVE_GLASS) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = interfaceAccent.copy(alpha = if (dark) 0.18f else 0.12f),
+                border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.28f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (compact) 10.dp else 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            Fmt.duration(r.durationSeconds),
+                            fontSize = if (compact) 30.sp else 36.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = delayColor(r, dark),
+                            maxLines = 1,
+                        )
+                        val meta = buildList {
+                            add(Fmt.distance(r.distanceMeters))
+                            if (AppSettings.directionsShowEtaClock) add(routeClockText(r))
+                        }.joinToString(" · ")
+                        Text(meta, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (AppSettings.directionsShowRouteSummary && !r.summary.isNullOrBlank()) {
+                            Text(kt("via ${r.summary}", "přes ${r.summary}"), fontSize = 12.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (!fullStart && canStart) {
+                        CompactGoPill(model, d.startRequested)
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            RouteOptionsButton(model)
+                            PlannerEngineButton(model, d)
+                        }
+                    }
+                }
+            }
+        } else if (r != null && cardStyle == DirectionsCardStyle.SPLIT_DASHBOARD) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PreRouteMetricBox(kt("Duration", "Čas"), Fmt.duration(r.durationSeconds), delayColor(r, dark), Modifier.weight(1f))
+                PreRouteMetricBox(kt("Distance", "Vzdálenost"), Fmt.distance(r.distanceMeters), primaryText, Modifier.weight(1f))
+                if (AppSettings.directionsShowEtaClock) {
+                    val clockShort = when {
+                        d.roadTimeMillis != null && d.roadArriveBy -> Fmt.time(Date((d.roadTimeMillis - (r.durationSeconds * 1000).toLong()).coerceAtLeast(System.currentTimeMillis())))
+                        d.roadTimeMillis != null -> Fmt.time(Date(d.roadTimeMillis + (r.durationSeconds * 1000).toLong()))
+                        else -> Fmt.arrival(r.durationSeconds)
+                    }
+                    PreRouteMetricBox(if (d.roadArriveBy) kt("Depart", "Odjezd") else kt("Arrival", "Příjezd"), clockShort, primaryText, Modifier.weight(1f))
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (AppSettings.directionsShowTrafficPill) {
+                        routeTrafficLabel(r)?.let { label ->
+                            Text(
+                                label,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = delayColor(r, dark),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(delayColor(r, dark).copy(alpha = 0.14f))
+                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                    if (AppSettings.directionsShowRouteSummary && !r.summary.isNullOrBlank()) {
+                        Text(kt("via ${r.summary}", "přes ${r.summary}"), fontSize = 13.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (!fullStart && canStart) CompactGoPill(model, d.startRequested)
+                else {
+                    RouteOptionsButton(model)
+                    PlannerEngineButton(model, d)
+                }
+            }
+        } else if (r != null && cardStyle == DirectionsCardStyle.CLEAN_VELA) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            Fmt.duration(r.durationSeconds),
+                            fontSize = if (compact) 30.sp else 36.sp,
+                            fontWeight = FontWeight.Black,
+                            color = primaryText,
+                            maxLines = 1,
+                            lineHeight = if (compact) 34.sp else 40.sp,
+                        )
+                        Text(
+                            Fmt.distance(r.distanceMeters),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = secondaryText,
+                            maxLines = 1,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (AppSettings.directionsShowEtaClock) {
+                            Text(
+                                routeClockText(r),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = interfaceAccentText,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(interfaceAccent.copy(alpha = 0.13f))
+                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                                maxLines = 1,
+                            )
+                        }
+                        if (AppSettings.directionsShowTrafficPill) {
+                            routeTrafficLabel(r)?.let { label ->
+                                Text(
+                                    label,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = delayColor(r, dark),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(delayColor(r, dark).copy(alpha = 0.13f))
+                                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        if (AppSettings.directionsShowRouteSummary && !r.summary.isNullOrBlank()) {
+                            Text(r.summary!!, fontSize = 12.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                if (!fullStart && canStart) CompactGoPill(model, d.startRequested)
+                else Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    RouteOptionsButton(model)
+                    PlannerEngineButton(model, d)
+                }
+            }
+        } else if (r != null && cardStyle == DirectionsCardStyle.COMPACT_BAR) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(interfaceSurface)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(Fmt.duration(r.durationSeconds), fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = delayColor(r, dark), maxLines = 1)
+                        if (AppSettings.directionsShowTrafficPill && r.trafficSeconds != null && r.delayLevel > 0) {
+                            Text(
+                                "+${Fmt.duration((r.durationSeconds - r.typicalSeconds).coerceAtLeast(0.0))}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = delayColor(r, dark),
+                                modifier = Modifier.clip(CircleShape).background(delayColor(r, dark).copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    val sub = buildList {
+                        add(Fmt.distance(r.distanceMeters))
+                        if (AppSettings.directionsShowEtaClock) add(routeClockText(r))
+                        if (AppSettings.directionsShowRouteSummary && !r.summary.isNullOrBlank()) add(r.summary!!)
+                    }.joinToString(" · ")
+                    Text(sub, fontSize = 13.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (canStart) CompactGoPill(model, d.startRequested)
+            }
+        } else {
+            Row(verticalAlignment = Alignment.Top) {
+                Box(Modifier.weight(1f)) {
+                    when {
+                        d.missingOrigin -> Column {
+                            Text(localizeLabel("Choose where to start"), color = primaryText, fontWeight = FontWeight.Bold)
+                            TextButton({ model.pickingOrigin = true }) { Text(localizeLabel("Set starting point")) }
+                        }
+                        d.waitingForLocation -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(when {
+                                model.location.denied -> AppModel.LOCATION_OFF_TEXT
+                                model.location.systemOff -> "Turn on Location to start from where you are."
+                                model.location.reducedAccuracy -> kt("Allow precise location to start navigation.", "Pro navigaci povol přesnou polohu.")
+                                else -> kt("Waiting for your location…", "Čekám na aktuální polohu…")
+                            }, fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = primaryText)
+                            if (model.location.denied || model.location.systemOff || model.location.reducedAccuracy)
+                                TextButton({ LocationService.openSettings(ctx) }) { Text(localizeLabel("Location settings")) }
+                            else if (d.startRequested) TextButton(model::startNavigation) {
+                                Text(kt("Refresh position", "Zkusit načíst polohu znovu"))
+                            }
+                        }
+                        r != null -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                Fmt.duration(r.durationSeconds),
+                                fontSize = if (compact) 34.sp else 44.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = delayColor(r, dark),
+                                maxLines = 1,
+                                lineHeight = if (compact) 38.sp else 48.sp,
+                            )
+                            val timeText = buildList {
+                                add(Fmt.distance(r.distanceMeters))
+                                if (AppSettings.directionsShowEtaClock) add(routeClockText(r))
+                            }.joinToString(" · ")
+                            Text(timeText, fontSize = if (compact) 15.sp else 17.sp,
+                                fontWeight = FontWeight.Medium, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (AppSettings.directionsShowTrafficPill || AppSettings.directionsShowRouteSummary) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (AppSettings.directionsShowRouteSummary && !r.summary.isNullOrBlank()) {
+                                        Text(kt("via ${r.summary}", "přes ${r.summary}"), fontSize = 13.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (AppSettings.directionsShowTrafficPill) {
+                                        routeTrafficLabel(r)?.let { label ->
+                                            Text(
+                                                label,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = delayColor(r, dark),
+                                                modifier = Modifier.clip(CircleShape).background(delayColor(r, dark).copy(alpha = 0.13f)).padding(horizontal = 7.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        d.mode in d.loading -> Row(Modifier.height(52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 3.dp, color = interfaceAccent)
+                            Text(localizeLabel("Finding routes…"), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = primaryText)
+                        }
+                        else -> Column(Modifier.heightIn(min = 52.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(d.errors[d.mode] ?: kt("No route found.", "Trasa nebyla nalezena."), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = secondaryText)
+                            if (model.location.denied) PillButton(kt("Open Settings", "Otevřít nastavení"), Icons.Filled.MyLocation, filled = true) { LocationService.openSettings(ctx) }
+                            else if (d.errors[d.mode] != null) PillButton(kt("Try again", "Zkusit znovu"), Icons.Filled.Refresh) { model.reloadRoutes() }
+                        }
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                if (!d.transit) {
+                    if (!fullStart && canStart) CompactGoPill(model, d.startRequested)
+                    else Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        RouteOptionsButton(model)
+                        PlannerEngineButton(model, d)
+                    }
+                }
+            }
+        }
+        if (r != null && !d.transit && ((!fullStart && canStart) || cardStyle == DirectionsCardStyle.COMPACT_BAR) &&
+            (cardStyle != DirectionsCardStyle.COMPACT_BAR || model.detent != SheetDetent.PEEK)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 RouteOptionsButton(model)
                 PlannerEngineButton(model, d)
             }
         }
-        ModeTabs(model, d)
+        if (canStart && fullStart && cardStyle != DirectionsCardStyle.CLASSIC) {
+            GoButton(model, d.startRequested)
+        }
+        if (AppSettings.directionsShowModeTabs && (cardStyle != DirectionsCardStyle.COMPACT_BAR || model.detent != SheetDetent.PEEK)) {
+            ModeTabs(model, d)
+        }
         if (!d.transit && d.mode == TravelMode.DRIVE && AppSettings.directionsShowTimePicker) {
             RoadTimeStrip(model, d)
         }
@@ -1123,13 +1857,95 @@ fun ModeTabs(model: AppModel, state: DirectionsState) {
 
 @Composable
 private fun RowScope.ModeTile(icon: ImageVector, on: Boolean, loading: Boolean, time: String?, onClick: () -> Unit) {
-    val dark = LocalDark.current
-    val fg = if (on) interfaceOnAccent else primaryText
-    Column(Modifier.weight(1f).heightIn(min = 62.dp).clip(RoundedCornerShape(18.dp)).background(if (on) interfaceAccent else interfaceChip)
-        .tap(onClick), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-        Icon(icon, null, tint = fg, modifier = Modifier.size(24.dp))
-        if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = fg)
-        else Text(time ?: "–", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+    val style = AppSettings.directionsCardStyle
+    val tokens = preRouteTokens(style)
+    val motion = tween<Color>(if (AppSettings.reducedMotion) 0 else 180, easing = FastOutSlowInEasing)
+    when (style) {
+        DirectionsCardStyle.CLEAN_VELA, DirectionsCardStyle.COMPACT_BAR -> {
+            val pillBg by androidx.compose.animation.animateColorAsState(
+                if (on) interfaceAccent.copy(alpha = 0.16f) else interfaceSurface, motion, label = "modePillBg",
+            )
+            val fg by androidx.compose.animation.animateColorAsState(
+                if (on) interfaceAccentText else secondaryText, motion, label = "modePillFg",
+            )
+            val borderCol by androidx.compose.animation.animateColorAsState(
+                if (on) interfaceAccent else secondaryText.copy(alpha = 0.14f), motion, label = "modePillBorder",
+            )
+            Surface(
+                onClick = onClick,
+                shape = CircleShape,
+                color = pillBg,
+                border = BorderStroke(if (on) 1.3.dp else 1.dp, borderCol),
+                modifier = Modifier.weight(1f).height(if (tokens.dense) 40.dp else 44.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(icon, null, tint = fg, modifier = Modifier.size(if (tokens.dense) 16.dp else 18.dp))
+                    if (loading) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp, color = fg)
+                    else Text(time ?: "–", fontSize = if (tokens.dense) 12.sp else 13.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+                }
+            }
+        }
+        DirectionsCardStyle.SPLIT_DASHBOARD -> {
+            val fg by androidx.compose.animation.animateColorAsState(if (on) interfaceOnAccent else primaryText, motion, label = "splitFg")
+            val bg by androidx.compose.animation.animateColorAsState(if (on) interfaceAccent else interfaceSurface, motion, label = "splitBg")
+            val bdr by androidx.compose.animation.animateColorAsState(if (on) interfaceAccent else secondaryText.copy(alpha = 0.18f), motion, label = "splitBdr")
+            Surface(
+                onClick = onClick,
+                shape = RoundedCornerShape(14.dp),
+                color = bg,
+                border = BorderStroke(1.dp, bdr),
+                modifier = Modifier.weight(1f).height(54.dp),
+            ) {
+                Column(
+                    Modifier.fillMaxSize().padding(vertical = 6.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                ) {
+                    Icon(icon, null, tint = fg, modifier = Modifier.size(20.dp))
+                    if (loading) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = fg)
+                    else Text(time ?: "–", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+                }
+            }
+        }
+        DirectionsCardStyle.IMMERSIVE_GLASS -> {
+            val fg by androidx.compose.animation.animateColorAsState(if (on) interfaceAccentText else primaryText, motion, label = "glassFg")
+            val bg by androidx.compose.animation.animateColorAsState(if (on) interfaceAccent.copy(alpha = 0.22f) else interfaceSurface, motion, label = "glassBg")
+            val bdr by androidx.compose.animation.animateColorAsState(if (on) interfaceAccent else interfaceAccent.copy(alpha = 0.22f), motion, label = "glassBdr")
+            Surface(
+                onClick = onClick,
+                shape = RoundedCornerShape(18.dp),
+                color = bg,
+                border = BorderStroke(if (on) 1.5.dp else 1.dp, bdr),
+                modifier = Modifier.weight(1f).height(54.dp),
+            ) {
+                Column(
+                    Modifier.fillMaxSize().padding(vertical = 6.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                ) {
+                    Icon(icon, null, tint = fg, modifier = Modifier.size(21.dp))
+                    if (loading) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = fg)
+                    else Text(time ?: "–", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = fg, maxLines = 1)
+                }
+            }
+        }
+        DirectionsCardStyle.CLASSIC -> {
+            val fg = if (on) interfaceOnAccent else primaryText
+            Column(
+                Modifier.weight(1f).heightIn(min = 62.dp).clip(RoundedCornerShape(18.dp)).background(if (on) interfaceAccent else interfaceChip)
+                    .tap(onClick),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+            ) {
+                Icon(icon, null, tint = fg, modifier = Modifier.size(24.dp))
+                if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = fg)
+                else Text(time ?: "–", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+            }
+        }
     }
 }
 
@@ -1145,7 +1961,16 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
         when {
             d.transit -> TransitBody(model, d, openTransit)
             r != null -> {
-                val cleanVela = AppSettings.directionsCardStyle == DirectionsCardStyle.CLEAN_VELA
+                val cardStyle = AppSettings.directionsCardStyle
+                val tokens = preRouteTokens(cardStyle)
+                val cleanVela = cardStyle == DirectionsCardStyle.CLEAN_VELA || cardStyle == DirectionsCardStyle.COMPACT_BAR
+                val cardCorner = tokens.cardCorner
+                val cardBorder = if (tokens.cardBorderAlpha > 0f) BorderStroke(
+                    1.dp,
+                    if (tokens.accentBorder) interfaceAccent.copy(alpha = 0.28f) else secondaryText.copy(alpha = tokens.cardBorderAlpha),
+                ) else null
+                val cardBg = if (cardStyle == DirectionsCardStyle.IMMERSIVE_GLASS) interfaceAccent.copy(alpha = 0.08f) else interfaceSurface
+                val actionShape = RoundedCornerShape(tokens.buttonCorner)
                 ClosingLine(d)
                 if (AppSettings.directionsShowAlternatives) {
                     val cards = routeCards(d)
@@ -1163,8 +1988,8 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                     }
                 }
                 if (r.mode == TravelMode.DRIVE) {
-                    Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp), modifier = Modifier.amoledBorder(RoundedCornerShape(22.dp))) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(color = cardBg, shape = RoundedCornerShape(cardCorner), border = cardBorder, modifier = Modifier.amoledBorder(RoundedCornerShape(cardCorner))) {
+                        Column(Modifier.fillMaxWidth().padding(if (tokens.dense) 11.dp else if (cleanVela) 12.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(if (cleanVela) 6.dp else 8.dp)) {
                             val best = d.current.minOfOrNull { it.durationSeconds } ?: r.durationSeconds
                             val fast = r.durationSeconds <= best + 30
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1172,10 +1997,12 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                                 Column {
                                     Text(if (fast) kt("Fastest route", "Nejrychlejší trasa") else kt("Alternative route", "Alternativní trasa"),
                                         fontWeight = FontWeight.Bold, color = primaryText)
-                                    r.summary?.let { Text(it, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    if (AppSettings.directionsShowRouteSummary) {
+                                        r.summary?.let { Text(it, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    }
                                 }
                             }
-                            if (r.trafficSeconds != null) Text(if (r.delayLevel == 0) kt("Traffic is light", "Provoz je plynulý")
+                            if (AppSettings.directionsShowTrafficPill && r.trafficSeconds != null) Text(if (r.delayLevel == 0) kt("Traffic is light", "Provoz je plynulý")
                                 else "+${Fmt.duration((r.durationSeconds - r.typicalSeconds).coerceAtLeast(0.0))} · " + kt("Traffic", "Provoz"),
                                 color = delayColor(r, dark), fontWeight = FontWeight.SemiBold)
                             RouteTolls(r)
@@ -1189,8 +2016,8 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                             }
                         }
                     }
-                    if (AppSettings.directionsShowArrivalInfo && !cleanVela) ArrivalRows(model, d)
-                    if (AppSettings.directionsShowLiveCams && !cleanVela) RouteLiveCams(model, r)
+                    if (AppSettings.directionsShowArrivalInfo) ArrivalRows(model, d)
+                    if (AppSettings.directionsShowLiveCams) RouteLiveCams(model, r)
                 }
                 // More than three routes is rare; the ones past the cards stay reachable here.
                 if (AppSettings.directionsShowAlternatives && d.current.size > 3) {
@@ -1216,7 +2043,7 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                     }
                 }
                 if (!cleanVela || AppSettings.routeWeather) {
-                    Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp), modifier = Modifier.amoledBorder(RoundedCornerShape(22.dp))) {
+                    Surface(color = cardBg, shape = RoundedCornerShape(cardCorner), border = cardBorder, modifier = Modifier.amoledBorder(RoundedCornerShape(cardCorner))) {
                         Column {
                             if (AppSettings.routeWeather) {
                                 RouteWeatherCard(r)
@@ -1229,20 +2056,46 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                 }
                 ExpandableSteps(r, initiallyOpen = AppSettings.directionsStepsExpanded, onStep = model::previewPlannedStep)
                 if (r.mode == TravelMode.DRIVE && AppSettings.directionsShowRehearse) {
-                    OutlinedButton({ model.replayRoute(r) }, Modifier.fillMaxWidth()) {
-                        Icon(Icons.Filled.PlayArrow, null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(kt("Rehearse route", "Přehrát trasu nanečisto"))
+                    Surface(
+                        onClick = { model.replayRoute(r) },
+                        shape = actionShape,
+                        color = if (cardStyle == DirectionsCardStyle.IMMERSIVE_GLASS) interfaceAccent.copy(alpha = 0.13f) else interfaceSurface,
+                        border = BorderStroke(1.dp, if (tokens.accentBorder) interfaceAccent.copy(alpha = 0.35f) else secondaryText.copy(alpha = 0.22f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (tokens.dense) 10.dp else 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, null, tint = interfaceAccentText, modifier = Modifier.size(19.dp))
+                            Text(kt("Rehearse route", "Přehrát trasu nanečisto"), fontWeight = FontWeight.Bold, color = primaryText)
+                        }
                     }
                 }
                 if (RouteOfflineStore.enabled && AppSettings.directionsShowOfflineDownload) {
                     val pack = RouteOfflineStore.packs[RouteOfflineStore.idFor(r)]
-                    OutlinedButton({ RouteOfflineStore.propose(r, d.destination.name) }, Modifier.fillMaxWidth(),
-                        enabled = Connectivity.online && RouteOfflineStore.progress == null && pack?.ready != true) {
-                        Icon(Icons.Filled.Download, null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (pack?.ready == true) kt("Route map saved", "Mapa trasy stažena")
-                            else kt("Download map along route", "Stáhnout mapu podél trasy"))
+                    val downloadEnabled = Connectivity.online && RouteOfflineStore.progress == null && pack?.ready != true
+                    Surface(
+                        onClick = { if (downloadEnabled) RouteOfflineStore.propose(r, d.destination.name) },
+                        shape = actionShape,
+                        color = if (cardStyle == DirectionsCardStyle.IMMERSIVE_GLASS) interfaceAccent.copy(alpha = 0.13f) else interfaceSurface,
+                        border = BorderStroke(1.dp, if (tokens.accentBorder) interfaceAccent.copy(alpha = 0.35f) else secondaryText.copy(alpha = 0.22f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (tokens.dense) 10.dp else 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Download, null, tint = if (downloadEnabled) interfaceAccentText else secondaryText, modifier = Modifier.size(19.dp))
+                            Text(
+                                if (pack?.ready == true) kt("Route map saved", "Mapa trasy stažena")
+                                else kt("Download map along route", "Stáhnout mapu podél trasy"),
+                                fontWeight = FontWeight.Bold,
+                                color = if (downloadEnabled) primaryText else secondaryText,
+                            )
+                        }
                     }
                     val download = RouteOfflineStore.progress
                     if (download?.id == RouteOfflineStore.idFor(r)) {
@@ -1254,7 +2107,8 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                 if (d.mode == TravelMode.WALK && d.walkingEntrance != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.DoorFront, null, tint = interfaceAccentText)
-                        Text(kt("Route ends at the mapped entrance", "Trasa vede ke vstupu do budovy"), color = secondaryText)
+                        Text(kt("Route ends at the mapped entrance", "Trasa vede ke vstupu do budovy"), color = secondaryText, modifier = Modifier.weight(1f))
+                        SmartEntranceDismissButton(model)
                     }
                 }
                 val plan = model.routePlan("")
@@ -1271,19 +2125,19 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                                 stops = d.stops,
                             )
                         )
-                    }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 10.dp)) {
+                    }, Modifier.weight(1f), shape = actionShape, contentPadding = PaddingValues(horizontal = 10.dp)) {
                         Icon(Icons.Filled.ShareLocation, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(5.dp))
                         Text(kt("Share ETA", "Sdílet ETA"), maxLines = 1)
                     }
                     FilledTonalButton({ plan?.let { ctx.share(it.shareText()) } },
-                        Modifier.weight(1f), enabled = plan != null, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                        Modifier.weight(1f), shape = actionShape, enabled = plan != null, contentPadding = PaddingValues(horizontal = 10.dp)) {
                         Icon(Icons.Filled.Share, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(5.dp))
                         Text(kt("Route", "Trasa"), maxLines = 1)
                     }
                     FilledTonalButton({ plan?.let(model::saveRoadPlan); saved = true },
-                        Modifier.weight(1f), enabled = plan != null && !saved, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                        Modifier.weight(1f), shape = actionShape, enabled = plan != null && !saved, contentPadding = PaddingValues(horizontal = 10.dp)) {
                         Icon(if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(5.dp))
                         Text(if (saved) kt("Saved", "Uloženo") else kt("Save", "Uložit"), maxLines = 1)
@@ -1361,8 +2215,17 @@ object RouteChargesDemo { var charges: List<RoadCharge> = emptyList() }
 @Composable
 fun ExpandableSteps(route: Route, from: Int = 0, initiallyOpen: Boolean = false, onStep: (Maneuver) -> Unit) {
     var opened by rememberSaveable(route.id) { mutableStateOf(initiallyOpen) }
-    Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp)) {
-        Column {
+    val style = AppSettings.directionsCardStyle
+    val tokens = preRouteTokens(style)
+    Surface(
+        color = if (style == DirectionsCardStyle.IMMERSIVE_GLASS) interfaceAccent.copy(alpha = 0.08f) else interfaceSurface,
+        shape = RoundedCornerShape(tokens.cardCorner),
+        border = if (tokens.cardBorderAlpha > 0f) BorderStroke(
+            1.dp,
+            if (tokens.accentBorder) interfaceAccent.copy(alpha = 0.28f) else secondaryText.copy(alpha = tokens.cardBorderAlpha),
+        ) else null,
+    ) {
+        Column(Modifier.animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow))) {
             IconRow(Icons.Filled.FormatListNumbered, localizeLabel("Steps"), trailing = if (opened) "−" else "+") { opened = !opened }
             if (opened) Box(Modifier.padding(horizontal = 12.dp)) { StepsList(route, from, onStep) }
         }
@@ -1401,73 +2264,211 @@ fun StepsList(route: Route, from: Int = 0, onStep: ((Maneuver) -> Unit)? = null)
 
 private fun clock(t: Long) = Fmt.time(Date(t))
 
-/** The Transit tab: each trip as a row of line chips with its times, the picked one's legs below. */
+/** The Transit tab: compact unified controls (time · options · sort + quick modes), then trip cards. */
 @Composable
 private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int, String) -> Unit) {
     val ctx = LocalContext.current
+    val dark = LocalDark.current
     val kind = if (state.transitTime == null) 0 else if (state.arriveBy) 2 else 1
     val whenAt = state.transitTime ?: System.currentTimeMillis()
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            listOf(kt("Now", "Teď"), kt("Depart at", "Odjezd"), kt("Arrive by", "Příjezd")).forEachIndexed { i, label ->
-                SegmentedButton(kind == i, { if (kind != i) model.setTransitTime(i, whenAt) }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(label, maxLines = 1) }
+    var timeMenuOpen by remember { mutableStateOf(false) }
+    var optionsOpen by rememberSaveable { mutableStateOf(false) }
+    var aboardOpen by rememberSaveable { mutableStateOf(false) }
+    var order by rememberSaveable { mutableIntStateOf(0) }
+    var sortOpen by remember { mutableStateOf(false) }
+    val orders = listOf(kt("Fastest", "Nejrychlejší"), kt("Arrival", "Příjezd"),
+        kt("Transfers", "Přestupy"), kt("Walking", "Chůze"))
+    val customized = state.transitOptions != TransitOptions()
+    val pillBorder = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = 0.12f) else secondaryText.copy(alpha = 0.16f))
+
+    fun openTimePicker(targetKind: Int) {
+        val c = Calendar.getInstance().apply { timeInMillis = whenAt }
+        DatePickerDialog(ctx, { _, y, mo, day ->
+            c.set(y, mo, day)
+            TimePickerDialog(ctx, { _, h, min ->
+                c.set(Calendar.HOUR_OF_DAY, h); c.set(Calendar.MINUTE, min)
+                c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
+                model.setTransitTime(targetKind, c.timeInMillis)
+            }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(ctx)).show()
+        }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
+    }
+
+    // Unified compact Row 1: Time selector · Connection options · Sort
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box {
+                val timeLabel = when (kind) {
+                    1 -> kt("Depart ${clock(whenAt)}", "Odjezd ${clock(whenAt)}")
+                    2 -> kt("Arrive ${clock(whenAt)}", "Příjezd ${clock(whenAt)}")
+                    else -> kt("Leave now", "Odjezd teď")
+                }
+                Surface(
+                    onClick = { timeMenuOpen = true },
+                    shape = CircleShape,
+                    color = if (kind != 0) interfaceAccent.copy(alpha = 0.15f) else interfaceSurface,
+                    border = if (kind != 0) BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.35f)) else pillBorder,
+                ) {
+                    Row(
+                        Modifier.height(34.dp).padding(horizontal = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(Icons.Filled.Schedule, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
+                        Text(timeLabel, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (kind != 0) interfaceAccentText else primaryText, maxLines = 1)
+                        Icon(Icons.Filled.ArrowDropDown, null, tint = secondaryText, modifier = Modifier.size(16.dp))
+                    }
+                }
+                DropdownMenu(timeMenuOpen, { timeMenuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(kt("Leave now", "Odjezd teď")) },
+                        onClick = { timeMenuOpen = false; model.setTransitTime(0, System.currentTimeMillis()) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(kt("Depart at…", "Odjezd v…")) },
+                        onClick = { timeMenuOpen = false; openTimePicker(1) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(kt("Arrive by…", "Příjezd do…")) },
+                        onClick = { timeMenuOpen = false; openTimePicker(2) },
+                    )
+                }
+            }
+            Surface(
+                onClick = { optionsOpen = true },
+                shape = CircleShape,
+                color = if (customized) interfaceAccent.copy(alpha = 0.15f) else interfaceSurface,
+                border = if (customized) BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.38f)) else pillBorder,
+            ) {
+                Row(
+                    Modifier.height(34.dp).padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(Icons.Filled.Tune, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
+                    Text(
+                        kt("Options", "Možnosti"),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (customized) interfaceAccentText else primaryText,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Surface(
+                onClick = { aboardOpen = true; model.loadAboardCandidates() },
+                shape = CircleShape,
+                color = interfaceSurface,
+                border = pillBorder,
+            ) {
+                Row(
+                    Modifier.height(34.dp).padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(Icons.Filled.DirectionsTransit, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
+                    Text(
+                        kt("On board", "Už jedu ve spoji"),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryText,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (!state.trips.isNullOrEmpty()) {
+                Box {
+                    Surface(
+                        onClick = { sortOpen = true },
+                        shape = CircleShape,
+                        color = interfaceSurface,
+                        border = pillBorder,
+                    ) {
+                        Row(
+                            Modifier.height(34.dp).padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(Icons.Filled.SwapVert, null, tint = secondaryText, modifier = Modifier.size(15.dp))
+                            Text(orders[order], fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 1)
+                        }
+                    }
+                    DropdownMenu(sortOpen, { sortOpen = false }) {
+                        orders.forEachIndexed { index, label ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { order = index; sortOpen = false })
+                        }
+                    }
+                }
             }
         }
-        if (kind != 0) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(localizeLabel("Time"), fontSize = KType.subheadline, color = primaryText, modifier = Modifier.weight(1f))
-                Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(Date(whenAt)),
-                    fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = primaryText,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(interfaceChip).tap {
-                        val c = Calendar.getInstance().apply { timeInMillis = whenAt }
-                        DatePickerDialog(ctx, { _, y, mo, day ->
-                            c.set(y, mo, day)
-                            TimePickerDialog(ctx, { _, h, min ->
-                                c.set(Calendar.HOUR_OF_DAY, h); c.set(Calendar.MINUTE, min)
-                                c.set(Calendar.SECOND, 0)
-                                c.set(Calendar.MILLISECOND, 0)
-                                model.setTransitTime(kind, c.timeInMillis)
-                            }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(ctx)).show()
-                        }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
-                    }.padding(horizontal = 10.dp, vertical = 6.dp))
+        // Compact Row 2: Slim mode filter pills
+        val allModes = TransitModeFilter.entries.toSet()
+        val quick = listOf(
+            kt("All", "Vše") to allModes,
+            kt("Train", "Vlak") to setOf(TransitModeFilter.TRAIN),
+            kt("City transit", "MHD") to setOf(TransitModeFilter.BUS, TransitModeFilter.TROLLEYBUS, TransitModeFilter.TRAM, TransitModeFilter.METRO),
+            kt("Tram & rail", "Tram+vlak") to setOf(TransitModeFilter.TRAM, TransitModeFilter.TRAIN),
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for ((label, modes) in quick) {
+                val sel = state.transitOptions.modes == modes
+                Surface(
+                    onClick = { model.setTransitOptions(state.transitOptions.copy(modes = modes)) },
+                    shape = CircleShape,
+                    color = if (sel) interfaceAccent else interfaceSurface,
+                    border = if (sel) null else pillBorder,
+                ) {
+                    Text(
+                        label,
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        fontSize = 12.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                        color = if (sel) interfaceOnAccent else secondaryText,
+                        maxLines = 1,
+                    )
+                }
+            }
+            val directOn = state.transitOptions.direct || state.transitOptions.maxTransfers == 0
+            Surface(
+                onClick = {
+                    model.setTransitOptions(state.transitOptions.copy(direct = !directOn,
+                        maxTransfers = state.transitOptions.maxTransfers?.takeUnless { directOn && it == 0 }))
+                },
+                shape = CircleShape,
+                color = if (directOn) interfaceAccent else interfaceSurface,
+                border = if (directOn) null else pillBorder,
+            ) {
+                Text(
+                    kt("Direct", "Bez přestupu"),
+                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    fontSize = 12.sp,
+                    fontWeight = if (directOn) FontWeight.Bold else FontWeight.Medium,
+                    color = if (directOn) interfaceOnAccent else secondaryText,
+                    maxLines = 1,
+                )
             }
         }
     }
-    val railSet = remember { setOf(TransitModeFilter.TRAM, TransitModeFilter.TRAIN, TransitModeFilter.METRO) }
-    val allModes = remember { TransitModeFilter.entries.toSet() }
-    val onlyRail = state.transitOptions.modes == railSet
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        FilterChip(
-            selected = state.transitOptions.direct,
-            onClick = { model.setTransitOptions(state.transitOptions.copy(direct = !state.transitOptions.direct)) },
-            label = { Text(kt("Direct", "Bez přestupů"), maxLines = 1) },
-        )
-        FilterChip(
-            selected = onlyRail,
-            onClick = {
-                model.setTransitOptions(state.transitOptions.copy(modes = if (onlyRail) allModes else railSet))
-            },
-            label = { Text(kt("Tram & Rail", "Jen tramvaj / vlak"), maxLines = 1) },
-        )
-        FilterChip(
-            selected = state.transitOptions.wheelchair,
-            onClick = { model.setTransitOptions(state.transitOptions.copy(wheelchair = !state.transitOptions.wheelchair)) },
-            label = { Text(kt("Step-free", "Bezbariérové"), maxLines = 1) },
-        )
-        FilterChip(
-            selected = state.transitOptions.bicycle,
-            onClick = { model.setTransitOptions(state.transitOptions.copy(bicycle = !state.transitOptions.bicycle)) },
-            label = { Text(kt("Bike", "S kolem"), maxLines = 1) },
-        )
+    if (optionsOpen) {
+        TransitPlannerOptionsSheet(state.transitOptions, close = { optionsOpen = false }) { updated ->
+            optionsOpen = false
+            if (updated != state.transitOptions) model.setTransitOptions(updated)
+        }
     }
-    TransitPlannerOptions(state.transitOptions, model::setTransitOptions)
+    if (aboardOpen) {
+        AboardVehiclePickerSheet(model) { aboardOpen = false }
+    }
     if (state.missingOrigin) return
     state.recommendedWalk?.let { walk ->
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(interfaceHighlight)
-            .tap(model::showRecommendedWalk).padding(14.dp),
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(interfaceHighlight)
+            .tap(model::showRecommendedWalk).padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Filled.DirectionsWalk, null, tint = interfaceOnHighlight)
             Column(Modifier.weight(1f)) {
@@ -1479,20 +2480,38 @@ private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int,
     }
     val trips = state.trips
     if (trips != null && (state.transitEarlier != null || state.transitLater != null)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton({ model.moveTransitPage(earlier = true) }, enabled = !state.transitPaging && state.transitEarlier != null) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(kt("Earlier", "Dřívější spoje"))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .clickable(enabled = !state.transitPaging && state.transitEarlier != null) { model.moveTransitPage(earlier = true) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val ink = if (!state.transitPaging && state.transitEarlier != null) interfaceAccentText else secondaryText.copy(alpha = 0.4f)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(14.dp), tint = ink)
+                Text(kt("Earlier", "Dřívější"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = ink)
             }
-            TextButton({ model.moveTransitPage(earlier = false) }, enabled = !state.transitPaging && state.transitLater != null) {
-                Text(kt("Later", "Pozdější spoje"))
-                Spacer(Modifier.width(6.dp))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp))
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .clickable(enabled = !state.transitPaging && state.transitLater != null) { model.moveTransitPage(earlier = false) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val ink = if (!state.transitPaging && state.transitLater != null) interfaceAccentText else secondaryText.copy(alpha = 0.4f)
+                Text(kt("Later", "Pozdější"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(14.dp), tint = ink)
             }
         }
         if (state.transitPaging) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(CircleShape))
+            LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 4.dp).clip(CircleShape))
         }
     }
     when {
@@ -1505,8 +2524,18 @@ private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int,
                     kotlinx.coroutines.delay(15_000L)
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                trips.forEachIndexed { index, trip ->
+            val sorted = remember(trips, order) {
+                val rows = trips.withIndex().toList()
+                when (order) {
+                    1 -> rows.sortedBy { it.value.arrive ?: Long.MAX_VALUE }
+                    2 -> rows.sortedWith(compareBy({ it.value.transfers }, { it.value.durationSeconds }))
+                    3 -> rows.sortedWith(compareBy({ it.value.walkSeconds }, { it.value.durationSeconds }))
+                    else -> rows.sortedBy { it.value.durationSeconds }
+                }
+            }
+            val fastest = trips.minByOrNull { it.durationSeconds }?.id
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                for ((index, trip) in sorted) {
                     key(trip.id) {
                         val picked = trip.id == state.pickedTrip?.id
                         TripRow(
@@ -1514,15 +2543,14 @@ private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int,
                             picked,
                             if (picked) model.transitLive else emptyMap(),
                             sharedNow,
+                            trip.id == fastest,
                         ) { openTrip(index, trip.id) }
                     }
                 }
             }
-            Text(
-                if (state.transitSource == "google") kt("Timetables from Google Maps", "Jízdní řády z Map Google")
-                else localizeLabel("Timetables from Transitous"),
-                fontSize = KType.caption, color = secondaryText, modifier = Modifier.padding(top = 4.dp),
-            )
+            TransitSourceFooter(TransitProviderId.entries.firstOrNull { it.wire == state.transitSource }
+                ?: trips.first().provider, state.transitFallback)
+            state.transitPageError?.let { Text(it, color = secondaryText, fontSize = KType.caption) }
         }
         trips == null -> Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Text(localizeLabel("Finding transit…"), color = secondaryText)
@@ -1542,7 +2570,7 @@ private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int,
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String, TransitLive>, sharedNow: Long, open: () -> Unit) {
+private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String, TransitLive>, sharedNow: Long, fastest: Boolean, open: () -> Unit) {
     val departure = trip.depart
     val otherDayLabel = remember(departure) {
         if (departure == null) null else {
@@ -1558,24 +2586,80 @@ private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String,
     val cardBg = if (picked) {
         androidx.compose.ui.graphics.lerp(interfaceSurface, interfaceAccent, if (dark) 0.09f else 0.05f)
     } else interfaceSurface
+    val pillBorder = BorderStroke(
+        1.dp,
+        if (dark) Color.White.copy(alpha = 0.13f) else secondaryText.copy(alpha = 0.16f),
+    )
     Column(Modifier.fillMaxWidth().clip(shape).background(cardBg)
         .border(if (picked) 1.5.dp else 1.dp, borderColor, shape)
-        .tap(open).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        .tap(open).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            val a = trip.depart; val b = trip.arrive
-            if (a != null && b != null) Text("${clock(a)} – ${clock(b)}", fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = primaryText)
-            Spacer(Modifier.weight(1f))
-            Text(Fmt.duration(trip.durationSeconds), fontSize = KType.headline, fontWeight = FontWeight.Bold,
-                color = if (picked) interfaceAccentText else primaryText)
+            Column(Modifier.weight(1f)) {
+                val a = trip.depart; val b = trip.arrive
+                if (a != null && b != null) Text(
+                    "${clock(a)} → ${clock(b)}",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryText,
+                )
+                if (otherDayLabel != null) {
+                    Text(otherDayLabel, fontSize = KType.caption, color = secondaryText)
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = if (picked) interfaceAccent.copy(alpha = if (dark) 0.24f else 0.15f) else interfaceChip,
+                border = if (picked) BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.35f)) else pillBorder,
+            ) {
+                Text(
+                    Fmt.duration(trip.durationSeconds),
+                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (picked) interfaceAccentText else primaryText,
+                )
+            }
             IconButton(open) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, kt("Trip details", "Detail spojení"), tint = primaryText)
             }
         }
-        if (otherDayLabel != null) {
-            Text(otherDayLabel, fontSize = KType.caption, color = secondaryText)
-        }
         TransitTimeBar(trip, liveUpdates)
-        LeaveCountdownPill(trip, liveUpdates, compact = true, nowOverride = sharedNow)
+        // Compact pill row: live countdown, fastest, transfers, walking, platform.
+        val transfers = when (trip.transfers) {
+            0 -> kt("Direct", "Přímé")
+            1 -> kt("1 transfer", "1 přestup")
+            in 2..4 -> kt("${trip.transfers} transfers", "${trip.transfers} přestupy")
+            else -> kt("${trip.transfers} transfers", "${trip.transfers} přestupů")
+        }
+        val firstRide = trip.rides.firstOrNull()
+        val firstPlatform = (live?.board?.platform ?: firstRide?.calls?.firstOrNull()?.platform)?.takeIf(String::isNotBlank)
+        FlowRow(
+            Modifier.padding(end = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            LeaveCountdownPill(trip, liveUpdates, compact = true, nowOverride = sharedNow)
+            if (fastest) Surface(shape = CircleShape, color = interfaceHighlight) {
+                Text(kt("Fastest", "Nejrychlejší"), Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    color = interfaceOnHighlight, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Surface(shape = CircleShape, color = interfaceChip, border = pillBorder) {
+                Text(transfers, Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    color = primaryText, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            }
+            Surface(shape = CircleShape, color = interfaceChip, border = pillBorder) {
+                Text("${Fmt.duration(trip.walkSeconds)} " + kt("walk", "pěšky"),
+                    Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    color = secondaryText, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            }
+            if (firstPlatform != null) {
+                Surface(shape = CircleShape, color = interfaceAccent.copy(alpha = if (dark) 0.20f else 0.12f)) {
+                    Text(kt("Platform $firstPlatform", "Nást. $firstPlatform"),
+                        Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        color = interfaceAccentText, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
         // The labels wrap independently of the timeline so even a short connecting leg keeps its name.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             trip.legs.forEachIndexed { i, leg ->
@@ -1593,20 +2677,15 @@ private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String,
             Modifier.padding(end = 8.dp),
             color = if (dark) Color.White.copy(alpha = 0.08f) else secondaryText.copy(alpha = 0.12f),
         )
-        val transfers = when (trip.transfers) { 0 -> "Direct"; 1 -> "1 transfer"; else -> "${trip.transfers} transfers" }
-        Text("$transfers · ${Fmt.duration(trip.walkSeconds)} " + kt("walking", "pěšky"), fontSize = KType.caption, color = secondaryText)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val first = trip.rides.firstOrNull()
-            (live?.board?.departure ?: first?.depart)?.let { Text("${clock(it)} from ${first?.fromName.orEmpty()}", fontSize = KType.caption, color = secondaryText, maxLines = 1,
+        Row(Modifier.padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            (live?.board?.departure ?: firstRide?.depart)?.let { Text("${clock(it)} · ${firstRide?.fromName.orEmpty()}", fontSize = KType.caption, color = secondaryText, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)) }
-            val delay = live?.board?.departureDelay ?: first?.delayMinutes
+            val delay = live?.board?.departureDelay ?: firstRide?.delayMinutes
             when {
-                live?.cancelled == true -> Text(localizeLabel("Disrupted"), fontSize = KType.caption, color = Vela.closed)
-                delay != null -> Text(transitDelay(delay), fontSize = KType.caption, color = if (delay > 0) Vela.closed else Vela.open)
+                live?.cancelled == true -> Text(localizeLabel("Disrupted"), fontSize = KType.caption, fontWeight = FontWeight.SemiBold, color = if (dark) Vela.closedDark else Vela.closed)
+                delay != null -> Text(transitDelay(delay), fontSize = KType.caption, fontWeight = FontWeight.SemiBold, color = if (delay > 0) (if (dark) Vela.closedDark else Vela.closed) else (if (dark) Vela.openDark else Vela.open))
             }
         }
-        (live?.board?.platform ?: trip.rides.firstOrNull()?.calls?.firstOrNull()?.platform)
-            ?.takeIf(String::isNotBlank)?.let { Text(kt("Platform $it", "Nástupiště $it"), fontSize = KType.caption, fontWeight = FontWeight.Bold, color = interfaceAccentText) }
     }
 }
 
@@ -2188,6 +3267,254 @@ fun StopPicker(model: AppModel) {
 private enum class StopPanel { MAP, HALF, FULL }
 
 @Composable
+internal fun BackToNavigationPill(
+    visible: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+            androidx.compose.animation.scaleIn(
+                androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow),
+                initialScale = 0.88f,
+            ) +
+            androidx.compose.animation.slideInVertically(
+                androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow),
+            ) { it / 2 },
+        exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(130)) +
+            androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(130), targetScale = 0.90f),
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = interfaceSheet.copy(alpha = 0.97f),
+            border = BorderStroke(1.2.dp, interfaceAccent.copy(alpha = 0.45f)),
+            shadowElevation = 8.dp,
+            tonalElevation = 4.dp,
+        ) {
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(24.dp).clip(CircleShape).background(interfaceAccent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Navigation, null, Modifier.size(14.dp), tint = interfaceOnAccent)
+                }
+                Text(
+                    kt("Back to navigation", "Zpět k navigaci"),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryText,
+                )
+            }
+        }
+    }
+}
+
+internal fun interpolatedStopCardHeightPx(
+    currentHeightPx: Int,
+    neighborHeightPx: Int?,
+    offsetFraction: Float,
+): Float {
+    if (currentHeightPx <= 0) return 0f
+    val f = kotlin.math.abs(offsetFraction).coerceIn(0f, 1f)
+    if (f <= 0.001f || neighborHeightPx == null || neighborHeightPx <= 0) return currentHeightPx.toFloat()
+    return currentHeightPx + (neighborHeightPx - currentHeightPx) * f
+}
+
+/**
+ * Only spring the BackToNavigationPill height when jumping programmatically between pages of different heights:
+ * initial measurement, interactive swipes, and same-page StopResultCard expand/collapse (already animated by
+ * animateContentSize) should snap 1:1 so there is zero fly-up from 0dp and zero double-spring lag.
+ */
+internal fun shouldSpringStopPillHeight(
+    previousHeightPx: Float,
+    previousPage: Int,
+    currentPage: Int,
+    isScrollInProgress: Boolean,
+): Boolean = previousHeightPx > 0f && !isScrollInProgress && previousPage != currentPage
+
+@Composable
+private fun CompactNavStopHeader(
+    nav: Navigator?,
+    search: StopSearch,
+    onEditSearch: () -> Unit,
+    onReturnToNav: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isFuel = remember(search.query, search.results) {
+        FuelPrices.isFuelRequest(search.query) || search.results.any { FuelPrices.isStation(it.place) }
+    }
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)),
+        shape = RoundedCornerShape(24.dp),
+        color = interfaceSheet.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.16f)),
+        shadowElevation = 8.dp,
+        tonalElevation = 4.dp,
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            if (nav != null) {
+                val progress = nav.progress
+                val next = nav.nextManeuver
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(interfaceAccent.copy(alpha = 0.12f))
+                        .clickable(onClick = onReturnToNav)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(interfaceAccent),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            next?.let { maneuverIcon(it.type) } ?: Icons.Filled.Navigation,
+                            null,
+                            tint = interfaceOnAccent,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        val headline = next?.let(Banner::headline) ?: nav.destination.name
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            progress?.distanceToNext?.takeIf { it > 0 }?.let { dist ->
+                                Text(
+                                    Fmt.distance(dist),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = interfaceAccentText,
+                                    maxLines = 1,
+                                )
+                            }
+                            Text(
+                                headline,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (!nav.following || progress?.remainingSeconds != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(interfaceSheet.copy(alpha = 0.88f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            if (!nav.following) {
+                                Icon(
+                                    Icons.Filled.MyLocation,
+                                    kt("Return to navigation", "Zpět k navigaci"),
+                                    tint = interfaceAccentText,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                            progress?.remainingSeconds?.let { rem ->
+                                Text(
+                                    Fmt.duration(rem),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = interfaceAccentText,
+                                )
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = secondaryText.copy(alpha = 0.12f))
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(interfaceSurface),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        when {
+                            search.parking -> Icons.Filled.LocalParking
+                            isFuel -> Icons.Filled.LocalGasStation
+                            else -> Icons.Filled.Search
+                        },
+                        null,
+                        tint = interfaceAccentText,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (search.parking) kt("Parking near destination", "Parkování u cíle")
+                        else search.query.replaceFirstChar { it.titlecase() },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!search.loading && search.visibleResults.isNotEmpty()) {
+                        Text(
+                            kt("${search.visibleResults.size} along route", "${search.visibleResults.size} po trase"),
+                            fontSize = 11.sp,
+                            color = secondaryText,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (!search.parking) {
+                    Surface(
+                        onClick = onEditSearch,
+                        shape = CircleShape,
+                        color = interfaceSurface,
+                    ) {
+                        Text(
+                            localizeLabel("Search"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = interfaceAccentText,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(interfaceSurface)
+                        .tap(onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Close, kt("Close stop search", "Zavřít hledání"), tint = primaryText, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
     val search = model.stopSearch ?: return
     val assistant = AssistantSettings.session
@@ -2206,6 +3533,22 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
     LaunchedEffect(search.selected?.place?.id) {
         if (search.selected != null) panel = StopPanel.MAP
     }
+    LaunchedEffect(model.stopPanelRequest) {
+        val req = model.stopPanelRequest?.second ?: return@LaunchedEffect
+        when (req) {
+            "FULL" -> {
+                if (panel != StopPanel.FULL) returnPanel = panel
+                panel = StopPanel.FULL
+            }
+            "HALF" -> panel = StopPanel.HALF
+            "MAP" -> panel = StopPanel.MAP
+        }
+    }
+    LaunchedEffect(model.stopListScrollRequest) {
+        val targetId = model.stopListScrollRequest?.second ?: return@LaunchedEffect
+        val idx = search.visibleResults.indexOfFirst { it.place.id == targetId }
+        if (idx >= 0) list.animateScrollToItem(idx)
+    }
     androidx.activity.compose.BackHandler {
         when (panel) {
             StopPanel.FULL -> panel = returnPanel
@@ -2215,43 +3558,77 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
     }
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
         val height = maxHeight
-        Column(Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            model.nav?.let { InstructionBanner(it) }
-            Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(start = 14.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(if (search.parking) "Parking near destination" else search.query.replaceFirstChar { it.titlecase() },
-                    modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = primaryText,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!search.parking) TextButton({ model.addingStop = true }) { Text(localizeLabel("Search")) }
-                IconButton({ model.closeStopSearch() }) { Icon(Icons.Filled.Close, "Close stop search") }
+        // Hide top chrome smoothly when results sheet expands all the way to FULL
+        androidx.compose.animation.AnimatedVisibility(
+            visible = panel != StopPanel.FULL,
+            modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 6.dp),
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+                androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(210)) { -it / 2 },
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
+                androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(160)) { -it / 2 },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                CompactNavStopHeader(
+                    nav = model.nav,
+                    search = search,
+                    onEditSearch = { model.addingStop = true },
+                    onReturnToNav = model::returnFromStopPreview,
+                    onClose = { model.closeStopSearch() },
+                )
+                if (showMapbox) MapboxAttribution(Modifier.padding(start = 4.dp))
             }
-            if (showMapbox) MapboxAttribution(Modifier.padding(start = 4.dp))
         }
         val selected = search.selected
         if (panel != StopPanel.MAP && !search.loading && search.results.isNotEmpty()) {
             Box(Modifier.align(Alignment.BottomCenter)) {
-                StopResultsPanel(search, list, model::filterOpenStops,
+                StopResultsPanel(
+                    search = search,
+                    list = list,
+                    setOnlyOpen = model::filterOpenStops,
                     setOnHighway = model::filterHighwayStops,
                     setSameSide = model::filterSameSideStops,
-                    if (panel == StopPanel.FULL) SheetDetent.FULL else SheetDetent.HALF,
-                    { if (it == SheetDetent.FULL) expandList() else panel = returnPanel },
-                    height, close = { panel = StopPanel.MAP }, overview = {
+                    detent = if (panel == StopPanel.FULL) SheetDetent.FULL else SheetDetent.HALF,
+                    setDetent = {
+                        panel = if (it == SheetDetent.FULL) {
+                            returnPanel = panel
+                            StopPanel.FULL
+                        } else {
+                            StopPanel.HALF
+                        }
+                    },
+                    height = height,
+                    floatingAbove = if (model.nav != null) {
+                        {
+                            Box(Modifier.fillMaxWidth().padding(end = 6.dp), contentAlignment = Alignment.CenterEnd) {
+                                BackToNavigationPill(
+                                    visible = panel == StopPanel.HALF && model.nav?.following == false,
+                                    onClick = model::returnFromStopPreview,
+                                )
+                            }
+                        }
+                    } else null,
+                    close = { panel = StopPanel.MAP },
+                    overview = {
                         panel = StopPanel.MAP
                         model.showStopOverview()
-                    }) { candidate ->
+                    },
+                ) { candidate ->
                     model.showStopPin(candidate)
                     panel = StopPanel.MAP
                 }
             }
         } else if (selected != null && !search.loading) {
-            val ordered = remember(search.results, search.onlyOpen) { search.visibleResults }
+            val ordered = remember(search.results, search.onlyOpen, search.onHighwayOnly, search.sameSideOnly) { search.visibleResults }
             val selectedIndex = ordered.indexOfFirst { it.place.id == selected.place.id }.coerceAtLeast(0)
             val pager = rememberPagerState(initialPage = selectedIndex) { ordered.size }
             val currentSelection by rememberUpdatedState(search.selected?.place?.id)
+            var expandedCardId by rememberSaveable(search.id) { mutableStateOf<String?>(null) }
+            val cardHeights = remember(search.id) { mutableStateMapOf<String, Int>() }
+            val density = androidx.compose.ui.platform.LocalDensity.current
             LaunchedEffect(pager, ordered) {
                 snapshotFlow { pager.settledPage }.drop(1).collect { page ->
                     ordered.getOrNull(page)?.let { candidate ->
+                        if (candidate.place.id != expandedCardId) expandedCardId = null
                         if (candidate.place.id != currentSelection) model.showStopPin(candidate)
                     }
                 }
@@ -2260,62 +3637,214 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                 // A pin tap changes pages, but a pager drag must not restart its own animation.
                 if (!pager.isScrollInProgress && pager.currentPage != selectedIndex) pager.scrollToPage(selectedIndex)
             }
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding(),
-                horizontalAlignment = Alignment.End) {
-                if (model.nav?.following == false) {
-                    FilledTonalButton(model::returnFromStopPreview, Modifier.padding(end = 22.dp, bottom = 8.dp)) {
-                        Icon(Icons.Filled.Navigation, null, Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(kt("Back to navigation", "Zpět k navigaci"))
-                    }
-                }
-                HorizontalPager(pager, Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = if (ordered.size > 1) 23.dp else 12.dp),
-                    pageSpacing = 8.dp, verticalAlignment = Alignment.Bottom,
-                    key = { ordered[it].place.id }) { page ->
-                    val candidate = ordered[page]
-                    var expanded by rememberSaveable { mutableStateOf(false) }
-                    Box(Modifier.padding(bottom = 12.dp)) {
-                        StopResultCard(search, candidate, search.results.indexOf(candidate) + 1, expanded,
-                            toggle = { expanded = !expanded }, footer = {
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 9.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(::expandList) { Text(stringResource(R.string.all_results)) }
-                                    IconButton(model::showStopOverview, Modifier.size(36.dp)) {
-                                        Icon(Icons.Filled.Map, kt("All results on map", "Všechny výsledky na mapě"))
-                                    }
-                                    if (ordered.size > 1) Text("${page + 1}/${ordered.size}", color = secondaryText, fontSize = KType.caption2)
-                                    Button({ model.acceptStop(candidate) }) { Text(if (search.parking) "Drive here" else "Add stop") }
-                                }
-                            })
-                    }
+            val currentHeightPx = ordered.getOrNull(pager.currentPage)?.place?.id?.let { cardHeights[it] } ?: 0
+            val offsetFraction = pager.currentPageOffsetFraction
+            val neighborIndex = when {
+                offsetFraction > 0.001f -> pager.currentPage + 1
+                offsetFraction < -0.001f -> pager.currentPage - 1
+                else -> pager.currentPage
+            }
+            val neighborHeightPx = ordered.getOrNull(neighborIndex)?.place?.id?.let { cardHeights[it] }
+            val targetCardHeightPx = interpolatedStopCardHeightPx(currentHeightPx, neighborHeightPx, offsetFraction)
+            val pillHeightAnim = remember(search.id) { androidx.compose.animation.core.Animatable(0f) }
+            var lastTrackedPage by remember(search.id) { mutableIntStateOf(pager.currentPage) }
+            LaunchedEffect(targetCardHeightPx, pager.currentPage, pager.isScrollInProgress) {
+                if (targetCardHeightPx <= 0f) return@LaunchedEffect
+                val shouldSpring = shouldSpringStopPillHeight(
+                    previousHeightPx = pillHeightAnim.value,
+                    previousPage = lastTrackedPage,
+                    currentPage = pager.currentPage,
+                    isScrollInProgress = pager.isScrollInProgress,
+                )
+                lastTrackedPage = pager.currentPage
+                if (shouldSpring) {
+                    pillHeightAnim.animateTo(
+                        targetValue = targetCardHeightPx,
+                        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 560f),
+                    )
+                } else {
+                    pillHeightAnim.snapTo(targetCardHeightPx)
                 }
             }
-        } else Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(12.dp)
-            .glass(RoundedCornerShape(24.dp)).padding(horizontal = 16.dp, vertical = 12.dp)) {
-            when {
-                search.loading -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Text(if (search.parking) "Searching near the destination…" else "Looking along your route…", color = secondaryText)
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(horizontal = if (ordered.size > 1) 20.dp else 12.dp),
+                pageSpacing = 8.dp,
+                verticalAlignment = Alignment.Bottom,
+                key = { ordered[it].place.id },
+            ) { page ->
+                val candidate = ordered[page]
+                val isExpanded = expandedCardId == candidate.place.id && pager.currentPage == page
+                Box(
+                    Modifier
+                        .padding(bottom = 12.dp)
+                        .onSizeChanged { cardHeights[candidate.place.id] = it.height },
+                ) {
+                    StopResultCard(search, candidate, search.results.indexOf(candidate) + 1, isExpanded,
+                        toggle = { expandedCardId = if (isExpanded) null else candidate.place.id }, footer = {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 2.dp, bottom = 11.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    Modifier
+                                        .height(40.dp)
+                                        .glossCard(CircleShape)
+                                        .tap(::expandList)
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(Icons.Filled.ViewList, null, tint = interfaceAccentText, modifier = Modifier.size(17.dp))
+                                    Text(kt("List", "Seznam"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1)
+                                }
+                                Box(
+                                    Modifier.size(40.dp).glossCard(CircleShape).tap(model::showStopOverview),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.Map, kt("All results on map", "Všechny výsledky na mapě"), tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                                }
+                                if (ordered.size > 1) {
+                                    Box(
+                                        Modifier.glossCard(CircleShape).padding(horizontal = 9.dp, vertical = 6.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("${page + 1}/${ordered.size}", color = secondaryText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Spacer(Modifier.weight(1f))
+                                Row(
+                                    Modifier
+                                        .height(40.dp)
+                                        .clip(CircleShape)
+                                        .background(interfaceAccent)
+                                        .tap { model.acceptStop(candidate) }
+                                        .padding(horizontal = 15.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        if (search.parking) Icons.Filled.Navigation else Icons.Filled.Add,
+                                        null,
+                                        tint = interfaceOnAccent,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Text(
+                                        if (search.parking) kt("Drive here", "Jet sem") else kt("Add stop", "Přidat"),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = interfaceOnAccent,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        })
                 }
-                search.results.isEmpty() -> Text(when {
-                    search.parking -> kt("No parking found nearby.", "Poblíž se nenašlo žádné parkoviště.")
-                    search.assistantFailed -> kt("AI search failed. Try again or use normal search.", "AI hledání selhalo. Zkuste to znovu nebo použijte běžné hledání.")
-                    search.detoursUnavailable -> kt("The router could not verify detour times.", "Směrovač nedokázal ověřit časy zajížděk.")
-                    search.maxDetour != null -> kt("No verified stops within +${search.maxDetour} min.", "Žádné ověřené zastávky do +${search.maxDetour} min.")
-                    else -> kt("No stops found along the route.", "Po trase se nenašly žádné zastávky.")
-                }, color = primaryText, modifier = Modifier.padding(vertical = 8.dp))
-                else -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(localizeLabel("Choose a pin on the map"), Modifier.weight(1f), color = primaryText)
-                    IconButton(model::showStopOverview, Modifier.size(40.dp)) {
-                        Icon(Icons.Filled.Map, kt("All results on map", "Všechny výsledky na mapě"))
-                    }
-                    if (model.nav?.following == false) {
-                        IconButton(model::returnFromStopPreview, Modifier.size(40.dp)) {
-                            Icon(Icons.Filled.Navigation, kt("Back to navigation", "Zpět k navigaci"))
+            }
+            BackToNavigationPill(
+                visible = model.nav?.following == false && pillHeightAnim.value > 0f,
+                onClick = model::returnFromStopPreview,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 18.dp, bottom = with(density) { pillHeightAnim.value.coerceAtLeast(0f).toDp() } + 10.dp),
+            )
+        } else Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)),
+            horizontalAlignment = Alignment.End,
+        ) {
+            BackToNavigationPill(
+                visible = !search.loading && model.nav?.following == false,
+                onClick = model::returnFromStopPreview,
+                modifier = Modifier.padding(end = 18.dp, bottom = 8.dp),
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = interfaceSheet.copy(alpha = 0.97f),
+                border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.14f)),
+                shadowElevation = 8.dp,
+                tonalElevation = 4.dp,
+            ) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp)) {
+                    when {
+                        search.loading -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.4.dp, color = interfaceAccent)
+                            Text(
+                                if (search.parking) kt("Searching near destination…", "Hledám u cíle…")
+                                else kt("Looking along your route…", "Hledám po trase…"),
+                                fontWeight = FontWeight.Medium,
+                                color = primaryText,
+                            )
+                        }
+                        search.results.isEmpty() -> Text(when {
+                            search.parking -> kt("No parking found nearby.", "Poblíž se nenašlo žádné parkoviště.")
+                            search.assistantFailed -> kt("AI search failed. Try again or use normal search.", "AI hledání selhalo. Zkuste to znovu nebo použijte běžné hledání.")
+                            search.detoursUnavailable -> kt("The router could not verify detour times.", "Směrovač nedokázal ověřit časy zajížděk.")
+                            search.maxDetour != null -> kt("No verified stops within +${search.maxDetour} min.", "Žádné ověřené zastávky do +${search.maxDetour} min.")
+                            else -> kt("No stops found along the route.", "Po trase se nenašly žádné zastávky.")
+                        }, color = primaryText, modifier = Modifier.padding(vertical = 4.dp))
+                        else -> Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    kt("${search.visibleResults.size} stops along route", "${search.visibleResults.size} míst po trase"),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = primaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    kt("Tap a pin on the map", "Klepni na štítek na mapě"),
+                                    fontSize = 11.5.sp,
+                                    color = secondaryText,
+                                    maxLines = 1,
+                                )
+                            }
+                            Surface(
+                                onClick = model::showStopOverview,
+                                shape = CircleShape,
+                                color = interfaceSurface,
+                                border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.18f)),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(Icons.Filled.ZoomOutMap, null, Modifier.size(15.dp), tint = interfaceAccentText)
+                                    Text(kt("All", "Vše"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                                }
+                            }
+                            Surface(
+                                onClick = ::expandList,
+                                shape = CircleShape,
+                                color = interfaceAccent,
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(Icons.Filled.FormatListBulleted, null, Modifier.size(15.dp), tint = interfaceOnAccent)
+                                    Text(kt("List", "Seznam"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = interfaceOnAccent)
+                                }
+                            }
                         }
                     }
-                    TextButton(::expandList) { Text("List (${search.visibleResults.size})", color = interfaceAccentText) }
                 }
             }
         }

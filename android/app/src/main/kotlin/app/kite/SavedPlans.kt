@@ -57,6 +57,8 @@ data class SavedPlan(
             "arrival" to c.arrival,
             "departure" to c.departure,
             "platform" to c.platform,
+            "sequence" to c.sequence,
+            "requestStop" to c.requestStop,
         )
 
         private fun decodeCall(m: Map<String, Any?>): TransitCall? {
@@ -70,10 +72,14 @@ data class SavedPlan(
                 arrival = (m["arrival"] as? Number)?.toLong(),
                 departure = (m["departure"] as? Number)?.toLong(),
                 platform = m["platform"] as? String,
+                sequence = m["sequence"].int(),
+                requestStop = m["requestStop"] == true,
             )
         }
 
         private fun encodeTrip(t: TransitTrip) = mapOf(
+            "provider" to t.provider.wire,
+            "itineraryId" to t.itineraryId,
             "depart" to t.depart,
             "arrive" to t.arrive,
             "durationSeconds" to t.durationSeconds,
@@ -96,12 +102,18 @@ data class SavedPlan(
                     "path" to l.path.map { listOf(it.lat, it.lng) },
                     "calls" to l.calls.map(::encodeCall),
                     "tripId" to l.tripId,
+                    "provider" to l.provider.wire,
+                    "obehyTripId" to l.obehyTripId,
+                    "obehyServiceDate" to l.obehyServiceDate,
+                    "obehyRouteId" to l.obehyRouteId,
+                    "continuesFromPrevious" to l.continuesFromPrevious,
                 )
             },
         )
 
         private fun decodeTrip(m: Map<String, Any?>): TransitTrip? {
             val legsRaw = m["legs"].asMaps() ?: return null
+            val provider = TransitProviderId.entries.firstOrNull { it.wire == m["provider"] } ?: TransitProviderId.OFFLINE
             val legs = legsRaw.mapNotNull { lm ->
                 val mode = lm["mode"] as? String ?: return@mapNotNull null
                 val path = lm["path"].asList().orEmpty().mapNotNull { pt ->
@@ -127,6 +139,11 @@ data class SavedPlan(
                     path = path,
                     calls = lm["calls"].asMaps().orEmpty().mapNotNull(::decodeCall),
                     tripId = lm["tripId"] as? String,
+                    provider = TransitProviderId.entries.firstOrNull { it.wire == lm["provider"] } ?: provider,
+                    obehyTripId = lm["obehyTripId"] as? String,
+                    obehyServiceDate = lm["obehyServiceDate"] as? String,
+                    obehyRouteId = lm["obehyRouteId"] as? String,
+                    continuesFromPrevious = lm["continuesFromPrevious"] == true,
                 )
             }
             if (legs.isEmpty()) return null
@@ -136,6 +153,8 @@ data class SavedPlan(
                 durationSeconds = (m["durationSeconds"] as? Number)?.toDouble() ?: 0.0,
                 transfers = (m["transfers"] as? Number)?.toInt() ?: 0,
                 legs = legs,
+                provider = provider,
+                itineraryId = m["itineraryId"] as? String,
             )
         }
 

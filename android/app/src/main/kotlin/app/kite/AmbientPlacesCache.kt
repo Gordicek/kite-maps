@@ -11,6 +11,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
@@ -27,11 +29,11 @@ import kotlin.math.tan
  */
 internal object AmbientPlacesCache {
     private const val FILE_NAME = "ambient_google_places_v4.json"
-    private const val MAX_CELLS = 240
-    private const val MAX_PLACES_PER_CELL = 150
-    private const val FRESH_MS = 45 * 60_000L
+    private const val MAX_CELLS = 360
+    private const val MAX_PLACES_PER_CELL = 220
+    private const val FRESH_MS = 60 * 60_000L
     private const val FUEL_FRESH_MS = 12 * 60_000L
-    private const val MAX_AGE_MS = 24 * 60 * 60_000L
+    private const val MAX_AGE_MS = 36 * 60 * 60_000L
 
     data class Hit(
         val places: List<Place>,
@@ -59,7 +61,7 @@ internal object AmbientPlacesCache {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > MAX_CELLS
     }
 
-    fun zoomBucket(zoom: Double): Int = if (zoom >= 14.5) 14 else 13
+    fun zoomBucket(zoom: Double): Int = if (zoom >= 13.8) 14 else 13
 
     fun tileCoords(center: LatLng, zoomTile: Int): Pair<Int, Int> {
         val n = 1 shl zoomTile
@@ -183,20 +185,20 @@ internal object AmbientPlacesCache {
             val nearby = entries.values.mapNotNull { entry ->
                 if (now - entry.savedAt > MAX_AGE_MS || entry.places.isEmpty()) return@mapNotNull null
                 val distance = LatLng(entry.lat, entry.lng).distanceTo(center)
-                val cellRadius = maxOf(entry.spanM * 0.60, maxDistanceMeters)
+                val cellRadius = maxOf(entry.spanM * 0.72, maxDistanceMeters)
                 entry.takeIf { distance <= cellRadius }?.let { it to distance }
-            }.sortedBy { it.second }.take(9)
+            }.sortedBy { it.second }.take(12)
             if (nearby.isEmpty() && exact == null) return null
             // Freshness requires a SAME-zoomBucket entry genuinely close to the current center
             // (never a 4km-away neighboring town's z13 entry or opposite tile corner!).
             val sameBucketClosest = nearby.firstOrNull { it.first.zoomBucket == zoomBucket }
-            val exactClose = exact?.takeIf { LatLng(it.lat, it.lng).distanceTo(center) <= minOf(it.spanM * 0.30, 1_100.0) }
+            val exactClose = exact?.takeIf { LatLng(it.lat, it.lng).distanceTo(center) <= minOf(it.spanM * 0.34, 1_250.0) }
             val freshAnchor = exactClose ?: sameBucketClosest?.takeIf { (e, d) ->
-                d <= minOf(e.spanM * 0.28, 1_100.0)
+                d <= minOf(e.spanM * 0.32, 1_250.0)
             }?.first
             val isFreshTime = freshAnchor != null && (now - freshAnchor.savedAt <= FRESH_MS)
             val hasSec = freshAnchor?.hasSecondary == true
-            val localPrimary = isFreshTime && freshAnchor.places.size >= 6
+            val localPrimary = isFreshTime && freshAnchor.places.isNotEmpty()
             val covered = isFreshTime && (!needSecondary || hasSec)
             val merged = buildList {
                 if (exact != null) addAll(exact.places)
@@ -227,7 +229,7 @@ internal object AmbientPlacesCache {
         synchronized(lock) {
             if (!loaded) ensureLoaded(context)
             val existing = entries[key]
-            val mergedPlaces = if (existing != null && now - existing.savedAt <= FRESH_MS) {
+            val mergedPlaces = if (existing != null && now - existing.savedAt <= MAX_AGE_MS) {
                 (trimmed + existing.places).distinctBy(Place::id).take(MAX_PLACES_PER_CELL)
             } else trimmed
             val mergedSec = hasSecondary || (existing?.hasSecondary == true && now - existing.savedAt <= FRESH_MS)
@@ -275,13 +277,22 @@ internal object AmbientPlacesCache {
     }
 
     /** Silently prefetches Google POIs around a target location (e.g., chosen destination or search target). */
-    suspend fun prefetch(context: Context, target: LatLng, spanM: Double = 3_600.0, zoomBucket: Int = 14) {
+    suspend fun prefetch(
+        context: Context,
+        target: LatLng,
+        spanM: Double = 3_600.0,
+        zoomBucket: Int = 14,
+        gate: Semaphore? = null,
+    ) {
         if (lookupSync(context, target, zoomBucket, 600.0)?.fresh == true) return
         val terms = listOf("places", "restaurants", "coffee", "shops")
         val found = coroutineScope {
             terms.map { term ->
                 async {
-                    runCatching { GoogleClient.shared.searchAmbient(term, target, spanM, pageSize = 45) }.getOrDefault(emptyList())
+                    runCatching {
+                        if (gate != null) gate.withPermit { GoogleClient.shared.searchAmbient(term, target, spanM, pageSize = 45) }
+                        else GoogleClient.shared.searchAmbient(term, target, spanM, pageSize = 45)
+                    }.getOrDefault(emptyList())
                 }
             }.awaitAll().flatten()
         }

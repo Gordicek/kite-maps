@@ -16,11 +16,11 @@ class MapAppearanceTests {
     }
 
     @Test fun blackDarkPanelKeepsNestedSurfacesVisible() {
-        val tones = panelTones(Color.Black, dark = true)
+        val tones = panelTones(Color.Black, dark = true, amoled = false)
         assertEquals(Color.Black, tones.sheet)
         assertEquals(Color.Black, tones.ground)
-        assertTrue(tones.surface.red > tones.ground.red)
-        assertTrue(tones.chip.red > tones.surface.red)
+        assertEquals(Color(0xFF171717), tones.surface)
+        assertEquals(Color(0xFF262626), tones.chip)
     }
 
     @Test fun amoledKeepsBlackSurfacesAndReadableNestedControls() {
@@ -29,6 +29,8 @@ class MapAppearanceTests {
         assertEquals(Color.Black, tones.ground)
         assertEquals(Color.Black, tones.surface)
         assertTrue(tones.chip.red > 0.1f)
+        val blackPanelAmoled = panelTones(Color.Black, dark = true, amoled = true)
+        assertEquals(Color.Black, blackPanelAmoled.surface)
     }
 
     @Test fun guidanceInkKeepsNeutralContrastOnWarmCustomSurfaces() {
@@ -97,14 +99,17 @@ class MapAppearanceTests {
         assertEquals(bright, app.kite.ui.horizonReadableColor(bright))
     }
 
-    @Test fun zoomedInPoiExpressionsUseDiscreteStepAndCappedOsmSuppression() {
+    @Test fun zoomedInPoiExpressionsUseVelaProminenceCurveAndUncappedOsmSuppression() {
         val iconSize = KiteMap.ambientIconSize(1.0)
-        assertTrue("Expected smooth linear interpolate icon-size expression, got $iconSize", iconSize.startsWith("""["interpolate",["linear"],["zoom"]"""))
+        assertTrue(
+            "Expected Vela prominence interpolate icon-size expression, got $iconSize",
+            iconSize.startsWith("""["interpolate",["linear"],["coalesce",["get","prominence"],0],0.0,0.78,8.0,1.3]"""),
+        )
 
         val manyNames = (1..120).map { "place-name-$it" }.toSet()
         val filter = OpenMapStyle.filter(setOf(OpenPlaceGroup.FOOD, OpenPlaceGroup.SHOP), manyNames)
         val count = Regex("place-name-\\d+").findAll(filter).map { it.value }.toSet().size
-        assertTrue("Expected OSM suppression list capped at <= 40, got $count", count in 1..40)
+        assertEquals("Expected all viewport-decluttered OSM twins preserved without .take(40) cap", 120, count)
 
         val no3d = StandardBasemap.config(true, MapPalette.default(true), buildings = false, trees = false, indoor = false)
         assertEquals(false, no3d["show3dObjects"])

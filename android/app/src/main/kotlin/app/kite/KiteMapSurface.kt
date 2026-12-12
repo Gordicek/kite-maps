@@ -23,7 +23,7 @@ class KiteMapSurface(
     private val classic = MapView(
         context,
         MapLibreMapOptions.createFromAttributes(context)
-            .textureMode(true)
+            .textureMode(false)
             .crossSourceCollisions(false)
             .camera(kite.startupCamera()),
     )
@@ -266,9 +266,19 @@ class KiteMapSurface(
 
     private fun deliver(event: MotionEvent) {
         val target = touchTarget ?: return
-        if (target === standard) scenery.touch(event)
+        if (target === standard) {
+            scenery.touch(event)
+            target.dispatchTouchEvent(event)
+            return
+        }
+        if (kite.onClassicTouch(event)) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                post { kite.onClassicTouchReleased() }
+            }
+            return
+        }
         target.dispatchTouchEvent(event)
-        if (target !== standard && (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)) {
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
             post { kite.onClassicTouchReleased() }
         }
     }

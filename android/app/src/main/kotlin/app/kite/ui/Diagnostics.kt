@@ -134,6 +134,11 @@ private suspend fun runDiagnostics(ctx: Context, model: AppModel, includeMap: Bo
     timed("Waze live map", { Waze.alerts(51.49, -0.15, 51.53, -0.08) }) { "${it.size} reports" }
     timed("Speed cameras (OpenStreetMap)", { Overpass.cameras(51.49, -0.15, 51.53, -0.08, speed = true, plate = true) }) { "${it.size} cameras" }
 
+    timed("Oběhy.cz public status", { ObehyApi.Passenger.status() }) { status ->
+        val freshness = status["realtime"].asMaps().orEmpty().joinToString { "${it["source"]}: ${it["last_seen"]}" }
+        "API ${status["api_version"]}, release ${status["release_id"]}, feeds: $freshness"
+    }
+
     return withContext(Dispatchers.IO) {
         runCatching {
             val dir = File(ctx.cacheDir, "shared").apply { mkdirs() }

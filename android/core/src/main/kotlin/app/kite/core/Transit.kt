@@ -16,6 +16,7 @@ data class TransitCall(
     val platform: String? = null, val departureDelay: Int? = null, val arrivalDelay: Int? = null,
     val cancelled: Boolean = false,
     val scheduledArrival: Long? = null, val scheduledDeparture: Long? = null,
+    val sequence: Int? = null, val requestStop: Boolean = false, val passed: Boolean = false,
 )
 
 data class TransitNotice(val title: String, val message: String, val url: String?)
@@ -25,6 +26,8 @@ data class TransitLive(
     val notices: List<TransitNotice>, val position: LatLng? = null, val gps: Boolean = false,
     val occupancy: String? = null,
     val calls: List<TransitCall> = emptyList(),
+    val updatedAt: Long? = null,
+    val stale: Boolean = false,
 ) {
     fun matchCall(call: TransitCall): TransitCall? =
         matchTransitCall(calls, call.stopId, call.departure ?: call.arrival) { it.departure ?: it.arrival }
@@ -63,12 +66,45 @@ data class TransitOperator(
 data class TransitFare(val name: String, val amount: Double, val currency: String, val riderCategory: String? = null)
 data class TransitFareGroup(val rideIndices: List<Int>, val ticketChoices: List<List<TransitFare>>)
 
-data class TransitPage(val trips: List<TransitTrip>, val earlier: String? = null, val later: String? = null)
+data class TransitPage(
+    val trips: List<TransitTrip>, val earlier: String? = null, val later: String? = null,
+    val provider: TransitProviderId = TransitProviderId.TRANSITOUS,
+    val status: TransitQueryStatus = if (trips.isEmpty()) TransitQueryStatus.NO_RESULTS else TransitQueryStatus.OK,
+    val fallbackReason: String? = null,
+)
+
+/** Which Czech-capable transit source a query should prefer. */
+enum class CzechTransitSource { BOTH, OBEHY, TRANSITOUS }
+
+/** Every routing backend a transit result may have come from, with its stable wire name. */
+enum class TransitProviderId(val wire: String) {
+    OBEHY_MOTIS("obehy-motis"), OBEHY_API("obehy-api"), TRANSITOUS("transitous"), GOOGLE("google"), OFFLINE("offline")
+}
+
+/** How a transit query ended, independent of whether trips were found. */
+enum class TransitQueryStatus { OK, NO_RESULTS, NO_DATA, UNAVAILABLE }
+
+/** How trustworthy a vehicle's times are right now. */
+enum class TransitRealtimeKind { SCHEDULED, ESTIMATED, LIVE_GPS, STALE }
+
+/** Namespaces a raw provider paging cursor (`transitous:LATER|2`) so cursors never cross servers. */
+fun encodeProviderCursor(provider: TransitProviderId, raw: String): String = "${provider.wire}:$raw"
+
+/** Splits a namespaced cursor back into its provider and the provider's own raw cursor. */
+fun decodeProviderCursor(cursor: String): Pair<TransitProviderId, String>? {
+    val separator = cursor.indexOf(':')
+    if (separator <= 0) return null
+    val provider = TransitProviderId.entries.firstOrNull { it.wire == cursor.take(separator) } ?: return null
+    val raw = cursor.substring(separator + 1)
+    if (raw.isEmpty()) return null
+    return provider to raw
+}
 
 enum class TransitModeFilter(val apiModes: String) {
     BUS("BUS,COACH,ODM,FLEX"),
     TRAIN("HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,SUBURBAN"),
     TRAM("TRAM"), METRO("SUBWAY"), FERRY("FERRY"), CABLE("FUNICULAR,AERIAL_LIFT"),
+    TROLLEYBUS("BUS"),
 }
 
 data class TransitOptions(
@@ -76,13 +112,47 @@ data class TransitOptions(
     val direct: Boolean = false,
     val bicycle: Boolean = false,
     val wheelchair: Boolean = false,
+    val maxTransfers: Int? = null,
+    val maxWalkMinutes: Int? = null,
+    val minTransferMinutes: Int? = null,
 ) {
     internal fun query(): String = buildString {
-        if (modes.size != TransitModeFilter.entries.size) append("&transitModes=" + modes.joinToString(",") { it.apiModes })
+        if (modes.size != TransitModeFilter.entries.size) append("&transitModes=" + modes.flatMap { it.apiModes.split(',') }.distinct().joinToString(","))
         if (direct) append("&maxTransfers=0")
+        else if (maxTransfers != null && maxTransfers >= 0) append("&maxTransfers=$maxTransfers")
         if (bicycle) append("&requireBikeTransport=true")
         if (wheelchair) append("&pedestrianProfile=WHEELCHAIR&useRoutedTransfers=true")
+        if (maxWalkMinutes != null && maxWalkMinutes > 0) append("&maxPreTransitTime=${maxWalkMinutes * 60}&maxPostTransitTime=${maxWalkMinutes * 60}")
+        if (minTransferMinutes != null && minTransferMinutes > 0) append("&minTransferTime=$minTransferMinutes")
     }
+
+    fun accepts(trip: TransitTrip): Boolean {
+        val rides = trip.rides
+        if (rides.isEmpty() || modes.isEmpty()) return false
+        if (direct && trip.transfers > 0) return false
+        if (maxTransfers != null && trip.transfers > maxTransfers) return false
+        if (maxWalkMinutes != null && trip.walkSeconds > maxWalkMinutes * 60) return false
+        if (wheelchair && rides.any { !it.wheelchairAccessible }) return false
+        if (bicycle && rides.any { !it.bikesAllowed }) return false
+        if (modes.size != TransitModeFilter.entries.size) {
+            val accepted = modes.filter { it != TransitModeFilter.TROLLEYBUS }.flatMap { it.apiModes.split(',') }.toMutableSet()
+            if (TransitModeFilter.TROLLEYBUS in modes) accepted += "TROLLEYBUS"
+            if (TransitModeFilter.TRAIN in modes) accepted += listOf("RAIL", "TRAIN")
+            if (TransitModeFilter.METRO in modes) accepted += "METRO"
+            if (TransitModeFilter.TRAM in modes) accepted += listOf("LIGHT_RAIL", "STREETCAR")
+            if (TransitModeFilter.CABLE in modes) accepted += "CABLE_CAR"
+            if (rides.any { it.mode.uppercase() !in accepted }) return false
+        }
+        if (minTransferMinutes != null && rides.zipWithNext().any { (before, after) ->
+                val arrival = before.arrive
+                val departure = after.depart
+                !after.continuesFromPrevious &&
+                    (arrival == null || departure == null || departure - arrival < minTransferMinutes * 60_000L)
+            }) return false
+        return true
+    }
+
+
 }
 
 /** One part of a transit trip: a walk, or a ride on one line between two stops. Times are epoch millis. */
@@ -114,11 +184,21 @@ data class TransitLeg(
     var trainName: String? = null,
     var scheduledDeparture: Long? = null,
     var scheduledArrival: Long? = null,
+    var provider: TransitProviderId = TransitProviderId.TRANSITOUS,
+    var obehyTripId: String? = null,
+    var obehyServiceDate: String? = null,
+    var obehyRouteId: String? = null,
+    var continuesFromPrevious: Boolean = false,
+    var realtimeKind: TransitRealtimeKind = TransitRealtimeKind.SCHEDULED,
+    var stale: Boolean = false,
+    var hasComposition: Boolean = false,
+    var vehicleId: String? = null,
 ) {
     val vehicle: Vehicle get() = Vehicle.of(mode)
     val mapColor: Long get() = color ?: when (vehicle) {
         Vehicle.WALK -> 0x64748B
         Vehicle.BUS -> 0x1B58B8
+        Vehicle.TROLLEYBUS -> 0x0E7490
         Vehicle.TRAM -> 0xB52B45
         Vehicle.METRO -> 0x107564
         Vehicle.TRAIN -> 0x6543A5
@@ -127,12 +207,13 @@ data class TransitLeg(
     }
 
     enum class Vehicle {
-        WALK, BUS, METRO, TRAM, TRAIN, FERRY, OTHER;
+        WALK, BUS, METRO, TRAM, TRAIN, FERRY, TROLLEYBUS, OTHER;
 
         companion object {
             fun of(mode: String): Vehicle = when (mode.uppercase()) {
                 "WALK", "BIKE", "CAR", "RENTAL" -> WALK
-                "BUS", "COACH", "TROLLEYBUS", "ODM", "FLEX" -> BUS
+                "TROLLEYBUS" -> TROLLEYBUS
+                "BUS", "COACH", "ODM", "FLEX" -> BUS
                 "SUBWAY", "METRO" -> METRO
                 "TRAM", "LIGHT_RAIL", "STREETCAR", "CABLE_CAR", "FUNICULAR", "AERIAL_LIFT" -> TRAM
                 "FERRY" -> FERRY
@@ -152,18 +233,30 @@ data class TransitTrip(
     val id: String = UUID.randomUUID().toString(),
     val itineraryId: String? = null,
     val fares: List<TransitFareGroup> = emptyList(),
+    val provider: TransitProviderId = TransitProviderId.TRANSITOUS,
+    val fallbackReason: String? = null,
 ) {
     val rides: List<TransitLeg> get() = legs.filter { !it.isWalk }
     val walkSeconds: Double get() = legs.filter { it.isWalk }.sumOf { it.durationSeconds }
     val path: List<LatLng> get() = legs.flatMap { it.path }.filter(LatLng::isWebMercatorCoordinate)
 }
 
-/** Public transit directions from Transitous (transitous.org), keyless, with live delays where agencies send them. */
-object Transitous {
-    const val base = "https://api.transitous.org"
-    private val client = Http.client(25)
-    private val refreshClient = Http.client(8)
+/**
+ * One MOTIS server (transitous.org, motis.obehy.cz) with its own endpoints, timeouts, caches and
+ * failure cooldown. Every method mirrors the behavior callers know from `Transitous`, just bound
+ * to this server; `object Transitous` delegates to [TransitousClient] for compatibility.
+ */
+class MotisClient(val base: String, val provider: TransitProviderId, val defaultTimeZone: String? = null) {
+    private val planClient = Http.client(9)
+    private val refreshClient = Http.client(6)
     private val headers = mapOf("User-Agent" to "Kite-Maps-Android (https://github.com/matteofx1/kite-maps)")
+
+    /** After a network or 5xx failure the provider is skipped briefly so fallback starts fast. */
+    @Volatile internal var blockedUntilMs = 0L
+
+    internal fun coolingDown(): Boolean = System.currentTimeMillis() < blockedUntilMs
+
+    internal fun noteFailure() { blockedUntilMs = System.currentTimeMillis() + FAILURE_COOLDOWN_MS }
 
     fun planURL(from: LatLng, to: LatLng, max: Int = 5, timeMillis: Long? = null, arriveBy: Boolean = false): String {
         var s = "$base/api/v1/plan?fromPlace=${from.lat.plain()},${from.lng.plain()}&toPlace=${to.lat.plain()},${to.lng.plain()}&numItineraries=$max"
@@ -180,23 +273,39 @@ object Transitous {
         options: TransitOptions = TransitOptions(),
         cursor: String? = null,
     ): TransitPage {
-        if (options.modes.isEmpty()) return TransitPage(emptyList())
+        if (options.modes.isEmpty()) return TransitPage(emptyList(), provider = provider)
+        if (coolingDown()) throw KiteError.http(503)
         val legacyUrl = planURL(from, to, timeMillis = timeMillis, arriveBy = arriveBy)
         val modernUrl = legacyUrl.replace("/api/v1/", "/api/v6/") + "&withFares=true" + options.query()
         val request = if (cursor != null) "$modernUrl&pageCursor=${urlEnc(cursor)}" else modernUrl
-        val modern = Http.getOrNull(request, headers, client)
+        val modern = Http.getOrNull(request, headers, planClient)
+        if (modern == null || modern.code == 429 || modern.code >= 500) noteFailure()
         if (modern?.ok == true) return withContext(Dispatchers.Default) {
             val page = parsePage(modern.body)
-            if (options.wheelchair) page.copy(trips = page.trips.filter { it.rides.all { ride -> ride.wheelchairAccessible } })
-            else page
+            val trips = page.trips.filter(options::accepts)
+            page.copy(trips = trips, status = if (trips.isEmpty()) TransitQueryStatus.NO_RESULTS else TransitQueryStatus.OK)
         }
-        if (cursor != null || options != TransitOptions()) throw KiteError.http(modern?.code ?: 503)
-        val legacy = Http.get(legacyUrl, headers, client)
+        if (cursor != null || options != TransitOptions() || modern?.code !in setOf(404, 405, 410)) {
+            throw KiteError.http(modern?.code ?: 503)
+        }
+        val legacy = Http.get(legacyUrl, headers, planClient)
+        if (legacy.code >= 500) noteFailure()
         if (!legacy.ok) throw KiteError.http(legacy.code)
-        return withContext(Dispatchers.Default) { TransitPage(parse(legacy.body)) }
+        return withContext(Dispatchers.Default) { TransitPage(parse(legacy.body), provider = provider) }
     }
 
-    suspend fun selectedDeparture(departure: Departure): TransitTrip? {
+    suspend fun fetchTripLeg(tripId: String): TransitLeg? {
+        val response = Http.getOrNull("$base/api/v6/trip?tripId=${urlEnc(tripId)}&withScheduledSkippedStops=true",
+            headers, refreshClient)?.takeIf { it.ok } ?: return null
+        return withContext(Dispatchers.Default) {
+            val row = Json.obj(response.body)?.get("legs").asMaps()?.firstOrNull { it["tripId"] == tripId }
+                ?: Json.obj(response.body)?.get("legs").asMaps()?.firstOrNull()
+                ?: return@withContext null
+            leg(row).takeIf { !it.isWalk && it.calls.size >= 2 }
+        }
+    }
+
+    suspend fun selectedDeparture(departure: Transitous.Departure): TransitTrip? {
         val id = departure.tripId ?: return null
         val response = Http.getOrNull("$base/api/v6/trip?tripId=${urlEnc(id)}&withScheduledSkippedStops=true",
             headers, refreshClient)?.takeIf { it.ok } ?: return null
@@ -204,7 +313,7 @@ object Transitous {
             val row = Json.obj(response.body)?.get("legs").asMaps()?.firstOrNull { it["tripId"] == id }
                 ?: return@withContext null
             val ride = leg(row).takeIf { !it.isWalk && it.path.size >= 2 } ?: return@withContext null
-            TransitTrip(ride.depart, ride.arrive, ride.durationSeconds, 0, listOf(ride), id = "departure:$id")
+            TransitTrip(ride.depart, ride.arrive, ride.durationSeconds, 0, listOf(ride), id = "departure:$id", provider = provider)
         }
     }
 
@@ -223,9 +332,15 @@ object Transitous {
                 trip.fares else emptyList()
             var rideIndex = 0
             val legs = current.legs.map { leg ->
-                if (leg.isWalk) leg else leg.copy(operator = trip.rides[rideIndex++].operator ?: leg.operator)
+                if (leg.isWalk) leg else {
+                    val previous = trip.rides[rideIndex++]
+                    leg.copy(operator = previous.operator ?: leg.operator, obehyTripId = previous.obehyTripId,
+                        obehyServiceDate = previous.obehyServiceDate, obehyRouteId = previous.obehyRouteId,
+                        hasComposition = previous.hasComposition, vehicleId = previous.vehicleId,
+                        notices = (leg.notices + previous.notices).distinct())
+                }
             }
-            current.copy(id = trip.id, itineraryId = current.itineraryId ?: id, fares = fares, legs = legs)
+            current.copy(id = trip.id, itineraryId = current.itineraryId ?: id, fares = fares, legs = legs, fallbackReason = trip.fallbackReason)
         }
     }
 
@@ -244,10 +359,10 @@ object Transitous {
         val id = leg.tripId ?: return@coroutineScope null
         val gps = async {
             val trip = mbtaTripId(id) ?: return@async null
-            val response = Http.getOrNull("https://api-v3.mbta.com/vehicles?filter%5Btrip%5D=${urlEnc(trip)}", headers, client)
+            val response = Http.getOrNull("https://api-v3.mbta.com/vehicles?filter%5Btrip%5D=${urlEnc(trip)}", headers, planClient)
             response?.takeIf { it.ok }?.let { parseMbtaVehicle(it.body, trip, System.currentTimeMillis()) }
         }
-        val response = Http.getOrNull("$base/api/v6/trip?tripId=${urlEnc(id)}&withScheduledSkippedStops=true", headers, client)
+        val response = Http.getOrNull("$base/api/v6/trip?tripId=${urlEnc(id)}&withScheduledSkippedStops=true", headers, planClient)
         val data = response?.takeIf { it.ok }?.body
         val status = data?.let { withContext(Dispatchers.Default) { parseLive(it, leg, System.currentTimeMillis()) } }
         val vehicle = gps.await()
@@ -274,7 +389,7 @@ object Transitous {
         val earlier = java.time.Instant.ofEpochMilli(now - 45_000).toString()
         val later = java.time.Instant.ofEpochMilli(now + 45_000).toString()
         val response = Http.getOrNull("$base/api/v6/map/trips?min=${b.s.plain()},${b.w.plain()}&max=${b.n.plain()},${b.e.plain()}" +
-            "&zoom=14&precision=5&startTime=${urlEnc(earlier)}&endTime=${urlEnc(later)}", headers, client)
+            "&zoom=14&precision=5&startTime=${urlEnc(earlier)}&endTime=${urlEnc(later)}", headers, planClient)
         response?.takeIf { it.ok }?.let { parseMapSegment(it.body, leg.tripId, now) }
     }
 
@@ -326,13 +441,11 @@ object Transitous {
         return Geo.point(leg.path, from.along + fraction * (to.along - from.along), distances)
     }
 
-    internal data class VehicleReport(val at: LatLng, val occupancy: String?)
-
     // Transitous prefixes GTFS trip IDs with the service date, time and feed ID.
     private fun mbtaTripId(id: String): String? =
         Regex("""^\d{8}_\d{2,3}:\d{2}_us-ma-MBTA_(.+)$""").matchEntire(id)?.groupValues?.get(1)
 
-    internal fun parseMbtaVehicle(data: ByteArray, tripId: String, now: Long): VehicleReport? =
+    internal fun parseMbtaVehicle(data: ByteArray, tripId: String, now: Long): Transitous.VehicleReport? =
         Json.obj(data)?.get("data").asMaps().orEmpty().firstNotNullOfOrNull { vehicle ->
             val trip = vehicle["relationships"].asMap()?.get("trip").asMap()?.get("data").asMap()
             if (trip?.get("id") != tripId) return@firstNotNullOfOrNull null
@@ -351,49 +464,204 @@ object Transitous {
                 "NOT_ACCEPTING_PASSENGERS" -> "Not accepting passengers"
                 else -> null
             }
-            VehicleReport(LatLng(lat, lng), occupancy)
+            Transitous.VehicleReport(LatLng(lat, lng), occupancy)
         }
 
-    data class Departure(
-        val line: String, val mode: String, val color: Long?, val textColor: Long?, val headsign: String,
-        val time: Long, val delayMinutes: Int?, val tripId: String? = null, val platform: String? = null,
-        val stopName: String? = null,
-    ) {
-        val vehicle get() = TransitLeg.Vehicle.of(mode)
-    }
-
-    data class Board(val stop: String, val departures: List<Departure>, val stopId: String? = null)
-
-    data class Stop(
-        val id: String, val parentId: String?, val name: String, val at: LatLng,
-        val vehicles: Set<TransitLeg.Vehicle> = emptySet(), val importance: Double = 0.0,
-    ) {
-        val vehicle: TransitLeg.Vehicle? get() = vehicles.singleOrNull()
-        fun asPlace(grouped: Boolean = false) = Place(
-            if (grouped) TransitMapStop.STATION_PREFIX + (parentId ?: id) else TransitMapStop.PLATFORM_PREFIX + id,
-            name, at, "transitous",
-            category = vehicle?.let(TransitMapStop::category) ?: "Transit stop")
-    }
-
-    fun mapStopPlaces(stops: List<Stop>): List<Place> {
-        // Some rail feeds publish every track at the station's center. A single marker
-        // there represents the station. Stops with separate coordinates stay tappable.
-        return stops.groupBy { it.at }.values.flatMap { at ->
-            val sharedTracks = at.filter { it.vehicle == TransitLeg.Vehicle.TRAIN && it.parentId != null }
-                .groupBy { it.parentId }
-                .values.filter { it.size > 1 }
-            val sharedIds = sharedTracks.flatten().mapTo(HashSet()) { it.id }
-            at.filterNot { it.id in sharedIds }.map { it.asPlace() } +
-                sharedTracks.map { it.first().asPlace(grouped = true) }
-        }.distinctBy { it.id }
-    }
-
-    private data class CachedStops(val atMs: Long, val list: List<Stop>)
+    private data class CachedStops(val atMs: Long, val list: List<Transitous.Stop>)
     private val stopCache = object : LinkedHashMap<String, CachedStops>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedStops>?) = size > 16
     }
 
-    suspend fun stops(box: Box, grouped: Boolean = false): List<Stop>? {
+    private data class CachedNetworkLines(val atMs: Long, val list: List<Transitous.MapLine>)
+    private val mapLinesCache = object : LinkedHashMap<String, CachedNetworkLines>(12, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedNetworkLines>?) = size > 12
+    }
+
+    private data class CachedLiveVehicles(val atMs: Long, val list: List<ObehyVehicle>)
+    private val mapVehiclesCache = object : LinkedHashMap<String, CachedLiveVehicles>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLiveVehicles>?) = size > 8
+    }
+
+    /**
+     * Publiť-style colored network lines in [box] from MOTIS `/api/v6/map/trips` (deduplicated by hop & color,
+     * with mode-colored fallback matching Publiť: red trams, blue buses, green trolleybuses, orange rail, teal metro).
+     */
+    suspend fun mapNetworkLines(box: Box, zoom: Int): List<Transitous.MapLine>? {
+        val z = zoom.coerceIn(10, 16)
+        val step = if (z >= 13) 0.01 else 0.04
+        val q = { v: Double -> (kotlin.math.round(v / step) * step).plain() }
+        val key = "${q(box.s)},${q(box.w)},${q(box.n)},${q(box.e)}:$z"
+        val now = System.currentTimeMillis()
+        synchronized(mapLinesCache) {
+            mapLinesCache[key]?.takeIf { now - it.atMs <= 30_000L }?.let { return it.list }
+        }
+        val windowMinutes = when {
+            z >= 14 -> 6L
+            z >= 12 -> 14L
+            else -> 22L
+        }
+        val start = java.time.Instant.ofEpochMilli(now - 2 * 60_000L).toString()
+        val end = java.time.Instant.ofEpochMilli(now + windowMinutes * 60_000L).toString()
+        val precision = if (z >= 14) 5 else 4
+        val scale = if (precision == 5) 1e5 else 1e4
+        val args = "min=${box.s.plain()},${box.w.plain()}&max=${box.n.plain()},${box.e.plain()}" +
+            "&zoom=$z&precision=$precision&startTime=${urlEnc(start)}&endTime=${urlEnc(end)}"
+        val r = withContext(Dispatchers.IO) {
+            Http.getOrNull("$base/api/v6/map/trips?$args", headers, planClient)?.takeIf { it.ok }
+                ?: Http.getOrNull("$base/api/v1/map/trips?$args", headers, planClient)?.takeIf { it.ok }
+        } ?: return null
+        return withContext(Dispatchers.Default) {
+            val segments = Json.parse(r.body).asMaps().orEmpty()
+            val out = LinkedHashMap<String, Transitous.MapLine>(minOf(segments.size, 1200))
+            for (seg in segments) {
+                val mode = (seg["mode"] as? String)?.trim()?.uppercase().orEmpty()
+                if (mode.isEmpty() || mode == "AIRPLANE" || mode == "WALK") continue
+                val rawPoly = seg["polyline"] as? String ?: continue
+                val pts = Geo.decodePolyline(rawPoly, scale).filter { it.isWebMercatorCoordinate() }
+                if (pts.size < 2) continue
+                val vehicle = TransitLeg.Vehicle.of(mode)
+                // Drop straight-line hops across a city without real track geometry (Publiť's isStrayStraight).
+                if (pts.size <= 2 && (vehicle == TransitLeg.Vehicle.BUS || vehicle == TransitLeg.Vehicle.TRAM || vehicle == TransitLeg.Vehicle.TROLLEYBUS)) {
+                    if (pts.first().distanceTo(pts.last()) > 2_500.0) continue
+                }
+                if (pts.size <= 2 && pts.first().distanceTo(pts.last()) > 120_000.0) continue
+                val feedColor = Transitous.hex(seg["routeColor"])?.let { String.format("#%06X", it and 0xFFFFFF) }
+                val colorHex = feedColor ?: TransitColors.baseModeHex(mode, vehicle)
+                val trips = seg["trips"].asMaps().orEmpty()
+                val lineName = trips.firstNotNullOfOrNull { t ->
+                    (t["routeShortName"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: (t["displayName"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                }
+                val fromId = seg["from"].asMap()?.get("stopId") as? String ?: "${pts.first().lat.plain()},${pts.first().lng.plain()}"
+                val toId = seg["to"].asMap()?.get("stopId") as? String ?: "${pts.last().lat.plain()},${pts.last().lng.plain()}"
+                val hopKey = if (pts.size <= 2) {
+                    if (fromId <= toId) "$fromId-$toId|$colorHex|$mode" else "$toId-$fromId|$colorHex|$mode"
+                } else {
+                    "$fromId>$toId|$colorHex|$mode"
+                }
+                val existing = out[hopKey]
+                if (existing == null) {
+                    out[hopKey] = Transitous.MapLine(hopKey, mode, colorHex, pts, lineName)
+                    if (out.size >= 1400) break
+                } else if (existing.line.isNullOrBlank() && !lineName.isNullOrBlank()) {
+                    out[hopKey] = existing.copy(line = lineName)
+                }
+            }
+            // Sort drawing order: buses at bottom, trams, metro, trains on top.
+            out.values.sortedBy {
+                when (TransitLeg.Vehicle.of(it.mode)) {
+                    TransitLeg.Vehicle.BUS -> 0
+                    TransitLeg.Vehicle.TROLLEYBUS -> 1
+                    TransitLeg.Vehicle.FERRY, TransitLeg.Vehicle.OTHER -> 2
+                    TransitLeg.Vehicle.TRAM -> 3
+                    TransitLeg.Vehicle.METRO -> 4
+                    TransitLeg.Vehicle.TRAIN -> 5
+                    TransitLeg.Vehicle.WALK -> 0
+                }
+            }
+        }.also { parsed ->
+            synchronized(mapLinesCache) { mapLinesCache[key] = CachedNetworkLines(System.currentTimeMillis(), parsed) }
+        }
+    }
+
+    /**
+     * Publiť-style live & timetable-interpolated vehicles from MOTIS `/api/v6/map/trips`
+     * for global coverage (Transitous) and automatic fallback in `BOTH` mode outside Czechia
+     * or when Oběhy.cz returns empty / is rate-limited.
+     */
+    suspend fun mapLiveVehicles(box: Box, zoom: Int): List<ObehyVehicle>? {
+        val z = zoom.coerceIn(10, 17)
+        val step = if (z >= 14) 0.008 else 0.025
+        val q = { v: Double -> (kotlin.math.round(v / step) * step).plain() }
+        val key = "${q(box.s)},${q(box.w)},${q(box.n)},${q(box.e)}:$z"
+        val now = System.currentTimeMillis()
+        synchronized(mapVehiclesCache) {
+            mapVehiclesCache[key]?.takeIf { now - it.atMs <= 4_000L }?.let { return it.list }
+        }
+        val start = java.time.Instant.ofEpochMilli(now - 90_000L).toString()
+        val end = java.time.Instant.ofEpochMilli(now + 90_000L).toString()
+        val precision = if (z >= 14) 5 else 4
+        val scale = if (precision == 5) 1e5 else 1e4
+        val args = "min=${box.s.plain()},${box.w.plain()}&max=${box.n.plain()},${box.e.plain()}" +
+            "&zoom=$z&precision=$precision&startTime=${urlEnc(start)}&endTime=${urlEnc(end)}"
+        val r = withContext(Dispatchers.IO) {
+            Http.getOrNull("$base/api/v6/map/trips?$args", headers, planClient)?.takeIf { it.ok }
+                ?: Http.getOrNull("$base/api/v1/map/trips?$args", headers, planClient)?.takeIf { it.ok }
+        } ?: return null
+        return withContext(Dispatchers.Default) {
+            val segments = Json.parse(r.body).asMaps().orEmpty()
+            val out = LinkedHashMap<String, ObehyVehicle>(minOf(segments.size, 320))
+            for (seg in segments) {
+                val mode = (seg["mode"] as? String)?.trim()?.uppercase().orEmpty()
+                if (mode.isEmpty() || mode == "AIRPLANE" || mode == "WALK") continue
+                val dep = date(seg["departure"]) ?: continue
+                val arr = date(seg["arrival"]) ?: continue
+                if (arr <= dep || now < dep - 15_000L || now > arr + 15_000L) continue
+                val rawPoly = seg["polyline"] as? String ?: continue
+                val pts = Geo.decodePolyline(rawPoly, scale).filter { it.isWebMercatorCoordinate() }
+                if (pts.size < 2) continue
+                val fraction = ((now - dep).toDouble() / (arr - dep).toDouble()).coerceIn(0.0, 1.0)
+                val (pos, bearing) = interpolateAlong(pts, fraction) ?: continue
+                if (pos.lat !in box.s..box.n || pos.lng !in box.w..box.e) continue
+                val realTime = seg["realTime"] as? Boolean ?: false
+                val schedDep = date(seg["scheduledDeparture"])
+                val delaySec = if (schedDep != null) ((dep - schedDep) / 1000L).toInt() else null
+                val trips = seg["trips"].asMaps().orEmpty()
+                val firstTrip = trips.firstOrNull()
+                val tripId = (firstTrip?.get("tripId") as? String)?.takeIf { it.isNotBlank() }
+                val line = (firstTrip?.get("routeShortName") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: (firstTrip?.get("displayName") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                val headsign = (firstTrip?.get("headsign") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: (seg["to"].asMap()?.get("name") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                val id = tripId ?: "motis:${provider.wire}:$mode:${line.orEmpty()}:${seg["from"].asMap()?.get("stopId")}:${dep}"
+                if (id !in out) {
+                    out[id] = ObehyVehicle(
+                        id = id,
+                        position = pos,
+                        bearing = bearing,
+                        reportedAt = now,
+                        line = line,
+                        mode = mode,
+                        tripId = tripId,
+                        serviceDate = null,
+                        headsign = headsign,
+                        delay = delaySec,
+                        source = if (realTime) "${provider.wire}-rt" else "${provider.wire}-tt",
+                    )
+                    if (out.size >= 360) break
+                }
+            }
+            out.values.toList()
+        }.also { parsed ->
+            synchronized(mapVehiclesCache) { mapVehiclesCache[key] = CachedLiveVehicles(System.currentTimeMillis(), parsed) }
+        }
+    }
+
+    private fun interpolateAlong(pts: List<LatLng>, fraction: Double): Pair<LatLng, Double?>? {
+        if (pts.size < 2) return null
+        val cum = DoubleArray(pts.size)
+        var total = 0.0
+        for (i in 1 until pts.size) {
+            total += pts[i - 1].distanceTo(pts[i])
+            cum[i] = total
+        }
+        if (total < 1.0) return pts.first() to null
+        val target = total * fraction.coerceIn(0.0, 1.0)
+        var segIdx = 0
+        for (i in 1 until pts.size) {
+            if (cum[i] >= target) { segIdx = i - 1; break }
+            segIdx = i - 1
+        }
+        val a = pts[segIdx]
+        val b = pts[(segIdx + 1).coerceAtMost(pts.lastIndex)]
+        val segLen = (cum[segIdx + 1] - cum[segIdx]).coerceAtLeast(1e-6)
+        val local = ((target - cum[segIdx]) / segLen).coerceIn(0.0, 1.0)
+        val pos = LatLng(a.lat + (b.lat - a.lat) * local, a.lng + (b.lng - a.lng) * local)
+        val bearing = Geo.bearing(a, b).takeIf { it.isFinite() }
+        return pos to bearing
+    }
+
+    suspend fun stops(box: Box, grouped: Boolean = false): List<Transitous.Stop>? {
         val q = { v: Double -> (kotlin.math.round(v / 0.005) * 0.005).plain() }
         val key = "${q(box.s)},${q(box.w)},${q(box.n)},${q(box.e)}:$grouped"
         val now = System.currentTimeMillis()
@@ -402,26 +670,26 @@ object Transitous {
         }
         val args = "min=${box.s.plain()},${box.w.plain()}&max=${box.n.plain()},${box.e.plain()}&grouped=$grouped"
         val r = withContext(Dispatchers.IO) {
-            Http.getOrNull("$base/api/v6/map/stops?$args", headers, client)?.takeIf { it.ok }
-                ?: Http.getOrNull("$base/api/v1/map/stops?$args", headers, client)?.takeIf { it.ok }
+            Http.getOrNull("$base/api/v6/map/stops?$args", headers, planClient)?.takeIf { it.ok }
+                ?: Http.getOrNull("$base/api/v1/map/stops?$args", headers, planClient)?.takeIf { it.ok }
         } ?: return null
         return withContext(Dispatchers.Default) {
             Json.parse(r.body).asMaps()?.mapNotNull { s ->
                 val id = s["stopId"] as? String ?: return@mapNotNull null
                 val at = point(s) ?: return@mapNotNull null
                 val modes = s["modes"].asList().orEmpty().mapNotNull { (it as? String)?.let(TransitLeg.Vehicle::of) }.toSet()
-                Stop(id, (s["parentId"] as? String)?.takeIf(String::isNotBlank), (s["name"] as? String).orEmpty(), at,
-                    modes, s["importance"].num() ?: 0.0)
+                Transitous.Stop(id, (s["parentId"] as? String)?.takeIf(String::isNotBlank), (s["name"] as? String).orEmpty(), at,
+                    modes, s["importance"].num() ?: 0.0, provider = provider)
             }
         }?.also { parsed ->
             synchronized(stopCache) { stopCache[key] = CachedStops(System.currentTimeMillis(), parsed) }
         }
     }
 
-    suspend fun nearbyDepartures(point: LatLng, radiusMeters: Int): List<Departure>? {
+    suspend fun nearbyDepartures(point: LatLng, radiusMeters: Int): List<Transitous.Departure>? {
         val coords = "${point.lat.plain()},${point.lng.plain()}"
         val response = Http.getOrNull("$base/api/v6/stoptimes?center=$coords&radius=$radiusMeters&exactRadius=true&n=40",
-            headers, client)?.takeIf { it.ok } ?: return null
+            headers, planClient)?.takeIf { it.ok } ?: return null
         return withContext(Dispatchers.Default) {
             parseStopTimes(response.body)
                 .distinctBy { listOf(it.tripId ?: it.line, it.headsign, it.stopName, it.time) }
@@ -430,9 +698,11 @@ object Transitous {
     }
 
     /** A map icon identifies one platform or a station and its own platforms. */
-    suspend fun departuresAtStop(place: Place, resolvedId: String? = null): Board? {
+    suspend fun departuresAtStop(
+        place: Place, resolvedId: String? = null,
+        timeMillis: Long? = null, arriveBy: Boolean = false, cursor: String? = null,
+    ): Transitous.Board? {
         val explicitPlatform = place.id.startsWith(TransitMapStop.PLATFORM_PREFIX)
-        val vehicle = TransitMapStop.vehicle(place)
         val station = TransitMapStop.isStation(place) || !explicitPlatform
         val directId = when {
             explicitPlatform -> place.id.removePrefix(TransitMapStop.PLATFORM_PREFIX)
@@ -458,44 +728,58 @@ object Transitous {
                 }
             }
         }
-        // Only apply strict mode filter upfront for explicit Transitous platforms or rail/metro/ferry;
-        // for Google/OSM/Mapbox "bus" or "tram" map pins, query all modes if ambiguous or fallback cleanly.
-        val modes = when {
-            !explicitPlatform && vehicle in setOf(TransitLeg.Vehicle.BUS, TransitLeg.Vehicle.TRAM) -> null
-            vehicle == TransitLeg.Vehicle.TRAIN -> "HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,SUBURBAN"
-            vehicle == TransitLeg.Vehicle.BUS -> "BUS,COACH,ODM,FLEX"
-            vehicle == TransitLeg.Vehicle.METRO -> "SUBWAY"
-            vehicle == TransitLeg.Vehicle.TRAM -> "TRAM,LIGHT_RAIL"
-            vehicle == TransitLeg.Vehicle.FERRY -> "FERRY"
-            else -> null
+        val pages = coroutineScope {
+            stopIds.map { id ->
+                async { stopTimesPage(id, n = 60, mode = null, stopName = place.name, exactStopId = id,
+                    vehicle = null, includeChildStops = station, timeMillis = timeMillis, arriveBy = arriveBy, cursor = cursor) }
+            }.mapNotNull { it.await() }
         }
+        if (pages.isEmpty()) return null
+        val rows = pages.flatMap { it.departures }
+        return Transitous.Board(place.name, rows.distinctBy { listOf(it.tripId ?: it.line, it.stopId, it.time) }.sortedBy { it.time },
+            stopIds.first(), provider = provider,
+            status = if (rows.isEmpty()) TransitQueryStatus.NO_RESULTS else TransitQueryStatus.OK,
+            nextCursor = pages.singleOrNull()?.next?.takeIf { stopIds.size == 1 }?.let { encodeProviderCursor(provider, it) },
+            isSharedBoard = station)
+    }
 
-        suspend fun fetchFor(ids: List<String>, modeParam: String?, strictVehicle: TransitLeg.Vehicle?): List<Departure> =
-            coroutineScope {
-                ids.map { id ->
-                    async {
-                        val args = "stopId=${urlEnc(id)}&n=60"
-                        val mode = modeParam?.let { "&mode=$it" }.orEmpty()
-                        val payload = Http.getOrNull("$base/api/v6/stoptimes?$args$mode", headers, client)?.takeIf { it.ok }
-                            ?: Http.getOrNull("$base/api/v1/stoptimes?$args", headers, client)?.takeIf { it.ok }
-                            ?: return@async emptyList()
-                        parseStopTimes(payload.body, place.name, exactStopId = id, vehicle = strictVehicle, includeChildStops = station)
-                    }
-                }.flatMap { it.await() }
-            }
+    private data class StopPage(val departures: List<Transitous.Departure>, val next: String?)
 
-        var rows = fetchFor(stopIds, modes, vehicle.takeIf { explicitPlatform || modes != null })
-        // Fallback: if strict mode filter returned zero departures (common when a tram stop is tagged as bus stop on OSM/Google),
-        // retry unfiltered so every real departure at this stop appears with its true vehicle icon.
-        if (rows.isEmpty() && (modes != null || vehicle != null)) {
-            rows = fetchFor(stopIds, null, null)
+    suspend fun stopTimes(
+        stopId: String, n: Int = 60, mode: String? = null, stopName: String = "",
+        exactStopId: String? = null, vehicle: TransitLeg.Vehicle? = null, includeChildStops: Boolean = true,
+        timeMillis: Long? = null, arriveBy: Boolean = false, cursor: String? = null,
+    ): List<Transitous.Departure> = stopTimesPage(stopId, n, mode, stopName, exactStopId, vehicle, includeChildStops,
+        timeMillis, arriveBy, cursor)?.departures.orEmpty()
+
+    private suspend fun stopTimesPage(
+        stopId: String, n: Int, mode: String?, stopName: String, exactStopId: String?, vehicle: TransitLeg.Vehicle?,
+        includeChildStops: Boolean, timeMillis: Long?, arriveBy: Boolean, cursor: String?,
+    ): StopPage? {
+        val scope = if (!includeChildStops) "&radius=1&exactRadius=true" else ""
+        val args = "stopId=${urlEnc(stopId)}&n=$n$scope${mode?.let { "&mode=$it" }.orEmpty()}${timeSuffix(timeMillis, arriveBy, cursor)}"
+        val modern = Http.getOrNull("$base/api/v6/stoptimes?$args", headers, planClient)
+        val payload = modern?.takeIf { it.ok } ?: if (cursor == null && !arriveBy && modern?.code in setOf(404, 405, 410)) {
+            Http.getOrNull("$base/api/v1/stoptimes?$args", headers, planClient)?.takeIf { it.ok }
+        } else null
+        if (payload == null) {
+            if (modern == null || modern.code == 429 || modern.code >= 500) noteFailure()
+            return null
         }
         return withContext(Dispatchers.Default) {
-            Board(place.name, rows.distinctBy { Triple(it.line, it.headsign, it.time) }.sortedBy { it.time }, stopIds.first())
+            val rows = parseStopTimes(payload.body, stopName, exactStopId, vehicle, includeChildStops, arrivals = arriveBy)
+            val next = (Json.obj(payload.body)?.get("nextPageCursor") as? String)?.takeIf(String::isNotBlank)
+            StopPage(rows, next)
         }
     }
 
-    internal fun matchMapStop(place: Place, candidates: List<Stop>): Stop? {
+    private fun timeSuffix(timeMillis: Long?, arriveBy: Boolean, cursor: String?): String = buildString {
+        if (timeMillis != null) append("&time=" + Instant.ofEpochMilli(timeMillis).toString())
+        if (arriveBy) append("&arriveBy=true&direction=LATER")
+        if (cursor != null) append("&pageCursor=${urlEnc(cursor)}")
+    }
+
+    internal fun matchMapStop(place: Place, candidates: List<Transitous.Stop>): Transitous.Stop? {
         val vehicle = TransitMapStop.vehicle(place)
         val station = TransitMapStop.isStation(place)
         val name = TransitMapStop.nameKey(place.name)
@@ -514,7 +798,7 @@ object Transitous {
                 }
                 (stop to difference)
             }.filter { (stop, difference) -> difference < 3 && stop.at.distanceTo(place.location) <= 160.0 }
-            .minWithOrNull(compareBy<Pair<Stop, Int>> { it.second }
+            .minWithOrNull(compareBy<Pair<Transitous.Stop, Int>> { it.second }
                 .thenBy { if (station) 0.0 else it.first.at.distanceTo(place.location) }
                 .thenBy { if (vehicle != null && vehicle in it.first.vehicles) 0 else 1 }
                 .thenBy { if (station) -it.first.importance else 0.0 }
@@ -523,7 +807,7 @@ object Transitous {
     }
 
     /** Query the selected station directly, or find the nearest one for a place from another map. */
-    suspend fun departures(point: LatLng, radius: Double = 150.0, stopId: String? = null, stopName: String = ""): Board? {
+    suspend fun departures(point: LatLng, radius: Double = 150.0, stopId: String? = null, stopName: String = ""): Transitous.Board? {
         val nearest = if (stopId != null) emptyList() else stops(OutdoorData.bounds(point, radius)).orEmpty()
             .sortedBy { it.at.distanceTo(point) }
         val wanted = Place.fold(stopName.trim())
@@ -537,72 +821,47 @@ object Transitous {
                 it.name == name || wanted.isBlank() && it.at.distanceTo(point) - distance < 25
             }).map { it.parentId ?: it.id }.distinct().take(4)
         }
-        val all = mutableListOf<Departure>()
+        val all = mutableListOf<Transitous.Departure>()
         for (id in ids) {
             val args = "stopId=${urlEnc(id)}&n=30"
-            val d = Http.getOrNull("$base/api/v6/stoptimes?$args", headers, client)?.takeIf { it.ok }
-                ?: Http.getOrNull("$base/api/v5/stoptimes?$args", headers, client)?.takeIf { it.ok }
-                ?: Http.getOrNull("$base/api/v1/stoptimes?$args", headers, client)?.takeIf { it.ok } ?: continue
+            val d = Http.getOrNull("$base/api/v6/stoptimes?$args", headers, planClient)?.takeIf { it.ok }
+                ?: Http.getOrNull("$base/api/v5/stoptimes?$args", headers, planClient)?.takeIf { it.ok }
+                ?: Http.getOrNull("$base/api/v1/stoptimes?$args", headers, planClient)?.takeIf { it.ok } ?: continue
             all += parseStopTimes(d.body, name)
         }
         if (all.isEmpty()) return null
         val seen = HashSet<String>()
-        return Board(name, all.sortedBy { it.time }.filter { seen.add("${it.line}|${it.headsign}|${it.time}") })
+        return Transitous.Board(name, all.sortedBy { it.time }.filter { seen.add("${it.line}|${it.headsign}|${it.time}") }, provider = provider)
     }
 
     fun parseStopTimes(data: ByteArray, stopName: String = "", exactStopId: String? = null,
-                       vehicle: TransitLeg.Vehicle? = null, includeChildStops: Boolean = true): List<Departure> {
+                       vehicle: TransitLeg.Vehicle? = null, includeChildStops: Boolean = true,
+                       arrivals: Boolean = false): List<Transitous.Departure> {
         val list = Json.obj(data)?.get("stopTimes").asMaps() ?: return emptyList()
         return list.mapNotNull { st ->
             val place = st["place"].asMap() ?: emptyMap()
-            if (exactStopId != null && place["stopId"] != exactStopId && !(includeChildStops && place["parentId"] == exactStopId))
+            // Strict exact-stop filter: a platform board must never leak sibling platforms
+            // (such as U Bystřičky's :1 and :2 poles) before any deduplication or merging.
+            if (exactStopId != null && !includeChildStops && place["stopId"] != exactStopId)
                 return@mapNotNull null
-            val mode = st["mode"] as? String ?: ""
+            if (exactStopId != null && includeChildStops && place["stopId"] != exactStopId && place["parentId"] != exactStopId)
+                return@mapNotNull null
+            val mode = passengerMode(st)
             if (vehicle != null && TransitLeg.Vehicle.of(mode) != vehicle) return@mapNotNull null
             if (st["tripCancelled"] == true || place["cancelled"] == true) return@mapNotNull null
-            val time = date(place["departure"]) ?: return@mapNotNull null
+            val time = date(place[if (arrivals) "arrival" else "departure"]) ?: return@mapNotNull null
             var delay: Int? = null
-            if (st["realTime"] == true) date(place["scheduledDeparture"])?.let { delay = ((time - it) / 60_000.0).roundToInt() }
+            if (st["realTime"] == true) date(place[if (arrivals) "scheduledArrival" else "scheduledDeparture"])?.let { delay = ((time - it) / 60_000.0).roundToInt() }
             val line = listOf(st["routeShortName"], st["displayName"], st["routeLongName"]).mapNotNull { (it as? String)?.trim() }.firstOrNull { it.isNotEmpty() } ?: ""
             val name = (place["name"] as? String)?.takeIf(String::isNotBlank) ?: stopName
-            val end = st["tripTo"].asMap()?.get("name") as? String
-            if (end != null && (end == stopName || end == name)) return@mapNotNull null
-            var headsign = st["headsign"] as? String ?: ""
+            val end = st[if (arrivals) "tripFrom" else "tripTo"].asMap()?.get("name") as? String
+            if (!arrivals && end != null && (end == stopName || end == name)) return@mapNotNull null
+            var headsign = if (arrivals) end.orEmpty() else st["headsign"] as? String ?: ""
             if (!end.isNullOrEmpty() && (headsign.isEmpty() || headsign == stopName)) headsign = end
-            Departure(line, mode, hex(st["routeColor"]), hex(st["routeTextColor"]), headsign, time, delay,
-                st["tripId"] as? String, (place["track"] ?: place["scheduledTrack"]) as? String, name.takeIf(String::isNotBlank))
-        }
-    }
-
-    /** A stretch of metro or rail track with its lines' color, for the transit map layer. */
-    data class Line(val points: List<LatLng>, val color: Long, val metro: Boolean, val names: List<String>)
-
-    /** How the last [lines] request went, for the build's log. */
-    @Volatile var linesNote = ""
-
-    private data class CachedLines(val atMs: Long, val list: List<Line>)
-    private val lineCache = object : LinkedHashMap<String, CachedLines>(12, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLines>?) = size > 12
-    }
-
-    suspend fun lines(south: Double, west: Double, north: Double, east: Double, zoom: Int): List<Line>? {
-        val q = { v: Double -> (kotlin.math.round(v / 0.02) * 0.02).plain() }
-        val key = "${q(south)},${q(west)},${q(north)},${q(east)}:$zoom"
-        val now = System.currentTimeMillis()
-        synchronized(lineCache) {
-            lineCache[key]?.takeIf { now - it.atMs <= 10 * 60_000L }?.let { return it.list }
-        }
-        val started = System.currentTimeMillis()
-        val r = withContext(Dispatchers.IO) {
-            try { Http.get("$base/api/experimental/map/routes?min=${south.plain()},${west.plain()}&max=${north.plain()},${east.plain()}&zoom=$zoom", headers, client) }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { linesNote = "${e.javaClass.simpleName}: ${e.message} after ${System.currentTimeMillis() - started} ms"; null }
-        } ?: return null
-        linesNote = "HTTP ${r.code}, ${r.body.size} bytes in ${System.currentTimeMillis() - started} ms" +
-            if (r.code != 200) ": " + r.text.take(120) else ""
-        if (r.code != 200) return null
-        return withContext(Dispatchers.Default) { parseLines(r.body) }.also { parsed ->
-            synchronized(lineCache) { lineCache[key] = CachedLines(System.currentTimeMillis(), parsed) }
+            Transitous.Departure(line, mode, hex(st["routeColor"]), hex(st["routeTextColor"]), headsign, time, delay,
+                st["tripId"] as? String, (place["track"] ?: place["scheduledTrack"]) as? String, name.takeIf(String::isNotBlank),
+                provider = provider, stopId = place["stopId"] as? String, sequence = st["sequence"].int(),
+                realtimeKind = if (st["realTime"] == true) TransitRealtimeKind.ESTIMATED else TransitRealtimeKind.SCHEDULED)
         }
     }
 
@@ -624,11 +883,11 @@ object Transitous {
         if (start >= 0) add(points.subList(start, points.size))
     }
 
-    fun parseLines(data: ByteArray): List<Line> {
+    fun parseLines(data: ByteArray): List<Transitous.Line> {
         val root = Json.obj(data) ?: return emptyList()
         val routes = root["routes"].asMaps() ?: return emptyList()
         val polys = root["polylines"].asMaps() ?: return emptyList()
-        val out = mutableListOf<Line>()
+        val out = mutableListOf<Transitous.Line>()
         for (p in polys) {
             val rs = (p["routeIndexes"].asList() ?: emptyList()).mapNotNull { it.int()?.let { i -> routes.getOrNull(i) } }
             val rail = rs.filter { TransitLeg.Vehicle.of(it["mode"] as? String ?: "") in setOf(TransitLeg.Vehicle.METRO, TransitLeg.Vehicle.TRAM, TransitLeg.Vehicle.TRAIN) }
@@ -642,20 +901,49 @@ object Transitous {
             val line = Geo.decodePolyline(pts, 10.0.pow(precision))
             if (line.size < 2) continue
             if (!metro && Geo.length(line) / (line.size - 1) > 700) continue
-            out.add(Line(line, color ?: if (metro) 0x5F6368 else 0x8E8E93, metro, names.distinct().sorted()))
+            out.add(Transitous.Line(line, color ?: if (metro) 0x5F6368 else 0x8E8E93, metro, names.distinct().sorted()))
         }
         return out
+    }
+
+    /** How the last [lines] request went, for the build's log. */
+    @Volatile var linesNote = ""
+
+    private data class CachedLines(val atMs: Long, val list: List<Transitous.Line>)
+    private val lineCache = object : LinkedHashMap<String, CachedLines>(12, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLines>?) = size > 12
+    }
+
+    suspend fun lines(south: Double, west: Double, north: Double, east: Double, zoom: Int): List<Transitous.Line>? {
+        val q = { v: Double -> (kotlin.math.round(v / 0.02) * 0.02).plain() }
+        val key = "${q(south)},${q(west)},${q(north)},${q(east)}:$zoom"
+        val now = System.currentTimeMillis()
+        synchronized(lineCache) {
+            lineCache[key]?.takeIf { now - it.atMs <= 10 * 60_000L }?.let { return it.list }
+        }
+        val started = System.currentTimeMillis()
+        val r = withContext(Dispatchers.IO) {
+            try { Http.get("$base/api/experimental/map/routes?min=${south.plain()},${west.plain()}&max=${north.plain()},${east.plain()}&zoom=$zoom", headers, planClient) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { linesNote = "${e.javaClass.simpleName}: ${e.message} after ${System.currentTimeMillis() - started} ms"; null }
+        } ?: return null
+        linesNote = "HTTP ${r.code}, ${r.body.size} bytes in ${System.currentTimeMillis() - started} ms" +
+            if (r.code != 200) ": " + r.text.take(120) else ""
+        if (r.code != 200) return null
+        return withContext(Dispatchers.Default) { parseLines(r.body) }.also { parsed ->
+            synchronized(lineCache) { lineCache[key] = CachedLines(System.currentTimeMillis(), parsed) }
+        }
     }
 
     fun parse(data: ByteArray): List<TransitTrip> = parsePage(data).trips
 
     internal fun parsePage(data: ByteArray): TransitPage {
-        val root = Json.obj(data) ?: return TransitPage(emptyList())
+        val root = Json.obj(data) ?: return TransitPage(emptyList(), provider = provider)
         val seen = HashSet<String>()
         val trips = root["itineraries"].asMaps().orEmpty().mapNotNull(::itinerary)
             .filter { seen.add(it.rides.joinToString(",") { r -> r.line } + "|${(it.depart ?: 0) / 1000}") }
         fun cursor(key: String) = (root[key] as? String)?.takeIf(String::isNotBlank)
-        return TransitPage(trips, cursor("previousPageCursor"), cursor("nextPageCursor"))
+        return TransitPage(trips, cursor("previousPageCursor"), cursor("nextPageCursor"), provider = provider)
     }
 
     private fun itinerary(it: Map<String, Any?>): TransitTrip? {
@@ -679,7 +967,7 @@ object Transitous {
             if (rides.isEmpty() || available.isEmpty()) null else TransitFareGroup(rides, available)
         }
         return TransitTrip(start, end, dur, transfers, legs,
-            itineraryId = ((it["id"] ?: it["itineraryId"]) as? String)?.takeIf(String::isNotBlank), fares = fares)
+            itineraryId = ((it["id"] ?: it["itineraryId"]) as? String)?.takeIf(String::isNotBlank), fares = fares, provider = provider)
     }
 
     private fun fareChoices(raw: Any?): List<TransitFare> = raw.asMaps().orEmpty().mapNotNull { product ->
@@ -698,8 +986,15 @@ object Transitous {
         return value.takeIf { uri.scheme?.lowercase() in setOf("https", "http") && uri.host != null && uri.userInfo == null }
     }
 
+    // Current MOTIS accepts trolleybuses under BUS. Extended GTFS type 800 identifies a trolleybus.
+    private fun passengerMode(row: Map<String, Any?>): String {
+        val mode = row["mode"] as? String ?: return ""
+        val routeType = row["routeType"].int()
+        return if (mode == "BUS" && routeType != null && routeType in 800..899) "TROLLEYBUS" else mode
+    }
+
     private fun leg(l: Map<String, Any?>): TransitLeg {
-        val mode = l["mode"] as? String ?: ""
+        val mode = passengerMode(l)
         val from = l["from"].asMap() ?: emptyMap()
         val to = l["to"].asMap() ?: emptyMap()
         val start = date(l["startTime"])
@@ -713,6 +1008,7 @@ object Transitous {
             val b = point(to)
             if (a != null && b != null) out.path = listOf(a, b)
         }
+        out.provider = provider
         if (out.isWalk) {
             if (out.distanceMeters == 0.0) out.distanceMeters = Geo.length(out.path)
             out.walkSteps = walkSteps(l["steps"].asMaps().orEmpty(), out.path)
@@ -735,6 +1031,8 @@ object Transitous {
         out.scheduledDeparture = date(l["scheduledStartTime"])
         out.scheduledArrival = date(l["scheduledEndTime"])
         out.cancelled = l["cancelled"] == true
+        out.continuesFromPrevious = l["interlineWithPreviousLeg"] == true
+        out.realtimeKind = if (l["realTime"] == true) TransitRealtimeKind.ESTIMATED else TransitRealtimeKind.SCHEDULED
         val stops = listOf(from) + intermediate + listOf(to)
         val realTime = l["realTime"] == true
         out.calls = stops.mapNotNull { stop ->
@@ -888,4 +1186,159 @@ object Transitous {
             try { Instant.parse(s).toEpochMilli() } catch (e2: Exception) { null }
         }
     }
+
+    companion object {
+        /** How long a provider stays skipped after a network or 5xx failure. */
+        internal const val FAILURE_COOLDOWN_MS = 15_000L
+    }
+}
+
+val TransitousClient = MotisClient("https://api.transitous.org", TransitProviderId.TRANSITOUS, null)
+val ObehyMotisClient = MotisClient("https://motis.obehy.cz", TransitProviderId.OBEHY_MOTIS, "Europe/Prague")
+
+/**
+ * Public transit directions from Transitous (transitous.org), keyless, with live delays where
+ * agencies send them. A thin compatibility facade over [TransitousClient]: every method keeps its
+ * old signature so all callers and tests keep compiling while other servers route through
+ * [MotisClient] directly.
+ */
+object Transitous {
+    const val base = "https://api.transitous.org"
+
+    internal data class VehicleReport(val at: LatLng, val occupancy: String?)
+
+    data class Departure(
+        val line: String, val mode: String, val color: Long?, val textColor: Long?, val headsign: String,
+        val time: Long, val delayMinutes: Int?, val tripId: String? = null, val platform: String? = null,
+        val stopName: String? = null,
+        val provider: TransitProviderId = TransitProviderId.TRANSITOUS,
+        val obehyTripId: String? = null, val serviceDate: String? = null, val routeId: String? = null,
+        val stopId: String? = null, val sequence: Int? = null,
+        val realtimeKind: TransitRealtimeKind = TransitRealtimeKind.SCHEDULED,
+        val stale: Boolean = false, val cancelled: Boolean = false, val stepFree: String? = null,
+        val alertIds: List<String> = emptyList(), val vehicleId: String? = null,
+    ) {
+        val vehicle get() = TransitLeg.Vehicle.of(mode)
+    }
+
+    data class Board(
+        val stop: String, val departures: List<Departure>, val stopId: String? = null,
+        val provider: TransitProviderId = TransitProviderId.TRANSITOUS,
+        val fallbackReason: String? = null,
+        val status: TransitQueryStatus = TransitQueryStatus.OK,
+        val nextCursor: String? = null,
+        val generatedAt: Long = System.currentTimeMillis(),
+        val isSharedBoard: Boolean = false,
+    )
+
+    data class Stop(
+        val id: String, val parentId: String?, val name: String, val at: LatLng,
+        val vehicles: Set<TransitLeg.Vehicle> = emptySet(), val importance: Double = 0.0,
+        val provider: TransitProviderId = TransitProviderId.TRANSITOUS,
+    ) {
+        val vehicle: TransitLeg.Vehicle? get() = vehicles.singleOrNull()
+        fun asPlace(grouped: Boolean = false) = Place(
+            if (grouped) TransitMapStop.STATION_PREFIX + (parentId ?: id) else TransitMapStop.PLATFORM_PREFIX + id,
+            name, at, provider.wire,
+            category = vehicle?.let(TransitMapStop::category) ?: "Transit stop")
+    }
+
+    /** A stretch of metro or rail track with its lines' color, for the transit map layer. */
+    data class Line(val points: List<LatLng>, val color: Long, val metro: Boolean, val names: List<String>)
+
+    /** A colored transit network line segment from MOTIS `/map/trips` (Publiť-style). */
+    data class MapLine(val id: String, val mode: String, val colorHex: String, val points: List<LatLng>, val line: String? = null)
+
+    fun planURL(from: LatLng, to: LatLng, max: Int = 5, timeMillis: Long? = null, arriveBy: Boolean = false): String =
+        TransitousClient.planURL(from, to, max, timeMillis, arriveBy)
+
+    suspend fun plan(
+        from: LatLng, to: LatLng, timeMillis: Long? = null, arriveBy: Boolean = false,
+        options: TransitOptions = TransitOptions(),
+        cursor: String? = null,
+    ): TransitPage = TransitousClient.plan(from, to, timeMillis, arriveBy, options, cursor)
+
+    suspend fun selectedDeparture(departure: Departure): TransitTrip? = TransitousClient.selectedDeparture(departure)
+
+    suspend fun refresh(trip: TransitTrip): TransitTrip? = TransitousClient.refresh(trip)
+
+    suspend fun localDeparture(leg: TransitLeg): TransitCall? = TransitousClient.localDeparture(leg)
+
+    suspend fun live(leg: TransitLeg): TransitLive? = TransitousClient.live(leg)
+
+    fun timetablePosition(leg: TransitLeg, now: Long): LatLng? = TransitousClient.timetablePosition(leg, now)
+
+    internal fun parseMbtaVehicle(data: ByteArray, tripId: String, now: Long): VehicleReport? =
+        TransitousClient.parseMbtaVehicle(data, tripId, now)
+
+    internal fun parseMapSegment(data: ByteArray, tripId: String?, now: Long): LatLng? =
+        TransitousClient.parseMapSegment(data, tripId, now)
+
+    internal fun parseLive(data: ByteArray, selected: TransitLeg, now: Long): TransitLive? =
+        TransitousClient.parseLive(data, selected, now)
+
+    suspend fun stops(box: Box, grouped: Boolean = false): List<Stop>? = TransitousClient.stops(box, grouped)
+
+    suspend fun nearbyDepartures(point: LatLng, radiusMeters: Int): List<Departure>? =
+        TransitousClient.nearbyDepartures(point, radiusMeters)
+
+    suspend fun departuresAtStop(
+        place: Place, resolvedId: String? = null,
+        timeMillis: Long? = null, arriveBy: Boolean = false, cursor: String? = null,
+    ): Board? = TransitousClient.departuresAtStop(place, resolvedId, timeMillis, arriveBy, cursor)
+
+    suspend fun stopTimes(
+        stopId: String, n: Int = 60, mode: String? = null, stopName: String = "",
+        exactStopId: String? = null, vehicle: TransitLeg.Vehicle? = null, includeChildStops: Boolean = true,
+        timeMillis: Long? = null, arriveBy: Boolean = false, cursor: String? = null,
+    ): List<Departure> = TransitousClient.stopTimes(stopId, n, mode, stopName, exactStopId, vehicle, includeChildStops, timeMillis, arriveBy, cursor)
+
+    internal fun matchMapStop(place: Place, candidates: List<Stop>): Stop? =
+        TransitousClient.matchMapStop(place, candidates)
+
+    suspend fun departures(point: LatLng, radius: Double = 150.0, stopId: String? = null, stopName: String = ""): Board? =
+        TransitousClient.departures(point, radius, stopId, stopName)
+
+    fun parseStopTimes(data: ByteArray, stopName: String = "", exactStopId: String? = null,
+                       vehicle: TransitLeg.Vehicle? = null, includeChildStops: Boolean = true): List<Departure> =
+        TransitousClient.parseStopTimes(data, stopName, exactStopId, vehicle, includeChildStops)
+
+    fun mapStopPlaces(stops: List<Stop>): List<Place> {
+        // Some rail feeds publish every track at the station's center. A single marker
+        // there represents the station. Stops with separate coordinates stay tappable.
+        return stops.groupBy { it.at }.values.flatMap { at ->
+            val sharedTracks = at.filter { it.vehicle == TransitLeg.Vehicle.TRAIN && it.parentId != null }
+                .groupBy { it.parentId }
+                .values.filter { it.size > 1 }
+            val sharedIds = sharedTracks.flatten().mapTo(HashSet()) { it.id }
+            at.filterNot { it.id in sharedIds }.map { it.asPlace() } +
+                sharedTracks.map { it.first().asPlace(grouped = true) }
+        }.distinctBy { it.id }
+    }
+
+    var linesNote: String
+        get() = TransitousClient.linesNote
+        set(value) { TransitousClient.linesNote = value }
+
+    suspend fun lines(south: Double, west: Double, north: Double, east: Double, zoom: Int): List<Line>? =
+        TransitousClient.lines(south, west, north, east, zoom)
+
+    fun trackPieces(points: List<LatLng>, south: Double, west: Double, north: Double, east: Double): List<List<LatLng>> =
+        TransitousClient.trackPieces(points, south, west, north, east)
+
+    fun parseLines(data: ByteArray): List<Line> = TransitousClient.parseLines(data)
+
+    fun parse(data: ByteArray): List<TransitTrip> = TransitousClient.parse(data)
+
+    internal fun parsePage(data: ByteArray): TransitPage = TransitousClient.parsePage(data)
+
+    internal fun withoutRailSpikes(path: List<LatLng>, calls: List<TransitCall>): List<LatLng> =
+        TransitousClient.withoutRailSpikes(path, calls)
+
+    fun walkIsFaster(walkSeconds: Double, trips: List<TransitTrip>, at: Long, arriveBy: Boolean): Boolean =
+        TransitousClient.walkIsFaster(walkSeconds, trips, at, arriveBy)
+
+    fun hex(v: Any?): Long? = TransitousClient.hex(v)
+
+    fun date(v: Any?): Long? = TransitousClient.date(v)
 }

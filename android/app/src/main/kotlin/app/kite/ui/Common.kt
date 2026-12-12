@@ -90,6 +90,7 @@ fun BottomSheet(
     stablePeekContent: Boolean = false,
     acceptsInput: Boolean = true,
     onHeaderHeight: ((Dp) -> Unit)? = null,
+    onDragFraction: ((Float) -> Unit)? = null,
     floatingAbove: (@Composable () -> Unit)? = null,
     header: @Composable ColumnScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
@@ -118,6 +119,14 @@ fun BottomSheet(
     val canDismiss = onDismiss != null
     val low = if (canDismiss) 0f else lowestVisible
     val top = maxOf(lowestVisible, height(SheetDetent.FULL))
+    if (onDragFraction != null) {
+        val currentPx = if (dragging) target.coerceIn(low, top) else animated.value.coerceIn(0f, top)
+        val peekPx = height(SheetDetent.PEEK)
+        val halfPx = height(SheetDetent.HALF)
+        val span = (halfPx - peekPx).coerceAtLeast(1f)
+        val fraction = ((currentPx - peekPx) / span).coerceIn(0f, 1f)
+        SideEffect { onDragFraction(fraction) }
+    }
 
     val applyDetent by rememberUpdatedState(onDetent)
     val dismiss by rememberUpdatedState(onDismiss)
@@ -183,25 +192,34 @@ fun BottomSheet(
         else RoundedCornerShape(if (floating) 30.dp else 26.dp)
     }
     val elevation = if (floating) 5.dp else 0.dp
-    val amoled = dark && interfaceSheet == Color.Black
+    val sheet = interfaceSheet
+    val isBlackSheet = dark && sheet == Color.Black
     val chrome = Modifier
         .graphicsLayer {
             shadowElevation = elevation.toPx()
             this.shape = shape
             clip = true
         }
-        .background(interfaceSheet.copy(alpha = if (opaque) 1f else 0.97f))
-        .border(if (amoled) 1.dp else 0.75.dp, Color.White.copy(alpha = if (amoled) 0.24f else if (dark) 0.14f else 0.5f), shape)
+        .background(sheet.copy(alpha = if (opaque || isBlackSheet) 1f else 0.97f))
+        .border(if (isBlackSheet) 1.dp else 0.75.dp, Color.White.copy(alpha = if (isBlackSheet) 0.24f else if (dark) 0.14f else 0.5f), shape)
     Column(
         Modifier
             .padding(horizontal = edgePad)
             .padding(bottom = edgePad)
             .fillMaxWidth()
             .nestedScroll(connection),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (floatingAbove != null) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) { floatingAbove() }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (edgeToEdge) 12.dp else 0.dp)
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        val gap = if (placeable.height > 0) 8.dp.roundToPx() else 0
+                        layout(placeable.width, placeable.height + gap) { placeable.placeRelative(0, 0) }
+                    },
+            ) { floatingAbove() }
         }
         Column(
             Modifier
@@ -247,72 +265,90 @@ internal fun shouldDismissSheet(projectedHeight: Float, lowestVisible: Float): B
     lowestVisible > 0f && projectedHeight < lowestVisible * 0.66f
 
 /**
- * The bar along the bottom: Map, Saved and Settings as three icons in one slim pill,
- * with a dot under the page you're on. Each is still a big target (72 by 60).
+ * Compact icon-only floating bottom dock:
+ * Map · Saved · [optional Planning] · Settings. Styled cleanly like the SearchBar pill.
  */
 @Composable
 fun KiteDock(model: AppModel, modifier: Modifier = Modifier) {
     val reduced = AppSettings.reducedMotion
-    val activeIndex = when (model.tab) {
-        AppTab.MAP -> 0
-        AppTab.SAVED -> 1
-        AppTab.SETTINGS -> 2
+    val dark = LocalDark.current
+    val showPlanning = AppSettings.showPlanningTab
+    LaunchedEffect(showPlanning, model.tab) {
+        if (!showPlanning && model.tab == AppTab.PLANNING) model.tab = AppTab.MAP
     }
-    val slotW = 72.dp
-    val gapW = 4.dp
-    val pillX by animateDpAsState(
-        targetValue = (slotW + gapW) * activeIndex,
-        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.82f, stiffness = 420f),
-        label = "dockPill",
-    )
-    val tabs = listOf(
-        Triple(AppTab.MAP, Icons.Filled.Map, localizeLabel("Map")),
-        Triple(AppTab.SAVED, Icons.Filled.Bookmark, localizeLabel("Saved")),
-        Triple(AppTab.SETTINGS, Icons.Filled.Settings, localizeLabel("Settings")),
-    )
-    Box(modifier.navigationBarsPadding().padding(bottom = 10.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier
-                .height(60.dp)
-                .glass(CircleShape, solid = true)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            contentAlignment = Alignment.CenterStart,
+    val tabs = remember(showPlanning, czechUi) {
+        buildList {
+            add(Triple(AppTab.MAP, Icons.Filled.Map, kt("Map", "Mapa")))
+            add(Triple(AppTab.SAVED, Icons.Filled.Bookmark, kt("Saved", "Uložené")))
+            if (showPlanning) add(Triple(AppTab.PLANNING, Icons.Filled.Route, kt("Planning", "Plánování")))
+            add(Triple(AppTab.SETTINGS, Icons.Filled.Settings, kt("Settings", "Nastavení")))
+        }
+    }
+    val activeIndex = tabs.indexOfFirst { it.first == model.tab }.coerceAtLeast(0)
+    Box(
+        modifier
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 8.dp)
+            .fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = interfaceSheet.copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)),
+            shadowElevation = 9.dp,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .width(if (showPlanning) 268.dp else 208.dp)
+                .height(52.dp),
         ) {
-            Box(
+            BoxWithConstraints(
                 Modifier
-                    .offset(x = pillX)
-                    .size(slotW, 52.dp)
-                    .clip(CircleShape)
-                    .background(interfaceAccent.copy(alpha = 0.14f)),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(gapW), verticalAlignment = Alignment.CenterVertically) {
-                for ((tab, icon, title) in tabs) {
-                    val on = model.tab == tab
-                    val tint by animateColorAsState(
-                        targetValue = if (on) interfaceAccentText else secondaryText,
-                        animationSpec = if (reduced) snap() else tween(160, easing = FastOutSlowInEasing),
-                        label = "dockTint",
-                    )
-                    Column(
-                        Modifier
-                            .size(slotW, 52.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                if (tab != model.tab && model.tab == AppTab.SETTINGS) {
-                                    model.reloadRoutes()
-                                    model.resetSettingsRoot()
-                                } else if (tab == AppTab.SETTINGS && !model.offlineSettingsRequested) {
-                                    model.resetSettingsRoot()
-                                }
-                                model.placesMenuExpanded = false
-                                model.browseSearchOpen = false
-                                model.tab = tab
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                    ) {
-                        Icon(icon, title, tint = tint, modifier = Modifier.size(24.dp))
-                        Box(Modifier.size(5.dp).clip(CircleShape).background(if (on) tint else Color.Transparent))
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                val slotW = maxWidth / tabs.size
+                val pillX by animateDpAsState(
+                    targetValue = slotW * activeIndex,
+                    animationSpec = if (reduced) snap() else spring(dampingRatio = 0.80f, stiffness = 430f),
+                    label = "dockPill",
+                )
+                Box(
+                    Modifier
+                        .offset(x = pillX)
+                        .size(slotW, 44.dp)
+                        .clip(CircleShape)
+                        .background(interfaceAccent.copy(alpha = 0.14f)),
+                )
+                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                    for ((tab, icon, title) in tabs) {
+                        val on = model.tab == tab
+                        val tint by animateColorAsState(
+                            targetValue = if (on) interfaceAccentText else secondaryText,
+                            animationSpec = if (reduced) snap() else tween(160, easing = FastOutSlowInEasing),
+                            label = "dockTint",
+                        )
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (tab != model.tab && model.tab == AppTab.SETTINGS) {
+                                        model.reloadRoutes()
+                                        model.resetSettingsRoot()
+                                    } else if (tab == AppTab.SETTINGS && !model.offlineSettingsRequested) {
+                                        model.resetSettingsRoot()
+                                    }
+                                    model.placesMenuExpanded = false
+                                    model.browseSearchOpen = false
+                                    model.tab = tab
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(icon, title, tint = tint, modifier = Modifier.size(23.dp))
+                        }
                     }
                 }
             }
@@ -358,7 +394,7 @@ fun PoliceRiskButton(score: Int, opensLeft: Boolean) {
     val space = with(LocalDensity.current) { 56.dp.roundToPx() }
     val level = PoliceRisk.level(score)
     Box {
-        MapFab(Icons.Filled.Shield, tint = PoliceRiskColors.color(level),
+        MapFab(Icons.Filled.Shield, tint = PoliceRiskColors.color(level), controlId = MapControlId.POLICE_RISK,
             modifier = Modifier.semantics { contentDescription = "${localizeLabel("Police risk")} · ${level.word()}" }) {
             expanded = !expanded
         }
@@ -479,16 +515,17 @@ fun CompassNeedle(heading: Double, onClick: () -> Unit) {
 @Composable
 fun MapLookButton(look: MapLook, size: Dp = 52.dp, onClick: () -> Unit) {
     val label = if (look == MapLook.TILTED) "3D" else "2D"
+    val shape = mapControlButtonShape()
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
-        Modifier.size(size).glass(CircleShape, solid = true).clickable(
+        Modifier.size(size).glass(shape, solid = true).clickable(
             interactionSource = interactionSource,
             indication = ripple(bounded = true, color = interfaceAccent),
             onClick = onClick,
         ).semantics { contentDescription = kt("Map view: $label", "Pohled mapy: $label") },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontSize = (size.value * 0.34f).sp, fontWeight = FontWeight.Black, color = mapControlTint)
+        Icon(MapControlIcons.mapLookIcon(look == MapLook.TILTED), null, tint = mapControlIconTint(MapControlId.MAP_LOOK), modifier = Modifier.size(size * 0.46f))
     }
 }
 
@@ -499,10 +536,11 @@ fun CompassButton(heading: Double, enabled: Boolean, size: Dp = 44.dp, onClick: 
 @Composable
 fun CompassButton(heading: () -> Double, enabled: Boolean, size: Dp = 44.dp, onClick: () -> Unit) {
     val gray = if (enabled) interfaceAccentText else secondaryText
+    val shape = mapControlButtonShape()
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
-        Modifier.size(size).glass(CircleShape, solid = true)
-            .then(if (enabled) Modifier.border(1.5.dp, interfaceAccent, CircleShape) else Modifier)
+        Modifier.size(size).glass(shape, solid = true)
+            .then(if (enabled) Modifier.border(1.5.dp, interfaceAccent, shape) else Modifier)
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true, color = interfaceAccent),

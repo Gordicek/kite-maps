@@ -38,7 +38,7 @@ class SignpostAndTransitTests {
     @Test fun distinguishesTramBusAndMixedStopsAccurately() {
         assertEquals(TransitLeg.Vehicle.TRAM, TransitLeg.Vehicle.of("LIGHT_RAIL"))
         assertEquals(TransitLeg.Vehicle.TRAM, TransitLeg.Vehicle.of("TRAM"))
-        assertEquals(TransitLeg.Vehicle.BUS, TransitLeg.Vehicle.of("TROLLEYBUS"))
+        assertEquals(TransitLeg.Vehicle.TROLLEYBUS, TransitLeg.Vehicle.of("TROLLEYBUS"))
         assertEquals(TransitLeg.Vehicle.BUS, TransitLeg.Vehicle.of("BUS"))
 
         val tramStop = Place("osm:1", "Tržnice", LatLng(49.59, 17.25), "osm", category = "Tram stop")

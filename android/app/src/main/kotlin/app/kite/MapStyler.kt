@@ -59,10 +59,10 @@ object MapStyler {
         fun hex(field: MapColor): String {
             if (colors.horizon && isDark) {
                 return when (field) {
-                    MapColor.LAND -> scaleHex(colors[MapColor.LAND], 0.16, "#06080C")
-                    MapColor.BUILDINGS -> scaleHex(colors[MapColor.LAND], 0.24, "#0C1018")
-                    MapColor.STREETS -> scaleHex(colors[MapColor.STREETS], 0.72, "#0B0E14")
-                    MapColor.HIGHWAYS -> scaleHex(colors[MapColor.HIGHWAYS], 0.86, "#10141C")
+                    MapColor.LAND -> scaleHex(colors[MapColor.LAND], 0.52, "#080C12")
+                    MapColor.BUILDINGS -> scaleHex(colors[MapColor.BUILDINGS], 0.58, "#101722")
+                    MapColor.STREETS -> scaleHex(colors[MapColor.STREETS], 0.85, "#111824")
+                    MapColor.HIGHWAYS -> scaleHex(colors[MapColor.HIGHWAYS], 0.92, "#161E2C")
                     else -> colors[field]
                 }
             }
@@ -131,7 +131,10 @@ object MapStyler {
                     "aeroway_fill" -> layer.setProperties(fillColor(p.airport))
                     else -> if (id.startsWith("landuse") || id.startsWith("landcover")) layer.setProperties(fillColor(p.landuse), fillOpacity(p.landuseOpacity))
                 }
-                is FillExtrusionLayer -> if (id == "building-3d") layer.setProperties(fillExtrusionColor(p.building))
+                is FillExtrusionLayer -> if (id == "building-3d") layer.setProperties(
+                    fillExtrusionColor(p.building),
+                    fillExtrusionOpacity(0.84f),
+                )
                 is LineLayer -> {
                     when {
                         id.startsWith("waterway") -> layer.setProperties(lineColor(p.water))

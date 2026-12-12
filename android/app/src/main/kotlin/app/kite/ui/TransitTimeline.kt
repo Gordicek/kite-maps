@@ -26,10 +26,17 @@ import app.kite.core.*
 @Composable
 internal fun TransitTimeBar(trip: TransitTrip, live: Map<String, TransitLive>) {
     if (trip.legs.isEmpty()) return
-    val waitColor = secondaryText.copy(alpha = 0.22f)
-    val walkColor = secondaryText.copy(alpha = 0.72f)
-    val barData = remember(trip.id, trip.legs.size, live, walkColor) {
-        val colors = trip.legs.map { if (it.isWalk) walkColor else Color(0xFF000000 or it.mapColor) }
+    val dark = LocalDark.current
+    val waitColor = secondaryText.copy(alpha = if (dark) 0.20f else 0.18f)
+    val walkColor = secondaryText.copy(alpha = if (dark) 0.68f else 0.64f)
+    val barData = remember(trip.id, trip.legs.size, live, walkColor, dark) {
+        val colors = trip.legs.map { leg ->
+            if (leg.isWalk) walkColor
+            else {
+                val rawHex = String.format("#%06X", leg.mapColor and 0xFFFFFF)
+                Color(TransitColors.strokeColorInt(rawHex, dark))
+            }
+        }
         val durations = trip.legs.mapIndexed { i, leg ->
             val status = live[leg.tripId]
             val departure = status?.board?.departure ?: leg.depart

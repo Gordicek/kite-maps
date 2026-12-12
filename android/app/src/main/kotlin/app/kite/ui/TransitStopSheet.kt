@@ -1,0 +1,364 @@
+package app.kite.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import app.kite.*
+import app.kite.core.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Date
+
+@Composable
+internal fun TransitStopSheet(
+    model: AppModel,
+    place: Place,
+    height: Dp,
+    aboveDock: Boolean,
+    coverUnderlyingSheet: Boolean = false,
+) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val preference = AppSettings.czechTransitSource
+    val zone = remember(place.location) {
+        if (CzechGeography.isInCzechia(place.location)) ZoneId.of("Europe/Prague") else ZoneId.systemDefault()
+    }
+    val scope = rememberCoroutineScope()
+    var minute by rememberSaveable(place.id) { mutableIntStateOf(0) }
+    var direction by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
+    var lineFilter by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
+    var day by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
+    var arrivals by rememberSaveable(place.id) { mutableStateOf(false) }
+    var tab by rememberSaveable(place.id) { mutableIntStateOf(0) }
+    var grouped by rememberSaveable(place.id) { mutableStateOf(place.id.startsWith("transit-station:")) }
+    var byHour by rememberSaveable(place.id) { mutableStateOf(false) }
+    var mode by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
+    var limit by rememberSaveable(place.id) { mutableIntStateOf(8) }
+    var retry by remember { mutableIntStateOf(0) }
+    var answered by remember(place.id, day, minute, arrivals, preference, grouped, retry) { mutableStateOf(false) }
+    var stale by remember(place.id, day, minute, arrivals, preference, grouped, retry) { mutableStateOf(false) }
+    var board by remember(place.id, day, minute, arrivals, preference, grouped, retry) { mutableStateOf<Transitous.Board?>(null) }
+
+    val at = remember(day, minute, zone) { day?.let {
+        LocalDate.parse(it).atTime(minute / 60, minute % 60).atZone(zone).toInstant().toEpochMilli()
+    } }
+    val queryToken = remember(place.id, at, arrivals, preference, grouped, retry) { Any() }
+    val currentQuery by rememberUpdatedState(queryToken)
+    var more by remember(queryToken) { mutableStateOf<List<Transitous.Departure>>(emptyList()) }
+    var hasPaged by remember(queryToken) { mutableStateOf(false) }
+    var nextCursor by remember(queryToken) { mutableStateOf<String?>(null) }
+    var paging by remember(queryToken) { mutableStateOf(false) }
+    var pagingFailed by remember(queryToken) { mutableStateOf(false) }
+    val nativeId = place.id.takeIf { it.startsWith("transit:") || it.startsWith("transit-station:") }?.substringAfter(':')?.removePrefix("jdf_")
+    var facilities by remember(place.id) { mutableStateOf<ObehyRecord?>(null) }
+    var alternatePlatforms by remember(place.id) { mutableStateOf<List<Transitous.Stop>>(emptyList()) }
+    LaunchedEffect(place.id, tab, preference) {
+        if (tab != 2) return@LaunchedEffect
+        if (nativeId != null && CzechGeography.isInCzechia(place.location)) {
+            facilities = optionalData("Obehy stop place") { ObehyApi.Passenger.stop(nativeId.substringBefore(":est:")) }
+        }
+        val provider = TransitProviderId.entries.firstOrNull { it.wire == place.source &&
+            it in setOf(TransitProviderId.OBEHY_MOTIS, TransitProviderId.TRANSITOUS) }
+        val client = provider?.let(TransitRouter::motisFor) ?: TransitRouter.nearbyMotis(place.location, preference).first()
+        val around = optionalData("Transit platforms") { client.stops(OutdoorData.bounds(place.location, 160.0)) }.orEmpty()
+        if (nativeId != null) {
+            val parent = nativeId.substringBefore(":est:")
+            alternatePlatforms = around.filter { stop ->
+                stop.id != place.id.substringAfter(':') && stop.parentId?.removePrefix("jdf_") == parent
+            }
+        }
+    }
+
+    LaunchedEffect(queryToken) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            do {
+                val fresh = optionalData("Transit board") { TransitRouter.board(place, preference, at, arrivals, grouped) }
+                stale = fresh == null && board != null
+                if (fresh != null) {
+                    if (board?.provider != null && board?.provider != fresh.provider) {
+                        more = emptyList()
+                        nextCursor = null
+                        hasPaged = false
+                    }
+                    board = fresh
+                }
+                answered = true
+                if (at != null) break
+                delay(30_000)
+            } while (true)
+        }
+    }
+
+    val rows = (board?.departures.orEmpty() + more)
+        .distinctBy { listOf(it.tripId ?: it.obehyTripId ?: it.line, it.stopId, it.sequence, it.time) }
+        .filter { day == null || Instant.ofEpochMilli(it.time).atZone(zone).toLocalDate().toString() == day }
+        .sortedBy { it.time }
+    val shown = rows.filter { (mode == null || it.vehicle.name == mode) &&
+        (lineFilter == null || it.line == lineFilter) && (direction == null || it.headsign == direction) }
+    val cursor = if (hasPaged) nextCursor else board?.nextCursor
+    fun pageMore() {
+        val key = cursor ?: return
+        val token = queryToken
+        paging = true
+        pagingFailed = false
+        scope.launch {
+            val page = optionalData("Transit board page") { TransitRouter.board(place, preference, at, arrivals, grouped, key) }
+            if (token != currentQuery) return@launch
+            paging = false
+            if (page == null) pagingFailed = true else {
+                more = more + page.departures
+                nextCursor = page.nextCursor?.takeUnless { it == key }
+                hasPaged = true
+                limit += 12
+            }
+        }
+    }
+    val lines = rows.distinctBy { it.mode to it.line }.filter { it.line.isNotBlank() }
+    val selectedDay = day?.let(LocalDate::parse)
+    val favorite = AppSettings.favoriteStops.any { it.id == place.id && it.source == place.source }
+    fun toggleFavorite() {
+        val favorites = AppSettings.favoriteStops
+        AppSettings.favoriteStops = if (favorite) favorites.filterNot { it.id == place.id && it.source == place.source }
+        else favorites + place.copy(distanceMeters = null)
+    }
+
+    val peek = !coverUnderlyingSheet && model.transitStopDetent == SheetDetent.PEEK
+    BottomSheet(
+        if (coverUnderlyingSheet && model.transitStopDetent == SheetDetent.PEEK) SheetDetent.HALF else model.transitStopDetent,
+        { model.transitStopDetent = it; model.nudgeCameraForSheetDetent(it) },
+        height,
+        peekHeight = minOf(height * 0.34f, 224.dp),
+        allowPeek = !coverUnderlyingSheet,
+        halfFraction = if (coverUnderlyingSheet) 0.64f else 0.52f,
+        fullFraction = 0.94f,
+        opaque = true,
+        edgeToEdge = coverUnderlyingSheet,
+        onDismiss = model::closeTransitStop,
+        dismissOnDragFromExpanded = false,
+        detentAnimationMillis = if (AppSettings.reducedMotion) 0 else MAP_CARD_MOTION_MS,
+        header = {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Surface(color = interfaceHighlight, shape = RoundedCornerShape(14.dp)) {
+                        Icon(Icons.Filled.DirectionsTransit, null, Modifier.padding(10.dp), tint = interfaceOnHighlight)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(place.name, color = primaryText, fontSize = KType.title3, fontWeight = FontWeight.Bold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(kt("Public transport stop", "Zastávka veřejné dopravy"), color = secondaryText, fontSize = KType.caption)
+                    }
+                    if (!peek) IconButton({
+                        val lat = place.location.lat.plain()
+                        val lng = place.location.lng.plain()
+                        context.share(place.name + "\nhttps://www.openstreetmap.org/?mlat=$lat&mlon=$lng#map=18/$lat/$lng")
+                    }) {
+                        Icon(Icons.Filled.Share, kt("Share stop", "Sdílet zastávku"), tint = interfaceAccentText)
+                    }
+                    if (!peek) IconButton(::toggleFavorite) {
+                        Icon(if (favorite) Icons.Filled.Star else Icons.Filled.StarBorder, kt("Favorite", "Oblíbit"), tint = interfaceAccentText)
+                    }
+                    IconButton(model::closeTransitStop) { Icon(Icons.Filled.Close, kt("Close", "Zavřít"), tint = primaryText) }
+                }
+                if (lines.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    lines.take(8).forEach { LineChip(it.asLineLeg()) }
+                    if (lines.size > 8) Text("+${lines.size - 8}", color = secondaryText)
+                }
+                if (peek) {
+                    Text(kt("Next departures", "Nejbližší odjezdy"), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.SemiBold)
+                } else {
+                    Segmented(listOf(0, 1, 2), tab, {
+                        when (it) {
+                            0 -> kt("Departures", "Odjezdy")
+                            1 -> kt("Lines", "Linky")
+                            else -> kt("Info", "Informace")
+                        }
+                    }) { tab = it }
+                }
+            }
+        },
+    ) {
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (!peek && tab == 0) item {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Segmented(listOf(false, true), arrivals, { if (it) kt("Arrivals", "Příjezdy") else kt("Departures", "Odjezdy") }) { arrivals = it }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({
+                            val date = selectedDay ?: LocalDate.now(zone)
+                            android.app.DatePickerDialog(context, { _, y, m, d -> day = LocalDate.of(y, m + 1, d).toString() },
+                                date.year, date.monthValue - 1, date.dayOfMonth).show()
+                        }) { Text(selectedDay?.toString() ?: kt("Now", "Nyní")) }
+                        if (selectedDay != null) {
+                            OutlinedButton({
+                                android.app.TimePickerDialog(context, { _, h, m -> minute = h * 60 + m },
+                                    minute / 60, minute % 60, android.text.format.DateFormat.is24HourFormat(context)).show()
+                            }) { Text("%02d:%02d".format(minute / 60, minute % 60)) }
+                            TextButton({ day = null; minute = 0 }) { Text(kt("Now", "Nyní")) }
+                        }
+                        FilterChip(grouped, { grouped = !grouped }, { Text(kt("Station area", "Celý uzel")) },
+                            enabled = !place.id.startsWith("transit-station:"))
+                        FilterChip(byHour, { byHour = !byHour }, { Text(kt("By hour", "Po hodinách")) })
+                    }
+                    if (rows.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(mode == null, { mode = null }, { Text(kt("All lines", "Všechny linky")) })
+                        rows.distinctBy { it.vehicle }.forEach { departure ->
+                            FilterChip(mode == departure.vehicle.name, { mode = departure.vehicle.name },
+                                { Text(transitModeName(departure.vehicle)) })
+                        }
+                    }
+                    val lineNames = rows.map { it.line }.filter { it.isNotBlank() }.distinct()
+                    val directions = rows.filter { lineFilter == null || it.line == lineFilter }
+                        .map { it.headsign }.filter { it.isNotBlank() }.distinct()
+                    if (lineNames.isNotEmpty()) TransitBoardFilter(kt("Line", "Linka"), lineNames, lineFilter) {
+                        lineFilter = it
+                        direction = null
+                    }
+                    if (directions.isNotEmpty()) TransitBoardFilter(kt("Direction", "Směr"), directions, direction) { direction = it }
+                }
+            }
+            when {
+                peek || tab == 0 -> {
+                    val visible = if (peek) rows.take(3) else shown.take(limit)
+                    if (!answered || visible.isEmpty()) item {
+                        Text(when {
+                            !answered -> kt("Loading timetable…", "Načítám jízdní řád…")
+                            board == null -> kt("The timetable is unavailable.", "Jízdní řád není dostupný.")
+                            else -> kt("No times for this selection.", "Pro tento výběr nejsou žádné časy.")
+                        }, color = secondaryText, modifier = Modifier.padding(vertical = 8.dp))
+                        if (answered && board == null) TextButton({ retry++ }) { Text(kt("Retry", "Zkusit znovu")) }
+                    }
+                    if (!peek && byHour) {
+                        visible.groupBy { Instant.ofEpochMilli(it.time).atZone(zone).hour }.forEach { (hour, departures) ->
+                            item { Text("%02d:00".format(hour), color = interfaceAccentText, fontWeight = FontWeight.Bold) }
+                            items(departures) { row ->
+                                DepartureRow(row, if (model.isGuiding) null else ({ model.previewDeparture(it, place) }), absoluteTime = true)
+                            }
+                        }
+                    } else items(visible) { row ->
+                        DepartureRow(row, if (model.isGuiding) null else ({ model.previewDeparture(it, place) }),
+                            absoluteTime = selectedDay != null)
+                    }
+                    if (!peek && (shown.size > limit || cursor != null)) item {
+                        TextButton({ if (shown.size > limit) limit += 12 else pageMore() }, enabled = !paging) {
+                            Text(when {
+                                paging -> kt("Loading…", "Načítám…")
+                                pagingFailed -> kt("Retry", "Opakovat")
+                                else -> kt("Show more", "Zobrazit další")
+                            })
+                        }
+                    }
+                }
+                tab == 1 -> items(lines) { departure ->
+                    val line = departure.routeId
+                    Surface(onClick = { if (line != null) model.obehyScreen = ObehyScreen.Line(line, departure.line) },
+                        enabled = line != null, shape = RoundedCornerShape(14.dp), color = interfaceSurface) {
+                        Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            LineChip(departure.asLineLeg())
+                            Text(departure.headsign, color = primaryText, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                else -> item {
+                    Text(if (board?.isSharedBoard == true) kt("Station area", "Celý uzel")
+                        else kt("Selected platform only", "Vybrané stanoviště"), color = primaryText)
+                    facilities?.get("wheelchair_boarding")?.let { accessible ->
+                        Text(if (accessible == true) kt("Step-free boarding", "Bezbariérový nástup")
+                            else kt("Step-free boarding unavailable", "Bezbariérový nástup není dostupný"), color = secondaryText)
+                    }
+                    facilities?.get("facilities").asMaps().orEmpty().mapNotNull { item ->
+                        val label = item["label"].asMap().orEmpty()
+                        label[if (czechUi) "cs" else "en"] as? String
+                    }.forEach { Text(it, color = secondaryText) }
+                    alternatePlatforms.forEach { platform ->
+                        TextButton({ model.showTransitStop(platform.asPlace()); model.transitStopDetent = SheetDetent.FULL }) {
+                            Text(kt("Other platform", "Jiné stanoviště") + " · " + platform.name)
+                        }
+                    }
+                    board?.departures?.flatMap { it.alertIds }?.distinct()?.forEach { id ->
+                        TextButton({ model.obehyScreen = ObehyScreen.Alert(id) }) { Text(kt("Service alert", "Výluka")) }
+                    }
+                    board?.departures?.mapNotNull { it.platform }?.distinct()?.takeIf { it.isNotEmpty() }?.let {
+                        Text(kt("Platforms", "Nástupiště") + " · " + it.joinToString(), color = secondaryText)
+                    }
+                }
+            }
+            board?.let { current ->
+                item {
+                    if (stale) Text(kt("Last updated", "Poslední aktualizace") + " · " + Fmt.time(Date(current.generatedAt)),
+                        color = secondaryText, fontSize = KType.caption)
+                    TransitSourceFooter(current.provider, current.fallbackReason != null)
+                }
+            }
+        }
+        if (!model.isGuiding) Row(
+            Modifier.fillMaxWidth().then(if (aboveDock) Modifier else Modifier.navigationBarsPadding())
+                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button({
+                model.openDirections(place)
+                model.setOrigin(place)
+                model.showTransit()
+                model.pickingDestination = true
+            }, Modifier.weight(1f)) { Text(kt("Route from here", "Trasa odsud"), maxLines = 1) }
+            OutlinedButton({
+                if (peek) model.transitStopDetent = SheetDetent.FULL else model.openDirections(place)
+            }, Modifier.weight(1f), border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.45f))) {
+                Text(if (peek) kt("Timetable", "Jízdní řád") else kt("Route here", "Trasa sem"), maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransitBoardFilter(label: String, options: List<String>, current: String?, select: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(current != null, { open = true }, { Text(current ?: label, maxLines = 1) })
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem(text = { Text(kt("All", "Vše")) }, onClick = { select(null); open = false })
+            options.forEach { choice ->
+                DropdownMenuItem(text = { Text(choice) }, onClick = { select(choice); open = false })
+            }
+        }
+    }
+}
+
+private fun Transitous.Departure.asLineLeg() = TransitLeg(false, mode, line, color, textColor)
+
+internal fun transitModeName(vehicle: TransitLeg.Vehicle): String = when (vehicle) {
+    TransitLeg.Vehicle.BUS -> kt("Bus", "Autobus")
+    TransitLeg.Vehicle.TROLLEYBUS -> kt("Trolleybus", "Trolejbus")
+    TransitLeg.Vehicle.TRAIN -> kt("Train", "Vlak")
+    TransitLeg.Vehicle.TRAM -> kt("Tram", "Tramvaj")
+    TransitLeg.Vehicle.METRO -> kt("Metro", "Metro")
+    TransitLeg.Vehicle.FERRY -> kt("Ferry", "Přívoz")
+    TransitLeg.Vehicle.WALK -> kt("Walk", "Chůze")
+    TransitLeg.Vehicle.OTHER -> kt("Other", "Ostatní")
+}

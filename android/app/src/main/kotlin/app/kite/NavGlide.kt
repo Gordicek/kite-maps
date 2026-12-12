@@ -40,7 +40,20 @@ class NavGlide : Choreographer.FrameCallback {
     private var entryFrom: CameraPosition? = null
     val flyingToArrow: Boolean get() = entryFrom != null
     private var viewportInsetsBlend by mutableFloatStateOf(1f)
+    var navSheetProgress by mutableFloatStateOf(0f); private set
+    private var navSheetHeightDp by mutableFloatStateOf(0f)
     private var surfaceVisible = false
+
+    fun setNavSheet(progress: Float, expandedHeightDp: Float) {
+        val clamped = progress.coerceIn(0f, 1f)
+        val height = expandedHeightDp.coerceAtLeast(0f)
+        if (abs(navSheetProgress - clamped) < 0.0005f && abs(navSheetHeightDp - height) < 0.5f) return
+        navSheetProgress = clamped
+        navSheetHeightDp = height
+        if (nav?.following == true && !mapTouched && shownCoord != null) {
+            step(0.0)
+        }
+    }
 
     fun setSurfaceVisible(visible: Boolean) {
         if (surfaceVisible == visible) return
@@ -61,13 +74,15 @@ class NavGlide : Choreographer.FrameCallback {
         centeredViewport = true
         waitingForCameraAnchor = false
         viewportInsetsBlend = 1f
+        navSheetProgress = 0f
+        navSheetHeightDp = 0f
         lastCamera = null
         step(0.016)
         return true
     }
 
     fun markerY(height: Float, compact: Boolean = false): Float =
-        carY(height, carNorth, compact, centeredViewport, viewportInsetsBlend)
+        carY(height, carNorth, compact, centeredViewport, viewportInsetsBlend, navSheetProgress, navSheetHeightDp)
     private var phoneHeading: Double? = null
     private var headingOnScreen: Double? = null
     var useMapMarker = false
@@ -123,14 +138,41 @@ class NavGlide : Choreographer.FrameCallback {
 
     fun restoreFollowingCamera() {
         if (nav?.following != true || mapTouched) return
+        if (centeredViewport) {
+            centeredViewport = false
+            waitingForCameraAnchor = false
+            viewportInsetsBlend = 1f
+            lastCamera = null
+        }
         if (flyingToArrow) step(0.0)
         val camera = lastCamera
         if (camera == null) step(0.0) else outputCamera(camera, synchronize = true)
     }
 
+    fun smoothRecenter(from: CameraPosition?) {
+        centeredViewport = false
+        waitingForCameraAnchor = false
+        viewportInsetsBlend = 1f
+        mapTouched = false
+        mapGestureMoved = false
+        lastCamera = null
+        cameraVerified = false
+        carOnScreen = false
+        if (from != null) {
+            entryFrom = from
+            zoomEntryAt = System.nanoTime()
+        } else {
+            entryFrom = null
+            zoomEntryAt = 0L
+        }
+    }
+
     fun recenter() {
         zoomEntryAt = 0L
         entryFrom = null
+        centeredViewport = false
+        waitingForCameraAnchor = false
+        viewportInsetsBlend = 1f
         mapTouched = false
         mapGestureMoved = false
         lastCamera = null
@@ -162,11 +204,42 @@ class NavGlide : Choreographer.FrameCallback {
             val viewport = min(height, max(48f, height * 0.10f))
             return min(height * TOP_FRACTION, max(0f, height - bottomInset(height) - viewport))
         }
+        fun effectiveInsets(
+            height: Float,
+            north: Float = 0f,
+            compact: Boolean = false,
+            sheetProgress: Float = 0f,
+            sheetHeightDp: Float = 0f,
+        ): Pair<Float, Float> {
+            val baseBottom = bottomInset(height, compact)
+            val baseTop = topInset(height, compact) * (if (compact) 1f else 1f - north)
+            val p = sheetProgress.coerceIn(0f, 1f)
+            if (p <= 0.001f || sheetHeightDp <= 0f) return baseTop to baseBottom
+            val maxBottom = max(baseBottom, height * 0.62f)
+            val expandedBottom = (sheetHeightDp + 16f).coerceIn(baseBottom, maxBottom)
+            val visibleAbove = max(80f, height - expandedBottom)
+            val expandedTop = min(baseTop, max(0f, visibleAbove * 0.42f))
+            val top = baseTop + (expandedTop - baseTop) * p
+            val bottom = baseBottom + (expandedBottom - baseBottom) * p
+            return top to bottom
+        }
         /** The car's height on a screen [height] dp tall, matching the camera's padded center. */
-        fun carY(height: Float, north: Float = 0f, compact: Boolean = false, centered: Boolean = false, insetsBlend: Float = 1f): Float =
-            if (centered) height / 2
-            else (height + (topInset(height, compact) * (if (compact) 1f else 1 - north) -
-                bottomInset(height, compact)) * insetsBlend) / 2
+        fun carY(
+            height: Float,
+            north: Float = 0f,
+            compact: Boolean = false,
+            centered: Boolean = false,
+            insetsBlend: Float = 1f,
+            sheetProgress: Float = 0f,
+            sheetHeightDp: Float = 0f,
+        ): Float {
+            if (centered) {
+                val extraBottom = min(height * 0.62f, sheetHeightDp * sheetProgress.coerceIn(0f, 1f))
+                return (height - extraBottom) / 2f
+            }
+            val (top, bottom) = effectiveInsets(height, north, compact, sheetProgress, sheetHeightDp)
+            return (height + (top - bottom) * insetsBlend) / 2f
+        }
         const val PUCK = "vela-puck"
 
         internal fun shortestTurn(from: Double, to: Double): Double = ((to - from + 540) % 360) - 180
@@ -374,6 +447,8 @@ class NavGlide : Choreographer.FrameCallback {
         takeoffUntil = 0L
         waitingForCameraAnchor = false
         viewportInsetsBlend = 1f
+        navSheetProgress = 0f
+        navSheetHeightDp = 0f
         lastCamera = null
         cameraVerified = false
         carOnScreen = false
@@ -562,8 +637,19 @@ class NavGlide : Choreographer.FrameCallback {
             val effectiveAcross = (entryAcross(shownAcross, if (flyingToArrow) 1.0 else entryProgress) * manualZoomShown).coerceIn(22.0, 25_000.0)
             val across = if (compactViewport) max(54.0, effectiveAcross * 0.42) else effectiveAcross
             val zoom = (MapCam.zoomFor(across, shown.lat, widthDp) + 0.45).coerceAtMost(21.5)
-            val top = if (centeredViewport) 0.0 else topInset(heightDp, compactViewport) * (if (compactViewport) 1.0 else 1 - northBlend) * d * viewportInsetsBlend
-            val bottom = if (centeredViewport) 0.0 else bottomInset(heightDp, compactViewport) * d * viewportInsetsBlend
+            val (effTop, effBottom) = effectiveInsets(
+                height = heightDp,
+                north = northBlend.toFloat(),
+                compact = compactViewport,
+                sheetProgress = navSheetProgress,
+                sheetHeightDp = navSheetHeightDp,
+            )
+            val top = if (centeredViewport) 0.0 else effTop.toDouble() * d * viewportInsetsBlend
+            val bottom = if (centeredViewport) {
+                min(heightDp * 0.62f, navSheetHeightDp * navSheetProgress.coerceIn(0f, 1f)).toDouble() * d
+            } else {
+                effBottom.toDouble() * d * viewportInsetsBlend
+            }
             val approach = entryFrom
             val camera = if (approach == null) {
                 CameraPosition.Builder().target(shown.ml()).zoom(zoom).tilt(shownPitch).bearing(heading)

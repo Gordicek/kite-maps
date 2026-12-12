@@ -2,23 +2,42 @@
 
 package app.kite.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.DirectionsTransit
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.QuestionAnswer
+import androidx.compose.material.icons.filled.RateReview
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Streetview
+import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
@@ -26,7 +45,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.kite.*
 import app.kite.core.*
@@ -54,17 +75,283 @@ internal fun AssistantSettingsPage() {
     var running by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var chooseModel by remember(provider) { mutableStateOf(false) }
+    var showCapabilities by remember { mutableStateOf(false) }
+    var testingVoice by remember { mutableStateOf(false) }
     val draft = AiProfile(provider, model.trim(), secret.trim(), baseUrl.trim())
+    LaunchedEffect(Unit) { Voice.warmUp() }
     AssistantIntro(Icons.Filled.AutoAwesome, kt("AI in Kite", "AI v Kite"),
-        kt("Search by voice or ask about a place using your own API key.",
-            "Hledejte hlasem nebo se ptejte na místa pomocí vlastního API klíče."))
+        kt("Talk or type to navigate, check traffic, weather, transit, Street View, and plan trips.",
+            "Mluvte nebo pište pro navigaci, kontrolu trasy, počasí, MHD, Street View i plánování výletů."))
+
+    // Sleek AI Capabilities Showcase Card
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = interfaceSurface,
+        border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.24f)),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.size(38.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        kt("What Kite AI can do", "Co všechno Kite AI umí"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryText,
+                    )
+                    Text(
+                        kt("Voice & text commands while driving or browsing", "Hlasové i textové příkazy za jízdy i bez navigace"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondaryText,
+                    )
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    kt("Navigation & Shortcuts", "Navigace a zkratky"),
+                    kt("Waze & Faster routes", "Waze a lepší trasy"),
+                    kt("Route weather (+1h)", "Počasí na trase (+1 h)"),
+                    kt("Live MHD & Platforms", "MHD, nástupiště a zpoždění"),
+                    kt("Street View", "Street View"),
+                    kt("Cheapest fuel", "Nejlevnější palivo"),
+                ).forEach { tag ->
+                    Surface(
+                        shape = CircleShape,
+                        color = interfaceAccent.copy(alpha = 0.11f),
+                    ) {
+                        Text(
+                            tag,
+                            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = interfaceAccentText,
+                        )
+                    }
+                }
+            }
+            FilledTonalButton(
+                onClick = { showCapabilities = true },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(kt("Explore all AI capabilities & examples", "Zobrazit všechny schopnosti a příklady"), fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+    if (showCapabilities) {
+        AiCapabilitiesDialog(onClose = { showCapabilities = false })
+    }
+
     SettingsGroup(kt("Features", "Funkce")) {
         ListItem(
             headlineContent = { Text(kt("Enable AI", "Zapnout AI"), color = primaryText) },
-            supportingContent = { Text(kt("Smart search, route stops and place summaries", "Chytré hledání, zastávky po cestě a shrnutí míst"), color = secondaryText) },
+            supportingContent = { Text(kt("Smart search, route stops, voice co-pilot and summaries", "Chytré hledání, zastávky po cestě, hlasová AI a shrnutí"), color = secondaryText) },
             trailingContent = { Switch(AssistantSettings.enabled, AssistantSettings::changeEnabled) },
             colors = ListItemDefaults.colors(containerColor = interfaceSurface),
         )
+        ListItem(
+            headlineContent = { Text(kt("Allow typing in Voice AI", "Psaní zpráv v hlasové AI"), color = primaryText) },
+            supportingContent = { Text(kt("Show a keyboard button next to the mic so you can type quietly anywhere", "Zobrazit tlačítko klávesnice vedle mikrofonu pro tiché psaní kdekoliv"), color = secondaryText) },
+            trailingContent = { Switch(AppSettings.voiceAiTextInput, { AppSettings.voiceAiTextInput = it }) },
+            colors = ListItemDefaults.colors(containerColor = interfaceSurface),
+        )
+        if (AppSettings.voiceAiTextInput) {
+            ListItem(
+                headlineContent = { Text(kt("Silent replies when typing", "Tiché odpovědi při psaní"), color = primaryText) },
+                supportingContent = { Text(kt("Show text reply without speaking aloud when you type a message", "Zobrazit textovou odpověď bez hlasitého předčítání, když zprávu napíšete"), color = secondaryText) },
+                trailingContent = { Switch(AppSettings.voiceAiSilentTypedReplies, { AppSettings.voiceAiSilentTypedReplies = it }) },
+                colors = ListItemDefaults.colors(containerColor = interfaceSurface),
+            )
+        }
+    }
+
+    SettingsGroup(kt("AI voice", "Hlas AI asistenta")) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.RecordVoiceOver, null, Modifier.size(19.dp), tint = interfaceAccentText)
+                Text(
+                    kt("Choose how Kite Voice AI sounds", "Vyberte si, jak má hlasová AI znít"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryText,
+                )
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = AppSettings.aiVoiceEngine == AiVoiceEngine.SYSTEM_NEURAL,
+                    onClick = { AppSettings.aiVoiceEngine = AiVoiceEngine.SYSTEM_NEURAL },
+                    label = { Text(kt("Google / System Neural", "Systémový / Google Neural")) },
+                )
+                FilterChip(
+                    selected = AppSettings.aiVoiceEngine == AiVoiceEngine.CLOUD_NEURAL,
+                    onClick = { AppSettings.aiVoiceEngine = AiVoiceEngine.CLOUD_NEURAL },
+                    label = { Text(kt("AI Neural voice (Human)", "AI Neural hlas (lidský)")) },
+                )
+            }
+            if (AppSettings.aiVoiceEngine == AiVoiceEngine.SYSTEM_NEURAL) {
+                val langKey = if (czechUi) "cs" else "en"
+                val voices = remember(langKey, Voice.missing) { Voice.availableVoices(langKey) }
+                val currentVoiceId = if (czechUi) AppSettings.aiSystemVoiceCs else AppSettings.aiSystemVoiceEn
+                var showVoicePicker by remember { mutableStateOf(false) }
+                val currentVoiceLabel = voices.firstOrNull { it.id == currentVoiceId }?.label
+                    ?: kt("Automatic (best neural voice)", "Automaticky (nejlepší neural hlas)")
+                OutlinedButton(
+                    onClick = { showVoicePicker = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text(currentVoiceLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (showVoicePicker) {
+                    Dialog(onDismissRequest = { showVoicePicker = false }) {
+                        Surface(shape = RoundedCornerShape(24.dp), color = interfaceSheet) {
+                            Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(kt("Choose TTS voice", "Vybrat hlas"), style = MaterialTheme.typography.titleLarge, color = primaryText)
+                                LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    item {
+                                        TextButton(
+                                            onClick = {
+                                                if (czechUi) AppSettings.aiSystemVoiceCs = "" else AppSettings.aiSystemVoiceEn = ""
+                                                showVoicePicker = false
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                kt("Automatic (best neural voice)", "Automaticky (nejlepší neural hlas)"),
+                                                modifier = Modifier.fillMaxWidth(),
+                                                color = if (currentVoiceId.isBlank()) interfaceAccentText else primaryText,
+                                                fontWeight = if (currentVoiceId.isBlank()) FontWeight.Bold else FontWeight.Normal,
+                                            )
+                                        }
+                                    }
+                                    items(voices, key = VoiceOption::id) { option ->
+                                        TextButton(
+                                            onClick = {
+                                                if (czechUi) AppSettings.aiSystemVoiceCs = option.id else AppSettings.aiSystemVoiceEn = option.id
+                                                showVoicePicker = false
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Column(Modifier.fillMaxWidth()) {
+                                                Text(
+                                                    option.label,
+                                                    color = if (option.id == currentVoiceId) interfaceAccentText else primaryText,
+                                                    fontWeight = if (option.id == currentVoiceId) FontWeight.Bold else FontWeight.Normal,
+                                                )
+                                                Text(option.id, color = secondaryText, style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
+                                TextButton({ showVoicePicker = false }, Modifier.align(Alignment.End)) {
+                                    Text(kt("Close", "Zavřít"))
+                                }
+                            }
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(kt("Speech speed", "Rychlost řeči"), style = MaterialTheme.typography.bodySmall, color = secondaryText)
+                        Text("${String.format(java.util.Locale.US, "%.2f", AppSettings.aiVoiceRate)}×", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = primaryText)
+                    }
+                    Slider(
+                        value = AppSettings.aiVoiceRate,
+                        onValueChange = { AppSettings.aiVoiceRate = it },
+                        valueRange = 0.80f..1.30f,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(kt("Voice pitch", "Výška hlasu"), style = MaterialTheme.typography.bodySmall, color = secondaryText)
+                        Text("${String.format(java.util.Locale.US, "%.2f", AppSettings.aiVoicePitch)}×", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = primaryText)
+                    }
+                    Slider(
+                        value = AppSettings.aiVoicePitch,
+                        onValueChange = { AppSettings.aiVoicePitch = it },
+                        valueRange = 0.85f..1.15f,
+                    )
+                }
+            } else {
+                val cloudVoices = if (provider == AiProvider.COMPATIBLE) {
+                    listOf("nova", "coral", "alloy", "onyx", "shimmer", "sage")
+                } else {
+                    listOf("Aoede", "Kore", "Puck", "Zephyr", "Charon", "Fenrir", "Leda")
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    cloudVoices.forEach { vName ->
+                        FilterChip(
+                            selected = AppSettings.aiCloudVoiceName.equals(vName, ignoreCase = true),
+                            onClick = { AppSettings.aiCloudVoiceName = vName },
+                            label = { Text(vName) },
+                        )
+                    }
+                }
+                Text(
+                    kt("Uses your saved Gemini or OpenAI API key for ultra-natural speech. Automatically falls back to the system voice if offline.",
+                        "Používá tvůj uložený Gemini nebo OpenAI klíč pro maximálně lidský hlas. Bez internetu se automaticky přepne na systémový hlas."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = secondaryText,
+                )
+                if (provider == AiProvider.OPENROUTER) {
+                    Text(
+                        kt("OpenRouter doesn't support cloud TTS voice synthesis — switch to Gemini API or OpenAI (or a custom /audio/speech server) to use this voice.",
+                            "OpenRouter nepodporuje syntézu cloudového hlasu — přepni na Gemini API nebo OpenAI (nebo vlastní server s /audio/speech), aby tento hlas fungoval."),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFB45309),
+                    )
+                }
+            }
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        testingVoice = true
+                        try {
+                            val sample = kt(
+                                "Hi! I'm Kite AI. Traffic ahead looks clear and your route is ready.",
+                                "Ahoj! Jsem Kite AI. Cesta před tebou je volná a můžeme vyrazit.",
+                            )
+                            val sampleLang = if (czechUi) "cs-CZ" else "en-US"
+                            Voice.sayAndWait(sample, urgent = true, languageTag = sampleLang,
+                                aiProfile = draft.takeIf { it.valid } ?: original.takeIf { it.valid })
+                        } finally {
+                            testingVoice = false
+                        }
+                    }
+                },
+                enabled = !testingVoice,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (testingVoice) kt("Playing sample…", "Přehrávám ukázku…") else kt("Test voice", "Vyzkoušet hlas"), fontWeight = FontWeight.SemiBold)
+            }
+            if (AppSettings.aiVoiceEngine == AiVoiceEngine.CLOUD_NEURAL) {
+                val ttsError = Voice.lastCloudTtsError
+                val ttsUsed = Voice.lastCloudTtsUsed
+                if (ttsError != null) {
+                    Text(
+                        kt("Cloud Neural voice issue: ", "Problém s AI Neural hlasem: ") + ttsError,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFB45309),
+                    )
+                } else if (ttsUsed) {
+                    Text(
+                        kt("Cloud Neural voice active", "AI Neural hlas aktivní"),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF15803D),
+                    )
+                }
+            }
+        }
     }
     SettingsGroup(kt("AI provider", "Poskytovatel AI")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -155,6 +442,105 @@ internal fun AssistantSettingsPage() {
 }
 
 @Composable
+private fun AiCapabilitiesDialog(onClose: () -> Unit) {
+    val groups = listOf(
+        Triple(
+            Icons.Filled.Navigation,
+            kt("Navigation, Shortcuts & Place Preview", "Navigace, zkratky a náhled místa"),
+            listOf(
+                kt("“Take me home” / “Navigate to work”", "„Naviguj mě domů“ / „Jeď do práce“"),
+                kt("“Show me Karlštejn” (works during nav without losing your route!)", "„Ukaž mi Karlštejn“ (funguje i během navigace bez ztráty trasy!)"),
+                kt("“Resume navigation” / “Add as a stop”", "„Pokračuj v navigaci“ / „Přidej jako zastávku“"),
+            ),
+        ),
+        Triple(
+            Icons.Filled.Traffic,
+            kt("Waze Reports & Faster Routes", "Waze hlášení a rychlejší trasy"),
+            listOf(
+                kt("“Check what's ahead on my route”", "„Zkontroluj, co je na cestě přede mnou“"),
+                kt("“Is there a faster route right now?” → “Yes, switch”", "„Není teď rychlejší trasa?“ → „Ano, přepni“"),
+            ),
+        ),
+        Triple(
+            Icons.Filled.Cloud,
+            kt("Route & Future Departure Weather", "Počasí na trase i při pozdějším odjezdu"),
+            listOf(
+                kt("“What's the weather along my route?”", "„Jaké bude počasí po trase?“"),
+                kt("“What will the weather be if I leave in 1 hour?”", "„Jaké bude počasí, když vyjedu za hodinu?“"),
+            ),
+        ),
+        Triple(
+            Icons.Filled.DirectionsTransit,
+            kt("Live Public Transport (MHD)", "Veřejná doprava (MHD) v reálném čase"),
+            listOf(
+                kt("“Show me the nearest stop to get home”", "„Ukaž mi nejbližší zastávku, ze které se dostanu domů“"),
+                kt("“Which platform does it leave from? Is it delayed?”", "„Z jakého nástupiště to jede? Nemá zpoždění?“"),
+                kt("“How long until I get off?” / “Next buses nearby”", "„Za jak dlouho budu vystupovat?“ / „Nejbližší odjezdy v okolí“"),
+            ),
+        ),
+        Triple(
+            Icons.Filled.Streetview,
+            kt("Street View & Cheapest Fuel", "Street View a nejlevnější palivo"),
+            listOf(
+                kt("“Open Street View here” / “Show Prague Castle in Street View”", "„Zapni Street View“ / „Ukaž tohle místo ve Street View“"),
+                kt("“Where's the cheapest fuel along my route?”", "„Kde je po cestě nejlevnější benzín nebo nafta?“"),
+            ),
+        ),
+        Triple(
+            Icons.Filled.Route,
+            kt("Trips, Parking & Hands-free Controls", "Výlety, parkování a rychlé ovládání"),
+            listOf(
+                kt("“Plan a 3-hour trip around Olomouc with a viewpoint”", "„Naplánuj 3hodinový výlet kolem Olomouce s vyhlídkou“"),
+                kt("“Remember where I parked” / “Mute navigation” / “Night map”", "„Zapamatuj si kde parkuji“ / „Ztlum navigaci“ / „Noční mapa“"),
+            ),
+        ),
+    )
+    Dialog(onDismissRequest = onClose) {
+        Surface(shape = RoundedCornerShape(26.dp), color = interfaceSheet) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 580.dp).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Filled.AutoAwesome, null, tint = interfaceAccentText, modifier = Modifier.size(22.dp))
+                    Text(
+                        kt("What Kite AI can do", "Co všechno Kite AI umí"),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryText,
+                    )
+                }
+                Column(
+                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    groups.forEach { (icon, title, examples) ->
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = interfaceSurface,
+                            border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.14f)),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(icon, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = primaryText)
+                                }
+                                examples.forEach { ex ->
+                                    Text("• $ex", style = MaterialTheme.typography.bodySmall, color = secondaryText)
+                                }
+                            }
+                        }
+                    }
+                }
+                Button(onClick = onClose, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                    Text(kt("Got it", "Rozumím"), fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AssistantModelPicker(profile: AiProfile, onClose: () -> Unit, onPick: (AssistantModel) -> Unit) {
     var models by remember { mutableStateOf<List<AssistantModel>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -230,6 +616,7 @@ private data class NearbyMatch(val place: Place, val reason: String?)
 internal fun NearbyAssistant(
     model: AppModel, session: AssistantSession, initial: String, submitOnOpen: Boolean,
     onBack: () -> Unit, onPlace: (Place) -> Unit, onOuting: (SavedPlan) -> Unit,
+    onOpenOutingSheet: ((String) -> Unit)? = null,
 ) {
     var words by remember { mutableStateOf(initial) }
     var outing by remember { mutableStateOf(false) }
@@ -321,7 +708,9 @@ internal fun NearbyAssistant(
                                 Spacer(Modifier.width(6.dp))
                                 Text(kt("Find places", "Najít místa"))
                             }
-                            OutlinedButton({ outing = true }, enabled = !loading) {
+                            OutlinedButton({
+                                if (onOpenOutingSheet != null) onOpenOutingSheet(words) else outing = true
+                            }, enabled = !loading) {
                                 Icon(Icons.Filled.Route, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(kt("Day trip", "Výlet"))
@@ -475,8 +864,327 @@ internal fun AssistantInput(
 }
 
 @Composable
-internal fun AssistantChip(onClick: () -> Unit) {
-    AssistChip(onClick, { Text("AI") }, leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, Modifier.size(16.dp)) })
+internal fun InlineSearchAiPanel(
+    model: AppModel,
+    session: AssistantSession,
+    query: String,
+    submitNonce: Int,
+    onQueryChange: (String) -> Unit,
+    onPlace: (Place) -> Unit,
+    onOpenOutingSheet: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var results by remember { mutableStateOf<List<NearbyMatch>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var ranking by remember { mutableStateOf(false) }
+    var expandedSearch by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+
+    fun submit(input: String, widen: Boolean = false) {
+        val request = input.trim()
+        if (request.isEmpty() || job?.isActive == true) return
+        keyboard?.hide()
+        focus.clearFocus()
+        error = null
+        if (!widen) results = null
+        expandedSearch = widen
+        loading = true
+        ranking = false
+        val viewport = model.viewport
+        val center = model.userLatLng ?: viewport.first
+        val source = if (AppSettings.noGoogle) SearchSource.OSM else AppSettings.searchSource
+        val language = AppSettings.language.locale.toLanguageTag()
+        job = scope.launch {
+            try {
+                session.run { profile ->
+                    val intent = MapAssistant.quickQuery(request, language) ?: MapAssistant.parse(profile, request, language)
+                    val baseRadius = (viewport.second ?: 16_000.0).coerceIn(12_000.0, 25_000.0)
+                    val radius = if (widen) (baseRadius * 2.2).coerceAtMost(50_000.0) else baseRadius
+                    val candidates = nearbyAssistantPlaces(intent, source, center, radius) { batch ->
+                        results = batch.take(12).map { NearbyMatch(it, null) }
+                    }
+                    ranking = true
+                    val ranked = if (candidates.isEmpty()) emptyList() else try {
+                        withTimeoutOrNull(9_000) { MapAssistant.rank(profile, request, language, candidates) }.orEmpty()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    } finally {
+                        ranking = false
+                    }
+                    val byId = ranked.associate { candidates[it.index].id to it.reason.takeIf(String::isNotBlank) }
+                    val reading = list.isScrollInProgress || list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0
+                    val ordered = if (!reading) emptyList() else results.orEmpty().map { it.place.id }.mapNotNull { id ->
+                        candidates.firstOrNull { it.id == id }
+                    }
+                    val remainder = (ranked.map { candidates[it.index] } + candidates).distinctBy(Place::id)
+                    results = (if (intent.nearest) candidates else (ordered + remainder).distinctBy(Place::id))
+                        .take(12).map { NearbyMatch(it, byId[it.id]) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = assistantError(e)
+            } finally {
+                loading = false
+                ranking = false
+            }
+        }
+    }
+
+    LaunchedEffect(submitNonce) {
+        if (submitNonce > 0 && query.isNotBlank()) submit(query)
+    }
+
+    val activeOuting = model.lastOutingPlan
+    LazyColumn(
+        modifier = modifier.fillMaxWidth().navigationBarsPadding(),
+        state = list,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 84.dp),
+    ) {
+        item("ai-actions") {
+            Surface(
+                color = interfaceSurface,
+                shape = RoundedCornerShape(24.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.22f)),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(18.dp), tint = interfaceAccentText)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                kt("AI mode active", "AI režim aktivní"),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryText,
+                            )
+                            Text(
+                                kt("Find smart places or build a full day trip on the map", "Najdi chytrá místa nebo naplánuj celý výlet do mapy"),
+                                fontSize = 12.sp,
+                                color = secondaryText,
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { submit(query) },
+                            modifier = Modifier.weight(1f).height(44.dp),
+                            enabled = query.isNotBlank() && !loading,
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(kt("Find places", "Najít místa"), fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        FilledTonalButton(
+                            onClick = { onOpenOutingSheet(query) },
+                            modifier = Modifier.weight(1f).height(44.dp),
+                            enabled = !loading,
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Filled.Route, null, Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(kt("Plan day trip", "Naplánovat výlet"), fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                    if (loading) {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape))
+                            Text(
+                                if (ranking) kt("AI is ranking the best matches…", "AI vyhodnocuje nejlepší shody…")
+                                else kt("Searching real places nearby…", "Hledám reálná místa v okolí…"),
+                                color = secondaryText,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                    error?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
+        if (activeOuting != null) {
+            item("active-outing") {
+                Surface(
+                    onClick = { onOpenOutingSheet("") },
+                    color = interfaceAccent.copy(alpha = 0.11f),
+                    shape = RoundedCornerShape(22.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.34f)),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            Modifier.size(38.dp).clip(CircleShape).background(interfaceAccent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Route, null, Modifier.size(20.dp), tint = interfaceOnAccent)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                kt("Your AI trip", "Tvůj AI výlet"),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = interfaceAccentText,
+                            )
+                            Text(
+                                activeOuting.draft.title,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                kt("${activeOuting.visits.size} stops · ${Fmt.distance(activeOuting.distance)} · Tap to edit", "${activeOuting.visits.size} zastávek · ${Fmt.distance(activeOuting.distance)} · Klepnutím upravíš"),
+                                fontSize = 12.sp,
+                                color = secondaryText,
+                                maxLines = 1,
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(18.dp), tint = interfaceAccentText)
+                    }
+                }
+            }
+        }
+
+        val matches = results
+        if (matches == null && !loading && error == null) {
+            item("ai-ideas") {
+                Surface(
+                    color = interfaceSurface,
+                    shape = RoundedCornerShape(22.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.10f)),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text(
+                            kt("Try asking AI", "Zkus se zeptat AI"),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = secondaryText,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                kt("Quiet cafe with parking", "Klidná kavárna s parkováním") to false,
+                                kt("Great restaurant open now", "Dobrá restaurace otevřená teď") to false,
+                                kt("Nearest Shell fuel station", "Nejbližší benzínka Shell") to false,
+                                kt("3h trip: sights, coffee & view", "3h výlet: památky, káva a vyhlídka") to true,
+                            ).forEach { (prompt, isTrip) ->
+                                Surface(
+                                    onClick = {
+                                        onQueryChange(prompt)
+                                        if (isTrip) onOpenOutingSheet(prompt) else submit(prompt)
+                                    },
+                                    shape = CircleShape,
+                                    color = interfaceGround,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.16f)),
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            if (isTrip) Icons.Filled.Route else Icons.Filled.AutoAwesome,
+                                            null,
+                                            Modifier.size(14.dp),
+                                            tint = interfaceAccentText,
+                                        )
+                                        Text(prompt, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = primaryText)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (matches != null && matches.size < 4 && !loading && !expandedSearch) {
+            item("expand") {
+                FilledTonalButton(
+                    onClick = { submit(query, widen = true) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape,
+                ) {
+                    Text(kt("Expand search area", "Rozšířit oblast hledání"), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        if (matches?.isEmpty() == true) {
+            item("empty") {
+                Surface(color = interfaceSurface, shape = RoundedCornerShape(20.dp)) {
+                    Text(
+                        kt("No matching places in this area.", "V této oblasti se nenašla odpovídající místa."),
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        color = secondaryText,
+                    )
+                }
+            }
+        }
+        items(matches.orEmpty(), key = { "ai-inline:${it.place.id}" }) { match ->
+            Surface(
+                color = interfaceSurface,
+                shape = RoundedCornerShape(22.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.10f)),
+            ) {
+                Column {
+                    PlaceResultSummary(match.place, onOpen = { onPlace(match.place) }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(18.dp), tint = interfaceAccentText)
+                    }
+                    match.reason?.let { AssistantResultReason(it) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AssistantChip(onClick: () -> Unit, active: Boolean = false) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (active) interfaceAccent else interfaceAccent.copy(alpha = 0.13f),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (active) interfaceAccent else interfaceAccent.copy(alpha = 0.30f),
+        ),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                Icons.Filled.AutoAwesome,
+                null,
+                Modifier.size(15.dp),
+                tint = if (active) interfaceOnAccent else interfaceAccentText,
+            )
+            Text(
+                "AI",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (active) interfaceOnAccent else interfaceAccentText,
+            )
+        }
+    }
 }
 
 @Composable
@@ -632,24 +1340,60 @@ internal fun PlaceAssistantCard(
                 }
             }
         }
-        Surface(color = interfaceSurface, shape = MaterialTheme.shapes.large) {
-            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.AutoAwesome, null, tint = interfaceAccentText)
-                    Spacer(Modifier.width(8.dp))
-                    Text(kt("Place guide", "Průvodce místem"), Modifier.weight(1f), color = primaryText,
-                        fontWeight = FontWeight.SemiBold)
+        Surface(
+            color = interfaceSurface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.12f)),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            kt("Place guide", "Průvodce místem"),
+                            color = primaryText,
+                            fontSize = KType.subheadline,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            if (session != null) kt("Story, review summary & Q&A", "Příběh, shrnutí recenzí a otázky")
+                            else kt("Story & nearby places", "Příběh a zajímavosti v okolí"),
+                            color = secondaryText,
+                            fontSize = KType.caption,
+                        )
+                    }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    AssistChip({ if (showingStory) showingStory = false else loadStory() },
-                        { Text(kt("Story & nearby", "Příběh a okolí")) })
-                    if (session != null) AssistChip({ generate(false) }, { Text(kt("AI overview", "AI přehled")) }, enabled = loading == null)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AssistChip(
+                        onClick = { if (showingStory) showingStory = false else loadStory() },
+                        label = { Text(kt("Story & nearby", "Příběh a okolí"), fontSize = KType.caption, fontWeight = FontWeight.Medium) },
+                        leadingIcon = { Icon(Icons.Filled.MenuBook, null, Modifier.size(16.dp), tint = interfaceAccentText) },
+                    )
+                    if (session != null) AssistChip(
+                        onClick = { generate(false) },
+                        label = { Text(kt("AI overview", "AI přehled"), fontSize = KType.caption, fontWeight = FontWeight.Medium) },
+                        leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, Modifier.size(16.dp), tint = interfaceAccentText) },
+                        enabled = loading == null,
+                    )
                     val canSummarizeReviews = reviewText.isNotEmpty() ||
                         (!AppSettings.noGoogle && place.featureId != null && (place.reviewCount ?: 0) > 0)
-                    if (session != null && canSummarizeReviews) AssistChip({ generate(true) },
-                        { Text(kt("Summarize reviews", "Shrnout recenze")) }, enabled = loading == null)
-                    if (session != null) AssistChip({ showingAsk = !showingAsk },
-                        { Text(kt("Ask AI", "Zeptat se AI")) }, enabled = loading == null)
+                    if (session != null && canSummarizeReviews) AssistChip(
+                        onClick = { generate(true) },
+                        label = { Text(kt("Summarize reviews", "Shrnout recenze"), fontSize = KType.caption, fontWeight = FontWeight.Medium) },
+                        leadingIcon = { Icon(Icons.Filled.RateReview, null, Modifier.size(16.dp), tint = interfaceAccentText) },
+                        enabled = loading == null,
+                    )
+                    if (session != null) AssistChip(
+                        onClick = { showingAsk = !showingAsk },
+                        label = { Text(kt("Ask AI", "Zeptat se AI"), fontSize = KType.caption, fontWeight = FontWeight.Medium) },
+                        leadingIcon = { Icon(Icons.Filled.QuestionAnswer, null, Modifier.size(16.dp), tint = interfaceAccentText) },
+                        enabled = loading == null,
+                    )
                 }
                 if (loading != null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())

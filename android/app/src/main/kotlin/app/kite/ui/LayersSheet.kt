@@ -12,10 +12,13 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -28,15 +31,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,15 +53,19 @@ fun LayersSheet(
     liveCount: Int? = null,
     acceptsInput: Boolean = true,
     panelModifier: Modifier = Modifier,
+    inCzechia: Boolean = true,
     close: () -> Unit,
 ) {
     val s = AppSettings
+    val simpleMode = s.simpleMode
     var detent by remember { mutableStateOf(SheetDetent.HALF) }
+    var activeTab by remember { mutableIntStateOf(0) }
+    val effectiveTab = if (simpleMode) 0 else activeTab
     val selected = LayerPreset.current(MapLayer.visibleMask())
     var editing by remember { mutableStateOf<LayerPreset?>(null) }
     var saveMenu by remember { mutableStateOf(false) }
     val presets = listOf(
-        Triple(LayerPreset.DRIVE, Icons.Filled.DirectionsCar, kt("Drive", "Auto")),
+        Triple(LayerPreset.DRIVE, Icons.Filled.DirectionsCar, kt("Drive", "Jízda")),
         Triple(LayerPreset.CITY, Icons.Filled.LocationCity, kt("City", "Město")),
         Triple(LayerPreset.HIKE, Icons.Filled.Hiking, kt("Hiking", "Turistika")),
         Triple(LayerPreset.BIKE, Icons.Filled.PedalBike, kt("Cycling", "Cyklistika")),
@@ -85,17 +90,20 @@ fun LayersSheet(
         LayerCard(MapLayer.FOOTPATHS, Icons.Filled.DirectionsWalk, kt("Footpaths", "Chodníky")),
         LayerCard(MapLayer.CYCLEWAYS, Icons.Filled.PedalBike, kt("Cycleways", "Cyklostezky")),
         LayerCard(MapLayer.TRANSIT, Icons.Filled.Tram, kt("Public transport", "Veřejná doprava")),
+        LayerCard(MapLayer.LIVE_VEHICLES, Icons.Filled.DirectionsTransit, kt("Live vehicles", "Živá vozidla"), available = inCzechia),
         LayerCard(MapLayer.HORIZON_PEAKS, Icons.Filled.Landscape, kt("Horizon Peaks", "Vrcholy na obzoru"),
             available = s.horizonPeaksEnabled),
         LayerCard(MapLayer.STREET_VIEW, Icons.Filled.Streetview, kt("Street View lines", "Street View pokrytí"), wide = true, available = !s.noGoogle),
     )
-    val details = listOf(
-        LayerCard(MapLayer.BUILDINGS, Icons.Filled.Apartment, kt("3D buildings", "3D budovy"), available = !s.satellite),
-        LayerCard(MapLayer.TERRAIN_3D, Icons.Filled.Terrain, kt("3D terrain", "3D terén"), available = scenery),
-        LayerCard(MapLayer.HILLSHADE, Icons.Filled.Landscape, kt("Hillshade", "Stínování terénu"), available = !s.satellite),
-        LayerCard(MapLayer.TREES, Icons.Filled.Park, kt("Trees", "Stromy"), available = scenery),
-        LayerCard(MapLayer.LAMPS, Icons.Filled.Lightbulb, kt("Street lamps", "Pouliční lampy"), wide = true, available = scenery),
-    )
+    val details = buildList {
+        add(LayerCard(MapLayer.BUILDINGS, Icons.Filled.Apartment, kt("3D buildings", "3D budovy"), available = !s.satellite))
+        if (scenery) add(LayerCard(MapLayer.TERRAIN_3D, Icons.Filled.Terrain, kt("3D terrain", "3D terén"), available = true))
+        add(LayerCard(MapLayer.HILLSHADE, Icons.Filled.Landscape, kt("Hillshade", "Stínování terénu"), available = !s.satellite))
+        if (scenery) {
+            add(LayerCard(MapLayer.TREES, Icons.Filled.Park, kt("Trees", "Stromy"), available = true))
+            add(LayerCard(MapLayer.LAMPS, Icons.Filled.Lightbulb, kt("Street lamps", "Pouliční lampy"), wide = true, available = true))
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height = maxHeight
         val clearTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 5.dp
@@ -104,268 +112,523 @@ fun LayersSheet(
         } else Modifier
         Box(Modifier.align(Alignment.BottomCenter).then(panelModifier).then(panelHitArea)) {
             BottomSheet(detent, { detent = it }, height, topClearance = clearTop,
-                opaque = true, allowPeek = false, halfFraction = 0.60f, edgeToEdge = true,
+                opaque = true, allowPeek = false, halfFraction = 0.66f, edgeToEdge = true,
                 onDismiss = close, dismissOnDragFromExpanded = true, detentAnimationMillis = 185,
                 header = {
-                    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(kt("Map & layers", "Mapa a vrstvy"), Modifier.weight(1f),
-                            fontSize = KType.title3, fontWeight = FontWeight.ExtraBold, color = primaryText)
-                        Row(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(interfaceChip)
-                                .tap { s.advancedLayersSheet = !s.advancedLayersSheet }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                    Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                if (s.advancedLayersSheet) Icons.Filled.GridView else Icons.Filled.Tune,
-                                null,
-                                tint = interfaceAccentText,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                if (s.advancedLayersSheet) kt("Simple", "Jednoduchý") else kt("Detailed", "Podrobný"),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = primaryText,
-                            )
-                        }
-                        if (s.advancedLayersSheet) {
-                            Box {
-                                val label = when {
-                                    editing != null -> kt("Finish editing preset", "Dokončit úpravu předvolby")
-                                    selected == LayerPreset.CUSTOM -> kt("Save layers to a preset", "Uložit vrstvy do předvolby")
-                                    else -> kt("Edit this preset", "Upravit tuto předvolbu")
-                                }
-                                IconButton({
-                                    when {
-                                        editing != null -> editing = null
-                                        selected == LayerPreset.CUSTOM -> saveMenu = true
-                                        else -> editing = selected
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
+                                    .background(interfaceAccent.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Layers, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                            }
+                            Text(kt("Map & Layers", "Mapa a vrstvy"), Modifier.weight(1f),
+                                fontSize = KType.title3, fontWeight = FontWeight.ExtraBold, color = primaryText)
+                            if (!simpleMode) {
+                                Box {
+                                    val label = when {
+                                        editing != null -> kt("Finish editing preset", "Dokončit úpravu předvolby")
+                                        selected == LayerPreset.CUSTOM -> kt("Save layers to a preset", "Uložit vrstvy do předvolby")
+                                        else -> kt("Edit this preset", "Upravit tuto předvolbu")
                                     }
-                                }) { Icon(if (editing != null) Icons.Filled.Check else Icons.Filled.Edit, label, tint = interfaceAccentText) }
-                                DropdownMenu(saveMenu, { saveMenu = false }) {
-                                    for ((preset, icon, title) in presets) {
-                                        if (preset == LayerPreset.CUSTOM) continue
-                                        DropdownMenuItem({ Text(title) }, {
-                                            val mask = MapLayer.visibleMask()
-                                            s.customMapLayers = mask
-                                            LayerPreset.save(preset, mask)
-                                            editing = preset
-                                            saveMenu = false
-                                        }, leadingIcon = { Icon(icon, null) })
+                                    Box(
+                                        Modifier.size(34.dp).clip(CircleShape).glossCard(CircleShape)
+                                            .tap {
+                                                when {
+                                                    editing != null -> editing = null
+                                                    selected == LayerPreset.CUSTOM -> saveMenu = true
+                                                    else -> editing = selected
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            if (editing != null) Icons.Filled.Check else Icons.Filled.Edit,
+                                            label,
+                                            tint = interfaceAccentText,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                    DropdownMenu(saveMenu, { saveMenu = false }) {
+                                        for ((preset, icon, title) in presets) {
+                                            if (preset == LayerPreset.CUSTOM) continue
+                                            DropdownMenuItem({ Text(title) }, {
+                                                val mask = MapLayer.visibleMask()
+                                                s.customMapLayers = mask
+                                                LayerPreset.save(preset, mask)
+                                                editing = preset
+                                                saveMenu = false
+                                            }, leadingIcon = { Icon(icon, null) })
+                                        }
+                                    }
+                                }
+                            }
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape).glossCard(CircleShape).tap(close),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Close, kt("Close layers", "Zavřít vrstvy"), tint = secondaryText, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        if (!simpleMode) {
+                            // 3-tab glossy segmented bar in Advanced mode
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .glossCard(CircleShape)
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                val tabs = listOf(
+                                    kt("Layers", "Vrstvy"),
+                                    kt("3D & Icons", "3D a ikony"),
+                                    kt("Advanced", "Pokročilé"),
+                                )
+                                tabs.forEachIndexed { idx, label ->
+                                    val isSel = activeTab == idx
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(if (isSel) interfaceAccent else Color.Transparent)
+                                            .tap { activeTab = idx }
+                                            .padding(vertical = 9.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            label,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSel) interfaceOnAccent else secondaryText,
+                                            maxLines = 1,
+                                        )
                                     }
                                 }
                             }
                         }
-                        IconButton(close) { Icon(Icons.Filled.Close, kt("Close layers", "Zavřít vrstvy"), tint = secondaryText) }
                     }
                 },
                 content = {
                     LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = sections,
-                        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                        item("type") {
-                            LayerSection(kt("Map type", "Typ mapy")) {
-                                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    BasemapCard("Default", false, !s.satellite, Modifier.weight(1f), simple = !s.advancedLayersSheet) { s.satellite = false }
-                                    BasemapCard("Satellite", true, s.satellite, Modifier.weight(1f), simple = !s.advancedLayersSheet) { s.satellite = true }
-                                }
-                                if (s.satellite) {
-                                    FlowRow(
-                                        Modifier.fillMaxWidth().padding(top = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        for (src in SatelliteSource.entries) {
-                                            FilterChip(
-                                                selected = s.satelliteSource == src,
-                                                onClick = { s.satelliteSource = src },
-                                                label = { Text(src.displayName, fontSize = 12.sp, maxLines = 1) },
-                                            )
+                        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        when (effectiveTab) {
+                            0 -> {
+                                item("type") {
+                                    LayerSection(kt("Map style", "Styl mapy")) {
+                                        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            BasemapCard("Default", false, !s.satellite, Modifier.weight(1f), simple = true) { s.satellite = false }
+                                            BasemapCard("Satellite", true, s.satellite, Modifier.weight(1f), simple = true) { s.satellite = true }
                                         }
+                                        if (s.satellite) {
+                                            FlowRow(
+                                                Modifier.fillMaxWidth().padding(top = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                for (src in SatelliteSource.entries) {
+                                                    val chosen = s.satelliteSource == src
+                                                    FilterChip(
+                                                        selected = chosen,
+                                                        onClick = { s.satelliteSource = src },
+                                                        label = { Text(src.displayName, fontSize = 12.sp, maxLines = 1) },
+                                                        colors = FilterChipDefaults.filterChipColors(
+                                                            selectedContainerColor = interfaceTonal,
+                                                            selectedLabelColor = interfaceAccentText,
+                                                            selectedLeadingIconColor = interfaceAccentText,
+                                                        ),
+                                                        border = FilterChipDefaults.filterChipBorder(
+                                                            enabled = true,
+                                                            selected = chosen,
+                                                            selectedBorderColor = interfaceAccent.copy(alpha = 0.8f),
+                                                            selectedBorderWidth = 1.2.dp,
+                                                        ),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        GlossPresetGrid(presets, selected, editing) { editing = null }
                                     }
                                 }
-                                LayerPresets(presets, selected, editing) { editing = null }
-                            }
-                        }
-                        if (!s.advancedLayersSheet) {
-                            item("quick-details") {
-                                val quickTiles = buildList {
-                                    if (!s.noGoogle) {
-                                        add(QuickLayerTile(QuickPreviewKind.STREET_VIEW, kt("Street View", "Street View"),
-                                            s.streetViewCoverage, true) { LayerPreset.set(MapLayer.STREET_VIEW, it, null) })
+                                item("lighting") {
+                                    LayerSection(kt("Map lighting", "Režim mapy")) {
+                                        AppearanceOptions(s.mapStyleMode, MapStyleMode.entries, kt("App", "Aplikace")) { s.mapStyleMode = it }
                                     }
-                                    add(QuickLayerTile(QuickPreviewKind.TRAFFIC, kt("Traffic", "Doprava"),
-                                        MapLayer.TRAFFIC.shown, true) { LayerPreset.set(MapLayer.TRAFFIC, it, null) })
-                                    add(QuickLayerTile(QuickPreviewKind.TRANSIT, kt("Transit", "MHD"),
-                                        s.transitLines, true) { LayerPreset.set(MapLayer.TRANSIT, it, null) })
-                                    add(QuickLayerTile(QuickPreviewKind.HIKING, kt("Hiking", "Turistika"),
-                                        s.hikingTrails, true) { LayerPreset.set(MapLayer.HIKING, it, null) })
-                                    add(QuickLayerTile(QuickPreviewKind.CYCLING, kt("Cycling", "Kolo"),
-                                        s.bikeTrails || s.cycleways, true) {
-                                        LayerPreset.set(MapLayer.CYCLING, it, null)
-                                        LayerPreset.set(MapLayer.CYCLEWAYS, it, null)
-                                    })
-                                    add(QuickLayerTile(QuickPreviewKind.BUILDINGS_3D, kt("3D map", "3D mapa"),
-                                        MapLayer.BUILDINGS.shown, !s.satellite) {
-                                        LayerPreset.set(MapLayer.BUILDINGS, it, null)
-                                        if (scenery) LayerPreset.set(MapLayer.TREES, it, null)
-                                    })
-                                    add(QuickLayerTile(QuickPreviewKind.RADAR, kt("Rain radar", "Srážky"),
-                                        s.rainRadar, true) { LayerPreset.set(MapLayer.RADAR, it, null) })
+                                }
+                                item("gloss-layers-list") {
                                     val camsAvailable = !s.speedCamerasOnlyWhileNavigating
                                     val wazeAvailable = !s.noGoogle
                                     val alertsActive = (camsAvailable && MapLayer.SPEED_CAMERAS.shown) ||
                                         (wazeAvailable && s.wazeOn && MapLayer.REPORTS.shown)
-                                    add(QuickLayerTile(QuickPreviewKind.ALERTS, kt("Alerts & Radars", "Radary a hlášení"),
-                                        alertsActive, camsAvailable || wazeAvailable) { on ->
-                                        if (camsAvailable) LayerPreset.set(MapLayer.SPEED_CAMERAS, on, null)
-                                        if (wazeAvailable) {
-                                            if (on && !s.wazeOn) s.waze = true
-                                            LayerPreset.set(MapLayer.REPORTS, on, null)
+                                    val alertsSub = buildString {
+                                        append(kt("Incidents, closures, radars", "Nehody, uzavírky, radary"))
+                                        if (liveCount != null && s.wazeOn && s.wazeOnMap) append(" · $liveCount")
+                                    }
+                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                kt("Map layers", "Vrstvy mapy"),
+                                                Modifier.weight(1f),
+                                                fontSize = KType.subheadline,
+                                                fontWeight = FontWeight.Bold,
+                                                color = primaryText,
+                                            )
+                                            Row(
+                                                Modifier
+                                                    .glossCard(CircleShape)
+                                                    .tap { s.layersGridView = !s.layersGridView }
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                Icon(
+                                                    if (s.layersGridView) Icons.Filled.ViewAgenda else Icons.Filled.GridView,
+                                                    null,
+                                                    tint = interfaceAccentText,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                                Text(
+                                                    if (s.layersGridView) kt("List", "Seznam") else kt("Grid", "Mřížka"),
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = primaryText,
+                                                )
+                                            }
                                         }
-                                    })
-                                }
-                                LayerSection(kt("Map details", "Detaily mapy")) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        for (row in quickTiles.chunked(4)) {
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                for (tile in row) {
-                                                    VisualLayerTileCard(tile, Modifier.weight(1f))
+                                        if (s.layersGridView) {
+                                            val quickTiles = buildList {
+                                                add(QuickLayerTile(QuickPreviewKind.TRAFFIC, kt("Traffic", "Doprava"),
+                                                    MapLayer.TRAFFIC.shown, true) { LayerPreset.set(MapLayer.TRAFFIC, it, editing) })
+                                                add(QuickLayerTile(QuickPreviewKind.TRANSIT, kt("Transit", "MHD"),
+                                                    s.transitLines, true) { LayerPreset.set(MapLayer.TRANSIT, it, editing) })
+                                                if (inCzechia) {
+                                                    add(QuickLayerTile(QuickPreviewKind.LIVE_VEHICLES, kt("Live vehicles", "Živá vozidla"),
+                                                        s.liveTransitVehicles, true) { LayerPreset.set(MapLayer.LIVE_VEHICLES, it, editing) })
                                                 }
-                                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                                                add(QuickLayerTile(QuickPreviewKind.BUILDINGS_3D, kt("3D map", "3D mapa"),
+                                                    MapLayer.BUILDINGS.shown, !s.satellite) {
+                                                    LayerPreset.set(MapLayer.BUILDINGS, it, editing)
+                                                    if (scenery) LayerPreset.set(MapLayer.TREES, it, editing)
+                                                })
+                                                add(QuickLayerTile(QuickPreviewKind.RADAR, kt("Weather", "Počasí"),
+                                                    s.rainRadar, true) { LayerPreset.set(MapLayer.RADAR, it, editing) })
+                                                add(QuickLayerTile(QuickPreviewKind.ALERTS, kt("Alerts", "Výstrahy"),
+                                                    alertsActive, camsAvailable || wazeAvailable) { on ->
+                                                    if (camsAvailable) LayerPreset.set(MapLayer.SPEED_CAMERAS, on, editing)
+                                                    if (wazeAvailable) {
+                                                        if (on && !s.wazeOn) s.waze = true
+                                                        LayerPreset.set(MapLayer.REPORTS, on, editing)
+                                                    }
+                                                })
+                                                if (!s.noGoogle) {
+                                                    add(QuickLayerTile(QuickPreviewKind.STREET_VIEW, kt("Street View", "Street View"),
+                                                        s.streetViewCoverage, true) { LayerPreset.set(MapLayer.STREET_VIEW, it, editing) })
+                                                }
+                                                add(QuickLayerTile(QuickPreviewKind.HIKING, kt("Hiking", "Turistika"),
+                                                    s.hikingTrails || s.footpaths, true) {
+                                                    LayerPreset.set(MapLayer.HIKING, it, editing)
+                                                    LayerPreset.set(MapLayer.FOOTPATHS, it, editing)
+                                                })
+                                                add(QuickLayerTile(QuickPreviewKind.CYCLING, kt("Cycling", "Kolo"),
+                                                    s.bikeTrails || s.cycleways, true) {
+                                                    LayerPreset.set(MapLayer.CYCLING, it, editing)
+                                                    LayerPreset.set(MapLayer.CYCLEWAYS, it, editing)
+                                                })
+                                            }
+                                            Column(
+                                                Modifier.fillMaxWidth().glossCard(RoundedCornerShape(22.dp)).padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                for (row in quickTiles.chunked(3)) {
+                                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        for (tile in row) VisualLayerTileCard(tile, Modifier.weight(1f))
+                                                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                                    }
+                                                }
+                                                AnimatedVisibility(
+                                                    visible = s.transitLines,
+                                                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                                                    exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+                                                ) { TransitLineFilterChips() }
+                                                AnimatedVisibility(
+                                                    visible = s.rainRadar,
+                                                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                                                    exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+                                                ) { RadarControls(showToggle = false) }
+                                            }
+                                        } else {
+                                            Column(
+                                                Modifier.fillMaxWidth().glossCard(RoundedCornerShape(22.dp)).padding(vertical = 4.dp),
+                                            ) {
+                                                GlossLayerSwitchRow(
+                                                    layer = MapLayer.TRAFFIC,
+                                                    icon = Icons.Filled.Traffic,
+                                                    title = kt("Traffic", "Doprava"),
+                                                    subtitle = kt("Live flow & delays", "Provoz, zpoždění"),
+                                                    checked = MapLayer.TRAFFIC.shown,
+                                                    available = true,
+                                                    onCheckedChange = { LayerPreset.set(MapLayer.TRAFFIC, it, editing) },
+                                                )
+                                                HorizontalDivider(Modifier.padding(start = 74.dp), color = secondaryText.copy(alpha = 0.10f))
+                                                GlossLayerSwitchRow(
+                                                    layer = MapLayer.TRANSIT,
+                                                    icon = Icons.Filled.DirectionsTransit,
+                                                    title = kt("Public transport", "Veřejná doprava"),
+                                                    subtitle = kt("Transit lines & stops", "MHD, zastávky"),
+                                                    checked = s.transitLines,
+                                                    available = true,
+                                                    onCheckedChange = { LayerPreset.set(MapLayer.TRANSIT, it, editing) },
+                                                )
+                                                AnimatedVisibility(
+                                                    visible = s.transitLines,
+                                                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                                                    exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+                                                ) {
+                                                    Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                                        TransitLineFilterChips()
+                                                    }
+                                                }
+                                                if (inCzechia) {
+                                                    HorizontalDivider(Modifier.padding(start = 74.dp), color = secondaryText.copy(alpha = 0.10f))
+                                                    GlossLayerSwitchRow(
+                                                        layer = MapLayer.LIVE_VEHICLES,
+                                                        icon = Icons.Filled.DirectionsTransit,
+                                                        title = kt("Live vehicles", "Živá vozidla"),
+                                                        subtitle = "Oběhy.cz",
+                                                        checked = s.liveTransitVehicles,
+                                                        available = true,
+                                                        onCheckedChange = { LayerPreset.set(MapLayer.LIVE_VEHICLES, it, editing) },
+                                                    )
+                                                }
+                                                HorizontalDivider(Modifier.padding(start = 74.dp), color = secondaryText.copy(alpha = 0.10f))
+                                                GlossLayerSwitchRow(
+                                                    layer = MapLayer.BUILDINGS,
+                                                    icon = Icons.Filled.Apartment,
+                                                    title = kt("3D buildings", "3D budovy"),
+                                                    subtitle = kt("Extruded buildings & depth", "Budovy, výška, 3D"),
+                                                    checked = MapLayer.BUILDINGS.shown,
+                                                    available = !s.satellite,
+                                                    onCheckedChange = {
+                                                        LayerPreset.set(MapLayer.BUILDINGS, it, editing)
+                                                        if (scenery) LayerPreset.set(MapLayer.TREES, it, editing)
+                                                    },
+                                                )
+                                                HorizontalDivider(Modifier.padding(start = 74.dp), color = secondaryText.copy(alpha = 0.10f))
+                                                GlossLayerSwitchRow(
+                                                    layer = MapLayer.RADAR,
+                                                    icon = Icons.Filled.WaterDrop,
+                                                    title = kt("Weather", "Počasí"),
+                                                    subtitle = kt("Rain radar & cloud cover", "Déšť, radar, oblačnost"),
+                                                    checked = s.rainRadar,
+                                                    available = true,
+                                                    onCheckedChange = { LayerPreset.set(MapLayer.RADAR, it, editing) },
+                                                )
+                                                AnimatedVisibility(
+                                                    visible = s.rainRadar,
+                                                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                                                    exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+                                                ) {
+                                                    Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                                        RadarControls(showToggle = false)
+                                                    }
+                                                }
+                                                HorizontalDivider(Modifier.padding(start = 74.dp), color = secondaryText.copy(alpha = 0.10f))
+                                                GlossLayerSwitchRow(
+                                                    layer = MapLayer.REPORTS,
+                                                    icon = Icons.Filled.WarningAmber,
+                                                    title = kt("Alerts", "Výstrahy"),
+                                                    subtitle = alertsSub,
+                                                    checked = alertsActive,
+                                                    available = camsAvailable || wazeAvailable,
+                                                    onCheckedChange = { on ->
+                                                        if (camsAvailable) LayerPreset.set(MapLayer.SPEED_CAMERAS, on, editing)
+                                                        if (wazeAvailable) {
+                                                            if (on && !s.wazeOn) s.waze = true
+                                                            LayerPreset.set(MapLayer.REPORTS, on, editing)
+                                                        }
+                                                    },
+                                                )
+                                                if (!s.noGoogle) {
+                                                    HorizontalDivider(Modifier.padding(start = 74.dp), color = secondaryText.copy(alpha = 0.10f))
+                                                    GlossLayerSwitchRow(
+                                                        layer = MapLayer.STREET_VIEW,
+                                                        icon = Icons.Filled.Streetview,
+                                                        title = kt("Street View", "Street View"),
+                                                        subtitle = kt("Blue street coverage lines", "Pokrytí ulicemi"),
+                                                        checked = s.streetViewCoverage,
+                                                        available = true,
+                                                        onCheckedChange = { LayerPreset.set(MapLayer.STREET_VIEW, it, editing) },
+                                                    )
+                                                }
+                                                HorizontalDivider(Modifier.padding(start = 74.dp), color = secondaryText.copy(alpha = 0.10f))
+                                                GlossLayerSwitchRow(
+                                                    layer = MapLayer.HIKING,
+                                                    icon = Icons.Filled.Hiking,
+                                                    title = kt("Hiking & cycling", "Turistika a kolo"),
+                                                    subtitle = kt("Marked trails & bikeways", "Značené trasy a cyklostezky"),
+                                                    checked = s.hikingTrails || s.footpaths || s.bikeTrails || s.cycleways,
+                                                    available = true,
+                                                    onCheckedChange = { on ->
+                                                        LayerPreset.set(MapLayer.HIKING, on, editing)
+                                                        LayerPreset.set(MapLayer.FOOTPATHS, on, editing)
+                                                        LayerPreset.set(MapLayer.CYCLING, on, editing)
+                                                        LayerPreset.set(MapLayer.CYCLEWAYS, on, editing)
+                                                    },
+                                                )
                                             }
                                         }
                                     }
-                                    AnimatedVisibility(
-                                        visible = s.rainRadar,
-                                        enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                        exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
-                                    ) { RadarControls(showToggle = false) }
                                 }
-                            }
-                            item("lighting") {
-                                LayerSection(kt("Map lighting", "Režim mapy")) {
-                                    AppearanceOptions(s.mapStyleMode, MapStyleMode.entries, kt("App", "Aplikace")) { s.mapStyleMode = it }
-                                }
-                            }
-                            item("places") {
-                                val placeModes = if (s.noGoogle) listOf(MapPlacesSource.OPENSTREETMAP, MapPlacesSource.OFF) else MapPlacesSource.entries
-                                LayerSection(kt("Places on the map", "Místa na mapě")) {
-                                    PlacesSourceOptions(s.mapPlacesSource, placeModes) { mode ->
-                                        val showGoogle = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.GOOGLE
-                                        val showOsm = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.OPENSTREETMAP
-                                        LayerPreset.set(MapLayer.GOOGLE_PLACES, showGoogle, null)
-                                        LayerPreset.set(MapLayer.OSM_PLACES, showOsm, null)
-                                    }
-                                }
-                            }
-                            item("more-layers") {
-                                FilledTonalButton(
-                                    onClick = { s.advancedLayersSheet = true },
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                ) {
-                                    Icon(Icons.Filled.Tune, null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(kt("More layers & 3D details", "Podrobné vrstvy a 3D detaily"), fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        } else {
-                        item("lighting") {
-                            LayerSection(kt("Map lighting", "Režim mapy")) {
-                                AppearanceOptions(s.mapStyleMode, MapStyleMode.entries, kt("App", "Aplikace")) { s.mapStyleMode = it }
-                            }
-                        }
-                        item("traffic") {
-                            LayerGrid(kt("Traffic and cameras", "Doprava a kamery"), traffic, editing) {
-                                if (liveCount != null && s.wazeOn && (s.wazeOnMap || s.wazeHeatmap)) {
-                                    Text(kt("Waze reports · $liveCount", "Hlášení Waze · $liveCount"),
-                                        color = secondaryText, fontSize = KType.caption)
-                                }
-                            }
-                        }
-                        item("paths") { LayerGrid(kt("Routes and paths", "Trasy a cesty"), paths, editing) }
-                        item("weather") {
-                            LayerSection(kt("Weather", "Počasí"), (if (s.rainRadar) 1 else 0) + (if (s.routeWeather) 1 else 0), 2) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                    LayerToggle(Modifier.weight(1f), Icons.Filled.WaterDrop, kt("Rain radar", "Srážkový radar"),
-                                        s.rainRadar, true) { LayerPreset.set(MapLayer.RADAR, it, editing) }
-                                    LayerToggle(Modifier.weight(1f), Icons.Filled.Cloud, stringResource(R.string.route_weather),
-                                        s.routeWeather, true) { s.routeWeather = it }
-                                }
-                                AnimatedVisibility(
-                                    visible = s.rainRadar,
-                                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                    exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
-                                ) { RadarControls(showToggle = false) }
-                            }
-                        }
-                        item("3d") { LayerGrid(kt("3D and map detail", "3D a detaily mapy"), details, editing) }
-                        item("places") {
-                            val placeModes = if (s.noGoogle) listOf(MapPlacesSource.OPENSTREETMAP, MapPlacesSource.OFF) else MapPlacesSource.entries
-                            LayerSection(kt("Places on the map", "Místa na mapě")) {
-                                PlacesSourceOptions(s.mapPlacesSource, placeModes) { mode ->
-                                    val showGoogle = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.GOOGLE
-                                    val showOsm = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.OPENSTREETMAP
-                                    LayerPreset.set(MapLayer.GOOGLE_PLACES, showGoogle, editing)
-                                    LayerPreset.set(MapLayer.OSM_PLACES, showOsm, editing)
-                                }
-                                if (s.mapPlacesSource != MapPlacesSource.OFF) {
-                                    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        Text(
-                                            kt("Place density & zoom threshold", "Hustota a přiblížení míst na mapě"),
-                                            color = secondaryText,
-                                            fontSize = KType.caption,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        SettingChoiceCards(
-                                            MapPoiDensity.entries.map {
-                                                val icon = when (it) {
-                                                    MapPoiDensity.LESS -> Icons.Filled.FilterAlt
-                                                    MapPoiDensity.BALANCED -> Icons.Filled.FilterCenterFocus
-                                                    MapPoiDensity.MORE -> Icons.Filled.SelectAll
+                                if (simpleMode) {
+                                    item("simple-quick-options") {
+                                        val poisOn = s.mapPlacesSource != MapPlacesSource.OFF
+                                        LayerSection(kt("Icons & route extras", "Ikony a detaily mapy")) {
+                                            Column(
+                                                Modifier.fillMaxWidth().glossCard(RoundedCornerShape(20.dp)).padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                // 1. Icon density selector
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text(
+                                                        kt("Map icon density", "Hustota ikonek na mapě"),
+                                                        color = primaryText,
+                                                        fontSize = KType.footnote,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                    SettingChoiceCards(
+                                                        MapPoiDensity.entries.map {
+                                                            val icon = when (it) {
+                                                                MapPoiDensity.LESS -> Icons.Filled.FilterAlt
+                                                                MapPoiDensity.BALANCED -> Icons.Filled.FilterCenterFocus
+                                                                MapPoiDensity.MORE -> Icons.Filled.SelectAll
+                                                            }
+                                                            ChoiceOption(it, it.displayName, icon)
+                                                        },
+                                                        s.mapPoiDensity,
+                                                    ) { s.mapPoiDensity = it }
                                                 }
-                                                ChoiceOption(it, it.displayName, icon)
-                                            },
-                                            s.mapPoiDensity,
-                                        ) { s.mapPoiDensity = it }
-                                    }
-                                }
-                            }
-                        }
-                        item("interface") {
-                            val arrowRotation by animateFloatAsState(if (s.layersAppearanceExpanded) 180f else 0f,
-                                tween(200, easing = FastOutSlowInEasing), label = "appearanceChevron")
-                            Surface(shape = RoundedCornerShape(18.dp), color = interfaceSurface) {
-                                Column {
-                                    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
-                                        .tap { s.layersAppearanceExpanded = !s.layersAppearanceExpanded }.padding(horizontal = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                        Icon(Icons.Filled.Palette, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
-                                        Text(kt("App appearance", "Vzhled rozhraní"), Modifier.weight(1f), color = primaryText, fontWeight = FontWeight.Bold)
-                                        Icon(Icons.Filled.ExpandMore, null, tint = secondaryText, modifier = Modifier.rotate(arrowRotation))
-                                    }
-                                    AnimatedVisibility(
-                                        visible = s.layersAppearanceExpanded,
-                                        enter = expandVertically(tween(210, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                        exit = shrinkVertically(tween(170, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
-                                    ) {
-                                        Column {
-                                            Box(Modifier.padding(horizontal = 8.dp)) {
-                                                AppearanceOptions(s.theme, ThemeMode.entries, kt("System", "Systém")) { s.theme = it }
+                                                // 2 & 3. Places on map + Route weather everyday toggles
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    LayerToggle(
+                                                        Modifier.weight(1f),
+                                                        Icons.Filled.Place,
+                                                        kt("Places on map", "Místa na mapě"),
+                                                        poisOn,
+                                                        true,
+                                                    ) { on ->
+                                                        val target = if (!on) MapPlacesSource.OFF
+                                                        else if (s.noGoogle) MapPlacesSource.OPENSTREETMAP
+                                                        else MapPlacesSource.BOTH
+                                                        LayerPreset.set(MapLayer.GOOGLE_PLACES, target == MapPlacesSource.BOTH || target == MapPlacesSource.GOOGLE, null)
+                                                        LayerPreset.set(MapLayer.OSM_PLACES, target == MapPlacesSource.BOTH || target == MapPlacesSource.OPENSTREETMAP, null)
+                                                    }
+                                                    LayerToggle(
+                                                        Modifier.weight(1f),
+                                                        Icons.Filled.Cloud,
+                                                        stringResource(R.string.route_weather),
+                                                        s.routeWeather,
+                                                        true,
+                                                    ) { s.routeWeather = it }
+                                                }
                                             }
-                                            MapInterfaceColors()
                                         }
                                     }
                                 }
                             }
-                        }
+                            1 -> {
+                                item("3d-details") {
+                                    LayerGrid(kt("3D and terrain", "3D a terén"), details, editing)
+                                }
+                                item("places") {
+                                    val placeModes = if (s.noGoogle) listOf(MapPlacesSource.OPENSTREETMAP, MapPlacesSource.OFF) else MapPlacesSource.entries
+                                    LayerSection(kt("Places on the map", "Místa na mapě")) {
+                                        PlacesSourceOptions(s.mapPlacesSource, placeModes) { mode ->
+                                            val showGoogle = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.GOOGLE
+                                            val showOsm = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.OPENSTREETMAP
+                                            LayerPreset.set(MapLayer.GOOGLE_PLACES, showGoogle, editing)
+                                            LayerPreset.set(MapLayer.OSM_PLACES, showOsm, editing)
+                                        }
+                                        if (s.mapPlacesSource != MapPlacesSource.OFF) {
+                                            Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Text(
+                                                    kt("Place density & zoom threshold", "Hustota a přiblížení míst na mapě"),
+                                                    color = secondaryText,
+                                                    fontSize = KType.caption,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                                SettingChoiceCards(
+                                                    MapPoiDensity.entries.map {
+                                                        val icon = when (it) {
+                                                            MapPoiDensity.LESS -> Icons.Filled.FilterAlt
+                                                            MapPoiDensity.BALANCED -> Icons.Filled.FilterCenterFocus
+                                                            MapPoiDensity.MORE -> Icons.Filled.SelectAll
+                                                        }
+                                                        ChoiceOption(it, it.displayName, icon)
+                                                    },
+                                                    s.mapPoiDensity,
+                                                ) { s.mapPoiDensity = it }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                item("traffic") {
+                                    LayerGrid(kt("Traffic and cameras", "Doprava a kamery"), traffic, editing) {
+                                        if (liveCount != null && s.wazeOn && (s.wazeOnMap || s.wazeHeatmap)) {
+                                            Text(kt("Waze reports · $liveCount", "Hlášení Waze · $liveCount"),
+                                                color = secondaryText, fontSize = KType.caption)
+                                        }
+                                    }
+                                }
+                                item("paths") { LayerGrid(kt("Routes and paths", "Trasy a cesty"), paths, editing) }
+                                item("weather") {
+                                    LayerSection(kt("Weather", "Počasí"), (if (s.rainRadar) 1 else 0) + (if (s.routeWeather) 1 else 0), 2) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            LayerToggle(Modifier.weight(1f), Icons.Filled.WaterDrop, kt("Rain radar", "Srážkový radar"),
+                                                s.rainRadar, true) { LayerPreset.set(MapLayer.RADAR, it, editing) }
+                                            LayerToggle(Modifier.weight(1f), Icons.Filled.Cloud, stringResource(R.string.route_weather),
+                                                s.routeWeather, true) { s.routeWeather = it }
+                                        }
+                                        AnimatedVisibility(
+                                            visible = s.rainRadar,
+                                            enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                                            exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+                                        ) { RadarControls(showToggle = false) }
+                                    }
+                                }
+                                item("interface") {
+                                    val arrowRotation by animateFloatAsState(if (s.layersAppearanceExpanded) 180f else 0f,
+                                        tween(200, easing = FastOutSlowInEasing), label = "appearanceChevron")
+                                    Column(Modifier.fillMaxWidth().glossCard(RoundedCornerShape(20.dp))) {
+                                        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                                            .tap { s.layersAppearanceExpanded = !s.layersAppearanceExpanded }.padding(horizontal = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                            Icon(Icons.Filled.Palette, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                                            Text(kt("App appearance", "Vzhled rozhraní"), Modifier.weight(1f), color = primaryText, fontWeight = FontWeight.Bold)
+                                            Icon(Icons.Filled.ExpandMore, null, tint = secondaryText, modifier = Modifier.rotate(arrowRotation))
+                                        }
+                                        AnimatedVisibility(
+                                            visible = s.layersAppearanceExpanded,
+                                            enter = expandVertically(tween(210, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                                            exit = shrinkVertically(tween(170, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+                                        ) {
+                                            Column {
+                                                Box(Modifier.padding(horizontal = 8.dp)) {
+                                                    AppearanceOptions(s.theme, ThemeMode.entries, kt("System", "Systém")) { s.theme = it }
+                                                }
+                                                MapInterfaceColors()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 })
@@ -373,8 +636,181 @@ fun LayersSheet(
     }
 }
 
+@Composable
+private fun TransitLineFilterChips() {
+    val active = AppSettings.transitVisibleModes
+    val allModes = app.kite.core.TransitModeFilter.entries.toSet()
+    val allOn = active.size == allModes.size
+    val items = listOf(
+        Triple(app.kite.core.TransitModeFilter.TRAIN, Icons.Filled.Train, kt("Train", "Vlak")),
+        Triple(app.kite.core.TransitModeFilter.METRO, Icons.Filled.Subway, kt("Metro", "Metro")),
+        Triple(app.kite.core.TransitModeFilter.TRAM, Icons.Filled.Tram, kt("Tram", "Tramvaj")),
+        Triple(app.kite.core.TransitModeFilter.BUS, Icons.Filled.DirectionsBus, kt("Bus", "Autobus")),
+        Triple(app.kite.core.TransitModeFilter.FERRY, Icons.Filled.DirectionsBoat, kt("Ferry", "Loď")),
+        Triple(app.kite.core.TransitModeFilter.CABLE, Icons.Filled.Terrain, kt("Cable", "Lanovka")),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            kt("Visible transit lines (tap All again to clear)", "Zobrazené linky MHD (2× Vše = skrýt vše)"),
+            fontSize = KType.caption,
+            fontWeight = FontWeight.SemiBold,
+            color = secondaryText,
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val chipColors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = interfaceTonal,
+                selectedLabelColor = interfaceAccentText,
+                selectedLeadingIconColor = interfaceAccentText,
+            )
+            FilterChip(
+                selected = allOn,
+                onClick = {
+                    AppSettings.transitVisibleModes = if (allOn) emptySet() else allModes
+                },
+                leadingIcon = { Icon(Icons.Filled.GridView, null, Modifier.size(15.dp)) },
+                label = { Text(kt("All", "Vše"), fontSize = 12.sp, maxLines = 1) },
+                colors = chipColors,
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = allOn,
+                    selectedBorderColor = interfaceAccent.copy(alpha = 0.8f),
+                    selectedBorderWidth = 1.2.dp,
+                ),
+            )
+            for ((mode, icon, label) in items) {
+                val group = if (mode == app.kite.core.TransitModeFilter.BUS) {
+                    setOf(app.kite.core.TransitModeFilter.BUS, app.kite.core.TransitModeFilter.TROLLEYBUS)
+                } else setOf(mode)
+                val on = mode in active
+                FilterChip(
+                    selected = on,
+                    onClick = {
+                        AppSettings.transitVisibleModes = if (on) active - group else active + group
+                    },
+                    leadingIcon = { Icon(icon, null, Modifier.size(15.dp)) },
+                    label = { Text(label, fontSize = 12.sp, maxLines = 1) },
+                    colors = chipColors,
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = on,
+                        selectedBorderColor = interfaceAccent.copy(alpha = 0.8f),
+                        selectedBorderWidth = 1.2.dp,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlossPresetGrid(
+    entries: List<Triple<LayerPreset, ImageVector, String>>,
+    selected: LayerPreset,
+    editing: LayerPreset?,
+    stopEditing: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for ((preset, icon, title) in entries) {
+                val isSel = selected == preset
+                val shape = CircleShape
+                Row(
+                    Modifier
+                        .glossCard(shape, accentBorder = isSel)
+                        .tap {
+                            stopEditing()
+                            LayerPreset.choose(preset)
+                        }
+                        .padding(horizontal = 13.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(icon, null, tint = if (isSel) interfaceAccentText else secondaryText, modifier = Modifier.size(16.dp))
+                    Text(
+                        title,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSel) primaryText else secondaryText,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        if (editing != null) {
+            val name = entries.first { it.first == editing }.third
+            Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    kt("Editing $name · saved automatically", "Úprava předvolby $name · ukládá se automaticky"),
+                    modifier = Modifier.weight(1f),
+                    color = secondaryText,
+                    fontSize = KType.caption,
+                )
+                if (editing.name in AppSettings.savedLayerPresets) {
+                    TextButton({ LayerPreset.reset(editing) }) { Text(kt("Reset", "Obnovit")) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlossLayerSwitchRow(
+    layer: MapLayer,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    available: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val dark = LocalDark.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(checked, enabled = available, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier
+                .size(width = 50.dp, height = 40.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .border(1.dp, if (checked && available) interfaceAccent.copy(alpha = 0.65f) else secondaryText.copy(alpha = 0.16f), RoundedCornerShape(11.dp)),
+        ) {
+            LayerThumbnail(layer, icon, dark, basemap = false, satellite = false, modifier = Modifier.fillMaxSize())
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (available) primaryText else secondaryText.copy(alpha = 0.55f),
+                maxLines = 1,
+            )
+            Text(
+                subtitle,
+                fontSize = 12.sp,
+                color = secondaryText,
+                maxLines = 1,
+            )
+        }
+        Switch(
+            checked = checked && available,
+            onCheckedChange = null,
+            enabled = available,
+        )
+    }
+}
+
 private enum class QuickPreviewKind {
-    STREET_VIEW, TRAFFIC, TRANSIT, HIKING, CYCLING, BUILDINGS_3D, RADAR, ALERTS
+    STREET_VIEW, TRAFFIC, TRANSIT, LIVE_VEHICLES, HIKING, CYCLING, BUILDINGS_3D, RADAR, ALERTS
 }
 
 private data class QuickLayerTile(
@@ -441,6 +877,7 @@ private fun VisualLayerPreviewCanvas(kind: QuickPreviewKind, dark: Boolean, modi
         QuickPreviewKind.STREET_VIEW -> MapLayer.STREET_VIEW to Icons.Filled.Streetview
         QuickPreviewKind.TRAFFIC -> MapLayer.TRAFFIC to Icons.Filled.Traffic
         QuickPreviewKind.TRANSIT -> MapLayer.TRANSIT to Icons.Filled.DirectionsTransit
+        QuickPreviewKind.LIVE_VEHICLES -> MapLayer.LIVE_VEHICLES to Icons.Filled.DirectionsTransit
         QuickPreviewKind.HIKING -> MapLayer.HIKING to Icons.Filled.Hiking
         QuickPreviewKind.CYCLING -> MapLayer.CYCLING to Icons.Filled.PedalBike
         QuickPreviewKind.BUILDINGS_3D -> MapLayer.BUILDINGS to Icons.Filled.Apartment
@@ -454,159 +891,32 @@ private fun VisualLayerPreviewCanvas(kind: QuickPreviewKind, dark: Boolean, modi
 private fun LayerThumbnail(
     layer: MapLayer?, glyph: ImageVector?, dark: Boolean, basemap: Boolean, satellite: Boolean, modifier: Modifier,
 ) {
-    val ink = when (layer) {
-        MapLayer.TRAFFIC -> Color(0xFF2E9B6F)
-        MapLayer.REPORTS, MapLayer.POLICE_HEAT -> Color(0xFFD97706)
-        MapLayer.TRANSIT -> Color(0xFF6855AE)
-        MapLayer.HIKING -> Color(0xFFD14343)
-        MapLayer.TREES, MapLayer.OSM_PLACES -> Color(0xFF277157)
-        MapLayer.CYCLING, MapLayer.CYCLEWAYS -> Color(0xFF15803D)
-        MapLayer.STREET_VIEW -> Color(0xFF0284C7)
-        MapLayer.RADAR, null -> Color(0xFF365B96)
-        MapLayer.HILLSHADE, MapLayer.TERRAIN_3D, MapLayer.HORIZON_PEAKS -> Color(0xFF52715B)
-        MapLayer.LAMPS -> Color(0xFF866525)
-        else -> Color(0xFF485D81)
+    @Suppress("UNUSED_VARIABLE")
+    val unusedGlyph = glyph
+    val resId = when {
+        basemap && satellite -> if (dark) R.drawable.layer_preview_satellite_dark else R.drawable.layer_preview_satellite_light
+        basemap -> if (dark) R.drawable.layer_preview_default_dark else R.drawable.layer_preview_default_light
+        layer == MapLayer.TRAFFIC -> if (dark) R.drawable.layer_preview_traffic_dark else R.drawable.layer_preview_traffic_light
+        layer == MapLayer.TRANSIT -> if (dark) R.drawable.layer_preview_transit_dark else R.drawable.layer_preview_transit_light
+        layer == MapLayer.LIVE_VEHICLES -> if (dark) R.drawable.layer_preview_live_vehicles_dark else R.drawable.layer_preview_live_vehicles_light
+        layer == MapLayer.BUILDINGS || layer == MapLayer.TERRAIN_3D || layer == MapLayer.TREES || layer == MapLayer.LAMPS ->
+            if (dark) R.drawable.layer_preview_3d_map_dark else R.drawable.layer_preview_3d_map_light
+        layer == MapLayer.RADAR -> if (dark) R.drawable.layer_preview_weather_dark else R.drawable.layer_preview_weather_light
+        layer == MapLayer.REPORTS || layer == MapLayer.SPEED_CAMERAS || layer == MapLayer.POLICE_HEAT ->
+            if (dark) R.drawable.layer_preview_alerts_dark else R.drawable.layer_preview_alerts_light
+        layer == MapLayer.STREET_VIEW -> if (dark) R.drawable.layer_preview_street_view_dark else R.drawable.layer_preview_street_view_light
+        layer == MapLayer.HIKING || layer == MapLayer.FOOTPATHS || layer == MapLayer.HILLSHADE || layer == MapLayer.HORIZON_PEAKS ->
+            if (dark) R.drawable.layer_preview_hiking_dark else R.drawable.layer_preview_hiking_light
+        layer == MapLayer.CYCLING || layer == MapLayer.CYCLEWAYS ->
+            if (dark) R.drawable.layer_preview_cycling_dark else R.drawable.layer_preview_cycling_light
+        else -> if (dark) R.drawable.layer_preview_default_dark else R.drawable.layer_preview_default_light
     }
-    val landscape = layer in setOf(MapLayer.HIKING, MapLayer.HORIZON_PEAKS, MapLayer.TERRAIN_3D, MapLayer.HILLSHADE, MapLayer.TREES)
-    Box(modifier.drawWithCache {
-        val w = size.width
-        val h = size.height
-        fun p(x: Float, y: Float) = Offset(w * x, h * y)
-        fun path(points: List<Offset>, closed: Boolean = false) = Path().apply {
-            moveTo(points.first().x, points.first().y)
-            for (point in points.drop(1)) lineTo(point.x, point.y)
-            if (closed) close()
-        }
-        fun stroke(width: Float, dash: Boolean = false) = androidx.compose.ui.graphics.drawscope.Stroke(
-            width = (width.dp).toPx(), cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round,
-            pathEffect = if (dash) androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())) else null,
-        )
-        val land = if (satellite) Color(0xFF24342D) else if (dark) Color(0xFF242D38) else Color(0xFFEDEAE2)
-        val water = if (satellite) Color(0xFF1B3A4B) else if (dark) Color(0xFF2B4B5E) else Color(0xFF99CDD8)
-        val park = if (satellite) Color(0xFF1F4232) else if (dark) Color(0xFF2E4B3E) else Color(0xFFAFCCB2)
-        val street = if (satellite) Color(0xFF7D857B) else if (dark) Color(0xFF7D8996) else Color(0xFFFFFCF6)
-        val casing = if (satellite) Color(0xFF1A2520) else if (dark) Color(0xFF3A4656) else Color(0xFFC7CBCB)
-        val river = Path().apply {
-            moveTo(w * .25f, -.06f * h)
-            cubicTo(w * .67f, h * .30f, w * .05f, h * .58f, w * .34f, h * 1.10f)
-        }
-        val arterial = Path().apply {
-            moveTo(-.08f * w, h * .78f)
-            cubicTo(w * .37f, h * .58f, w * .51f, h * .51f, w * 1.05f, h * .27f)
-        }
-        val cross = path(listOf(p(.63f, -.07f), p(.57f, .43f), p(.82f, .98f)))
-        val blocks = listOf(
-            path(listOf(p(.44f, 0f), p(.82f, 0f), p(.49f, .34f), p(.51f, .18f)), closed = true),
-            path(listOf(p(0f, .66f), p(.23f, .61f), p(.18f, .92f), p(0f, 1f)), closed = true),
-            path(listOf(p(.7f, .51f), p(1f, .43f), p(1f, .85f), p(.85f, .82f)), closed = true),
-        )
-        val ridges = (0..5).map { i ->
-            Path().apply {
-                val y = i * h * .16f
-                moveTo(-.04f * w, y + h * .47f)
-                cubicTo(w * .12f, y - h * .15f, w * .43f, y - h * .40f, w * .61f, y + h * .05f)
-                quadraticTo(w * .81f, y + h * .35f, w * 1.05f, y + h * .19f)
-            }
-        }
-        val footpath = path(listOf(p(.20f, .92f), p(.46f, .70f), p(.44f, .38f), p(.78f, .10f)))
-        val radarBrush = androidx.compose.ui.graphics.Brush.radialGradient(
-            .15f to Color(0xEAD2638B), .36f to Color(0xDCECB755), .59f to Color(0xBE53B99B),
-            .77f to Color(0x8B509BD3), 1f to Color.Transparent, center = p(.61f, .41f), radius = w * .57f,
-        )
-        val roof = path(listOf(p(.42f, .36f), p(.65f, .24f), p(.87f, .34f), p(.63f, .47f)), closed = true)
-        val leftWall = path(listOf(p(.42f, .36f), p(.63f, .47f), p(.63f, .78f), p(.42f, .67f)), closed = true)
-        val rightWall = path(listOf(p(.63f, .47f), p(.87f, .34f), p(.87f, .65f), p(.63f, .78f)), closed = true)
-        val cubeShadow = path(listOf(p(.63f, .78f), p(.87f, .65f), p(.98f, .72f), p(.74f, .85f)), closed = true)
-        onDrawBehind {
-            drawRect(if (landscape) park else land)
-            if (landscape) {
-                for ((i, line) in ridges.withIndex()) {
-                    if (layer == MapLayer.TERRAIN_3D || layer == MapLayer.HILLSHADE) {
-                        drawPath(line, if (dark) Color(0xFF263F3C) else Color(0xFF86AA91), style = stroke(6f))
-                    }
-                    drawPath(line, if (dark) Color(0xFF597264) else Color(0xFFD8E6CB), style = stroke(if (i % 3 == 0) 1.5f else .8f))
-                }
-            } else {
-                for (block in blocks) drawPath(block, park)
-                for (i in 0..3) drawLine(casing, p(.38f + i * .12f, .01f), p(.53f + i * .14f, .98f), strokeWidth = 1.dp.toPx())
-                drawPath(river, water, style = stroke(if (basemap && !satellite) 10f else 8f))
-                drawPath(cross, casing, style = stroke(if (basemap) 6.5f else 6f))
-                drawPath(cross, street, style = stroke(if (basemap) 4.2f else 4f))
-                if (layer != MapLayer.BUILDINGS) {
-                    drawPath(arterial, casing, style = stroke(if (basemap) 8.5f else 7.5f))
-                    drawPath(arterial, street, style = stroke(if (basemap) 5.8f else 5f))
-                }
-                if (satellite) {
-                    drawPath(arterial, Color(0xFFA8B09E), style = stroke(0.9f, dash = true))
-                    drawPath(cross, Color(0xFF9AA391), style = stroke(0.9f, dash = true))
-                }
-            }
-            when (layer) {
-                MapLayer.TRAFFIC -> {
-                    drawPath(arterial, Color(0xFF38A780), style = stroke(3.8f))
-                    drawLine(Color(0xFFF0B24A), p(.29f, .61f), p(.56f, .50f), 3.8.dp.toPx(), StrokeCap.Round)
-                    drawLine(Color(0xFFCF5148), p(.56f, .50f), p(.89f, .35f), 3.8.dp.toPx(), StrokeCap.Round)
-                }
-                MapLayer.TRANSIT -> {
-                    drawPath(cross, ink, style = stroke(3.6f))
-                    drawPath(arterial, Color(0xFF2688A7), style = stroke(3f))
-                    for (at in listOf(p(.21f, .65f), p(.61f, .47f), p(.81f, .94f))) {
-                        drawCircle(ink, 3.6.dp.toPx(), at)
-                        drawCircle(Color.White, 2.0.dp.toPx(), at)
-                    }
-                }
-                MapLayer.HIKING -> {
-                    drawPath(footpath, Color.White.copy(alpha = 0.7f), style = stroke(4.6f, true))
-                    drawPath(footpath, Color(0xFFD14343), style = stroke(2.8f, true))
-                }
-                MapLayer.FOOTPATHS -> drawPath(footpath, Color(0xFF277157), style = stroke(2.8f, true))
-                MapLayer.CYCLING, MapLayer.CYCLEWAYS -> {
-                    drawPath(arterial, Color(0xFF15803D), style = stroke(3.2f, true))
-                    drawPath(cross, Color(0xFF22C55E), style = stroke(2.6f, true))
-                }
-                MapLayer.STREET_VIEW -> {
-                    drawPath(cross, Color(0xFF0EA5E9), style = stroke(3.2f))
-                    drawPath(arterial, Color(0xFF0284C7), style = stroke(3.4f))
-                    drawCircle(Color(0xFF38BDF8).copy(alpha = 0.35f), 6.dp.toPx(), p(.60f, .47f))
-                    drawCircle(Color.White, 2.4.dp.toPx(), p(.60f, .47f))
-                }
-                MapLayer.BUILDINGS -> {
-                    drawPath(cubeShadow, Color.Black.copy(alpha = if (dark) 0.38f else 0.16f))
-                    drawPath(leftWall, if (dark) Color(0xFF475569) else Color(0xFF8A96AA))
-                    drawPath(rightWall, if (dark) Color(0xFF334155) else Color(0xFF627189))
-                    drawPath(roof, if (dark) Color(0xFF94A3B8) else Color(0xFFCEDEE9))
-                }
-                MapLayer.REPORTS -> {
-                    for ((at, dotCol) in listOf(p(.35f, .54f) to Color(0xFFF59E0B), p(.66f, .40f) to Color(0xFFEF4444), p(.78f, .72f) to Color(0xFF3B82F6))) {
-                        drawCircle(Color.White, 5.2.dp.toPx(), at)
-                        drawCircle(dotCol, 3.8.dp.toPx(), at)
-                    }
-                }
-                MapLayer.RADAR, MapLayer.POLICE_HEAT -> drawRect(radarBrush)
-                MapLayer.TREES -> for (at in listOf(p(.5f, .28f), p(.68f, .20f), p(.77f, .34f), p(.32f, .40f))) {
-                    drawCircle(Color(0xFF4F8D67), 6.dp.toPx(), at)
-                    drawCircle(Color(0xFF92BD8A), 4.dp.toPx(), at - p(.02f, .03f))
-                }
-                else -> Unit
-            }
-        }
-    }) {
-        // Place clean circular micro-badge at BottomStart so it NEVER collides with the active checkmark at TopEnd!
-        if (glyph != null) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(5.dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(ink)
-                    .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(glyph, null, Modifier.size(13.dp), tint = Color.White)
-            }
-        }
-    }
+    Image(
+        painter = painterResource(id = resId),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier,
+    )
 }
 
 private data class LayerCard(
@@ -638,11 +948,27 @@ private fun LayerPresets(
     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(entries.size) { index ->
             val (preset, icon, title) = entries[index]
-            FilterChip(selected == preset, {
-                stopEditing()
-                LayerPreset.choose(preset)
-            }, { Text(title) },
-                leadingIcon = { Icon(icon, null, Modifier.size(17.dp)) })
+            val chosen = selected == preset
+            FilterChip(
+                selected = chosen,
+                onClick = {
+                    stopEditing()
+                    LayerPreset.choose(preset)
+                },
+                label = { Text(title) },
+                leadingIcon = { Icon(icon, null, Modifier.size(17.dp)) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = interfaceTonal,
+                    selectedLabelColor = interfaceAccentText,
+                    selectedLeadingIconColor = interfaceAccentText,
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = chosen,
+                    selectedBorderColor = interfaceAccent.copy(alpha = 0.8f),
+                    selectedBorderWidth = 1.2.dp,
+                ),
+            )
         }
     }
     if (editing != null) {
@@ -658,10 +984,23 @@ private fun LayerPresets(
 @Composable
 private fun LayerGrid(title: String, layers: List<LayerCard>, editing: LayerPreset?, extra: @Composable ColumnScope.() -> Unit = {}) {
     LayerSection(title, layers.count(LayerCard::active), layers.size) {
-        for (group in layers.chunked(2)) {
+        val rows = buildList<List<LayerCard>> {
+            val pending = mutableListOf<LayerCard>()
+            for (entry in layers) {
+                if (entry.wide) {
+                    if (pending.isNotEmpty()) { add(pending.toList()); pending.clear() }
+                    add(listOf(entry))
+                } else {
+                    pending += entry
+                    if (pending.size == 2) { add(pending.toList()); pending.clear() }
+                }
+            }
+            if (pending.isNotEmpty()) add(pending.toList())
+        }
+        for (group in rows) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 for (entry in group) {
-                    LayerToggle(if (entry.wide || group.size == 1) Modifier.fillMaxWidth() else Modifier.weight(1f),
+                    LayerToggle(if (group.size == 1) Modifier.fillMaxWidth() else Modifier.weight(1f),
                         entry.icon, entry.title, entry.active, entry.available) { entry.change(it, editing) }
                 }
             }
@@ -684,11 +1023,10 @@ private fun LayerSection(title: String, active: Int? = null, count: Int? = null,
 @Composable
 private fun BasemapCard(title: String, satellite: Boolean, selected: Boolean, modifier: Modifier,
                         simple: Boolean = false, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(17.dp)
-    val color = if (selected) interfaceAccent else secondaryText.copy(alpha = 0.18f)
-    Column(modifier.clip(shape).background(interfaceGround).border(if (selected) 1.5.dp else 1.dp, color, shape)
+    val shape = RoundedCornerShape(18.dp)
+    Column(modifier.glossCard(shape, accentBorder = selected)
         .selectable(selected, role = Role.RadioButton, onClick = onClick)) {
-        SimpleBasemapPreview(satellite, Modifier.fillMaxWidth().height(if (simple) 76.dp else 65.dp))
+        SimpleBasemapPreview(satellite, Modifier.fillMaxWidth().height(if (simple) 78.dp else 66.dp))
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(localizeLabel(title), color = primaryText, fontSize = KType.subheadline,
@@ -708,7 +1046,7 @@ internal fun PlacesSourceOptions(selected: MapPlacesSource, modes: List<MapPlace
     SettingChoiceCards(
         modes.map { mode ->
             when (mode) {
-                MapPlacesSource.BOTH -> ChoiceOption(mode, kt("Both", "Obě"), Icons.Filled.Layers)
+                MapPlacesSource.BOTH -> ChoiceOption(mode, kt("Smart", "Chytré"), Icons.Filled.AutoAwesome)
                 MapPlacesSource.GOOGLE -> ChoiceOption(mode, "Google", Icons.Filled.Place)
                 MapPlacesSource.OPENSTREETMAP -> ChoiceOption(mode, "OSM", Icons.Filled.Map)
                 MapPlacesSource.OFF -> ChoiceOption(mode, kt("Off", "Vypnuto"), Icons.Filled.VisibilityOff)
@@ -723,7 +1061,15 @@ internal fun PlacesSourceOptions(selected: MapPlacesSource, modes: List<MapPlace
 internal fun <T> AppearanceOptions(selected: T, modes: List<T>, automaticLabel: String, choose: (T) -> Unit) {
     SettingChoiceCards(
         modes.mapIndexed { index, mode ->
-            val (icon, label) = when (index) {
+            val (icon, label) = if (mode is ThemeMode) {
+                when (mode) {
+                    ThemeMode.SYSTEM -> Icons.Filled.SettingsBrightness to automaticLabel
+                    ThemeMode.LIGHT -> Icons.Filled.LightMode to kt("Light", "Světlý")
+                    ThemeMode.DARK -> Icons.Filled.DarkMode to kt("Dark", "Tmavý")
+                    ThemeMode.BLACK -> Icons.Filled.Contrast to kt("Pure black", "Čistě černý")
+                    ThemeMode.SUN -> Icons.Filled.WbTwilight to kt("Sunrise", "Slunce")
+                }
+            } else when (index) {
                 1 -> Icons.Filled.LightMode to kt("Light", "Světlý")
                 2 -> Icons.Filled.DarkMode to kt("Dark", "Tmavý")
                 3 -> Icons.Filled.WbTwilight to kt("Sunrise", "Slunce")

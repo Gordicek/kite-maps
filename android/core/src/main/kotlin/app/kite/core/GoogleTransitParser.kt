@@ -139,7 +139,8 @@ object GoogleTransitParser {
             arrive = arriveSec?.times(1000L) ?: legs.lastOrNull()?.arrive,
             durationSeconds = durationSec,
             transfers = (rides - 1).coerceAtLeast(0),
-            legs = legs,
+            legs = legs.map { it.copy(provider = TransitProviderId.GOOGLE) },
+            provider = TransitProviderId.GOOGLE,
         )
     }
 

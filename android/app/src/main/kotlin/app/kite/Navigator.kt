@@ -59,12 +59,16 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
     val roadTraffic: List<TrafficSpan>
         get() {
             if (!AppSettings.traffic) return emptyList()
-            val measured = currentTraffic ?: route.trafficSpans
-            if (!AppSettings.aheadWaze) return measured
+            val base = when (AppSettings.trafficProvider) {
+                TrafficProvider.DEFAULT -> currentTraffic ?: route.trafficSpans
+                TrafficProvider.DATEX_II, TrafficProvider.WAZE_JAMS ->
+                    if (providerTraffic.isNotEmpty()) providerTraffic else (currentTraffic ?: route.trafficSpans)
+            }
+            if (!AppSettings.aheadWaze) return base
             // A point report identifies an approximate spot, so keep its mark short.
             val reported = routeWaze.filter { it.alert.kind == WazeAlert.Kind.JAM && AppSettings.showsInStrip(it.alert) }
                 .map { TrafficSpan(if (it.alert.subtype == "JAM_STAND_STILL_TRAFFIC") 3 else 2, (it.along - 70).coerceAtLeast(0.0), 140.0) }
-            return measured + reported
+            return if (reported.isEmpty()) base else LiveTraffic.mergeSpans(base + reported)
         }
 
     fun dismissParkingOffer() { parkingOfferDismissed = true }
@@ -75,6 +79,9 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
     var route by mutableStateOf(route0); private set
     var progress by mutableStateOf<RouteTracker.Progress?>(null); private set
     private var currentTraffic by mutableStateOf<List<TrafficSpan>?>(null)
+    private var providerTraffic by mutableStateOf<List<TrafficSpan>>(emptyList())
+    private var slowDrivingSince = 0L
+    private var adaptiveTrafficAt = 0L
     var rerouting by mutableStateOf(false); private set
     var arrived by mutableStateOf(false); private set
     private var voiceState = mutableStateOf(
@@ -122,9 +129,12 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
     var aircraftNear by mutableStateOf<AircraftNear?>(null); private set
     var averageCheck by mutableStateOf<AverageCheck?>(null); private set
     var roadControls by mutableStateOf(route0.roadControls); private set
+    var effectiveLaneApproaches by mutableStateOf(route0.laneApproaches); private set
     private var preparedControls: Deferred<List<Overpass.RoadControl>?>? = null
     private var nearRoadControls = emptyList<Overpass.RoadControl>()
     private var allRoadControls = emptyList<Overpass.RoadControl>()
+    private var nearSignalLanes = emptyList<LaneApproach>()
+    private var allSignalLanes = emptyList<LaneApproach>()
     private var roadControlsJob: Job? = null
     private var roadControlsAt = 0L
     private var roadControlsAlong = -10_000.0
@@ -133,6 +143,17 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         roadControls = Overpass.mergeRoadControls(
             route.roadControls, nearRoadControls, allRoadControls,
         )
+    }
+
+    private fun publishLaneApproaches() {
+        val base = route.laneApproaches
+        val merged = base.toMutableList()
+        for (extra in (allSignalLanes + nearSignalLanes).sortedBy { it.alongMeters }) {
+            if (merged.none { abs(it.alongMeters - extra.alongMeters) < 40.0 }) {
+                merged += extra
+            }
+        }
+        effectiveLaneApproaches = merged.sortedBy { it.alongMeters }
     }
 
     fun seedWazeReports(reports: List<WazeAlert>) {
@@ -150,27 +171,41 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         preparedControls = prepared
     }
 
+    private var roadControlsFetchMeters = 0.0
+
     private fun refreshRoadControls(along: Double) {
         val walking = route.mode == TravelMode.WALK
+        val wantedFetch = if (walking) 850.0 else AppSettings.effectiveDrivingAheadFetchMeters()
+        val expandedRange = !walking && wantedFetch > roadControlsFetchMeters + 500.0
         if ((!walking && route.mode != TravelMode.DRIVE) || roadControlsJob?.isActive == true ||
-            (since(roadControlsAt) < 75 && abs(along - roadControlsAlong) < if (walking) 320 else 2_400)) return
+            (!expandedRange && since(roadControlsAt) < 75 && abs(along - roadControlsAlong) < if (walking) 320 else 2_400)) return
         roadControlsAt = now()
         roadControlsAlong = along
+        roadControlsFetchMeters = wantedFetch
         val current = route
-        val prepared = preparedControls.takeIf { along < 200 }
+        val prepared = preparedControls.takeIf { along < 200 && !expandedRange }
         preparedControls = null
         val from = if (prepared != null) 0.0 else (along - 100).coerceAtLeast(0.0)
         roadControlsJob = scope.launch {
-            val local = prepared?.await() ?: withContext(Dispatchers.Default) {
-                val line = Geo.slice(current.polyline, from, along + if (walking) 850.0 else 8_000.0)
-                Overpass.controlsOnRoute(line, walking)
+            val preparedControlsRes = prepared?.await()
+            val localBundle = if (preparedControlsRes != null) {
+                Overpass.RouteControlsAndLanes(preparedControlsRes, emptyList())
+            } else {
+                withContext(Dispatchers.Default) {
+                    val line = Geo.slice(current.polyline, from, along + wantedFetch)
+                    Overpass.controlsAndLanesOnRoute(line, walking)
+                }
             }
             if (stopped || route.id != current.id) return@launch
-            if (local == null) {
+            if (localBundle == null) {
                 roadControlsAt = now() - 63_000
                 return@launch
             }
-            nearRoadControls = local.map { it.copy(along = it.along + from) }
+            nearRoadControls = localBundle.controls.map { it.copy(along = it.along + from) }
+            if (localBundle.laneApproaches.isNotEmpty()) {
+                nearSignalLanes = localBundle.laneApproaches.map { it.copy(alongMeters = it.alongMeters + from) }
+                publishLaneApproaches()
+            }
             publishRoadControls()
         }
     }
@@ -305,6 +340,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
 
     var paused by mutableStateOf(false)
         private set
+    internal var pendingStopsReroute = false
 
     fun togglePaused(): Boolean {
         if (arrived || stopped || rerouting) return false
@@ -318,7 +354,13 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
             fasterRoute = null
         } else {
             tracker = RouteTracker(route)
-            lastFix?.takeIf { it.ageMs <= 15_000 }?.let(::handle)
+            val fix = lastFix
+            if (pendingStopsReroute && fix != null) {
+                pendingStopsReroute = false
+                reroute(fix, quiet = true, replacingStops = stops)
+            } else {
+                fix?.takeIf { it.ageMs <= 15_000 }?.let(::handle)
+            }
         }
         return true
     }
@@ -488,6 +530,10 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         val course = heading(loc)
         if (!estimated) noteFix(loc)
         if (paused) return
+        if (pendingStopsReroute && !rerouting && !arrived) {
+            pendingStopsReroute = false
+            reroute(loc, quiet = true, replacingStops = stops)
+        }
         val p = update(loc, course)
         progress = p
         updateTunnels(p)
@@ -558,13 +604,34 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         if (stops.size >= 8 || stops.any(p::matchesNearby)) return
         stops = stops.toMutableList().apply { add(index.coerceIn(0, size), p) }
         speak(kt("Adding a stop at ${p.name}.", "Přidávám zastávku ${p.name}."))
-        lastFix?.let { reroute(it, quiet = true, adding = p) }
+        val fix = lastFix
+        if (fix == null || paused) {
+            pendingStopsReroute = true
+            return
+        }
+        pendingStopsReroute = false
+        reroute(fix, quiet = true, adding = p)
     }
 
     fun removeNextStop() {
         val next = stops.firstOrNull() ?: return
         val fix = lastFix ?: return
         if (!rerouting && !arrived) reroute(fix, quiet = true, removing = next)
+    }
+
+    /** Replaces intermediate stops (reorder, remove any stop, or clear) during active or paused navigation. */
+    fun updateStops(newStops: List<Place>) {
+        if (arrived || rerouting) return
+        val cleaned = newStops.filter { !destination.matchesNearby(it) }.distinctBy { it.id }.take(8)
+        if (cleaned == stops) return
+        val fix = lastFix
+        if (fix == null || paused) {
+            stops = cleaned
+            pendingStopsReroute = true
+            return
+        }
+        pendingStopsReroute = false
+        reroute(fix, quiet = true, replacingStops = cleaned)
     }
 
     private fun checkStops(p: RouteTracker.Progress) {
@@ -702,6 +769,10 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                 val first = Overpass.alongRoute(start, speed, plate) ?: return@launch
                 if (!stopped && route.id == id && !fullRoadData) {
                     allRoadControls = first.controls
+                    if (first.laneApproaches.isNotEmpty()) {
+                        allSignalLanes = first.laneApproaches
+                        publishLaneApproaches()
+                    }
                     publishRoadControls()
                     val nearLimits = withContext(Dispatchers.Default) { Overpass.speedLimits(first.ways, start) }
                     if (!stopped && route.id == id && !fullRoadData) {
@@ -733,6 +804,8 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
             publishLimits()
             zones = CameraAlerts.merge(found.zones, CameraAlerts.averageZones(routeCameras))
             allRoadControls = found.controls
+            allSignalLanes = found.laneApproaches
+            publishLaneApproaches()
             publishRoadControls()
             camerasTick++
         }
@@ -1064,13 +1137,65 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                 null, false, false, false, token).firstOrNull()
         }
 
-    /** Every few minutes on a drive, asks again for the way from here, like Waze. */
+    /** Fetch live jam polylines from the selected external TrafficProvider (DATEX II or Waze Live Jams) and project onto route. */
+    private fun loadExternalTraffic(forceRefresh: Boolean = false) {
+        val provider = AppSettings.trafficProvider
+        if (!AppSettings.traffic || route.mode != TravelMode.DRIVE || provider == TrafficProvider.DEFAULT) return
+        val currentRoute = route
+        val id = currentRoute.id
+        val along = progress?.alongMeters ?: 0.0
+        scope.launch {
+            val ahead = withContext(Dispatchers.Default) {
+                Geo.slice(currentRoute.polyline, max(0.0, along - 250.0), along + 35_000.0)
+            }
+            if (ahead.size < 2) return@launch
+            val segments = try {
+                when (provider) {
+                    TrafficProvider.DATEX_II -> DatexTraffic.alongRoute(ahead, forceRefresh = forceRefresh)
+                    TrafficProvider.WAZE_JAMS -> Waze.jamsAlongRoute(ahead)
+                    TrafficProvider.DEFAULT -> null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
+            val projected = withContext(Dispatchers.Default) {
+                LiveTraffic.projectToRoute(segments, currentRoute.polyline)
+            }
+            if (!stopped && route.id == id && AppSettings.trafficProvider == provider) {
+                providerTraffic = projected
+            }
+        }
+    }
+
+    /** Periodically (every ~55s) or adaptively when slowed down in a real jam, refreshes live traffic along the route. */
     private fun checkTraffic(p: RouteTracker.Progress, loc: Fix) {
         val mapboxToken = AppSettings.activeMapboxToken
         val useGoogle = !AppSettings.noGoogle
         val engine = engineOverride ?: AppSettings.driveEngine
-        if (!AppSettings.traffic || route.mode != TravelMode.DRIVE || (!useGoogle && mapboxToken == null) ||
-            rerouting || trafficLoading || fasterOffer != null || p.remainingMeters <= 250 || p.offRoute || since(trafficAt) <= 110) return
+        val trafficProvider = AppSettings.trafficProvider
+        val hasExternalProvider = trafficProvider != TrafficProvider.DEFAULT
+        if (!AppSettings.traffic || route.mode != TravelMode.DRIVE ||
+            (!useGoogle && mapboxToken == null && !hasExternalProvider) ||
+            rerouting || trafficLoading || fasterOffer != null || p.remainingMeters <= 250 || p.offRoute) return
+
+        // Adaptive trigger: driving < 35% of posted speed limit for > 25 s (excluding brief signal stops) triggers an immediate refresh.
+        val limitKmh = speedLimitKmh
+        val speedKmh = speedMps * 3.6
+        val nearSignal = roadControls.any { it.kind == Overpass.ControlKind.SIGNAL && abs(it.along - p.alongMeters) <= 35.0 }
+        val inSlowJam = limitKmh != null && limitKmh >= 30.0 && speedKmh < limitKmh * 0.35 && !nearSignal
+        if (inSlowJam) {
+            if (slowDrivingSince == 0L) slowDrivingSince = now()
+        } else if (speedKmh >= (limitKmh ?: 50.0) * 0.45) {
+            slowDrivingSince = 0L
+        }
+        val adaptiveDue = slowDrivingSince != 0L && since(slowDrivingSince) >= 25.0 &&
+            since(adaptiveTrafficAt) >= 30.0 && since(trafficAt) >= 30.0
+        val intervalDue = since(trafficAt) >= 55.0
+        if (!intervalDue && !adaptiveDue) return
+        if (adaptiveDue) adaptiveTrafficAt = now()
+
         trafficLoading = true
         trafficAt = now()
         val from = loc.coord
@@ -1083,9 +1208,26 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         val via = previousStops.map { it.location }
         val previousTraffic = currentTraffic ?: currentRoute.trafficSpans
         scope.launch {
-            val annotationOnly = engine == RouteEngine.OPENSTREETMAP || currentRoute.source == "osm"
+            val externalJob = if (hasExternalProvider) {
+                async {
+                    val ahead = withContext(Dispatchers.Default) {
+                        Geo.slice(currentRoute.polyline, max(0.0, p.alongMeters - 250.0), p.alongMeters + 35_000.0)
+                    }
+                    if (ahead.size < 2) null else when (trafficProvider) {
+                        TrafficProvider.DATEX_II -> DatexTraffic.alongRoute(ahead, forceRefresh = adaptiveDue)
+                        TrafficProvider.WAZE_JAMS -> Waze.jamsAlongRoute(ahead)
+                        TrafficProvider.DEFAULT -> null
+                    }
+                }
+            } else null
+
+            val canQueryRouterTraffic = useGoogle || mapboxToken != null
+            val annotationOnly = engine == RouteEngine.OPENSTREETMAP || engine == RouteEngine.VALHALLA ||
+                currentRoute.source == "osm" || currentRoute.source == "valhalla"
             val (fresh, mapboxTraffic) = try {
-                if (annotationOnly && mapboxToken != null) {
+                if (!canQueryRouterTraffic) {
+                    null to null
+                } else if (annotationOnly && mapboxToken != null) {
                     null to trafficAlong(currentRoute, p.alongMeters, mapboxToken)
                 } else {
                     val provider = if (annotationOnly) RouteEngine.GOOGLE else engine
@@ -1096,19 +1238,35 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                     answer to fallback
                 }
             } catch (e: CancellationException) {
+                externalJob?.cancel()
                 throw e
             } catch (_: Exception) {
-                return@launch
+                null to null
             } finally { trafficLoading = false }
+
+            val externalSegments = runCatching { externalJob?.await() }.getOrNull()
+            if (externalSegments != null && route.id == id && !stopped && !paused && !rerouting) {
+                val projectedExternal = withContext(Dispatchers.Default) {
+                    LiveTraffic.projectToRoute(externalSegments, currentRoute.polyline)
+                }
+                if (route.id == id && !stopped && !paused && !rerouting) {
+                    providerTraffic = projectedExternal
+                }
+            }
+
             val nowP = progress ?: return@launch
             if (stopped || paused || arrived || route.id != id || stops != previousStops || rerouting || planned <= 0 || nowP.offRoute) return@launch
-            val measured = mapboxTraffic ?: fresh?.takeIf { annotationOnly && it.trafficSpans.isNotEmpty() }
+
+            // Always project fresh trafficSpans onto the shared geometric section of the active route,
+            // even when sameWay == false (detour suggested ahead) or trafficSeconds == null.
+            val measured = mapboxTraffic ?: fresh?.takeIf { it.source == "mapbox" || it.trafficSpans.isNotEmpty() }
             if (measured != null) {
-                // Only publish sections that can be traced back to this route in its direction of travel.
                 val updated = withContext(Dispatchers.Default) {
-                    MapboxDirections.refreshTraffic(currentRoute.polyline, previousTraffic, measured, p.alongMeters)
+                    MapboxDirections.refreshTraffic(currentRoute.polyline, previousTraffic, measured, p.alongMeters, allowPartialPrefix = true)
                 }
-                if (updated != null && route.id == id && !stopped && !paused && !rerouting) currentTraffic = updated
+                if (updated != null && route.id == id && !stopped && !paused && !rerouting) {
+                    currentTraffic = updated
+                }
             }
             if (annotationOnly || fresh?.trafficSeconds == null) return@launch
             val current = nowP.remainingSeconds
@@ -1120,18 +1278,13 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
             if (route.id != id || stopped || paused || arrived || rerouting || progress?.offRoute == true) return@launch
             // A faster way back along a road that was tapped away is no offer at all.
             if (!sameWay && saving > max(120.0, current * 0.08) && !Directions.touches(fresh.polyline, avoid)) {
-                val congestionAhead = previousTraffic.any {
+                val activeSpans = currentTraffic ?: previousTraffic
+                val congestionAhead = activeSpans.any {
                     it.level >= 2 && it.startMeters + it.lengthMeters >= nowP.alongMeters
                 }
                 offerFaster(fresh, saving, nowP.remainingMeters, left, congestionAhead)
             } else if (sameWay) {
                 trafficScale = min(3.0, max(0.5, fresh.durationSeconds / planned))
-                if (mapboxTraffic == null && (fresh.source == "mapbox" || fresh.trafficSpans.isNotEmpty())) {
-                    val updated = withContext(Dispatchers.Default) {
-                        MapboxDirections.refreshTraffic(currentRoute.polyline, previousTraffic, fresh, p.alongMeters)
-                    }
-                    if (updated != null && route.id == id && !stopped && !rerouting) currentTraffic = updated
-                }
             }
         }
     }
@@ -1229,7 +1382,14 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         recentFixes.removeAll { loc.timeMillis - it.timeMillis > 20_000 }
     }
 
-    private fun reroute(loc: Fix, quiet: Boolean = false, adding: Place? = null, parking: Place? = null, removing: Place? = null) {
+    private fun reroute(
+        loc: Fix,
+        quiet: Boolean = false,
+        adding: Place? = null,
+        parking: Place? = null,
+        removing: Place? = null,
+        replacingStops: List<Place>? = null,
+    ) {
         Log.i("KiteTrace", "reroute from ${loc.lat},${loc.lng}")
         rerouting = true
         lastReroute = now()
@@ -1251,7 +1411,8 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         val req = rerouteRequest
         val avoid = if (mode == TravelMode.DRIVE) this.avoid else emptyList()
         val previousStops = stops
-        val waypoints = (if (removing != null) previousStops.drop(1) else previousStops).map { it.location }
+        val targetStops = replacingStops ?: if (removing != null) previousStops.drop(1) else previousStops
+        val waypoints = targetStops.map { it.location }
         scope.launch {
             var r = if (Connectivity.online) {
                 runCatching {
@@ -1268,17 +1429,18 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
             if (stopped || req != rerouteRequest) return@launch
             rerouting = false
             // Parked at the destination while the new route was loading: the trip is over, keep it that way.
-            if (arrived || removing != null && stops != previousStops) return@launch
+            if (arrived || (removing != null || replacingStops != null) && stops != previousStops) return@launch
             val fresh = r?.routes?.firstOrNull()
             if (fresh == null) {
                 // Offline fallback reroute: guide cleanly back onto the cached route corridor when signal drops abroad.
-                if (adding == null && parking == null && removing == null && !Connectivity.online) {
+                if (adding == null && parking == null && removing == null && replacingStops == null && !Connectivity.online) {
                     val offlineJoin = withContext(Dispatchers.Default) {
                         OfflineRouter.rejoinRoute(from, route) ?: OfflineStore.planOffline(KiteApp.app, from, to, mode, waypoints)
                     }
                     adopt(offlineJoin)
                     return@launch
                 }
+                if (replacingStops != null) speak(kt("Couldn't update stops right now. Keeping your route.", "Zastávky se nepodařilo upravit. Pokračujte po původní trase."))
                 if (removing != null) speak(kt("Couldn't skip the next stop. Keeping your route.", "Zastávku se nepodařilo vynechat. Pokračujte po původní trase."))
                 if (parking != null) {
                     parkingOfferDismissed = false
@@ -1304,6 +1466,10 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                 stops = previousStops.drop(1)
                 speak(kt("Skipped ${removing.name}.", "Vynechávám zastávku ${removing.name}."))
             }
+            if (replacingStops != null) {
+                stops = targetStops
+                speak(kt("Stops updated.", "Zastávky aktualizovány."))
+            }
             adopt(fresh)
             if (!quiet) sayNewRoute()
         }
@@ -1321,7 +1487,12 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         if (e != null && p != null) zoneCarry = if (e.end - p.alongMeters > 20)
             ZoneCarry(e.time, max(0.0, p.alongMeters - e.along), Geo.slice(route.polyline, p.alongMeters, e.end), now(), e.kmh) else null
         currentTraffic = null
+        providerTraffic = emptyList()
+        slowDrivingSince = 0L
+        nearSignalLanes = emptyList()
+        allSignalLanes = emptyList()
         route = fresh
+        effectiveLaneApproaches = fresh.laneApproaches
         tracker = RouteTracker(fresh)
         spokenStage = mutableMapOf()
         toldContinue = mutableSetOf()
@@ -1329,6 +1500,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         trafficAt = now()
         loadCameras()
         loadRoundabouts()
+        loadExternalTraffic(forceRefresh = false)
         wazeAt = 0
         routeWaze = emptyList()
         wazeUpdated = false
@@ -1352,6 +1524,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         loadCameras()
         loadWaze()
         loadRoundabouts()
+        loadExternalTraffic(forceRefresh = false)
         // The first step with how far it is ("In 300 yards, turn left"), so a turn a little way off
         // doesn't sound like it's right here.
         val firstWords = first?.let { f ->
@@ -1421,11 +1594,14 @@ object LaneGuide {
         }
     }
 
-    fun named(lanes: List<Lane>): Pair<List<Lane>, String>? {
+    fun named(lanes: List<Lane>, allowAllValid: Boolean = false): Pair<List<Lane>, String>? {
         val valid = lanes.indices.filter { lanes[it].valid }
         val first = valid.firstOrNull() ?: return null
         val last = valid.last()
-        if (valid.size >= lanes.size) return null
+        if (valid.size >= lanes.size) {
+            if (!allowAllValid || lanes.size < 2) return null
+            return lanes to if (czechUi) "Libovolný pruh" else "Any lane"
+        }
         val n = lanes.size; val count = valid.size
         val many = if (count > 1) "$count lanes" else "lane"
         val words = when {

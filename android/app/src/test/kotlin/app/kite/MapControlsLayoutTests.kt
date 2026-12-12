@@ -112,15 +112,16 @@ class MapControlsLayoutTests {
         assertTrue("Expected city-level zoom for Vienna, got ${vienna.zoom}", vienna.zoom in 8.0..10.5)
     }
 
-    @Test fun ambientDotFadeHasStrictlyAscendingStopsForAllDensities() {
-        val stopRegex = Regex("""\["zoom"\],([0-9.]+),0,([0-9.]+),\["case".*?\],([0-9.]+),\["case".*?\],([0-9.]+),0\]""")
+    @Test fun ambientDotFadePersistsAcrossAllZoomsWithAscendingStops() {
+        val stopRegex = Regex("""\["zoom"\],([0-9.]+),0\.0,([0-9.]+),0\.92\]""")
         for (density in MapPoiDensity.entries) {
             val expr = KiteMap.ambientDotFade(density)
             val match = stopRegex.find(expr)
-            assertTrue("Unexpected ambientDotFade shape for $density: $expr", match != null)
-            val stops = (1..4).map { match!!.groupValues[it].toDouble() }
+            assertTrue("Unexpected persistent ambientDotFade shape for $density: $expr", match != null)
+            val stops = (1..2).map { match!!.groupValues[it].toDouble() }
             assertEquals(density.dotMinZoom, stops[0], 0.0001)
-            assertTrue("Expected strictly increasing stops for $density: $stops", stops.zipWithNext().all { (a, b) -> a < b })
+            assertTrue("Expected strictly increasing stops for $density: $stops", stops[0] < stops[1])
+            assertEquals("Dots must remain active at all zooms underneath pins", 24.0, density.dotMaxZoom, 0.0001)
         }
     }
 

@@ -3,6 +3,12 @@ package app.kite
 import app.kite.core.LatLng
 import app.kite.core.Place
 import app.kite.core.isWebMercatorCoordinate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
@@ -36,6 +42,18 @@ internal object AmbientPlaces {
         (place.reviewCount ?: 0) >= 15 -> 1
         reviewed(place) -> 2
         else -> 3
+    }
+
+    /** Prominence tier (0 = landmark/major, 1 = popular, 2 = regular, 3 = low) driving POI reveal zoom & icon size. */
+    fun prominenceTier(place: Place): Int {
+        val score = prominence(place)
+        val reviews = place.reviewCount ?: 0
+        return when {
+            score >= 6.0 || reviews >= 250 -> 0
+            score >= 3.6 || reviews >= 40 -> 1
+            score >= 1.1 || reviewed(place) -> 2
+            else -> 3
+        }
     }
 
     /** Fine sort priority for Mapbox/MapLibre `symbolSortKey` (lower number = higher priority on screen). */
@@ -75,8 +93,8 @@ internal object AmbientPlaces {
             visible += place
             byFoldedName.getOrPut(folded) { ArrayList(2) }.add(place)
         }
-        // Use 1.25x hysteresis radius for already-visible places so pins near screen edges never abruptly vanish on small pans/zooms.
-        val retainRadius = radius * 1.25
+        // Use 1.55x hysteresis radius for already-visible places so pins near screen edges never abruptly vanish on small pans/zooms.
+        val retainRadius = radius * 1.55
         val freshNearby = byId.values.map { it to it.location.distanceTo(center) }
             .filter { it.second <= radius }
             .sortedWith(compareBy<Pair<Place, Double>> { rank(it.first) }.thenBy { it.second }.thenBy { it.first.id })
@@ -87,11 +105,100 @@ internal object AmbientPlaces {
             (update?.copy(location = old.location) ?: old) to distance
         }.sortedWith(compareBy<Pair<Place, Double>> { rank(it.first) }.thenBy { it.second }.thenBy { it.first.id })
 
-        // Hold already-visible pins rock-steady (up to 78% of capacity) so new batches enrich the map instead of evicting visible pins.
-        val keepLimit = (capacity * 0.78).toInt().coerceAtLeast(1)
+        // Hold already-visible pins rock-steady so new batches enrich the map instead of evicting visible pins,
+        // while always reserving room for fresh viewport pins when capacity is tight.
+        val retainFraction = if (capacity >= 40) 0.84 else 0.78
+        val keepLimit = (capacity * retainFraction).toInt().coerceAtLeast(1)
         for ((place, _) in retainedNearby.take(keepLimit)) add(place, near = true)
         for ((place, _) in freshNearby) add(place, near = true)
         for ((place, _) in retainedNearby) add(place, near = true)
         return visible.sortedWith(compareBy(::rank).thenBy { it.id })
+    }
+
+    /** True when two ambient place lists render identically on the map (prevents redundant GPU GeoJSON re-tiles/flicker). */
+    fun sameVisualSet(a: List<Place>, b: List<Place>): Boolean {
+        if (a === b) return true
+        if (a.size != b.size) return false
+        for (i in a.indices) {
+            val pa = a[i]
+            val pb = b[i]
+            if (pa.id != pb.id || pa.name != pb.name || pa.category != pb.category ||
+                pa.fuelPrice != pb.fuelPrice || reviewed(pa) != reviewed(pb) ||
+                pa.location.lat != pb.location.lat || pa.location.lng != pb.location.lng
+            ) return false
+        }
+        return true
+    }
+
+    /** Vela symbolSortKey ordering: higher prominence sorts first (lower key), index breaks ties stably. */
+    fun velaSortKey(prominence: Double, index: Int): Double =
+        (10.0 - prominence.coerceIn(0.0, 8.0)) * 1000.0 + index
+
+    /**
+     * Runs [tasks] concurrently and coalesces fast arrivals within [coalesceWindowMs] after the first
+     * non-empty batch. If a slow straggler is still pending after the window expires, [onEarlyBatch]
+     * fires once with everything received so far so the user never stares at an empty map; remaining
+     * stragglers still finish and are returned in the complete list for a single quiet settled merge.
+     */
+    suspend fun <T> collectStreamingWave(
+        tasks: List<suspend () -> List<T>>,
+        coalesceWindowMs: Long = 220L,
+        onEarlyBatch: suspend (List<T>) -> Unit = {},
+    ): List<T> {
+        if (tasks.isEmpty()) return emptyList()
+        return coroutineScope {
+            val channel = Channel<List<T>>(Channel.UNLIMITED)
+            for (task in tasks) {
+                launch {
+                    val result = try {
+                        task()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                    channel.trySend(result)
+                }
+            }
+            val accumulated = ArrayList<T>()
+            var received = 0
+            var earlyPublished = false
+            var deadlineNs = 0L
+            val windowNs = coalesceWindowMs.coerceAtLeast(1L) * 1_000_000L
+
+            while (received < tasks.size) {
+                if (!earlyPublished && accumulated.isNotEmpty() && tasks.size > 1) {
+                    val remainingMs = (deadlineNs - System.nanoTime()) / 1_000_000L
+                    if (remainingMs <= 0L) {
+                        earlyPublished = true
+                        onEarlyBatch(accumulated.toList())
+                        continue
+                    }
+                    val timer = launch { delay(remainingMs) }
+                    val arrived = select<List<T>?> {
+                        channel.onReceive { it }
+                        timer.onJoin { null }
+                    }
+                    timer.cancel()
+                    if (arrived != null) {
+                        received++
+                        accumulated += arrived
+                    } else {
+                        earlyPublished = true
+                        onEarlyBatch(accumulated.toList())
+                    }
+                } else {
+                    val batch = channel.receive()
+                    received++
+                    if (batch.isNotEmpty()) {
+                        val wasEmpty = accumulated.isEmpty()
+                        accumulated += batch
+                        if (wasEmpty) deadlineNs = System.nanoTime() + windowNs
+                    }
+                }
+            }
+            channel.close()
+            accumulated
+        }
     }
 }

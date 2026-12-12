@@ -4,7 +4,9 @@ import app.kite.ui.SettingsScreen
 import app.kite.ui.popSettingsScreen
 import app.kite.ui.pushSettingsScreen
 import app.kite.ui.searchSettings
+import app.kite.ui.settingsTargetMatches
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -67,5 +69,57 @@ class SettingsSearchTests {
         assertEquals(6, RoadStripStyle.entries.size)
         assertTrue(PlaceCardStyle.HORIZON in PlaceCardStyle.entries)
         assertTrue(PlaceCardStyle.EDITORIAL in PlaceCardStyle.entries)
+        assertEquals(5, DirectionsCardStyle.entries.size)
+        assertTrue(DirectionsCardStyle.CLEAN_VELA in DirectionsCardStyle.entries)
+        assertTrue(DirectionsCardStyle.IMMERSIVE_GLASS in DirectionsCardStyle.entries)
+    }
+
+    @Test fun preRouteStudioAndNavigationReorgAreDiscoverable() {
+        assertTrue(searchSettings("vela clean").any { it.screen == SettingsScreen.PRE_ROUTE_STUDIO })
+        assertTrue(searchSettings("studio karty").any { it.screen == SettingsScreen.PRE_ROUTE_STUDIO })
+        assertTrue(searchSettings("počasí na trase").any { it.screen == SettingsScreen.PRE_ROUTE_STUDIO })
+        assertTrue(searchSettings("lookahead").any { it.screen == SettingsScreen.ROAD_AHEAD && it.target == "Lookahead distance" })
+        assertTrue(searchSettings("benzínky").any { it.screen == SettingsScreen.NAVIGATION && it.target == "Fuel stations on my side only" })
+        assertTrue(searchSettings("štítků").any { it.screen == SettingsScreen.NAVIGATION && it.target == "Stop badge style on map" })
+        assertTrue(searchSettings("Default navigation view").any { it.screen == SettingsScreen.NAVIGATION })
+        assertTrue(searchSettings("Navigation start animation").any { it.screen == SettingsScreen.NAVIGATION })
+    }
+
+    @Test fun settingsTargetMatchesBothEnglishAndCzechKtRows() {
+        assertTrue(settingsTargetMatches("Default navigation view", "Default navigation view"))
+        assertTrue(settingsTargetMatches("Výchozí pohled při navigaci", "Default navigation view"))
+        assertTrue(settingsTargetMatches("Animace při spuštění navigace", "Navigation start animation"))
+        assertTrue(settingsTargetMatches("Benzínky jen na mojí straně cesty", "Fuel stations on my side only"))
+        assertTrue(settingsTargetMatches("Počasí na trase", "Weather along the route"))
+        assertFalse(settingsTargetMatches("Night mode in tunnels", "Default navigation view"))
+    }
+
+    @Test fun roadAheadAutoLookaheadDefaultsAndFetchDistanceWork() {
+        assertEquals(3, AppSettings.effectiveDrivingAheadCityKm(0))
+        assertEquals(15, AppSettings.effectiveDrivingAheadHighwayKm(0))
+        assertEquals(15_000.0, AppSettings.effectiveDrivingAheadFetchMeters(0, 0), 0.1)
+        assertEquals(6, AppSettings.effectiveDrivingAheadCityKm(6))
+        assertEquals(30, AppSettings.effectiveDrivingAheadHighwayKm(30))
+        assertEquals(30_000.0, AppSettings.effectiveDrivingAheadFetchMeters(6, 30), 0.1)
+    }
+
+    @Test fun interfacePalettesSupportClassicGlossyAndExpressive() {
+        assertEquals(3, InterfacePalette.entries.size)
+        assertEquals(InterfacePalette.KITE, InterfacePalette.fromPreference("KITE"))
+        assertEquals(InterfacePalette.GLOSSY, InterfacePalette.fromPreference("GLOSSY"))
+        assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference("EXPRESSIVE"))
+        assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference("WALLPAPER"))
+        assertEquals(InterfacePalette.KITE, InterfacePalette.fromPreference(null))
+    }
+
+    @Test fun mapControlIconStylesPlanningToggleAndCorridorAnchorsWork() {
+        assertEquals(4, MapControlIconStyle.entries.size)
+        assertTrue(searchSettings("plánování").any { it.screen == SettingsScreen.APPEARANCE && it.target == "Show Planning tab" })
+        assertTrue(searchSettings("barvy ikon na mapě").any { it.screen == SettingsScreen.APPEARANCE && it.target == "Map button icon colors" })
+        val anchorsMid = OutingPlanner.corridorAnchors(app.kite.core.LatLng(49.59, 17.25), app.kite.core.LatLng(50.08, 14.42), midpointOnly = true)
+        assertEquals(1, anchorsMid.size)
+        assertEquals(49.835, anchorsMid.first().lat, 0.01)
+        val anchorsLong = OutingPlanner.corridorAnchors(app.kite.core.LatLng(49.59, 17.25), app.kite.core.LatLng(50.08, 14.42), midpointOnly = false)
+        assertEquals(3, anchorsLong.size)
     }
 }

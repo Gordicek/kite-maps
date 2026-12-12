@@ -54,8 +54,8 @@ import kotlin.math.roundToInt
  * Sized and colored for a phone in a car holder. The same values as the iPhone app.
  */
 object Vela {
-    val teal = Color(0xFF0F766E)
-    val tealLight = Color(0xFF2DD4BF)
+    val teal = Color(0xFF2B5B7A)
+    val tealLight = Color(0xFF68AED6)
     val routeBlue = Color(0xFF2F7BFF)
     val open = Color(0xFF16A34A)
     val openDark = Color(0xFF4ADE80)
@@ -65,20 +65,66 @@ object Vela {
     val camera = Color(0xFFFF8A00)
     val police = Color(0xFF2F7BFF)
 
-    fun accent(dark: Boolean) = if (dark) Color(0xFF64BEFF) else Color(0xFF14B8A6)
-    fun onAccent(@Suppress("UNUSED_PARAMETER") dark: Boolean) = Color(0xFF04241F)
-    fun accentText(dark: Boolean) = if (dark) Color(0xFF64BEFF) else teal
-    fun sheet(dark: Boolean) = if (dark) Color(0xFF14161B) else Color.White
-    fun surface(dark: Boolean) = if (dark) Color(0xFF1D2027) else Color.White
-    fun ground(dark: Boolean) = if (dark) Color(0xFF0C0E12) else Color(0xFFF3F6FA)
-    fun chip(dark: Boolean) = if (dark) Color(0xFF282C35) else Color(0xFFEAEEF5)
+    private val glossy: Boolean get() = runCatching { AppSettings.interfacePalette == InterfacePalette.GLOSSY }.getOrDefault(false)
+
+    fun accent(dark: Boolean) = if (glossy) {
+        if (dark) Color(0xFFF0B996) else Color(0xFFC47043)
+    } else {
+        if (dark) Color(0xFF68AED6) else Color(0xFF2B5B7A)
+    }
+    fun onAccent(dark: Boolean) = if (glossy) {
+        if (dark) Color(0xFF1E130D) else Color(0xFFFFFFFF)
+    } else {
+        if (dark) Color(0xFF0A1926) else Color(0xFFFFFFFF)
+    }
+    fun accentText(dark: Boolean) = if (glossy) {
+        if (dark) Color(0xFFF0B996) else Color(0xFFB35E33)
+    } else {
+        if (dark) Color(0xFF7BC0E6) else Color(0xFF234D69)
+    }
+    fun sheet(dark: Boolean) = if (glossy) {
+        if (dark) Color(0xFF181A20) else Color(0xFFFFFFFF)
+    } else {
+        if (dark) Color(0xFF111827) else Color(0xFFFFFFFF)
+    }
+    fun surface(dark: Boolean) = if (glossy) {
+        if (dark) Color(0xFF20232B) else Color(0xFFFFFFFF)
+    } else {
+        if (dark) Color(0xFF182234) else Color(0xFFFFFFFF)
+    }
+    fun ground(dark: Boolean) = if (glossy) {
+        if (dark) Color(0xFF101216) else Color(0xFFF5F3F0)
+    } else {
+        if (dark) Color(0xFF0B111C) else Color(0xFFF2F4F7)
+    }
+    fun chip(dark: Boolean) = if (glossy) {
+        if (dark) Color(0xFF2A2E38) else Color(0xFFECE9E4)
+    } else {
+        if (dark) Color(0xFF223047) else Color(0xFFE7ECF3)
+    }
     /** A soft amber for "worth knowing" chips, like a longer route or a road charge. */
     fun warnFill(dark: Boolean) = if (dark) Color(0xFF3A2A10) else Color(0xFFFDEFD9)
     fun warnText(dark: Boolean) = if (dark) Color(0xFFFBBF24) else Color(0xFF9A4A08)
-    fun tonal(dark: Boolean) = if (dark) Color(0xFF12403C) else Color(0xFFCCFBF1)
-    fun onTonal(dark: Boolean) = if (dark) Color(0xFF99F6E4) else Color(0xFF134E4A)
-    fun muted(dark: Boolean) = if (dark) Color(0xFFC8D0DE) else Color(0xFF64748B)
-    fun primary(dark: Boolean) = if (dark) Color(0xFFFAFBFD) else Color(0xFF0F172A)
+    fun tonal(dark: Boolean) = if (glossy) {
+        if (dark) Color(0xFF32251D) else Color(0xFFFBE6D8)
+    } else {
+        if (dark) Color(0xFF1A3549) else Color(0xFFDCEAF3)
+    }
+    fun onTonal(dark: Boolean) = if (glossy) {
+        if (dark) Color(0xFFF5C9AC) else Color(0xFF7A3B1B)
+    } else {
+        if (dark) Color(0xFFCDE6F6) else Color(0xFF183C54)
+    }
+    fun muted(dark: Boolean) = if (glossy) {
+        if (dark) Color(0xFFA8B0BE) else Color(0xFF646C7A)
+    } else {
+        if (dark) Color(0xFF9BA8BE) else Color(0xFF5D6A7D)
+    }
+    fun primary(dark: Boolean) = if (glossy) {
+        if (dark) Color(0xFFF7F7F9) else Color(0xFF14161B)
+    } else {
+        if (dark) Color(0xFFF4F7FC) else Color(0xFF101828)
+    }
 }
 
 /** Whether the screen is in dark colors right now. */
@@ -108,7 +154,10 @@ private fun Color.withContrast(background: Color, fallback: Color): Color {
 internal data class PanelTones(val sheet: Color, val ground: Color, val surface: Color, val chip: Color)
 
 internal fun panelTones(base: Color, dark: Boolean, amoled: Boolean = false): PanelTones {
+    // AMOLED black: true black sheet/ground/surface with a subtly lifted chip tone.
     if (dark && amoled) return PanelTones(Color.Black, Color.Black, Color.Black, Color(0xFF222222))
+    // A chosen #000000 night panel: backgrounds and floating panels stay pure black while
+    // nested cards (Settings, Saved) keep a lifted, elevated surface.
     if (dark && base == Color.Black) return PanelTones(Color.Black, Color.Black, Color(0xFF171717), Color(0xFF262626))
     // Preserve the selected main surface, then lift nested items in refined Material 3 tonal steps.
     val ink = if (dark) Color(0xFFE6ECF5) else Color.Black
@@ -123,6 +172,7 @@ internal val LocalBaseDark = staticCompositionLocalOf { true }
 internal val LocalMapBadgeColors = staticCompositionLocalOf { MapIcons.BadgeColors.FALLBACK }
 
 val LocalMapChrome = staticCompositionLocalOf<MapChrome?> { null }
+val LocalInterfacePalette = staticCompositionLocalOf { InterfacePalette.KITE }
 private val LocalInterfaceScheme = staticCompositionLocalOf<ColorScheme?> { null }
 internal val LocalSettingsPalette = staticCompositionLocalOf<ColorScheme?> { null }
 
@@ -238,43 +288,61 @@ internal fun ColorScheme.mapArtwork(dark: Boolean): MapPalette {
     return MapPalette(listOf(land, water, parks, buildings, road, highway, accent), horizon = false)
 }
 
-private fun refineExpressiveDark(raw: ColorScheme): ColorScheme {
-    val accent = raw.primary
-    val ground = lerp(Color(0xFF0D1016), accent, 0.045f)
-    val sheet = lerp(Color(0xFF151A22), accent, 0.055f)
-    val surface = lerp(Color(0xFF1E2430), accent, 0.065f)
-    val chip = lerp(Color(0xFF283040), accent, 0.08f)
-    val primary = lerp(accent, Color.White, if (accent.luminance() < 0.35f) 0.25f else 0f)
-    val onPrimary = if (primary.luminance() > 0.28f) Color(0xFF08141E) else Color.White
-    val secondaryContainer = lerp(surface, primary, 0.22f)
-    val onSecondaryContainer = lerp(primary, Color.White, 0.80f)
-    val primaryContainer = lerp(surface, primary, 0.28f)
-    val onPrimaryContainer = Color(0xFFF5F8FF)
-    return raw.copy(
-        primary = primary,
-        onPrimary = onPrimary,
-        primaryContainer = primaryContainer,
-        onPrimaryContainer = onPrimaryContainer,
-        secondaryContainer = secondaryContainer,
-        onSecondaryContainer = Color(0xFFF0F4FA),
-        background = ground,
-        onBackground = Color(0xFFFAFBFD),
-        surface = sheet,
-        onSurface = Color(0xFFFAFBFD),
-        surfaceDim = ground,
-        surfaceBright = surface,
-        surfaceContainerLowest = sheet,
-        surfaceContainerLow = ground,
-        surfaceContainer = ground,
-        surfaceContainerHigh = surface,
-        surfaceContainerHighest = chip,
-        surfaceVariant = chip,
-        onSurfaceVariant = Color(0xFFC8D0DE),
-        outline = Color(0xFF5D6B82),
-        outlineVariant = Color(0xFF333E50),
-        surfaceTint = Color.Transparent,
-    )
-}
+private fun fallbackExpressiveLight(): ColorScheme = lightColorScheme(
+    primary = Color(0xFF6750A4),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFEADDFF),
+    onPrimaryContainer = Color(0xFF21005D),
+    secondary = Color(0xFF625B71),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE8DEF8),
+    onSecondaryContainer = Color(0xFF1D192B),
+    tertiary = Color(0xFF7D5260),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFFD8E4),
+    onTertiaryContainer = Color(0xFF31111D),
+    background = Color(0xFFFEF7FF),
+    onBackground = Color(0xFF1D1B20),
+    surface = Color(0xFFFEF7FF),
+    onSurface = Color(0xFF1D1B20),
+    surfaceVariant = Color(0xFFE7E0EC),
+    onSurfaceVariant = Color(0xFF49454F),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF7F2FA),
+    surfaceContainer = Color(0xFFF3EDF7),
+    surfaceContainerHigh = Color(0xFFECE6F0),
+    surfaceContainerHighest = Color(0xFFE6E0E9),
+    outline = Color(0xFF79747E),
+    outlineVariant = Color(0xFFCAC4D0),
+)
+
+private fun fallbackExpressiveDark(): ColorScheme = darkColorScheme(
+    primary = Color(0xFFD0BCFF),
+    onPrimary = Color(0xFF381E72),
+    primaryContainer = Color(0xFF4F378B),
+    onPrimaryContainer = Color(0xFFEADDFF),
+    secondary = Color(0xFFCCC2DC),
+    onSecondary = Color(0xFF332D41),
+    secondaryContainer = Color(0xFF4A4458),
+    onSecondaryContainer = Color(0xFFE8DEF8),
+    tertiary = Color(0xFFEFB8C8),
+    onTertiary = Color(0xFF492532),
+    tertiaryContainer = Color(0xFF633B48),
+    onTertiaryContainer = Color(0xFFFFD8E4),
+    background = Color(0xFF141218),
+    onBackground = Color(0xFFE6E0E9),
+    surface = Color(0xFF141218),
+    onSurface = Color(0xFFE6E0E9),
+    surfaceVariant = Color(0xFF49454F),
+    onSurfaceVariant = Color(0xFFCAC4D0),
+    surfaceContainerLowest = Color(0xFF0F0D13),
+    surfaceContainerLow = Color(0xFF1D1B20),
+    surfaceContainer = Color(0xFF211F26),
+    surfaceContainerHigh = Color(0xFF2B2930),
+    surfaceContainerHighest = Color(0xFF36343B),
+    outline = Color(0xFF938F99),
+    outlineVariant = Color(0xFF49454F),
+)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -295,28 +363,41 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
+        ThemeMode.BLACK -> true
         ThemeMode.SUN -> sunBucket?.let { Daylight.isDark(it, clock) } ?: isSystemInDarkTheme()
     }
     val dark = forceDark || baseDark
+    val activePalette = AppSettings.interfacePalette
     fun parse(value: String?) = value?.let { Color(android.graphics.Color.parseColor(it)) }
-    val amoled = dark && AppSettings.amoledDark
+    val parsedNightPanel = parse(AppSettings.mapUiNightPanel)
+    // AMOLED black: the toggle or the "Pure black" theme turns every card black too. A chosen
+    // black night panel is NOT amoled: panelTones keeps nested surfaces lifted for it.
+    val amoled = dark && (AppSettings.amoledDark || AppSettings.theme == ThemeMode.BLACK)
     val panelOverride = if (amoled) Color.Black else parse(if (dark) AppSettings.mapUiNightPanel else AppSettings.mapUiDayPanel)
     val chrome = MapChrome(parse(AppSettings.mapUiAccent), panelOverride)
     val context = LocalContext.current
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val systemSchemes = remember(context, configuration) {
-        if (android.os.Build.VERSION.SDK_INT >= 31) dynamicLightColorScheme(context) to refineExpressiveDark(dynamicDarkColorScheme(context))
+        if (android.os.Build.VERSION.SDK_INT >= 31) dynamicLightColorScheme(context) to dynamicDarkColorScheme(context)
+        else fallbackExpressiveLight() to fallbackExpressiveDark()
+    }
+    val wallpaper = remember(systemSchemes) {
+        if (android.os.Build.VERSION.SDK_INT >= 31) systemSchemes.first.mapArtwork(false) to systemSchemes.second.mapArtwork(true)
         else null
     }
-    val wallpaper = remember(systemSchemes) { systemSchemes?.let { it.first.mapArtwork(false) to it.second.mapArtwork(true) } }
-    val selected = if (AppSettings.interfacePalette == InterfacePalette.EXPRESSIVE)
-        systemSchemes?.let { if (dark) it.second else it.first } else null
+    val selected = if (activePalette == InterfacePalette.EXPRESSIVE) {
+        if (dark) systemSchemes.second else systemSchemes.first
+    } else null
     val panel = chrome.panel(dark)
     val tones = remember(panel, chrome.panel, dark, amoled) { chrome.panel?.let { panelTones(panel, dark, amoled) } }
     val ground = tones?.ground ?: selected?.background ?: Vela.ground(dark)
-    val accent = if (chrome.accent != null) chrome.primary(dark) else selected?.primary ?: Vela.accentText(dark)
-    val onAccent = if (chrome.accent == null && selected != null) selected.onPrimary
-        else if (accent.luminance() > 0.179f) Color(0xFF071525) else Color.White
+    val accent = if (chrome.accent != null) chrome.primary(dark) else selected?.primary ?: Vela.accent(dark)
+    val onAccent = when {
+        chrome.accent == null && selected != null -> selected.onPrimary
+        chrome.accent == null -> Vela.onAccent(dark)
+        accent.luminance() > 0.179f -> Color(0xFF0A1926)
+        else -> Color.White
+    }
     val baseScheme = selected?.copy(primary = accent, onPrimary = onAccent, background = ground) ?: if (dark) darkColorScheme(
         primary = accent, onPrimary = onAccent, background = ground,
         surface = Vela.sheet(true), onSurface = Vela.primary(true), onBackground = Vela.primary(true),
@@ -388,11 +469,21 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
             labelSmall = base.labelSmall.copy(fontFamily = activeFont),
         )
     }
+    val shapes = remember(activePalette) {
+        if (activePalette == InterfacePalette.EXPRESSIVE) Shapes(
+            extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+            small = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+            medium = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+            large = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+            extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        ) else Shapes()
+    }
     CompositionLocalProvider(LocalDark provides dark, LocalBaseDark provides baseDark, LocalMapBadgeColors provides mapBadges,
-        LocalMapChrome provides chrome, LocalInterfaceScheme provides displayScheme.takeIf { selected != null || animatedTones != null },
+        LocalMapChrome provides chrome, LocalInterfacePalette provides activePalette,
+        LocalInterfaceScheme provides displayScheme.takeIf { selected != null || animatedTones != null },
         LocalPanelTones provides animatedTones, LocalAppFont provides activeFont,
         LocalWallpaperPalettes provides wallpaper, LocalSettingsPalette provides selected) {
-        MaterialExpressiveTheme(colorScheme = displayScheme, typography = type, motionScheme = MotionScheme.expressive()) {
+        MaterialExpressiveTheme(colorScheme = displayScheme, shapes = shapes, typography = type, motionScheme = MotionScheme.expressive()) {
             CompositionLocalProvider(
                 LocalContentColor provides displayScheme.onSurface,
                 LocalTextStyle provides TextStyle(fontFamily = activeFont, fontSize = KType.body),
@@ -633,35 +724,187 @@ fun Modifier.amoledBorder(shape: Shape): Modifier =
     } else this
 
 /**
- * See-through look for everything floating over the map (the light look): the surface color with the
- * map showing faintly through it and a thin bright edge. No shadow: one would show through the glass.
+ * Adaptive floating panel surface across all 3 design systems:
+ * - GLOSSY: translucent obsidian/warm glass with vertical sheen & luminous rim border
+ * - EXPRESSIVE: authentic Google Material 3 tonal surfaceContainer without fake gloss
+ * - KITE: original crisp Kite translucent/solid surface with clean hairline border
  */
 @Composable
 fun Modifier.glass(shape: Shape, solid: Boolean = false): Modifier {
     val dark = LocalDark.current
-    val amoled = dark && interfaceSurface == Color.Black
-    // Solid floating cards (Start/Destination bar, dock, FABs) share interfaceSheet with BottomSheets so dark mode matches seamlessly.
+    val palette = LocalInterfacePalette.current
+    val isAmoled = dark && (AppSettings.amoledDark || AppSettings.theme == ThemeMode.BLACK)
+    val isBlackSheet = dark && (isAmoled || (solid && interfaceSheet == Color.Black))
+    val hasCustomPanel = LocalPanelTones.current != null
     val bg = if (solid) interfaceSheet else interfaceSurface
-    return this
-        .clip(shape)
-        .background(bg.copy(alpha = if (solid || amoled) 1f else if (dark) 0.96f else 0.91f))
-        .border(if (amoled) 1.dp else 0.75.dp, Color.White.copy(alpha = if (amoled) 0.24f else if (dark) 0.16f else 0.6f), shape)
+    return when (palette) {
+        InterfacePalette.GLOSSY -> {
+            if (isBlackSheet) {
+                // Pure black: flat true-black glass, crisp white rim, no heavy sheen.
+                this
+                    .clip(shape)
+                    .background(Color.Black)
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
+            } else {
+                val sheenTop = if (dark) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.70f)
+                val sheenBottom = if (dark) Color.White.copy(alpha = 0.01f) else Color.White.copy(alpha = 0.0f)
+                val borderBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(
+                        if (dark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.85f),
+                        if (dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.07f),
+                    ),
+                )
+                this
+                    .clip(shape)
+                    .background(if (solid) bg else bg.copy(alpha = if (dark) 0.94f else 0.92f))
+                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(sheenTop, sheenBottom)))
+                    .border(0.85.dp, borderBrush, shape)
+            }
+        }
+        InterfacePalette.EXPRESSIVE -> {
+            if (isBlackSheet) {
+                this
+                    .clip(shape)
+                    .background(Color.Black)
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
+            } else {
+                // Respect custom panel tones instead of overriding them with generic M3 containers.
+                val m3Bg = if (hasCustomPanel) bg
+                else if (solid) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer
+                val m3Border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f)
+                this
+                    .clip(shape)
+                    .background(if (hasCustomPanel || solid) m3Bg else m3Bg.copy(alpha = 0.97f))
+                    .border(0.75.dp, m3Border, shape)
+            }
+        }
+        InterfacePalette.KITE -> {
+            val border = if (isBlackSheet) Color.White.copy(alpha = 0.22f)
+            else if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f)
+            this
+                .clip(shape)
+                .background(if (isBlackSheet) Color.Black else if (solid) bg else bg.copy(alpha = 0.94f))
+                .border(if (isBlackSheet) 1.dp else 0.75.dp, border, shape)
+        }
+    }
 }
+
+/** Adaptive in-page card surface across Classic Kite, Glossy, and Material 3 Expressive. */
+@Composable
+fun Modifier.glossCard(shape: Shape, accentBorder: Boolean = false): Modifier {
+    val dark = LocalDark.current
+    val palette = LocalInterfacePalette.current
+    val amoled = dark && interfaceSurface == Color.Black
+    return when (palette) {
+        InterfacePalette.GLOSSY -> {
+            val sheenTop = if (dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.55f)
+            val borderColor = when {
+                accentBorder -> interfaceAccent.copy(alpha = 0.45f)
+                amoled -> Color.White.copy(alpha = 0.22f)
+                dark -> Color.White.copy(alpha = 0.11f)
+                else -> Color.Black.copy(alpha = 0.07f)
+            }
+            this
+                .clip(shape)
+                .background(interfaceSurface)
+                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(sheenTop, Color.Transparent)))
+                .border(if (accentBorder) 1.2.dp else 0.85.dp, borderColor, shape)
+        }
+        InterfacePalette.EXPRESSIVE -> {
+            val m3Fill = if (amoled) Color.Black
+            else if (accentBorder) MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (dark) 0.36f else 0.48f)
+            else MaterialTheme.colorScheme.surfaceContainerHigh
+            val m3Border = when {
+                accentBorder -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                amoled -> Color.White.copy(alpha = 0.22f)
+                else -> Color.Transparent
+            }
+            this
+                .clip(shape)
+                .background(m3Fill)
+                .then(if (m3Border != Color.Transparent) Modifier.border(1.dp, m3Border, shape) else Modifier)
+        }
+        InterfacePalette.KITE -> {
+            val borderColor = when {
+                accentBorder -> interfaceAccent.copy(alpha = 0.45f)
+                amoled -> Color.White.copy(alpha = 0.22f)
+                dark -> Color.White.copy(alpha = 0.08f)
+                else -> Color.Black.copy(alpha = 0.06f)
+            }
+            this
+                .clip(shape)
+                .background(interfaceSurface)
+                .border(if (accentBorder) 1.2.dp else 0.75.dp, borderColor, shape)
+        }
+    }
+}
+
+/** Per-button icon color supporting AUTO / COLORFUL / ACCENT / MONOCHROME styles. */
+@Composable
+fun mapControlIconTint(id: MapControlId?, explicitTint: Color? = null): Color {
+    if (explicitTint != null) return explicitTint.withContrast(interfaceSurface, primaryText)
+    return when (AppSettings.mapControlIconStyle) {
+        MapControlIconStyle.AUTO -> mapControlTint
+        MapControlIconStyle.ACCENT -> interfaceAccentText
+        MapControlIconStyle.MONOCHROME -> primaryText
+        MapControlIconStyle.COLORFUL -> {
+            val raw = when (id) {
+                MapControlId.LAYERS -> Color(0xFF3B82F6)
+                MapControlId.MY_LOCATION -> Color(0xFF0EA5E9)
+                MapControlId.FUEL_SEARCH -> Color(0xFFF59E0B)
+                MapControlId.SPEED_CAMS -> Color(0xFFEF4444)
+                MapControlId.ASK_AI_VOICE -> Color(0xFFA855F7)
+                MapControlId.SATELLITE -> Color(0xFF10B981)
+                MapControlId.NIGHT_MAP -> Color(0xFF6366F1)
+                MapControlId.COMPASS -> Color(0xFFF97316)
+                MapControlId.ADD_STOP -> Color(0xFF06B6D4)
+                MapControlId.VOICE -> Color(0xFF38BDF8)
+                MapControlId.ROUTE_OVERVIEW -> Color(0xFF22C55E)
+                MapControlId.STREET_VIEW -> Color(0xFF0284C7)
+                MapControlId.DEPARTURES -> Color(0xFF8B5CF6)
+                MapControlId.PARKING -> Color(0xFF2563EB)
+                MapControlId.VEHICLE_PROFILE -> Color(0xFF14B8A6)
+                MapControlId.MEASURE -> Color(0xFFEC4899)
+                MapControlId.SHARE_ETA -> Color(0xFF10B981)
+                MapControlId.PAUSE_NAV -> Color(0xFFF59E0B)
+                else -> interfaceAccentText
+            }
+            raw.withContrast(interfaceSurface, primaryText)
+        }
+    }
+}
+
+/** Button shape for floating map controls: circles in Classic, soft rounded squares for the modern packs. */
+@Composable
+fun mapControlButtonShape(pack: MapControlIconPack = AppSettings.mapControlIconPack): Shape =
+    if (pack == MapControlIconPack.CLASSIC) CircleShape else androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
 
 /** Round buttons floating on the map (layers, location, compass). */
 @Composable
-fun MapFab(icon: ImageVector, tint: Color? = null, size: Dp = 48.dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val ink = tint?.withContrast(interfaceSurface, primaryText) ?: mapControlTint
+fun MapFab(
+    icon: ImageVector,
+    tint: Color? = null,
+    size: Dp = 48.dp,
+    modifier: Modifier = Modifier,
+    controlId: MapControlId? = null,
+    preserveIcon: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val ink = mapControlIconTint(controlId, tint)
+    val shape = mapControlButtonShape()
+    val resolvedIcon = if (!preserveIcon && controlId != null && AppSettings.mapControlIconPack != MapControlIconPack.CLASSIC) {
+        MapControlIcons.iconFor(controlId)
+    } else icon
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
-        modifier.size(size).glass(CircleShape, solid = true).clickable(
+        modifier.size(size).glass(shape, solid = true).clickable(
             interactionSource = interactionSource,
             indication = ripple(bounded = true, color = interfaceAccent),
             onClick = onClick,
         ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, tint = ink, modifier = Modifier.size(size * 0.46f))
+        Icon(resolvedIcon, null, tint = ink, modifier = Modifier.size(size * 0.46f))
     }
 }
 

@@ -2,6 +2,9 @@
 
 package app.kite.ui
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -38,6 +41,7 @@ internal fun StopResultsPanel(
     search: StopSearch, list: LazyListState, setOnlyOpen: (Boolean) -> Unit,
     setOnHighway: (Boolean) -> Unit = {}, setSameSide: (Boolean) -> Unit = {},
     detent: SheetDetent, setDetent: (SheetDetent) -> Unit, height: Dp,
+    floatingAbove: (@Composable () -> Unit)? = null,
     close: () -> Unit, overview: () -> Unit, showOnMap: (StopCandidate) -> Unit,
 ) {
     var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -64,7 +68,8 @@ internal fun StopResultsPanel(
         }
     }
 
-    BottomSheet(detent, setDetent, height, peekHeight = 104.dp, topClearance = 68.dp, opaque = true, allowPeek = false, edgeToEdge = true,
+    BottomSheet(detent, setDetent, height, peekHeight = 104.dp, topClearance = 0.dp, fullFraction = 1f, opaque = true, allowPeek = false, edgeToEdge = true,
+        floatingAbove = floatingAbove,
         onDismiss = close, dismissOnDragFromExpanded = false,
         header = {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
@@ -150,7 +155,9 @@ internal fun StopResultCard(
     val ukQuote = search.fuelQuotes[place.id]
     val price = ukQuote?.labels?.firstOrNull() ?: place.fuelPrice.takeUnless { AppSettings.noGoogle }
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)),
         shape = RoundedCornerShape(18.dp),
         color = if (showOnMap == null) interfaceSheet else interfaceGround,
         border = if (selected) BorderStroke(1.dp, interfaceAccentText.copy(alpha = 0.6f)) else null,

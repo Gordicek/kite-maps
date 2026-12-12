@@ -9,22 +9,53 @@ import androidx.compose.ui.unit.Dp
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.contentDescription
@@ -32,7 +63,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import app.kite.*
+import app.kite.core.Place
 
 internal fun savedColor(hex: String): Color =
     runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color(0xFF0F9D58))
@@ -216,6 +249,614 @@ private fun SavedGlyphPicker(selected: String?, color: Color, close: () -> Unit,
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Computes balanced bento row sizes for custom shortcuts placed below the 2-column Home + Work row,
+ * guaranteeing zero empty holes for any total count (2, 3, 4, 5, 6, 7, ...).
+ */
+internal fun shortcutBentoRowSizes(customCount: Int): List<Int> {
+    if (customCount <= 0) return emptyList()
+    if (customCount == 1) return listOf(1)
+    if (customCount == 2) return listOf(2)
+    if (customCount == 3) return listOf(3)
+    if (customCount == 4) return listOf(2, 2)
+    val rows = ArrayList<Int>()
+    var rem = customCount
+    while (rem > 0) {
+        when {
+            rem == 4 -> {
+                rows += 2
+                rows += 2
+                rem = 0
+            }
+            rem == 2 -> {
+                rows += 2
+                rem = 0
+            }
+            rem == 1 -> {
+                rows += 1
+                rem = 0
+            }
+            else -> {
+                rows += 3
+                rem -= 3
+            }
+        }
+    }
+    return rows
+}
+
+private fun <T> List<T>.swapped(from: Int, to: Int): List<T> {
+    if (from !in indices || to !in indices || from == to) return this
+    val copy = toMutableList()
+    val item = copy.removeAt(from)
+    copy.add(to, item)
+    return copy
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun SavedShortcutsBento(
+    model: AppModel,
+    home: Place?,
+    work: Place?,
+    shortcuts: List<Place>,
+    onGo: (Place) -> Unit,
+    onShow: (Place) -> Unit,
+    onDistance: (Place) -> String?,
+    onReorder: (List<Place>) -> Unit,
+    onAddShortcut: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val ctx = LocalContext.current
+    val s = model.settings
+
+    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(kt("Quick places", "Zkratky"), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
+                if (shortcuts.size > 1) {
+                    Text(
+                        kt("Hold & drag", "Podrž a přetáhni"),
+                        fontSize = KType.caption,
+                        color = secondaryText,
+                    )
+                }
+            }
+            TextButton(onAddShortcut, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                Icon(Icons.Filled.Add, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(kt("Shortcut", "Zkratka"), fontSize = KType.footnote, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            BentoAnchorTile(
+                icon = Icons.Filled.Home,
+                color = Color(0xFF2B5B7A),
+                title = kt("Home", "Domů"),
+                place = home,
+                distance = home?.let(onDistance),
+                onClick = { if (home != null) onGo(home) else model.picking = PickKind.HOME },
+                onChange = { model.picking = PickKind.HOME },
+                onShow = { home?.let(onShow) },
+            )
+            BentoAnchorTile(
+                icon = Icons.Filled.Work,
+                color = Color(0xFF6366F1),
+                title = kt("Work", "Práce"),
+                place = work,
+                distance = work?.let(onDistance),
+                onClick = { if (work != null) onGo(work) else model.picking = PickKind.WORK },
+                onChange = { model.picking = PickKind.WORK },
+                onShow = { work?.let(onShow) },
+            )
+        }
+
+        if (shortcuts.isNotEmpty()) {
+            val rowSizes = remember(shortcuts.size) { shortcutBentoRowSizes(shortcuts.size) }
+            val boundsMap = remember { mutableStateMapOf<String, Rect>() }
+            var draggingId by remember { mutableStateOf<String?>(null) }
+            var dragOffset by remember { mutableStateOf(Offset.Zero) }
+            val latestShortcuts by rememberUpdatedState(shortcuts)
+            val canDrag = shortcuts.size > 1
+
+            LaunchedEffect(shortcuts.map { it.id }) {
+                val ids = shortcuts.mapTo(HashSet()) { it.id }
+                boundsMap.keys.toList().forEach { if (it !in ids) boundsMap.remove(it) }
+                if (draggingId != null && draggingId !in ids) {
+                    draggingId = null
+                    dragOffset = Offset.Zero
+                }
+            }
+
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                var cursor = 0
+                for (rowCount in rowSizes) {
+                    val rowSlice = shortcuts.subList(cursor, (cursor + rowCount).coerceAtMost(shortcuts.size))
+                    cursor += rowSlice.size
+                    val rowHasDrag = rowSlice.any { it.id == draggingId }
+                    Row(
+                        Modifier.fillMaxWidth().zIndex(if (rowHasDrag) 10f else 0f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        for (sc in rowSlice) {
+                            key(sc.id) {
+                                val isDragging = draggingId == sc.id
+                                var menuOpen by remember(sc.id) { mutableStateOf(false) }
+                                val tileModifier = Modifier
+                                    .weight(1f)
+                                    .zIndex(if (isDragging) 12f else 0f)
+                                    .onGloballyPositioned { coords ->
+                                        if (!isDragging) {
+                                            boundsMap[sc.id] = coords.boundsInRoot()
+                                        }
+                                    }
+                                    .graphicsLayer {
+                                        if (isDragging) {
+                                            translationX = dragOffset.x
+                                            translationY = dragOffset.y
+                                            scaleX = 1.04f
+                                            scaleY = 1.04f
+                                            shadowElevation = 18f
+                                        }
+                                    }
+                                    .pointerInput(sc.id, canDrag) {
+                                        if (!canDrag) return@pointerInput
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = {
+                                                draggingId = sc.id
+                                                dragOffset = Offset.Zero
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            },
+                                            onDragEnd = {
+                                                draggingId = null
+                                                dragOffset = Offset.Zero
+                                            },
+                                            onDragCancel = {
+                                                draggingId = null
+                                                dragOffset = Offset.Zero
+                                            },
+                                            onDrag = { change, amount ->
+                                                change.consume()
+                                                dragOffset += amount
+                                                val myRect = boundsMap[sc.id] ?: return@detectDragGesturesAfterLongPress
+                                                val center = myRect.center + dragOffset
+                                                val target = boundsMap.entries.firstOrNull { (otherId, rect) ->
+                                                    otherId != sc.id && rect.contains(center)
+                                                }
+                                                if (target != null) {
+                                                    val current = latestShortcuts
+                                                    val fromIdx = current.indexOfFirst { it.id == sc.id }
+                                                    val toIdx = current.indexOfFirst { it.id == target.key }
+                                                    if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                                                        val delta = target.value.center - myRect.center
+                                                        onReorder(current.swapped(fromIdx, toIdx))
+                                                        boundsMap[sc.id] = target.value
+                                                        boundsMap[target.key] = myRect
+                                                        dragOffset -= delta
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
+
+                                Box(tileModifier) {
+                                    val border = if (isDragging) BorderStroke(1.5.dp, interfaceAccent) else null
+                                    if (rowCount == 1) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .combinedClickable(
+                                                    onClick = { onGo(sc) },
+                                                    onLongClick = if (!canDrag) ({ menuOpen = true }) else null,
+                                                ),
+                                            color = interfaceSurface,
+                                            shape = RoundedCornerShape(18.dp),
+                                            border = border,
+                                        ) {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                Box(
+                                                    Modifier.size(40.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.16f)),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(Icons.Filled.Place, null, tint = interfaceAccentText, modifier = Modifier.size(21.dp))
+                                                }
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(sc.name, fontSize = KType.callout, fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(
+                                                        onDistance(sc) ?: sc.address ?: kt("Shortcut", "Zkratka"),
+                                                        fontSize = KType.footnote,
+                                                        color = secondaryText,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                Box(
+                                                    Modifier.size(36.dp).clip(CircleShape).background(interfaceAccent).clickable { onGo(sc) },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(Icons.Filled.Navigation, kt("Go", "Jet"), tint = interfaceOnAccent, modifier = Modifier.size(18.dp))
+                                                }
+                                                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
+                                                    Icon(Icons.Filled.MoreVert, kt("Options", "Možnosti"), tint = secondaryText, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        val compact = rowCount >= 3
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = if (compact) 96.dp else 104.dp)
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .combinedClickable(
+                                                    onClick = { onGo(sc) },
+                                                    onLongClick = if (!canDrag) ({ menuOpen = true }) else null,
+                                                ),
+                                            color = interfaceSurface,
+                                            shape = RoundedCornerShape(18.dp),
+                                            border = border,
+                                        ) {
+                                            Column(
+                                                Modifier.fillMaxWidth().padding(if (compact) 10.dp else 12.dp),
+                                                verticalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Row(
+                                                    Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.Top,
+                                                ) {
+                                                    Box(
+                                                        Modifier
+                                                            .size(if (compact) 34.dp else 38.dp)
+                                                            .clip(CircleShape)
+                                                            .background(interfaceAccent.copy(alpha = 0.16f)),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Filled.Place,
+                                                            null,
+                                                            tint = interfaceAccentText,
+                                                            modifier = Modifier.size(if (compact) 18.dp else 20.dp),
+                                                        )
+                                                    }
+                                                    Box(
+                                                        Modifier
+                                                            .size(28.dp)
+                                                            .clip(CircleShape)
+                                                            .clickable { menuOpen = true },
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Filled.MoreVert,
+                                                            kt("Options", "Možnosti"),
+                                                            tint = secondaryText.copy(alpha = 0.72f),
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        sc.name,
+                                                        fontSize = if (compact) KType.footnote else KType.subheadline,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = primaryText,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        onDistance(sc) ?: kt("Shortcut", "Zkratka"),
+                                                        fontSize = KType.caption,
+                                                        color = secondaryText,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    DropdownMenu(menuOpen, { menuOpen = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text(kt("Show on map", "Zobrazit na mapě")) },
+                                            leadingIcon = { Icon(Icons.Filled.Map, null) },
+                                            onClick = { menuOpen = false; onShow(sc) },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(localizeLabel("Rename")) },
+                                            leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                            onClick = { menuOpen = false; model.shortcutDraft = sc },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(kt("Add to home screen", "Přidat na plochu")) },
+                                            leadingIcon = { Icon(Icons.Filled.PushPin, null) },
+                                            onClick = {
+                                                menuOpen = false
+                                                if (!runCatching { QuickLaunch.pin(ctx, sc) }.getOrDefault(false)) {
+                                                    android.widget.Toast.makeText(
+                                                        ctx,
+                                                        kt("This launcher does not support pinning shortcuts.", "Tento launcher nepodporuje připínání zkratek."),
+                                                        android.widget.Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(localizeLabel("Remove")) },
+                                            leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                            onClick = {
+                                                menuOpen = false
+                                                s.placeShortcuts = s.placeShortcuts.filterNot { it.id == sc.id }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RowScope.BentoAnchorTile(
+    icon: ImageVector,
+    color: Color,
+    title: String,
+    place: Place?,
+    distance: String?,
+    onClick: () -> Unit,
+    onChange: () -> Unit,
+    onShow: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Box(Modifier.weight(1f)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 106.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(interfaceSurface)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = { if (place != null) menu = true },
+                )
+                .padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box(
+                    Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (place == null) color.copy(alpha = 0.16f) else color),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, null, tint = if (place == null) color else Color.White, modifier = Modifier.size(20.dp))
+                }
+                if (place != null) {
+                    Box(
+                        Modifier.size(28.dp).clip(CircleShape).clickable { menu = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.MoreVert, kt("Options", "Možnosti"), tint = secondaryText.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    distance ?: place?.address ?: (if (place == null) kt("Set", "Nastavit") else ""),
+                    fontSize = KType.caption,
+                    color = secondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(kt("Show on map", "Zobrazit na mapě")) },
+                leadingIcon = { Icon(Icons.Filled.Map, null) },
+                onClick = { menu = false; onShow() },
+            )
+            DropdownMenuItem(
+                text = { Text(kt("Change ${title.lowercase()}", "Změnit $title")) },
+                leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                onClick = { menu = false; onChange() },
+            )
+        }
+    }
+}
+
+/** Reorderable folders group with long-press + vertical drag and haptic feedback. */
+@Composable
+internal fun ReorderableFolderList(
+    folders: List<PlaceFolder>,
+    reorderEnabled: Boolean,
+    onOpenFolder: (String) -> Unit,
+    onToggleVisibility: (PlaceFolder) -> Unit,
+    onReorder: (List<PlaceFolder>) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val canDrag = reorderEnabled && folders.size > 1
+    val rowBounds = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragY by remember { mutableStateOf(0f) }
+    val latestFolders by rememberUpdatedState(folders)
+
+    LaunchedEffect(folders.map { it.id }) {
+        val ids = folders.mapTo(HashSet()) { it.id }
+        rowBounds.keys.toList().forEach { if (it !in ids) rowBounds.remove(it) }
+        if (draggingId != null && draggingId !in ids) {
+            draggingId = null
+            dragY = 0f
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 16.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(interfaceSurface),
+    ) {
+        folders.forEachIndexed { index, list ->
+            key(list.id) {
+                val isDragging = draggingId == list.id
+                if (index > 0 && !isDragging) {
+                    HorizontalDivider(
+                        Modifier.padding(start = 66.dp),
+                        color = secondaryText.copy(alpha = 0.12f),
+                    )
+                }
+                val swatch = savedColor(list.colorHex)
+                val visLabel = if (list.showOnMap) kt("On map", "Na mapě") else kt("Hidden", "Skryto")
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (isDragging) 10f else 0f)
+                        .onGloballyPositioned { coords ->
+                            if (!isDragging) {
+                                val b = coords.boundsInParent()
+                                rowBounds[list.id] = b.top to b.bottom
+                            }
+                        }
+                        .graphicsLayer {
+                            if (isDragging) {
+                                translationY = dragY
+                                scaleX = 1.02f
+                                scaleY = 1.02f
+                                shadowElevation = 14f
+                            }
+                        }
+                        .background(if (isDragging) interfaceAccent.copy(alpha = 0.10f) else Color.Transparent)
+                        .pointerInput(list.id, canDrag) {
+                            if (!canDrag) return@pointerInput
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    draggingId = list.id
+                                    dragY = 0f
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                onDragEnd = {
+                                    draggingId = null
+                                    dragY = 0f
+                                },
+                                onDragCancel = {
+                                    draggingId = null
+                                    dragY = 0f
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    dragY += amount.y
+                                    val mySpan = rowBounds[list.id] ?: return@detectDragGesturesAfterLongPress
+                                    val myCenterY = (mySpan.first + mySpan.second) / 2f + dragY
+                                    val target = rowBounds.entries.firstOrNull { (otherId, span) ->
+                                        otherId != list.id && myCenterY in span.first..span.second
+                                    }
+                                    if (target != null) {
+                                        val current = latestFolders
+                                        val fromIdx = current.indexOfFirst { it.id == list.id }
+                                        val toIdx = current.indexOfFirst { it.id == target.key }
+                                        if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                                            val targetCenter = (target.value.first + target.value.second) / 2f
+                                            val origCenter = (mySpan.first + mySpan.second) / 2f
+                                            onReorder(current.swapped(fromIdx, toIdx))
+                                            rowBounds[list.id] = target.value
+                                            rowBounds[target.key] = mySpan
+                                            dragY -= (targetCenter - origCenter)
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                        .clickable(enabled = !isDragging) { onOpenFolder(list.id) }
+                        .padding(start = if (canDrag) 8.dp else 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (canDrag) {
+                        Icon(
+                            Icons.Filled.DragIndicator,
+                            kt("Drag to reorder", "Přetáhnout pro změnu pořadí"),
+                            tint = if (isDragging) interfaceAccentText else secondaryText.copy(alpha = 0.45f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (list.showOnMap) swatch.copy(alpha = 0.16f) else interfaceGround),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SavedIcon(
+                            SavedGlyph.find(list.icon) ?: SavedGlyph.FOLDER,
+                            20.dp,
+                            if (list.showOnMap) swatch else secondaryText,
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            list.name,
+                            fontSize = KType.callout,
+                            fontWeight = FontWeight.SemiBold,
+                            color = primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            kt("${list.members.size} places · $visLabel", "${list.members.size} míst · $visLabel"),
+                            fontSize = KType.footnote,
+                            color = secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = { onToggleVisibility(list) }) {
+                        Icon(
+                            if (list.showOnMap) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                            if (list.showOnMap) kt("Hide on map", "Skrýt na mapě") else kt("Show on map", "Zobrazit na mapě"),
+                            tint = if (list.showOnMap) primaryText else secondaryText.copy(alpha = 0.48f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        null,
+                        tint = secondaryText.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(end = 6.dp).size(20.dp),
+                    )
                 }
             }
         }

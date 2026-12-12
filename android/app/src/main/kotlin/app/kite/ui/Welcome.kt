@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -77,6 +78,10 @@ private fun IntroPage(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                 shape = RoundedCornerShape(18.dp),
                 enabled = enabled,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Vela.teal,
+                    contentColor = Color.White,
+                ),
             ) {
                 Text(button, fontSize = KType.headline, fontWeight = FontWeight.SemiBold)
             }
@@ -85,7 +90,7 @@ private fun IntroPage(
                     onClick = secondaryButton.second,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
                 ) {
-                    Text(secondaryButton.first, fontWeight = FontWeight.SemiBold)
+                    Text(secondaryButton.first, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
                 }
             }
         }
@@ -139,22 +144,26 @@ private fun FeatureShowcaseCard(icon: ImageVector, title: String, detail: String
     }
 }
 
-/** Polished 4-step first-launch onboarding wizard for Kite Driving 1.0. */
+/** Polished 4-step first-launch onboarding wizard with deeper Kite blue branding and Simple/Advanced mode choice. */
 @Composable
 fun WelcomeScreen() {
     val s = AppSettings
     val context = LocalContext.current
+    val dark = LocalDark.current
     var step by rememberSaveable { mutableIntStateOf(0) }
     var token by rememberSaveable { mutableStateOf(s.mapboxPublicToken) }
+    var simpleModeChoice by rememberSaveable { mutableStateOf(true) }
     var openOnly by rememberSaveable { mutableStateOf(false) }
     var wazeOn by rememberSaveable { mutableStateOf(true) }
     val value = token.trim()
     val valid = MapboxDirections.isPublicToken(value)
+    val kiteBlue = Vela.teal
+    val kiteBlueLight = Vela.tealLight
 
     when (step) {
         0 -> {
             IntroPage(
-                button = if (valid) kt("Continue with Mapbox", "Pokračovat s Mapboxem") else kt("Continue without Mapbox", "Pokračovat bez Mapboxu"),
+                button = if (valid) kt("Continue with Mapbox", "Pokračovat s Mapboxem") else kt("Continue", "Pokračovat"),
                 onButton = {
                     if (valid) {
                         s.mapboxPublicToken = value
@@ -165,34 +174,60 @@ fun WelcomeScreen() {
                 enabled = value.isBlank() || valid,
                 stepIndex = 0,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Box(Modifier.size(62.dp).clip(RoundedCornerShape(16.dp))) {
-                        Image(painterResource(R.drawable.ic_launcher_bg), null, Modifier.fillMaxSize())
-                        Image(painterResource(R.drawable.ic_launcher_fg), null, Modifier.fillMaxSize())
-                    }
-                    Column {
-                        Text(kt("Kite Driving 1.0", "Kite Driving 1.0"), fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = primaryText)
-                        Text(kt("3D navigation, transit & places", "3D navigace, MHD a místa"), fontSize = KType.subheadline, color = interfaceAccentText, fontWeight = FontWeight.SemiBold)
+                // Hero header card with Phase 1 deeper Kite blue gradient
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    kiteBlue,
+                                    if (dark) Color(0xFF1A3A52) else Color(0xFF39769E),
+                                ),
+                            ),
+                        )
+                        .padding(18.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(
+                            Modifier
+                                .size(60.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(1.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
+                        ) {
+                            Image(painterResource(R.drawable.ic_launcher_bg), null, Modifier.fillMaxSize())
+                            Image(painterResource(R.drawable.ic_launcher_fg), null, Modifier.fillMaxSize())
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Kite Maps", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                            Text(
+                                kt("3D navigation, live transit & smart places", "3D navigace, živé MHD a chytrá místa"),
+                                fontSize = KType.subheadline,
+                                color = Color.White.copy(alpha = 0.86f),
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
                     }
                 }
-                MapAppearanceScene(mapPalette(LocalDark.current), Modifier.fillMaxWidth().height(126.dp))
+                MapAppearanceScene(mapPalette(dark), Modifier.fillMaxWidth().height(120.dp))
                 Column(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(interfaceAccent.copy(alpha = 0.10f))
-                        .border(1.dp, interfaceAccent.copy(alpha = 0.30f), RoundedCornerShape(18.dp))
+                        .background(kiteBlue.copy(alpha = if (dark) 0.20f else 0.09f))
+                        .border(1.dp, (if (dark) kiteBlueLight else kiteBlue).copy(alpha = 0.32f), RoundedCornerShape(18.dp))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Key, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
-                        Text(kt("Recommended: Connect Mapbox API", "Doporučeno: Připojit Mapbox API"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                        Icon(Icons.Filled.Key, null, tint = if (dark) kiteBlueLight else kiteBlue, modifier = Modifier.size(20.dp))
+                        Text(kt("Optional: Connect Mapbox API", "Volitelné: Připojit Mapbox API"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = primaryText)
                     }
                     Text(
                         kt(
-                            "Unlocks 3D buildings, 3D Flyover tours, calibrated dark themes, live traffic routing and smooth 120Hz rendering. Free tier covers everyday personal driving.",
-                            "Odemkne 3D budovy, 3D Flyover, kalibrované tmavé motivy, trasy podle provozu a plynulou 3D mapu. Bezplatný účet bohatě stačí pro osobní ježdění.",
+                            "Unlocks 3D buildings, 3D Flyover tours, calibrated dark themes, live traffic routing and smooth 120Hz rendering.",
+                            "Odemkne 3D budovy, 3D Flyover, kalibrované tmavé motivy, trasy podle provozu a plynulou 3D mapu.",
                         ),
                         fontSize = 13.sp,
                         color = secondaryText,
@@ -202,7 +237,7 @@ fun WelcomeScreen() {
                         kt("1. Open Mapbox  →  2. Copy public pk.… token  →  3. Paste below", "1. Otevři Mapbox  →  2. Zkopíruj veřejný pk.… token  →  3. Vlož níže"),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = interfaceAccentText,
+                        color = if (dark) kiteBlueLight else kiteBlue,
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -247,11 +282,67 @@ fun WelcomeScreen() {
 
         1 -> {
             IntroPage(
-                button = kt("Next: Features tour", "Další: Ukázka nastavení"),
+                button = kt("Next: Appearance", "Další: Vzhled"),
                 onButton = { step = 2 },
                 stepIndex = 1,
                 secondaryButton = kt("Back", "Zpět") to { step = 0 },
                 onBack = { step = 0 },
+            ) {
+                Text(kt("Choose your mode", "Vyber si režim"), fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = primaryText)
+                Text(
+                    kt(
+                        "Start clean or unlock every engine and studio right away. You can switch anytime in Settings.",
+                        "Začni čistě a přehledně, nebo rovnou odemkni všechny enginy a detailní volby. Režim můžeš kdykoliv přepnout v Nastavení.",
+                    ),
+                    fontSize = KType.subheadline,
+                    color = secondaryText,
+                )
+
+                ModeOnboardingCard(
+                    title = kt("Simple", "Simple"),
+                    badge = kt("Recommended", "Doporučeno"),
+                    subtitle = kt(
+                        "Everything works great out of the box with a clean, streamlined interface.",
+                        "Vše funguje rovnou jak má, čisté a přehledné rozhraní.",
+                    ),
+                    bullets = listOf(
+                        kt("Vela Smart POI (Google + OSM) & live Czech transit (Oběhy + Transitous)", "Chytrá místa Vela (Google + OSM) a MHD Oběhy + Transitous"),
+                        kt("All map layers in one clean view, zero technical clutter", "Všechny mapové vrstvy v jednom čistém přehledu bez balastu"),
+                        kt("Streamlined everyday Settings (appearance, voice, offline, backup)", "Přehledné Nastavení jen s každodenními volbami"),
+                    ),
+                    icon = Icons.Filled.AutoAwesome,
+                    picked = simpleModeChoice,
+                    accent = if (dark) kiteBlueLight else kiteBlue,
+                    onClick = { simpleModeChoice = true },
+                )
+
+                ModeOnboardingCard(
+                    title = kt("Advanced", "Advanced"),
+                    badge = null,
+                    subtitle = kt(
+                        "Full control over routing engines, layers, studios and fine tuning.",
+                        "Plná kontrola nad enginy, vrstvami a detailním nastavením.",
+                    ),
+                    bullets = listOf(
+                        kt("Choose routing & traffic providers, Overpass & Valhalla/DATEX URLs", "Výběr routing/traffic enginů, Overpass detaily a vlastní URL"),
+                        kt("Fine map pin sliders, 3D scenery controls & full 3-tab Layers", "Jemné posuvníky pinů, 3D detaily a kompletní 3-záložkové Vrstvy"),
+                        kt("Card studios, free-drag map controls editor & diagnostics", "Studia karet, volný editor tlačítek mapy a diagnostika"),
+                    ),
+                    icon = Icons.Filled.Tune,
+                    picked = !simpleModeChoice,
+                    accent = if (dark) kiteBlueLight else kiteBlue,
+                    onClick = { simpleModeChoice = false },
+                )
+            }
+        }
+
+        2 -> {
+            IntroPage(
+                button = kt("Next: Data & alerts", "Další: Data a hlášení"),
+                onButton = { step = 3 },
+                stepIndex = 2,
+                secondaryButton = kt("Back", "Zpět") to { step = 1 },
+                onBack = { step = 1 },
             ) {
                 Text(kt("Make it yours", "Přizpůsob si vzhled"), fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = primaryText)
                 Text(
@@ -260,12 +351,11 @@ fun WelcomeScreen() {
                     fontSize = KType.subheadline,
                     color = secondaryText,
                 )
-                // Live map + pin preview
                 Box(Modifier.fillMaxWidth().height(106.dp).clip(RoundedCornerShape(18.dp))) {
-                    MapAppearanceScene(mapPalette(LocalDark.current), Modifier.fillMaxSize())
+                    MapAppearanceScene(mapPalette(dark), Modifier.fillMaxSize())
                     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        MapPinPreview(MapIcons.Sample.GOOGLE, s.googleIconPercent)
-                        MapPinPreview(MapIcons.Sample.OSM, s.osmIconPercent)
+                        MapPinPreview(MapIcons.Sample.GOOGLE, s.mapPoiScalePercent)
+                        MapPinPreview(MapIcons.Sample.OSM, s.mapPoiScalePercent)
                         MapPinPreview(MapIcons.Sample.SEARCH, s.resultIconPercent)
                         MapPinPreview(MapIcons.Sample.WAZE, s.wazeMapPercent)
                     }
@@ -304,6 +394,7 @@ fun WelcomeScreen() {
                             ChoiceOption(ThemeMode.SYSTEM, kt("System", "Systém"), Icons.Filled.SettingsBrightness),
                             ChoiceOption(ThemeMode.LIGHT, kt("Light", "Světlý"), Icons.Filled.LightMode),
                             ChoiceOption(ThemeMode.DARK, kt("Dark", "Tmavý"), Icons.Filled.DarkMode),
+                            ChoiceOption(ThemeMode.BLACK, kt("Pure black", "Čistě černý"), Icons.Filled.Contrast),
                         ),
                         selected = s.theme,
                         onSelect = { s.theme = it },
@@ -337,52 +428,6 @@ fun WelcomeScreen() {
             }
         }
 
-        2 -> {
-            IntroPage(
-                button = kt("Next: Data & alerts", "Další: Data a hlášení"),
-                onButton = { step = 3 },
-                stepIndex = 2,
-                secondaryButton = kt("Back", "Zpět") to { step = 1 },
-                onBack = { step = 1 },
-            ) {
-                Text(kt("Inside Settings", "Ukázka nastavení"), fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = primaryText)
-                Text(
-                    kt("Everything in Kite Driving can be tuned to match how you drive, ride or explore.",
-                        "V Kite Driving si můžeš doladit téměř vše přesně podle toho, jak řídíš nebo cestuješ."),
-                    fontSize = KType.subheadline,
-                    color = secondaryText,
-                )
-                FeatureShowcaseCard(
-                    Icons.Filled.Layers,
-                    kt("Visual Layers & 3D Flyover", "Vizuální vrstvy a 3D Flyover"),
-                    kt("Toggle Street View, Traffic, Transit, Hiking, Cycling, Rain Radar & 3D buildings with visual previews — plus 3D Flyover city tours.",
-                        "Zapínej Street View, dopravu, MHD, turistiku, kolo, srážkový radar i 3D budovy přes vizuální náhledy — včetně 3D Flyover obletu měst."),
-                    Color(0xFF0EA5E9),
-                )
-                FeatureShowcaseCard(
-                    Icons.Filled.DashboardCustomize,
-                    kt("Free-Drag Map Controls Studio", "Volný editor tlačítek mapy"),
-                    kt("Move, hide or rearrange every map & navigation button right on the live map.",
-                        "Přesuň, skryj nebo poskládej libovolné tlačítko přímo na živé mapě."),
-                    Color(0xFF0F766E),
-                )
-                FeatureShowcaseCard(
-                    Icons.Filled.Navigation,
-                    kt("Driving HUD, Lanes & Vehicle Markers", "Jízdní HUD, pruhy a ikony aut"),
-                    kt("Choose from 6 vehicle markers, Horizon 3D lanes, Road Ahead event strip styles and voice cards.",
-                        "Vyber si ze 6 ukazatelů vozidla, 3D pruhů Horizon, stylů lišty událostí i karet hlasu."),
-                    Color(0xFF8B5CF6),
-                )
-                FeatureShowcaseCard(
-                    Icons.Filled.LocalGasStation,
-                    kt("Live Fuel, Restaurant Prices & Offline Maps", "Živé ceny paliv, restaurací a offline mapy"),
-                    kt("Compare real station fuel prices, restaurant budgets and download map regions for offline use.",
-                        "Srovnávej živé ceny benzínek, cenové hladiny restaurací a stahuj mapy offline."),
-                    Color(0xFFF59E0B),
-                )
-            }
-        }
-
         else -> {
             IntroPage(
                 button = kt("Start exploring", "Začít používat"),
@@ -393,6 +438,8 @@ fun WelcomeScreen() {
                     }
                     s.noGoogle = openOnly
                     s.waze = if (openOnly) false else wazeOn
+                    s.simpleMode = simpleModeChoice
+                    if (simpleModeChoice) s.applySimpleModeDefaults()
                     s.wazeAsked = true
                     s.welcomed = true
                 },
@@ -438,6 +485,77 @@ fun WelcomeScreen() {
                         Icons.Outlined.NotificationsOff,
                         !wazeOn,
                     ) { wazeOn = false }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeOnboardingCard(
+    title: String,
+    badge: String?,
+    subtitle: String,
+    bullets: List<String>,
+    icon: ImageVector,
+    picked: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (picked) accent.copy(alpha = 0.11f) else interfaceSurface)
+            .border(if (picked) 2.dp else 1.dp, if (picked) accent else secondaryText.copy(alpha = 0.22f), RoundedCornerShape(20.dp))
+            .tap(onClick)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(accent.copy(alpha = if (picked) 0.22f else 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, null, tint = accent, modifier = Modifier.size(22.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(title, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = primaryText)
+                    if (badge != null) {
+                        Text(
+                            badge,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Vela.teal)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                Text(subtitle, fontSize = 13.5.sp, color = secondaryText, lineHeight = 18.sp)
+            }
+            Icon(
+                if (picked) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
+                null,
+                tint = if (picked) accent else secondaryText,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            for (b in bullets) {
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Filled.Check, null, tint = accent, modifier = Modifier.padding(top = 2.dp).size(15.dp))
+                    Text(b, fontSize = 12.5.sp, color = primaryText.copy(alpha = 0.88f), lineHeight = 16.sp)
                 }
             }
         }

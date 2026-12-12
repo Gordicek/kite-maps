@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import app.kite.RoadStripStyle
+import app.kite.core.RoadCamera
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.CarCrash
+import androidx.compose.material.icons.filled.ChangeHistory
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -126,37 +128,48 @@ fun RoadAheadStrip(nav: Navigator, modifier: Modifier = Modifier, showLabels: Bo
     if ((progress?.offsetMeters ?: 0.0) > 120 || (progress?.remainingMeters ?: nav.route.distanceMeters) <= 0) return
     val start = progress?.alongMeters ?: 0.0
     val walking = nav.route.mode == TravelMode.WALK
-    val drivingRange = when (val km = AppSettings.drivingAheadRangeKm) {
-        0 -> if (nav.speedMps >= 22.0 || (nav.speedLimitKmh ?: 0.0) >= 100.0) 15_000.0 else 3_000.0
-        else -> (km.coerceIn(2, 50) * 1_000).toDouble()
-    }
+    val onHighway = nav.speedMps >= 22.0 || (nav.speedLimitKmh ?: 0.0) >= 100.0
+    val drivingKm = if (onHighway) AppSettings.effectiveDrivingAheadHighwayKm()
+        else AppSettings.effectiveDrivingAheadCityKm()
+    val drivingRange = (drivingKm * 1_000).toDouble()
     val range = (progress?.remainingMeters ?: nav.route.distanceMeters).coerceIn(1.0, if (walking) AppSettings.walkingAheadRange.coerceIn(300, 1000).toDouble() else drivingRange)
     val end = start + range
     val dark = LocalDark.current
-    val traffic = nav.roadTraffic.takeIf { AppSettings.aheadTraffic }.orEmpty().filter { it.startMeters < end && it.startMeters + it.lengthMeters > start }
-    val controls = nav.roadControls.asSequence().filter { it.along in start..end && (if (walking) AppSettings.showsWalkingControl(it.kind) else AppSettings.showsControl(it.kind)) }.map {
-        val distance = it.along - start
-        when (it.kind) {
-            Overpass.ControlKind.SIGNAL -> AheadMarker(distance, "Traffic lights", Icons.Filled.Traffic,
-                if (dark) Color(0xFFA8CBFF) else Color(0xFF29558C))
-            Overpass.ControlKind.STOP -> AheadMarker(distance, localizeLabel("Stop sign"), Icons.Filled.StopCircle,
-                if (dark) Color(0xFFFF8D88) else Color(0xFFB11F32))
-            Overpass.ControlKind.CROSSING -> AheadMarker(distance, localizeLabel("Pedestrian crossing"), Icons.AutoMirrored.Filled.DirectionsWalk,
-                if (dark) Color(0xFF98D9F0) else Color(0xFF126782))
-            Overpass.ControlKind.RAIL -> AheadMarker(distance, localizeLabel("Railroad crossing"), Icons.Filled.Train,
-                if (dark) Color(0xFFFFCD80) else Color(0xFF835021))
-            else -> AheadMarker(distance,
-                warningSignLabel(it.kind) + it.sectionMeters?.let { meters -> " · ${Fmt.distance(meters)}" }.orEmpty(), warningSignIcon(it.kind),
-                if (dark) Color(0xFFFFCB8C) else Color(0xFF92400E), warning = true)
-        }
+    val startBucket = (start / 25.0).toInt()
+    val endBucket = (end / 50.0).toInt()
+    val traffic = remember(nav.roadTraffic, AppSettings.aheadTraffic, startBucket, endBucket) {
+        nav.roadTraffic.takeIf { AppSettings.aheadTraffic }.orEmpty().filter { it.startMeters < end && it.startMeters + it.lengthMeters > start }
     }
-    val cameras = nav.routeCameras.asSequence().filter { (if (walking) AppSettings.walkingCameras else AppSettings.aheadCameras) && it.along in start..end && !it.camera.quiet }
-        .map { AheadMarker(it.along - start, localizeLabel("Camera"), Icons.Filled.PhotoCamera, if (dark) Color(0xFFDBC5FF) else Color(0xFF643894), scalable = true) }
-    val reports = nav.routeWaze.asSequence().filter {
-        it.along in start..end && (!walking || AppSettings.walkingWaze) && AppSettings.showsInStrip(it.alert)
-    }.map { AheadMarker(it.along - start, localizeLabel(it.alert.title), MapIcons.wazeIcon(it.alert.kind),
-        Color(0xFF000000 or MapIcons.wazeColor(it.alert.kind)), it.alert) }
-    val markers = (reports + controls + cameras).sortedBy { it.distance }.toList()
+    val markers = remember(nav.roadControls, nav.routeCameras, nav.routeWaze, startBucket, endBucket, walking, dark) {
+        val controls = nav.roadControls.asSequence().filter { it.along in start..end && (if (walking) AppSettings.showsWalkingControl(it.kind) else AppSettings.showsControl(it.kind)) }.map {
+            val distance = it.along - start
+            when (it.kind) {
+                Overpass.ControlKind.SIGNAL -> AheadMarker(distance, "Traffic lights", Icons.Filled.Traffic,
+                    if (dark) Color(0xFFA8CBFF) else Color(0xFF29558C))
+                Overpass.ControlKind.STOP -> AheadMarker(distance, kt("Stop sign", "STOP"), Icons.Filled.StopCircle,
+                    if (dark) Color(0xFFFF8D88) else Color(0xFFB11F32))
+                Overpass.ControlKind.GIVE_WAY -> AheadMarker(distance, kt("Give way", "Dej přednost"), Icons.Filled.ChangeHistory,
+                    if (dark) Color(0xFFFF9E99) else Color(0xFFC81E2B))
+                Overpass.ControlKind.CROSSING -> AheadMarker(distance, localizeLabel("Pedestrian crossing"), Icons.AutoMirrored.Filled.DirectionsWalk,
+                    if (dark) Color(0xFF98D9F0) else Color(0xFF126782))
+                Overpass.ControlKind.RAIL -> AheadMarker(distance, localizeLabel("Railroad crossing"), Icons.Filled.Train,
+                    if (dark) Color(0xFFFFCD80) else Color(0xFF835021))
+                else -> AheadMarker(distance,
+                    warningSignLabel(it.kind) + it.sectionMeters?.let { meters -> " · ${Fmt.distance(meters)}" }.orEmpty(), warningSignIcon(it.kind),
+                    if (dark) Color(0xFFFFCB8C) else Color(0xFF92400E), warning = true)
+            }
+        }
+        val cameras = nav.routeCameras.asSequence().filter {
+            val showCam = if (walking) AppSettings.walkingCameras
+            else AppSettings.aheadCameras && (if (it.camera.kind == RoadCamera.Kind.SPEED) (AppSettings.speedCameras || AppSettings.cameraWarnings) else AppSettings.plateCameras)
+            showCam && it.along in start..end
+        }.map { AheadMarker(it.along - start, localizeLabel("Camera"), Icons.Filled.PhotoCamera, if (dark) Color(0xFFDBC5FF) else Color(0xFF643894), scalable = true) }
+        val reports = nav.routeWaze.asSequence().filter {
+            it.along in start..end && (!walking || AppSettings.walkingWaze) && AppSettings.showsInStrip(it.alert)
+        }.map { AheadMarker(it.along - start, localizeLabel(it.alert.title), MapIcons.wazeIcon(it.alert.kind),
+            Color(0xFF000000 or MapIcons.wazeColor(it.alert.kind)), it.alert) }
+        (reports + controls + cameras).sortedBy { it.distance }.toList()
+    }
 
     if (walking && markers.isEmpty()) return
     val hasEvents = markers.isNotEmpty() || traffic.any { it.level > 0 }
@@ -248,7 +261,58 @@ private fun RoadGlyph(
     tint: Color,
     material3Rounded: Boolean = false,
 ) {
-    Icon(if (material3Rounded) m3RoadIcon(icon) else icon, label, Modifier.size(size), tint = tint)
+    when (icon) {
+        Icons.Filled.ChangeHistory -> {
+            // Crisp inverted red-and-white Give Way (Dej přednost) triangle
+            Canvas(Modifier.size(size)) {
+                val w = this.size.width
+                val h = this.size.height
+                val pad = w * 0.08f
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(pad, pad * 1.4f)
+                    lineTo(w - pad, pad * 1.4f)
+                    lineTo(w / 2f, h - pad * 1.1f)
+                    close()
+                }
+                drawPath(path, Color.White)
+                drawPath(
+                    path,
+                    Color(0xFFD92626),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = w * 0.16f,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                    ),
+                )
+            }
+        }
+        Icons.Filled.StopCircle -> {
+            // Crisp red octagon STOP sign with white border
+            Canvas(Modifier.size(size)) {
+                val w = this.size.width
+                val h = this.size.height
+                val p = w * 0.07f
+                val c = (w - 2 * p) * 0.2929f
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(p + c, p)
+                    lineTo(w - p - c, p)
+                    lineTo(w - p, p + c)
+                    lineTo(w - p, h - p - c)
+                    lineTo(w - p - c, h - p)
+                    lineTo(p + c, h - p)
+                    lineTo(p, h - p - c)
+                    lineTo(p, p + c)
+                    close()
+                }
+                drawPath(path, Color(0xFFD92626))
+                drawPath(
+                    path,
+                    Color.White,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.08f),
+                )
+            }
+        }
+        else -> Icon(if (material3Rounded) m3RoadIcon(icon) else icon, label, Modifier.size(size), tint = tint)
+    }
 }
 
 @Composable

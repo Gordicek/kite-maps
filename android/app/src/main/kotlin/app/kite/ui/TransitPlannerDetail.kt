@@ -1,5 +1,6 @@
 package app.kite.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,8 +8,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
@@ -23,11 +26,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.kite.*
 import app.kite.core.*
 import kotlinx.coroutines.launch
@@ -110,6 +119,7 @@ internal fun TransitDetailHeader(model: AppModel, trip: TransitTrip, section: In
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TransitPlannerDetail(model: AppModel, original: TransitTrip, section: Int?, openSection: (Int, TransitLeg) -> Unit) {
     val trip = model.latestTransit(original) ?: original
@@ -136,59 +146,234 @@ internal fun TransitPlannerDetail(model: AppModel, original: TransitTrip, sectio
     )
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = itineraryScroll, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            verticalArrangement = Arrangement.spacedBy(0.dp)) {
             item {
-                Surface(color = interfaceSurface, shape = RoundedCornerShape(18.dp), border = cardBorder) {
-                    Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TransitTimeBar(trip, live)
+                val pillBorder = BorderStroke(
+                    1.dp,
+                    if (dark) Color.White.copy(alpha = 0.14f) else secondaryText.copy(alpha = 0.18f),
+                )
+                val firstRide = trip.rides.firstOrNull()
+                val firstLive = firstRide?.let { live[it.tripId] }
+                val firstDelay = firstLive?.board?.departureDelay ?: firstRide?.delayMinutes
+                val anyCancelled = trip.rides.any { it.cancelled || live[it.tripId]?.cancelled == true }
+                val hasGps = trip.rides.any { live[it.tripId]?.gps == true }
+                val minFareLabel = remember(trip.fares) {
+                    val locale = java.util.Locale.getDefault()
+                    trip.fares.flatMap { it.ticketChoices }.flatten().minByOrNull { it.amount }?.let { fare ->
+                        runCatching {
+                            NumberFormat.getCurrencyInstance(locale).apply {
+                                currency = Currency.getInstance(fare.currency)
+                            }.format(fare.amount)
+                        }.getOrNull()
+                    }
+                }
+                val providerLabel = when (trip.provider) {
+                    TransitProviderId.OBEHY_MOTIS, TransitProviderId.OBEHY_API -> "Oběhy.cz"
+                    TransitProviderId.TRANSITOUS -> "Transitous"
+                    TransitProviderId.GOOGLE -> "Google"
+                    TransitProviderId.OFFLINE -> kt("Offline", "Offline")
+                }
+                val changes = when (trip.transfers) {
+                    0 -> kt("Direct", "Přímé")
+                    1 -> kt("1 transfer", "1 přestup")
+                    in 2..4 -> kt("${trip.transfers} transfers", "${trip.transfers} přestupy")
+                    else -> kt("${trip.transfers} transfers", "${trip.transfers} přestupů")
+                }
+                // Hero card: crisp Departure → Arrival, total duration badge, live countdown, and compact info pills.
+                Surface(
+                    color = interfaceSurface,
+                    shape = RoundedCornerShape(20.dp),
+                    border = cardBorder,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                ) {
+                    Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "${tripTime(trip.depart)} → ${tripTime(trip.arrive)}",
+                                    color = primaryText,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                                trip.depart?.let {
+                                    val day = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(Date(it))
+                                    Text(day, color = secondaryText, fontSize = KType.caption)
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = interfaceAccent.copy(alpha = if (dark) 0.22f else 0.14f),
+                                border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.34f)),
+                            ) {
+                                Text(
+                                    Fmt.duration(trip.durationSeconds),
+                                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    color = interfaceAccentText,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
                         LeaveCountdownPill(trip, live)
-                        trip.depart?.let {
-                            val day = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(Date(it))
-                            Text(kt("Leave at ${tripTime(it)}", "Vyjít v ${tripTime(it)}") + " · $day",
-                                color = primaryText, fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold)
+                        // Compact metadata pills matching Leave now / Options style.
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            PlannerMetaPill(
+                                icon = Icons.Filled.SwapHoriz,
+                                text = changes,
+                                border = pillBorder,
+                            )
+                            PlannerMetaPill(
+                                icon = Icons.AutoMirrored.Filled.DirectionsWalk,
+                                text = "${Fmt.duration(trip.walkSeconds)} " + kt("walk", "pěšky"),
+                                border = pillBorder,
+                            )
+                            when {
+                                anyCancelled -> PlannerMetaPill(
+                                    icon = Icons.Filled.Cancel,
+                                    text = kt("Cancelled", "Zrušeno"),
+                                    tint = transitAlertInk(),
+                                    bg = transitAlertInk().copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, transitAlertInk().copy(alpha = 0.35f)),
+                                )
+                                firstDelay != null && firstDelay > 0 -> PlannerMetaPill(
+                                    icon = Icons.Filled.Schedule,
+                                    text = transitDelay(firstDelay),
+                                    tint = transitAlertInk(),
+                                    bg = transitAlertInk().copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, transitAlertInk().copy(alpha = 0.35f)),
+                                )
+                                hasGps -> PlannerMetaPill(
+                                    icon = Icons.Filled.Sensors,
+                                    text = if (firstDelay != null) kt("Live · ${transitDelay(firstDelay)}", "Živě · ${transitDelay(firstDelay)}") else kt("Live GPS", "Živě GPS"),
+                                    tint = if (dark) Vela.openDark else Vela.open,
+                                    bg = (if (dark) Vela.openDark else Vela.open).copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, (if (dark) Vela.openDark else Vela.open).copy(alpha = 0.34f)),
+                                )
+                                firstDelay != null -> PlannerMetaPill(
+                                    icon = Icons.Filled.CheckCircle,
+                                    text = transitDelay(firstDelay),
+                                    tint = if (dark) Vela.openDark else Vela.open,
+                                    bg = (if (dark) Vela.openDark else Vela.open).copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, (if (dark) Vela.openDark else Vela.open).copy(alpha = 0.30f)),
+                                )
+                                else -> PlannerMetaPill(
+                                    icon = Icons.Filled.EventNote,
+                                    text = kt("Timetable", "Jízdní řád"),
+                                    border = pillBorder,
+                                )
+                            }
+                            if (minFareLabel != null) {
+                                PlannerMetaPill(
+                                    icon = Icons.Filled.ConfirmationNumber,
+                                    text = minFareLabel,
+                                    tint = interfaceAccentText,
+                                    bg = interfaceAccent.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.30f)),
+                                )
+                            }
+                            PlannerMetaPill(
+                                icon = Icons.Filled.DirectionsTransit,
+                                text = providerLabel,
+                                border = pillBorder,
+                            )
                         }
-                        val changes = when (trip.transfers) {
-                            0 -> kt("Direct connection", "Přímé spojení")
-                            1 -> kt("1 transfer", "1 přestup")
-                            in 2..4 -> kt("${trip.transfers} transfers", "${trip.transfers} přestupy")
-                            else -> kt("${trip.transfers} transfers", "${trip.transfers} přestupů")
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            trip.legs.forEachIndexed { idx, leg ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (idx > 0) {
+                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(13.dp), tint = secondaryText.copy(alpha = 0.7f))
+                                    }
+                                    if (leg.isWalk) {
+                                        Row(
+                                            Modifier.heightIn(min = 26.dp).clip(RoundedCornerShape(8.dp)).background(interfaceChip)
+                                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.DirectionsWalk, null, Modifier.size(12.dp), tint = interfaceAccentText)
+                                            Text(Fmt.duration(leg.durationSeconds), color = secondaryText, fontSize = KType.caption,
+                                                fontWeight = FontWeight.Medium)
+                                        }
+                                    } else {
+                                        LineChip(leg)
+                                    }
+                                }
+                            }
                         }
-                        Text("$changes · ${Fmt.duration(trip.walkSeconds)} " + kt("on foot", "pěšky"),
-                            color = secondaryText, fontSize = KType.caption)
+                        TransitTimeBar(trip, live)
                         TransitTransferNotes(trip, live)
                     }
                 }
             }
             itemsIndexed(trip.legs) { index, leg ->
-                trip.boardingWait(index, live)?.takeIf { it.seconds >= 60 }?.let { wait ->
-                    Surface(
-                        color = interfaceChip,
-                        shape = RoundedCornerShape(14.dp),
-                        border = cardBorder,
-                        modifier = Modifier.padding(bottom = 10.dp),
+                val prev = trip.legs.getOrNull(index - 1)
+                val prevColor = prev?.let { if (it.isWalk) interfaceAccentText else plannerLineColor(it) }
+                val prevDashed = prev?.isWalk == true
+                // A same-vehicle continuation has no gap to wait for, so no wait node is shown.
+                val wait = trip.boardingWait(index, live)?.takeIf { it.seconds >= 60 && !leg.continuesFromPrevious }
+                if (wait != null) {
+                    TimelineNode(
+                        time = wait.readyAt,
+                        inColor = prevColor,
+                        inDashed = prevDashed,
+                        outColor = secondaryText.copy(alpha = 0.45f),
+                        dotColor = secondaryText.copy(alpha = 0.45f),
+                        ring = true,
                     ) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Icon(Icons.Filled.Schedule, null, Modifier.size(20.dp), tint = interfaceAccentText)
-                            Column(Modifier.weight(1f)) {
-                                Text(kt("Wait for departure", "Čekání na spoj") + " · " + Fmt.duration(wait.seconds),
-                                    color = primaryText, fontWeight = FontWeight.SemiBold, fontSize = KType.subheadline)
+                        Surface(color = interfaceChip, shape = RoundedCornerShape(14.dp), border = cardBorder,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Filled.Schedule, null, Modifier.size(16.dp), tint = interfaceAccentText)
+                                    Text(kt("Wait for departure", "Čekání na spoj") + " · " + Fmt.duration(wait.seconds),
+                                        color = primaryText, fontWeight = FontWeight.SemiBold, fontSize = KType.subheadline)
+                                }
                                 Text(listOf(leg.fromName, "${tripTime(wait.readyAt)}–${tripTime(wait.departure)}")
                                     .filter(String::isNotBlank).joinToString(" · "), color = secondaryText, fontSize = KType.caption)
                             }
                         }
                     }
+                    PlannerLegRow(leg, live[leg.tripId], null, false) { openSection(index, leg) }
+                } else {
+                    PlannerLegRow(leg, live[leg.tripId], prevColor, prevDashed) { openSection(index, leg) }
                 }
-                PlannerLegRow(leg, live[leg.tripId]) { openSection(index, leg) }
             }
             item {
+                val lastLeg = trip.legs.lastOrNull()
                 trip.arrive?.let {
-                    Text(kt("Arrival · ${tripTime(it)}", "V cíli · ${tripTime(it)}"),
-                        Modifier.padding(start = 4.dp, top = 4.dp), color = primaryText, fontWeight = FontWeight.Bold)
+                    TimelineNode(
+                        time = it,
+                        inColor = lastLeg?.let { l -> if (l.isWalk) interfaceAccentText else plannerLineColor(l) },
+                        inDashed = lastLeg?.isWalk == true,
+                        outColor = null,
+                        dotColor = interfaceAccentText,
+                    ) {
+                        Column {
+                            Text(kt("Arrival · ${tripTime(it)}", "V cíli · ${tripTime(it)}"),
+                                color = primaryText, fontWeight = FontWeight.Bold, fontSize = KType.subheadline)
+                            lastLeg?.toName?.takeUnless { n -> n.isBlank() || n == "END" }?.let { dest ->
+                                Text(dest, color = secondaryText, fontSize = KType.caption)
+                            }
+                        }
+                    }
                 }
-            }
-            if (trip.fares.isNotEmpty() || trip.rides.any { it.operator?.let { o -> o.salesUrl != null || o.fareInfoUrl != null } == true }) {
-                item { PlannerTickets(trip) }
+                if (trip.fares.isNotEmpty() || trip.rides.any { it.operator?.let { o -> o.salesUrl != null || o.fareInfoUrl != null } == true }) {
+                    PlannerTickets(trip)
+                }
             }
         }
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
@@ -214,7 +399,13 @@ internal fun TransitPlannerDetail(model: AppModel, original: TransitTrip, sectio
 }
 
 @Composable
-private fun PlannerLegRow(leg: TransitLeg, live: TransitLive?, select: () -> Unit) {
+private fun PlannerLegRow(
+    leg: TransitLeg,
+    live: TransitLive?,
+    inColor: Color?,
+    inDashed: Boolean,
+    select: () -> Unit,
+) {
     val dark = LocalDark.current
     val board = live?.board ?: leg.calls.firstOrNull()
     val exit = live?.exit ?: leg.calls.lastOrNull()
@@ -223,55 +414,187 @@ private fun PlannerLegRow(leg: TransitLeg, live: TransitLive?, select: () -> Uni
         1.dp,
         if (dark) Color.White.copy(alpha = 0.12f) else secondaryText.copy(alpha = 0.15f),
     )
-    Surface(onClick = select, shape = RoundedCornerShape(18.dp), color = interfaceSurface, border = legBorder) {
-        Row(
-            Modifier.fillMaxWidth().drawBehind {
-                drawRect(tint, size = androidx.compose.ui.geometry.Size(5.dp.toPx(), size.height))
-            },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Spacer(Modifier.width(5.dp))
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (leg.isWalk) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(vehicleIcon(leg.vehicle), null, Modifier.size(18.dp), tint = tint)
-                        Text(kt("Walk", "Pěšky") + " · ${Fmt.duration(leg.durationSeconds)} · ${Fmt.distance(leg.distanceMeters)}",
-                            color = primaryText, fontWeight = FontWeight.SemiBold, fontSize = KType.subheadline)
+    TimelineNode(
+        time = board?.departure ?: leg.depart,
+        inColor = inColor,
+        inDashed = inDashed,
+        outColor = tint,
+        outDashed = leg.isWalk,
+        dotColor = tint,
+    ) {
+        Surface(onClick = select, shape = RoundedCornerShape(16.dp), color = interfaceSurface, border = legBorder) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!leg.isWalk && leg.continuesFromPrevious) {
+                        Surface(color = tint.copy(alpha = 0.14f), shape = RoundedCornerShape(8.dp)) {
+                            Text(kt("Stay on board", "Zůstaňte ve vozidle"),
+                                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                color = tint, fontSize = KType.caption, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                    val walkDest = leg.toName.takeUnless { it.isBlank() || it == "END" } ?: kt("Destination", "Cíl")
-                    Text(walkDest, color = secondaryText, fontSize = KType.caption, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis)
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LineChip(leg)
-                        val subtitle = listOfNotNull(
-                            leg.headsign?.takeIf(String::isNotBlank)?.let { kt("Towards $it", "Směr $it") },
-                            leg.operator?.name?.takeIf(String::isNotBlank),
-                        ).joinToString(" · ")
-                        Text(subtitle, color = secondaryText, fontSize = KType.caption,
-                            overflow = TextOverflow.Ellipsis, maxLines = 2)
+                    if (leg.isWalk) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(vehicleIcon(leg.vehicle), null, Modifier.size(18.dp), tint = tint)
+                            Text(kt("Walk", "Pěšky") + " · ${Fmt.duration(leg.durationSeconds)} · ${Fmt.distance(leg.distanceMeters)}",
+                                color = primaryText, fontWeight = FontWeight.SemiBold, fontSize = KType.subheadline)
+                        }
+                        val walkDest = leg.toName.takeUnless { it.isBlank() || it == "END" } ?: kt("Destination", "Cíl")
+                        Text(walkDest, color = secondaryText, fontSize = KType.caption, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            LineChip(leg)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                val headsign = leg.headsign?.takeIf(String::isNotBlank)
+                                Text(
+                                    headsign?.let { kt("Towards $it", "Směr $it") }
+                                        ?: leg.operator?.name?.takeIf(String::isNotBlank)
+                                        ?: leg.line.ifBlank { leg.mode },
+                                    color = primaryText,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (headsign != null) leg.operator?.name?.takeIf(String::isNotBlank)?.let {
+                                    Text(it, color = secondaryText, fontSize = KType.caption,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = if (dark) Color.White.copy(alpha = 0.08f) else secondaryText.copy(alpha = 0.12f))
+                        CompactEndpoint(leg.fromName, board?.departure ?: leg.depart, board?.platform,
+                            board?.scheduledDeparture ?: leg.scheduledDeparture, board?.departureDelay ?: leg.delayMinutes,
+                            emphasized = true)
+                        val stopSummary = buildList {
+                            add(Fmt.duration(leg.durationSeconds))
+                            if (leg.stops > 0) add(when (leg.stops) {
+                                1 -> kt("1 stop", "1 zastávka")
+                                in 2..4 -> kt("${leg.stops} stops", "${leg.stops} zastávky")
+                                else -> kt("${leg.stops} stops", "${leg.stops} zastávek")
+                            })
+                        }.joinToString(" · ")
+                        Text(stopSummary, Modifier.padding(start = 54.dp), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.Medium)
+                        CompactEndpoint(leg.toName, exit?.arrival ?: leg.arrive, exit?.platform,
+                            exit?.scheduledArrival ?: leg.scheduledArrival, exit?.arrivalDelay)
+                        PlannerLegStatus(leg, live)
                     }
-                    HorizontalDivider(color = if (dark) Color.White.copy(alpha = 0.08f) else secondaryText.copy(alpha = 0.12f))
-                    JourneyEndpoint(leg.fromName, board?.departure ?: leg.depart, board?.platform,
-                        board?.scheduledDeparture ?: leg.scheduledDeparture, board?.departureDelay ?: leg.delayMinutes, dotColor = tint)
-                    val stopSummary = buildList {
-                        add(Fmt.duration(leg.durationSeconds))
-                        if (leg.stops > 0) add(when (leg.stops) {
-                            1 -> kt("1 stop", "1 zastávka")
-                            in 2..4 -> kt("${leg.stops} stops", "${leg.stops} zastávky")
-                            else -> kt("${leg.stops} stops", "${leg.stops} zastávek")
-                        })
-                    }.joinToString(" · ")
-                    Text(stopSummary, color = secondaryText, fontSize = KType.caption, modifier = Modifier.padding(start = 65.dp))
-                    JourneyEndpoint(leg.toName, exit?.arrival ?: leg.arrive, exit?.platform,
-                        exit?.scheduledArrival ?: leg.scheduledArrival, exit?.arrivalDelay, dotColor = tint)
-                    PlannerLegStatus(leg, live)
                 }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.padding(end = 9.dp), tint = secondaryText)
             }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.padding(end = 9.dp), tint = secondaryText)
         }
     }
 }
+
+/**
+ * One node of the journey's narrow time/dots axis: the time sits left of the dot and the spine runs
+ * from the previous node's color through this node's color, dashed on walking stretches.
+ */
+@Composable
+private fun TimelineNode(
+    time: Long?,
+    inColor: Color?,
+    inDashed: Boolean,
+    outColor: Color?,
+    dotColor: Color,
+    outDashed: Boolean = false,
+    ring: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Text(tripTime(time),
+            Modifier.width(52.dp).padding(top = 1.dp, end = 9.dp, bottom = 6.dp),
+            color = primaryText, fontWeight = FontWeight.SemiBold, fontSize = KType.subheadline, textAlign = TextAlign.End)
+        Box(Modifier.width(20.dp).fillMaxHeight().drawBehind {
+            val x = size.width / 2f
+            val dot = Offset(x, 11.dp.toPx())
+            val stroke = 2.dp.toPx()
+            inColor?.let { drawLine(it, Offset(x, 0f), dot, stroke, pathEffect = if (inDashed) walkDash() else null) }
+            outColor?.let { drawLine(it, dot, Offset(x, size.height), stroke, pathEffect = if (outDashed) walkDash() else null) }
+            if (ring) drawCircle(dotColor, radius = 4.dp.toPx(), center = dot, style = Stroke(width = stroke))
+            else drawCircle(dotColor, radius = 4.5.dp.toPx(), center = dot)
+        })
+        Column(Modifier.weight(1f).padding(bottom = 12.dp), content = content)
+    }
+}
+
+@Composable
+private fun PlannerMetaPill(
+    icon: ImageVector,
+    text: String,
+    border: BorderStroke,
+    tint: Color = primaryText,
+    bg: Color = interfaceChip,
+) {
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        border = border,
+    ) {
+        Row(
+            Modifier.height(28.dp).padding(horizontal = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(icon, null, Modifier.size(13.dp), tint = if (tint == primaryText) interfaceAccentText else tint)
+            Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = tint, maxLines = 1)
+        }
+    }
+}
+
+/** Compact endpoint line for the overview rows: crisp bold time, optional struck-through schedule, stop name and tonal platform pill. */
+@Composable
+private fun CompactEndpoint(
+    name: String,
+    time: Long?,
+    platform: String?,
+    scheduled: Long? = null,
+    delay: Int? = null,
+    emphasized: Boolean = false,
+) {
+    val dark = LocalDark.current
+    Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top) {
+        Column(Modifier.widthIn(min = 45.dp)) {
+            val changed = delay != null && delay != 0
+            Text(
+                tripTime(time),
+                color = if (changed && delay > 0) transitAlertInk() else primaryText,
+                fontWeight = FontWeight.Bold,
+                fontSize = if (emphasized) 15.sp else KType.subheadline,
+            )
+            if (changed && scheduled != null && tripTime(time) != tripTime(scheduled)) {
+                Text(tripTime(scheduled), color = secondaryText, fontSize = KType.caption2,
+                    textDecoration = TextDecoration.LineThrough)
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                name.ifBlank { "—" },
+                color = primaryText,
+                fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
+                fontSize = KType.subheadline,
+            )
+            platform?.takeIf(String::isNotBlank)?.let { plat ->
+                Surface(
+                    shape = CircleShape,
+                    color = interfaceAccent.copy(alpha = if (dark) 0.20f else 0.13f),
+                ) {
+                    Text(
+                        kt("Platform $plat", "Nástupiště $plat"),
+                        Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        color = interfaceAccentText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Dash pattern marking walking stretches of the axis. */
+private fun DrawScope.walkDash(): PathEffect =
+    PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))
 
 @Composable
 private fun JourneyEndpoint(
@@ -345,6 +668,13 @@ private fun TransitPlannerLeg(model: AppModel, trip: TransitTrip, index: Int, le
                         }
                         leg.headsign?.let { Text(kt("Towards $it", "Směr $it"), color = secondaryText, fontSize = KType.subheadline) }
                         TransitStatus(leg, live)
+                        val obehyId = leg.obehyTripId
+                        val serviceDate = leg.obehyServiceDate
+                        if (obehyId != null && serviceDate != null) {
+                            TextButton({
+                                model.obehyScreen = ObehyScreen.Trip(obehyId, serviceDate, leg.headsign ?: leg.line)
+                            }) { Text(kt("Service in Oběhy.cz", "Spoj v Oběhy.cz")) }
+                        }
                     }
                 }
             }
@@ -555,47 +885,144 @@ private fun rememberOpenTicket(): (TransitLeg, String) -> Unit {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TransitPlannerOptions(options: TransitOptions, apply: (TransitOptions) -> Unit) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+internal fun TransitPlannerOptionsSheet(
+    options: TransitOptions,
+    close: () -> Unit,
+    apply: (TransitOptions) -> Unit,
+) {
     var draft by remember(options) { mutableStateOf(options) }
-    val customized = options != TransitOptions()
-    Surface(color = interfaceGround, shape = RoundedCornerShape(18.dp)) {
-        Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().clickable { expanded = !expanded; draft = options }.padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Tune, null, tint = interfaceAccentText)
-                Text(kt("Connection options", "Možnosti spojení"), Modifier.weight(1f), color = primaryText, fontWeight = FontWeight.SemiBold)
-                if (customized) Text(kt("Applied", "Nastaveno"), color = interfaceAccentText, fontSize = KType.caption)
-                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = secondaryText)
-            }
-            if (expanded) Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((mode, label) in listOf(
-                        TransitModeFilter.BUS to kt("Bus", "Autobus"),
-                        TransitModeFilter.TRAIN to kt("Train", "Vlak"),
-                        TransitModeFilter.TRAM to kt("Tram", "Tramvaj"),
-                        TransitModeFilter.METRO to kt("Metro", "Metro"),
-                        TransitModeFilter.FERRY to kt("Ferry", "Přívoz"),
-                        TransitModeFilter.CABLE to kt("Cable car", "Lanovka"),
-                    )) {
-                        val on = mode in draft.modes
-                        FilterChip(on, {
-                            draft = draft.copy(modes = if (on) draft.modes - mode else draft.modes + mode)
-                        }, label = { Text(label) }, enabled = !on || draft.modes.size > 1)
+    TripSheet(kt("Connection options", "Možnosti spojení"), kt("Cancel", "Zrušit"), close) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Surface(color = interfaceSurface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(kt("Travel by", "Dopravní prostředky"), fontSize = KType.footnote, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for ((mode, icon, label) in listOf(
+                            Triple(TransitModeFilter.TRAIN, Icons.Filled.Train, kt("Train", "Vlak")),
+                            Triple(TransitModeFilter.METRO, Icons.Filled.Subway, kt("Metro", "Metro")),
+                            Triple(TransitModeFilter.TRAM, Icons.Filled.Tram, kt("Tram", "Tramvaj")),
+                            Triple(TransitModeFilter.BUS, Icons.Filled.DirectionsBus, kt("Bus", "Autobus")),
+                            Triple(TransitModeFilter.TROLLEYBUS, Icons.Filled.DirectionsBus, kt("Trolleybus", "Trolejbus")),
+                            Triple(TransitModeFilter.FERRY, Icons.Filled.DirectionsBoat, kt("Ferry", "Přívoz")),
+                            Triple(TransitModeFilter.CABLE, Icons.Filled.Terrain, kt("Cable car", "Lanovka")),
+                        )) {
+                            val on = mode in draft.modes
+                            FilterChip(
+                                selected = on,
+                                onClick = { draft = draft.copy(modes = if (on) draft.modes - mode else draft.modes + mode) },
+                                leadingIcon = { Icon(icon, null, Modifier.size(16.dp)) },
+                                label = { Text(label) },
+                                enabled = !on || draft.modes.size > 1,
+                            )
+                        }
                     }
                 }
-                HorizontalDivider()
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(draft.direct, { draft = draft.copy(direct = !draft.direct) }, { Text(kt("Direct only", "Bez přestupu")) })
-                    FilterChip(draft.bicycle, { draft = draft.copy(bicycle = !draft.bicycle) }, { Text(kt("With a bike", "S kolem")) })
-                    FilterChip(draft.wheelchair, { draft = draft.copy(wheelchair = !draft.wheelchair) }, { Text(kt("Wheelchair", "Bezbariérové")) })
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton({ draft = TransitOptions() }, enabled = draft != TransitOptions()) { Text(kt("Reset", "Výchozí")) }
-                    Button({ expanded = false; apply(draft) }) { Text(kt("Apply", "Použít")) }
+            }
+            Surface(color = interfaceSurface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(kt("Comfort & access", "Pohodlí a přístupnost"), fontSize = KType.footnote, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(draft.direct, { draft = draft.copy(direct = !draft.direct) },
+                            leadingIcon = { Icon(Icons.Filled.TrendingFlat, null, Modifier.size(16.dp)) },
+                            label = { Text(kt("Direct only", "Bez přestupu")) })
+                        FilterChip(draft.bicycle, { draft = draft.copy(bicycle = !draft.bicycle) },
+                            leadingIcon = { Icon(Icons.Filled.PedalBike, null, Modifier.size(16.dp)) },
+                            label = { Text(kt("With a bike", "S kolem")) })
+                        FilterChip(draft.wheelchair, { draft = draft.copy(wheelchair = !draft.wheelchair) },
+                            leadingIcon = { Icon(Icons.Filled.Accessible, null, Modifier.size(16.dp)) },
+                            label = { Text(kt("Wheelchair", "Bezbariérové")) })
+                    }
                 }
             }
+            Surface(color = interfaceSurface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(kt("Maximum transfers", "Maximálně přestupů"), fontSize = KType.footnote, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            for (limit in listOf(null, 0, 1, 2, 3)) {
+                                val on = draft.maxTransfers == limit
+                                FilterChip(on, { draft = draft.copy(maxTransfers = if (on) null else limit) },
+                                    label = { Text(if (limit == null) kt("Any", "Neomezeně") else "$limit") })
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = secondaryText.copy(alpha = 0.12f))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(kt("Maximum walking", "Maximální chůze"), fontSize = KType.footnote, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            for (minutes in listOf(null, 5, 10, 15, 25)) {
+                                val on = draft.maxWalkMinutes == minutes
+                                FilterChip(on, { draft = draft.copy(maxWalkMinutes = if (on) null else minutes) },
+                                    label = { Text(minutes?.let { kt("$it min", "$it min") } ?: kt("Default", "Výchozí")) })
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = secondaryText.copy(alpha = 0.12f))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(kt("Minimum transfer time", "Minimální čas na přestup"), fontSize = KType.footnote, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            for (minutes in listOf(null, 3, 5, 10)) {
+                                val on = draft.minTransferMinutes == minutes
+                                FilterChip(on, { draft = draft.copy(minTransferMinutes = if (on) null else minutes) },
+                                    label = { Text(minutes?.let { kt("$it min", "$it min") } ?: kt("Default", "Výchozí")) })
+                            }
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = { draft = TransitOptions() },
+                    enabled = draft != TransitOptions(),
+                    shape = CircleShape,
+                    modifier = Modifier.weight(1f),
+                ) { Text(kt("Reset", "Výchozí")) }
+                Button(
+                    onClick = { apply(draft) },
+                    shape = CircleShape,
+                    modifier = Modifier.weight(1.4f),
+                ) { Text(kt("Apply", "Použít")) }
+            }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TransitPlannerOptions(options: TransitOptions, apply: (TransitOptions) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val customized = options != TransitOptions()
+    Surface(
+        color = interfaceSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (customized) interfaceAccent.copy(alpha = 0.35f) else secondaryText.copy(alpha = 0.14f),
+        ),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 14.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Tune, null, tint = interfaceAccentText, modifier = Modifier.size(19.dp))
+            Text(kt("Connection options", "Možnosti spojení"), Modifier.weight(1f), color = primaryText, fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold)
+            if (customized) {
+                Surface(color = interfaceAccent.copy(alpha = 0.16f), shape = CircleShape) {
+                    Text(kt("Active", "Aktivní"), Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        color = interfaceAccentText, fontSize = KType.caption, fontWeight = FontWeight.Bold)
+                }
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText, modifier = Modifier.size(20.dp))
+        }
+    }
+    if (open) TransitPlannerOptionsSheet(options, close = { open = false }) { updated ->
+        open = false
+        if (updated != options) apply(updated)
     }
 }
 

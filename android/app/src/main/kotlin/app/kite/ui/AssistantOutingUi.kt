@@ -3,6 +3,9 @@
 package app.kite.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,13 +21,17 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.DirectionsTransit
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Schedule
@@ -33,6 +40,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -44,8 +55,159 @@ import app.kite.core.*
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+/** Returns [SheetDetent.PEEK] when Back should collapse an expanded planned trip to the map, or null to close the sheet. */
+internal fun outingSheetBackTarget(detent: SheetDetent, hasPlan: Boolean): SheetDetent? =
+    if (hasPlan && detent != SheetDetent.PEEK) SheetDetent.PEEK else null
+
+@Composable
+internal fun AssistantOutingSheet(
+    model: AppModel,
+    session: AssistantSession,
+    modifier: Modifier = Modifier,
+) {
+    val hasInitialPlan = model.outingInitialPrompt.isBlank() && model.lastOutingPlan != null
+    var detent by remember { mutableStateOf(if (hasInitialPlan) SheetDetent.HALF else SheetDetent.FULL) }
+    var modeSwitchRequest by remember { mutableStateOf<Pair<TravelMode, Boolean>?>(null) }
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val isPeek = detent == SheetDetent.PEEK
+    var dragFraction by remember { mutableFloatStateOf(if (isPeek) 0f else 1f) }
+    val revealing = !isPeek || dragFraction > 0.02f
+    val animatedAlpha by animateFloatAsState(
+        targetValue = if (isPeek) 0f else 1f,
+        animationSpec = tween(140),
+        label = "outing-content-alpha",
+    )
+    val contentAlpha = maxOf(animatedAlpha, dragFraction).coerceIn(0f, 1f)
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val height = maxHeight
+        Box(Modifier.align(Alignment.BottomCenter)) {
+            BottomSheet(
+                detent = detent,
+                onDetent = { detent = it },
+                containerHeight = height,
+                peekHeight = 136.dp + navBottom,
+                topClearance = statusTop + 16.dp,
+                opaque = true,
+                allowPeek = true,
+                halfFraction = 0.54f,
+                fullFraction = 0.94f,
+                edgeToEdge = true,
+                onDismiss = { model.closeOutingPlanner() },
+                dismissOnDragFromExpanded = false,
+                onDragFraction = { dragFraction = it },
+                header = {
+                    if (isPeek && dragFraction < 0.35f) {
+                        val active = model.lastOutingPlan
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer { alpha = (1f - dragFraction * 3f).coerceIn(0f, 1f) }
+                                .padding(start = 14.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { detent = SheetDetent.HALF },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    Modifier.size(34.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, null, Modifier.size(18.dp), tint = interfaceAccentText)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        active?.draft?.title ?: kt("AI Trip Planner", "AI Plánovač výletů"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = primaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        if (active != null) {
+                                            "${active.visits.size} " + kt("stops", "zast.") +
+                                                " · ${Fmt.duration(active.totalMinutes * 60.0)} · ${Fmt.distance(active.distance)}"
+                                        } else kt("Tap to plan a trip", "Klepnutím naplánuješ výlet"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = secondaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (active != null) {
+                                    Button(
+                                        onClick = { model.startOutingNavigation(active) },
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(34.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Navigation, null, Modifier.size(14.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(kt("Go", "Navigovat"), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            if (active != null) {
+                                OutingModeSwitcherBar(
+                                    mode = active.draft.request.mode,
+                                    transit = active.draft.transitMode,
+                                    compact = true,
+                                    enabled = true,
+                                    onSelect = { m, tr -> modeSwitchRequest = m to tr },
+                                )
+                            }
+                        }
+                    }
+                },
+                content = {
+                    // Keep AssistantOutingScreen mounted even at PEEK so swiping down to inspect the live map
+                    // NEVER destroys the planned trip state or cancels an in-flight AI generation, while
+                    // revealing smoothly the instant the user starts dragging upward from PEEK.
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .graphicsLayer { alpha = contentAlpha }
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                if (!revealing) layout(placeable.width, 0) {}
+                                else layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+                            },
+                    ) {
+                        AssistantOutingScreen(
+                            model = model,
+                            session = session,
+                            initial = model.outingInitialPrompt,
+                            autoSubmit = model.outingAutoSubmit,
+                            externalModeSwitch = modeSwitchRequest,
+                            onExternalModeSwitchHandled = { modeSwitchRequest = null },
+                            onBack = { model.closeOutingPlanner() },
+                            onMap = { plan ->
+                                model.openSavedPlan(plan, fromOuting = true)
+                                model.closeOutingPlanner()
+                            },
+                            onPlanReady = { if (detent == SheetDetent.FULL) detent = SheetDetent.HALF },
+                            onCollapseToMap = { detent = SheetDetent.PEEK },
+                            onSystemBack = { hasPlan ->
+                                val next = outingSheetBackTarget(detent, hasPlan)
+                                if (next != null) detent = next else model.closeOutingPlanner()
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+}
 
 @Composable
 internal fun AssistantOutingScreen(
@@ -54,6 +216,12 @@ internal fun AssistantOutingScreen(
     initial: String,
     onBack: () -> Unit,
     onMap: (SavedPlan) -> Unit,
+    autoSubmit: Boolean = false,
+    externalModeSwitch: Pair<TravelMode, Boolean>? = null,
+    onExternalModeSwitchHandled: () -> Unit = {},
+    onPlanReady: () -> Unit = {},
+    onCollapseToMap: (() -> Unit)? = null,
+    onSystemBack: (Boolean) -> Unit = { onBack() },
 ) {
     var request by remember { mutableStateOf(initial) }
     var followUp by remember { mutableStateOf("") }
@@ -62,6 +230,7 @@ internal fun AssistantOutingScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Přehled & AI, 1 = Zastávky, 2 = Upravit
+    var inspectedStop by remember { mutableStateOf<Pair<Place, Int?>?>(null) } // Place + optional visit index
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -77,16 +246,23 @@ internal fun AssistantOutingScreen(
     }
 
     fun measure(draft: OutingPlanner.Draft, initialMeasure: Boolean = false) {
-        if (status != null || draft.visits.isEmpty()) return
-        status = kt("Calculating travel times…", "Počítám časy přesunů…")
+        if (status != null || (draft.visits.isEmpty() && draft.finish == null)) return
+        status = if (draft.transitMode) {
+            kt("Finding public transport connections…", "Hledám spoje MHD mezi zastávkami…")
+        } else {
+            kt("Calculating travel times…", "Počítám časy přesunů…")
+        }
         error = null
         scope.launch {
             try {
                 val measured = calculator.measure(draft)
                 plan = measured
-                model.lastOutingPlan = measured
+                model.openOutingOnMap(measured)
                 saved = false
-                if (initialMeasure) selectedTab = 0
+                if (initialMeasure) {
+                    selectedTab = 0
+                    onPlanReady()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -96,6 +272,32 @@ internal fun AssistantOutingScreen(
                 status = null
             }
         }
+    }
+
+    fun switchMode(mode: TravelMode, transit: Boolean) {
+        val current = plan?.draft ?: return
+        if (current.transitMode == transit && (transit || current.request.mode == mode)) return
+        measure(current.copy(request = current.request.copy(mode = mode), transitMode = transit))
+    }
+
+    LaunchedEffect(externalModeSwitch) {
+        val req = externalModeSwitch ?: return@LaunchedEffect
+        onExternalModeSwitchHandled()
+        switchMode(req.first, req.second)
+    }
+
+    fun startFromVisit(visitIndex: Int) {
+        val current = plan?.draft ?: return
+        val updated = current.startFromStop(visitIndex, LocalDateTime.now())
+        if (updated == null) {
+            error = kt(
+                "You are already at the final stop of this itinerary!",
+                "Jsi už na poslední zastávce tohoto výletu!",
+            )
+            return
+        }
+        inspectedStop = null
+        measure(updated)
     }
 
     fun submit(words: String) {
@@ -125,6 +327,13 @@ internal fun AssistantOutingScreen(
                 status = null
                 error = fail(e)
             }
+        }
+    }
+
+    LaunchedEffect(autoSubmit, initial) {
+        if (autoSubmit && initial.isNotBlank() && plan == null && status == null) {
+            model.outingAutoSubmit = false
+            submit(initial)
         }
     }
 
@@ -175,7 +384,10 @@ internal fun AssistantOutingScreen(
         )
     }
 
-    BackHandler(onBack = onBack)
+    BackHandler {
+        if (inspectedStop != null) inspectedStop = null
+        else onSystemBack(plan != null)
+    }
     Column(Modifier.fillMaxSize().imePadding()) {
         // Header
         Row(
@@ -206,6 +418,7 @@ internal fun AssistantOutingScreen(
                 IconButton(
                     onClick = {
                         plan = null
+                        model.clearOutingPlan()
                         error = null
                         saved = false
                         selectedTab = 0
@@ -219,6 +432,16 @@ internal fun AssistantOutingScreen(
 
         val result = plan
         if (result != null) {
+            // Instant Travel Mode Switcher right below header (Walk · Drive · MHD — live map redraw!)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                OutingModeSwitcherBar(
+                    mode = result.draft.request.mode,
+                    transit = result.draft.transitMode,
+                    compact = false,
+                    enabled = status == null,
+                    onSelect = ::switchMode,
+                )
+            }
             // Clean M3 Segmented Tab Bar separating Overview & AI / Stops / Refine
             val tabs = listOf(
                 kt("Overview & AI", "Přehled & AI"),
@@ -345,15 +568,17 @@ internal fun AssistantOutingScreen(
                 val date = draft.request.departure.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
                 val startClock = AssistantOuting.clock(draft.request.departure)
                 val endClock = AssistantOuting.clock(result.finishAt)
-                val modeIcon = when (draft.request.mode) {
-                    TravelMode.WALK -> Icons.Filled.DirectionsWalk
-                    TravelMode.BIKE -> Icons.Filled.DirectionsBike
-                    TravelMode.DRIVE -> Icons.Filled.DirectionsCar
+                val modeIcon = when {
+                    draft.transitMode -> Icons.Filled.DirectionsTransit
+                    draft.request.mode == TravelMode.WALK -> Icons.Filled.DirectionsWalk
+                    draft.request.mode == TravelMode.BIKE -> Icons.Filled.DirectionsBike
+                    else -> Icons.Filled.DirectionsCar
                 }
-                val modeLabel = when (draft.request.mode) {
-                    TravelMode.WALK -> kt("Walking", "Pěšky")
-                    TravelMode.BIKE -> kt("Cycling", "Na kole")
-                    TravelMode.DRIVE -> kt("Driving", "Autem")
+                val modeLabel = when {
+                    draft.transitMode -> kt("Public transport", "MHD")
+                    draft.request.mode == TravelMode.WALK -> kt("Walking", "Pěšky")
+                    draft.request.mode == TravelMode.BIKE -> kt("Cycling", "Na kole")
+                    else -> kt("Driving", "Autem")
                 }
 
                 when (selectedTab) {
@@ -382,6 +607,49 @@ internal fun AssistantOutingScreen(
                                                 style = MaterialTheme.typography.labelMedium,
                                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                                             )
+                                        }
+                                    }
+                                    if (draft.transitMode) {
+                                        val lines = result.combinedTransitTrip?.rides.orEmpty().map { it.line }.filter(String::isNotBlank).distinct()
+                                        if (lines.isNotEmpty()) {
+                                            Text(
+                                                kt("Transit lines used: ${lines.joinToString(", ")}", "Linky MHD na trase: ${lines.joinToString(", ")}"),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = interfaceAccentText,
+                                            )
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Button(
+                                            onClick = { model.startOutingNavigation(result) },
+                                            modifier = Modifier.weight(1f).height(44.dp),
+                                            enabled = status == null,
+                                            shape = RoundedCornerShape(14.dp),
+                                        ) {
+                                            Icon(modeIcon, null, Modifier.size(18.dp))
+                                            Spacer(Modifier.width(7.dp))
+                                            Text(
+                                                when {
+                                                    draft.transitMode -> kt("Start MHD nav", "Spustit MHD navigaci")
+                                                    draft.request.mode == TravelMode.DRIVE -> kt("Drive now", "Navigovat autem")
+                                                    draft.request.mode == TravelMode.BIKE -> kt("Ride now", "Navigovat na kole")
+                                                    else -> kt("Walk now", "Navigovat pěšky")
+                                                },
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        if (onCollapseToMap != null) {
+                                            FilledTonalButton(
+                                                onClick = onCollapseToMap,
+                                                modifier = Modifier.height(44.dp),
+                                                shape = RoundedCornerShape(14.dp),
+                                            ) {
+                                                Icon(Icons.Filled.Map, null, Modifier.size(17.dp))
+                                                Spacer(Modifier.width(5.dp))
+                                                Text(kt("Map", "Mapa"), fontWeight = FontWeight.SemiBold)
+                                            }
                                         }
                                     }
                                 }
@@ -434,20 +702,26 @@ internal fun AssistantOutingScreen(
                             }
                         }
 
-                        // Compact interactive itinerary preview on Overview tab
+                        // Compact interactive itinerary preview on Overview tab — tap any stop for full Place Detail!
                         item("mini-stops") {
                             Surface(color = interfaceSurface, shape = MaterialTheme.shapes.extraLarge) {
                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            kt("Stops at a glance", "Přehled zastávek"),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = primaryText,
-                                            modifier = Modifier.weight(1f),
-                                        )
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                kt("Stops at a glance", "Přehled zastávek"),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = primaryText,
+                                            )
+                                            Text(
+                                                kt("Tap any stop for photos, hours & details", "Klepni na zastávku pro fotky, otevírací dobu a detail"),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = secondaryText,
+                                            )
+                                        }
                                         TextButton({ selectedTab = 1 }) {
-                                            Text(kt("Edit stops", "Upravit zastávky"))
+                                            Text(kt("Edit", "Upravit"))
                                         }
                                     }
                                     result.visits.forEachIndexed { idx, visit ->
@@ -455,29 +729,39 @@ internal fun AssistantOutingScreen(
                                             Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(12.dp))
-                                                .clickable { selectedTab = 1 }
-                                                .padding(vertical = 4.dp),
+                                                .clickable { inspectedStop = visit.candidate.place to idx }
+                                                .padding(vertical = 5.dp, horizontal = 4.dp),
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Box(
-                                                Modifier.size(26.dp).clip(CircleShape).background(interfaceAccent),
+                                                Modifier.size(28.dp).clip(CircleShape).background(interfaceAccent),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Text("${idx + 1}", color = interfaceOnAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                             }
                                             Column(Modifier.weight(1f)) {
                                                 Text(visit.candidate.place.name, fontWeight = FontWeight.SemiBold, color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                val meta = listOfNotNull(
+                                                    visit.candidate.place.rating?.let { "★ ${String.format(java.util.Locale.US, "%.1f", it)}" },
+                                                    visit.candidate.place.category,
+                                                ).joinToString(" · ")
+                                                if (meta.isNotBlank()) {
+                                                    Text(meta, style = MaterialTheme.typography.labelSmall, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
                                                 if (visit.candidate.reason.isNotBlank()) {
                                                     Text(visit.candidate.reason, style = MaterialTheme.typography.bodySmall, color = secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                                 }
                                             }
-                                            Text(
-                                                AssistantOuting.clock(visit.arrival),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = interfaceAccentText,
-                                            )
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text(
+                                                    AssistantOuting.clock(visit.arrival),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = interfaceAccentText,
+                                                )
+                                                Icon(Icons.Filled.Info, null, Modifier.size(15.dp), tint = secondaryText.copy(alpha = 0.7f))
+                                            }
                                         }
                                     }
                                 }
@@ -490,20 +774,17 @@ internal fun AssistantOutingScreen(
                         itemsIndexed(result.visits, key = { _, visit -> visit.candidate.place.id }) { index, visit ->
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (visit.legSeconds > 15.0 || visit.legDistance > 30.0) {
-                                    Row(
-                                        Modifier.padding(start = 18.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            "↓ ${Fmt.duration(visit.legSeconds)} · ${Fmt.distance(visit.legDistance)}",
-                                            color = secondaryText,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
+                                    OutingLegBadgeRow(
+                                        legSeconds = visit.legSeconds,
+                                        legDistance = visit.legDistance,
+                                        transitTrip = visit.transitTrip,
+                                    )
                                 }
-                                Surface(color = interfaceSurface, shape = MaterialTheme.shapes.extraLarge) {
+                                Surface(
+                                    color = interfaceSurface,
+                                    shape = MaterialTheme.shapes.extraLarge,
+                                    modifier = Modifier.clickable { inspectedStop = visit.candidate.place to index },
+                                ) {
                                     Column(
                                         Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -534,16 +815,16 @@ internal fun AssistantOutingScreen(
                                             }
                                             fun move(to: Int) = measure(draft.copy(visits = draft.visits.toMutableList().apply { add(to, removeAt(index)) }))
                                             Row {
-                                                IconButton({ move(index - 1) }, Modifier.size(36.dp), enabled = status == null && index > 0) {
+                                                IconButton({ move(index - 1) }, Modifier.size(34.dp), enabled = status == null && index > 0) {
                                                     Icon(Icons.Filled.KeyboardArrowUp, kt("Move earlier", "Posunout výš"))
                                                 }
-                                                IconButton({ move(index + 1) }, Modifier.size(36.dp), enabled = status == null && index < result.visits.lastIndex) {
+                                                IconButton({ move(index + 1) }, Modifier.size(34.dp), enabled = status == null && index < result.visits.lastIndex) {
                                                     Icon(Icons.Filled.KeyboardArrowDown, kt("Move later", "Posunout níž"))
                                                 }
                                                 IconButton(
                                                     { measure(draft.copy(visits = draft.visits.filterIndexed { i, _ -> i != index })) },
-                                                    Modifier.size(36.dp),
-                                                    enabled = status == null && draft.visits.size > 1,
+                                                    Modifier.size(34.dp),
+                                                    enabled = status == null && (draft.visits.size > 1 || draft.finish != null),
                                                 ) {
                                                     Icon(Icons.Filled.Close, kt("Remove stop", "Odebrat zastávku"))
                                                 }
@@ -585,8 +866,8 @@ internal fun AssistantOutingScreen(
                                                 },
                                                 enabled = status == null && visit.candidate.visitMinutes > 10,
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                                modifier = Modifier.height(32.dp),
-                                            ) { Text("-15m", fontSize = 12.sp) }
+                                                modifier = Modifier.height(30.dp),
+                                            ) { Text("-15m", fontSize = 11.5.sp) }
                                             FilledTonalButton(
                                                 onClick = {
                                                     val longer = (visit.candidate.visitMinutes + 15).coerceAtMost(180)
@@ -594,8 +875,29 @@ internal fun AssistantOutingScreen(
                                                 },
                                                 enabled = status == null && visit.candidate.visitMinutes < 180,
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                                modifier = Modifier.height(32.dp),
-                                            ) { Text("+15m", fontSize = 12.sp) }
+                                                modifier = Modifier.height(30.dp),
+                                            ) { Text("+15m", fontSize = 11.5.sp) }
+                                        }
+                                        // Action row: Place detail + "I'm already here / Start from this stop"
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.fillMaxWidth().padding(end = 6.dp, top = 2.dp),
+                                        ) {
+                                            val canStartFromHere = index < result.visits.lastIndex || draft.finish != null
+                                            if (canStartFromHere) {
+                                                AssistChip(
+                                                    onClick = { startFromVisit(index) },
+                                                    enabled = status == null,
+                                                    leadingIcon = { Icon(Icons.Filled.MyLocation, null, Modifier.size(15.dp), tint = interfaceAccentText) },
+                                                    label = { Text(kt("I'm here · Start from here", "Už jsem tady · Začít odsud"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                                                )
+                                            }
+                                            AssistChip(
+                                                onClick = { inspectedStop = visit.candidate.place to index },
+                                                leadingIcon = { Icon(Icons.Filled.Info, null, Modifier.size(15.dp), tint = secondaryText) },
+                                                label = { Text(kt("Place details", "Detail místa"), fontSize = 12.sp) },
+                                            )
                                         }
                                     }
                                 }
@@ -605,15 +907,17 @@ internal fun AssistantOutingScreen(
                             item("finish") {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     if (result.finishLegSeconds > 15.0 || result.finishLegDistance > 30.0) {
-                                        Text(
-                                            "↓ ${Fmt.duration(result.finishLegSeconds)} · ${Fmt.distance(result.finishLegDistance)}",
-                                            color = secondaryText,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(start = 18.dp),
+                                        OutingLegBadgeRow(
+                                            legSeconds = result.finishLegSeconds,
+                                            legDistance = result.finishLegDistance,
+                                            transitTrip = result.finishTransitTrip,
                                         )
                                     }
-                                    Surface(color = interfaceSurface, shape = MaterialTheme.shapes.extraLarge) {
+                                    Surface(
+                                        color = interfaceSurface,
+                                        shape = MaterialTheme.shapes.extraLarge,
+                                        modifier = Modifier.clickable { inspectedStop = end to null },
+                                    ) {
                                         Row(
                                             Modifier.fillMaxWidth().padding(14.dp),
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -624,7 +928,9 @@ internal fun AssistantOutingScreen(
                                                 "${AssistantOuting.clock(result.finishAt)} · ${kt("Finish", "Cíl")}: ${end.name}",
                                                 color = primaryText,
                                                 fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f),
                                             )
+                                            Icon(Icons.Filled.Info, null, Modifier.size(16.dp), tint = secondaryText)
                                         }
                                     }
                                 }
@@ -688,7 +994,7 @@ internal fun AssistantOutingScreen(
             }
         }
 
-        // Pinned bottom action bar when a trip plan is ready — always reachable & respects nav bar!
+        // Pinned bottom action bar when a trip plan is ready — direct navigation launch + Map + Save!
         if (result != null) {
             Surface(
                 color = interfaceSheet,
@@ -700,34 +1006,202 @@ internal fun AssistantOutingScreen(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Button(
-                        onClick = { onMap(result.savedPlan()) },
+                        onClick = { model.startOutingNavigation(result) },
                         modifier = Modifier.weight(1f).height(48.dp),
                         enabled = status == null,
                         shape = RoundedCornerShape(14.dp),
                     ) {
-                        Icon(Icons.Filled.Map, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(kt("Show on map", "Zobrazit na mapě"), fontWeight = FontWeight.Bold)
+                        Icon(
+                            if (result.draft.transitMode) Icons.Filled.DirectionsTransit else Icons.Filled.Navigation,
+                            null,
+                            Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            if (result.draft.transitMode) kt("Start MHD", "Navigovat MHD") else kt("Navigate", "Navigovat"),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
                     }
                     FilledTonalButton(
+                        onClick = {
+                            if (onCollapseToMap != null) onCollapseToMap() else onMap(result.savedPlan())
+                        },
+                        modifier = Modifier.height(48.dp),
+                        enabled = status == null,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) {
+                        Icon(Icons.Filled.Map, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(kt("Map", "Mapa"), fontWeight = FontWeight.SemiBold)
+                    }
+                    FilledTonalIconButton(
                         onClick = {
                             model.saveRoadPlan(result.savedPlan())
                             saved = true
                         },
-                        modifier = Modifier.height(48.dp),
+                        modifier = Modifier.size(48.dp),
                         enabled = status == null && !saved,
-                        shape = RoundedCornerShape(14.dp),
                     ) {
-                        Icon(if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (saved) kt("Saved", "Uloženo") else kt("Save", "Uložit"), fontWeight = FontWeight.SemiBold)
+                        Icon(
+                            if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                            if (saved) kt("Saved", "Uloženo") else kt("Save", "Uložit"),
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
             }
+        }
+    }
+
+    // Full interactive Place Detail sheet when tapping any stop in the AI itinerary (photos, hours, rating, reviews, Start From Here)
+    inspectedStop?.let { (place, visitIdx) ->
+        val canStartHere = visitIdx != null && plan != null && (visitIdx < plan!!.visits.lastIndex || plan!!.draft.finish != null)
+        TripSheet(
+            title = place.name,
+            button = kt("Close", "Zavřít"),
+            close = { inspectedStop = null },
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                // Quick itinerary actions strip right at the top of the place detail
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (canStartHere && visitIdx != null) {
+                        Button(
+                            onClick = { startFromVisit(visitIdx) },
+                            enabled = status == null,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Filled.MyLocation, null, Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(kt("I'm here · Start from here", "Už jsem tady"), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            inspectedStop = null
+                            model.showSpot(place.location)
+                            onCollapseToMap?.invoke()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Icon(Icons.Filled.Map, null, Modifier.size(17.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(kt("Map", "Na mapě"), fontWeight = FontWeight.SemiBold)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            inspectedStop = null
+                            model.closeOutingPlanner()
+                            val useTransit = plan?.draft?.transitMode == true
+                            model.openDirections(place, mode = plan?.draft?.request?.mode ?: TravelMode.WALK, startNow = !useTransit)
+                            if (useTransit) model.showTransit()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Icon(Icons.Filled.Navigation, null, Modifier.size(17.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(kt("Go", "Jet"), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                HorizontalDivider(color = secondaryText.copy(alpha = 0.14f))
+                PlaceHeader(model, place, onClose = { inspectedStop = null })
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    PlaceBody(model, place)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutingModeSwitcherBar(
+    mode: TravelMode,
+    transit: Boolean,
+    compact: Boolean,
+    enabled: Boolean,
+    onSelect: (TravelMode, Boolean) -> Unit,
+) {
+    val options = listOf(
+        Triple(TravelMode.WALK to false, Icons.Filled.DirectionsWalk, kt("Walk", "Pěšky")),
+        Triple(TravelMode.DRIVE to false, Icons.Filled.DirectionsCar, kt("Drive", "Auto")),
+        Triple(TravelMode.WALK to true, Icons.Filled.DirectionsTransit, kt("Transit", "MHD")),
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (key, icon, label) ->
+            val selected = if (key.second) transit else (!transit && mode == key.first)
+            Surface(
+                onClick = { if (enabled) onSelect(key.first, key.second) },
+                shape = CircleShape,
+                color = if (selected) interfaceAccent else interfaceSurface,
+                border = BorderStroke(1.dp, if (selected) interfaceAccent else secondaryText.copy(alpha = 0.22f)),
+                modifier = Modifier.weight(1f),
+            ) {
+                Row(
+                    Modifier.padding(vertical = if (compact) 6.dp else 9.dp, horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(icon, null, Modifier.size(if (compact) 15.dp else 17.dp), tint = if (selected) interfaceOnAccent else secondaryText)
+                    Text(
+                        label,
+                        fontSize = if (compact) 12.sp else 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) interfaceOnAccent else primaryText,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutingLegBadgeRow(
+    legSeconds: Double,
+    legDistance: Double,
+    transitTrip: TransitTrip?,
+) {
+    val rides = transitTrip?.rides.orEmpty()
+    Row(
+        Modifier.padding(start = 18.dp, end = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (rides.isNotEmpty()) {
+            rides.take(3).forEach { ride ->
+                LineChip(ride)
+            }
+            val depClock = rides.first().depart?.let { Fmt.time(Date(it)) }
+            Text(
+                buildString {
+                    append(Fmt.duration(legSeconds))
+                    if (depClock != null) append(" · $depClock")
+                },
+                color = secondaryText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        } else {
+            Text(
+                "↓ ${Fmt.duration(legSeconds)} · ${Fmt.distance(legDistance)}",
+                color = secondaryText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

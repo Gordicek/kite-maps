@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
 import app.kite.core.FuelPrices
 import app.kite.core.Place
+import app.kite.core.TransitColors
 import app.kite.core.TransitLeg.Vehicle
 import app.kite.core.WazeAlert
 import org.maplibre.android.maps.Style
@@ -180,6 +181,13 @@ object MapIcons {
     fun categoryTint(place: Place): String {
         val color = kindsByName[iconName(place)]?.color ?: c(0x5F6F82)
         return String.format(java.util.Locale.ROOT, "#%06X", color and 0xFFFFFF)
+    }
+
+    /** Category-tinted label ink matching Vela Maps: deep saturated tone in day, lifted pastel in night. */
+    fun labelColor(place: Place, dark: Boolean): String {
+        val base = kindsByName[iconName(place)]?.color ?: c(0x5F6F82)
+        val tinted = if (dark) mixColor(base, Color.WHITE, 0.48f) else shadeColor(base, 0.72f)
+        return String.format(java.util.Locale.ROOT, "#%06X", tinted and 0xFFFFFF)
     }
 
     fun searchName(place: Place): String {
@@ -417,11 +425,25 @@ object MapIcons {
 
     private val density get() = KiteApp.app.resources.displayMetrics.density
 
+    /** Supersampling factor for high-detail map callout & result badges (2x = 4x pixels for crisp text). */
+    const val BADGE_SUPERSAMPLE = 2f
+
     /** A bitmap [w] x [h] dp, drawn in dp units, at the screen's density. */
     private fun image(w: Float, h: Float, draw: (Canvas) -> Unit): Bitmap {
         val d = density
         val b = Bitmap.createBitmap((w * d).toInt().coerceAtLeast(1), (h * d).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         b.density = KiteApp.app.resources.displayMetrics.densityDpi
+        val cv = Canvas(b)
+        cv.scale(d, d)
+        draw(cv)
+        return b
+    }
+
+    /** A 2x HiDPI supersampled bitmap [w] x [h] dp so callouts and price pills stay razor-sharp on tilted 3D maps. */
+    private fun imageHiRes(w: Float, h: Float, supersample: Float = BADGE_SUPERSAMPLE, draw: (Canvas) -> Unit): Bitmap {
+        val d = density * supersample
+        val b = Bitmap.createBitmap((w * d).toInt().coerceAtLeast(1), (h * d).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        b.density = (KiteApp.app.resources.displayMetrics.densityDpi * supersample).toInt().coerceAtLeast(160)
         val cv = Canvas(b)
         cv.scale(d, d)
         draw(cv)
@@ -457,6 +479,7 @@ object MapIcons {
     fun transitGlyph(vehicle: Vehicle): ImageVector = when (vehicle) {
         Vehicle.WALK -> Icons.AutoMirrored.Filled.DirectionsWalk
         Vehicle.BUS -> Icons.Filled.DirectionsBus
+        Vehicle.TROLLEYBUS -> Icons.Filled.DirectionsBus
         Vehicle.METRO -> Icons.Filled.Subway
         Vehicle.TRAM -> Icons.Filled.Tram
         Vehicle.TRAIN -> Icons.Filled.Train
@@ -464,16 +487,153 @@ object MapIcons {
         Vehicle.OTHER -> Icons.Filled.DirectionsTransit
     }
 
+    private val transitModeKeys = listOf("TRAIN", "METRO", "TRAM", "BUS", "TROLLEYBUS", "FERRY", "CABLE", "OTHER", "WALK")
+
+    private fun vehicleForModeKey(key: String): Vehicle = when (key) {
+        "TRAIN" -> Vehicle.TRAIN
+        "METRO" -> Vehicle.METRO
+        "TRAM" -> Vehicle.TRAM
+        "BUS" -> Vehicle.BUS
+        "TROLLEYBUS" -> Vehicle.TROLLEYBUS
+        "FERRY" -> Vehicle.FERRY
+        "CABLE" -> Vehicle.TRAM
+        "WALK" -> Vehicle.WALK
+        else -> Vehicle.OTHER
+    }
+
+    private fun glyphInkForFill(fillColor: Int): Int {
+        val r = Color.red(fillColor) / 255.0
+        val g = Color.green(fillColor) / 255.0
+        val b = Color.blue(fillColor) / 255.0
+        val lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return if (lum > 0.62) 0xFF0F172A.toInt() else Color.WHITE
+    }
+
+    /** Draws a distinct pictogram for each of the 7 transit modes (including cable car & trolleybus poles). */
+    private fun drawTransitModeGlyph(cv: Canvas, key: String, bounds: RectF, ink: Int) {
+        when (key) {
+            "CABLE" -> {
+                val cx = bounds.centerX()
+                val w = bounds.width()
+                val h = bounds.height()
+                val stroke = paint(ink, Paint.Style.STROKE, (w * 0.10f).coerceAtLeast(1.1f))
+                // Slanted overhead cable
+                cv.drawLine(bounds.left + w * 0.06f, bounds.top + h * 0.22f, bounds.right - w * 0.06f, bounds.top + h * 0.08f, stroke)
+                // Hanger arm
+                cv.drawLine(cx, bounds.top + h * 0.15f, cx, bounds.top + h * 0.40f, stroke)
+                // Cabin body
+                val cabin = RectF(bounds.left + w * 0.16f, bounds.top + h * 0.40f, bounds.right - w * 0.16f, bounds.bottom - h * 0.08f)
+                cv.drawRoundRect(cabin, w * 0.14f, w * 0.14f, paint(ink))
+                // Two little windows carved in translucent dark/contrast
+                val winColor = if (ink == Color.WHITE) 0x660F172A else 0x55FFFFFF
+                val winTop = cabin.top + cabin.height() * 0.18f
+                val winBot = cabin.top + cabin.height() * 0.56f
+                val gap = cabin.width() * 0.09f
+                cv.drawRoundRect(RectF(cabin.left + gap, winTop, cx - gap * 0.5f, winBot), 1f, 1f, paint(winColor))
+                cv.drawRoundRect(RectF(cx + gap * 0.5f, winTop, cabin.right - gap, winBot), 1f, 1f, paint(winColor))
+            }
+            "TROLLEYBUS" -> {
+                val w = bounds.width()
+                val h = bounds.height()
+                val pole = paint(ink, Paint.Style.STROKE, (w * 0.085f).coerceAtLeast(1.0f))
+                // Twin overhead trolley poles rising above the bus roof
+                cv.drawLine(bounds.left + w * 0.34f, bounds.top + h * 0.28f, bounds.left + w * 0.18f, bounds.top + h * 0.04f, pole)
+                cv.drawLine(bounds.right - w * 0.34f, bounds.top + h * 0.28f, bounds.right - w * 0.18f, bounds.top + h * 0.04f, pole)
+                val body = RectF(bounds.left + w * 0.04f, bounds.top + h * 0.18f, bounds.right - w * 0.04f, bounds.bottom)
+                drawIcon(cv, Icons.Filled.DirectionsBus, body, ink)
+            }
+            else -> drawIcon(cv, transitGlyph(vehicleForModeKey(key)), bounds, ink)
+        }
+    }
+
+    private fun drawModeBadgeShape(cv: Canvas, key: String, cx: Float, cy: Float, radius: Float, paint: Paint) {
+        when (key) {
+            "TRAIN", "CABLE" -> {
+                val r = radius * 0.96f
+                val corner = radius * 0.42f
+                cv.drawRoundRect(RectF(cx - r, cy - r, cx + r, cy + r), corner, corner, paint)
+            }
+            "METRO" -> {
+                // Crisp octagon-like rounded diamond/shield for Metro distinction
+                val r = radius * 0.98f
+                val corner = radius * 0.62f
+                cv.drawRoundRect(RectF(cx - r, cy - r, cx + r, cy + r), corner, corner, paint)
+            }
+            else -> cv.drawCircle(cx, cy, radius, paint)
+        }
+    }
+
     private var atlasTheme: MarkerTheme? = null
+    private var atlasDark: Boolean? = null
     private var atlas: Map<String, Bitmap> = emptyMap()
-    private fun overlayImages(): Map<String, Bitmap> {
+    private fun overlayImages(dark: Boolean): Map<String, Bitmap> {
         val theme = AppSettings.markerTheme
-        if (theme == atlasTheme) return atlas
+        if (theme == atlasTheme && dark == atlasDark) return atlas
+        val rimColor = if (dark) 0xFF0F172A.toInt() else Color.WHITE
+        val outerDarkHalo = 0x55FFFFFF
         val images = buildMap {
             fun add(id: String, bitmap: Bitmap) { put(id, bitmap) }
-            for (vehicle in Vehicle.entries) {
-                add("transit-vehicle-${vehicle.name}", image(19f, 19f) { cv ->
-                    drawIcon(cv, transitGlyph(vehicle), RectF(0f, 0f, 19f, 19f), Color.WHITE)
+            // Compact directional pointer hugging the 26x26 vehicle circle edge (zero floating gap).
+            add("live-transit-direction", imageHiRes(36f, 36f) { cv ->
+                val pointer = android.graphics.Path().apply {
+                    moveTo(18f, 1.4f)
+                    lineTo(13.8f, 8.2f)
+                    lineTo(18f, 6.7f)
+                    lineTo(22.2f, 8.2f)
+                    close()
+                }
+                cv.drawPath(pointer, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = if (dark) 0xEE0F172A.toInt() else 0xCC0F172A.toInt()
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2.0f
+                    strokeJoin = Paint.Join.ROUND
+                })
+                cv.drawPath(pointer, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = if (dark) 0xFFF8FAFC.toInt() else Color.WHITE
+                    style = Paint.Style.FILL
+                })
+            })
+            for (key in transitModeKeys) {
+                val vehicle = vehicleForModeKey(key)
+                val modeColor = TransitColors.symbolColorInt(key, vehicle, dark)
+                val ink = glyphInkForFill(modeColor)
+                // Transit stop icon (distinct color & shape per mode, WCAG-lifted in dark mode).
+                add("transit-stop-$key", imageHiRes(26f, 26f) { cv ->
+                    drawModeBadgeShape(cv, key, 13f, 13.7f, 10.6f, paint(if (dark) 0x55000000 else 0x360A131C))
+                    if (dark) {
+                        drawModeBadgeShape(cv, key, 13f, 13f, 11.2f, paint(outerDarkHalo, Paint.Style.STROKE, 0.9f))
+                    }
+                    drawModeBadgeShape(cv, key, 13f, 13f, 10.4f, paint(modeColor))
+                    drawModeBadgeShape(cv, key, 13f, 13f, 10.4f, paint(rimColor, Paint.Style.STROKE, 1.8f))
+                    drawTransitModeGlyph(cv, key, RectF(6.8f, 6.8f, 19.2f, 19.2f), ink)
+                })
+                // Vela-style centered selected stop highlight (drawn ABOVE TRANSIT_STOPS).
+                add("transit-stop-selected-$key", imageHiRes(44f, 44f) { cv ->
+                    val haloColor = (modeColor and 0x00FFFFFF) or (if (dark) 0x52000000 else 0x38000000)
+                    drawModeBadgeShape(cv, key, 22f, 22f, 19.8f, paint(haloColor))
+                    drawModeBadgeShape(cv, key, 22f, 23.2f, 15.8f, paint(if (dark) 0x66000000 else 0x3E0A131C))
+                    // Contrasting outer ring
+                    drawModeBadgeShape(cv, key, 22f, 22f, 15.8f, paint(if (dark) 0xFFF1F5F9.toInt() else Color.WHITE))
+                    if (dark) {
+                        drawModeBadgeShape(cv, key, 22f, 22f, 14.3f, paint(0xFF0F172A.toInt()))
+                    }
+                    drawModeBadgeShape(cv, key, 22f, 22f, if (dark) 13.1f else 13.4f, paint(modeColor))
+                    drawTransitModeGlyph(cv, key, RectF(14.0f, 14.0f, 30.0f, 30.0f), ink)
+                })
+                // Classic live vehicle badge (mode pictogram inside crisp colored badge).
+                add("live-vehicle-badge-$key", imageHiRes(26f, 26f) { cv ->
+                    cv.drawCircle(13f, 13.8f, 10.6f, paint(if (dark) 0x58000000 else 0x3A0A131C))
+                    cv.drawCircle(13f, 13f, 10.4f, paint(modeColor))
+                    if (dark) {
+                        cv.drawCircle(13f, 13f, 10.8f, paint(0xE6F8FAFC.toInt(), Paint.Style.STROKE, 1.5f))
+                        cv.drawCircle(13f, 13f, 9.5f, paint(0xFF0F172A.toInt(), Paint.Style.STROKE, 0.9f))
+                    } else {
+                        cv.drawCircle(13f, 13f, 10.4f, paint(Color.WHITE, Paint.Style.STROKE, 1.9f))
+                    }
+                    drawTransitModeGlyph(cv, key, RectF(6.8f, 6.8f, 19.2f, 19.2f), ink)
+                })
+                add("transit-vehicle-$key", image(19f, 19f) { cv ->
+                    drawTransitModeGlyph(cv, key, RectF(0f, 0f, 19f, 19f), Color.WHITE)
                 })
             }
             for (k in kinds) {
@@ -494,7 +654,8 @@ object MapIcons {
             add("cam-plate", plateCamera())
             add("cam-surveillance", badge(c(0x22863A)) { cv, _ -> drawIcon(cv, Icons.Filled.Videocam, RectF(12f, 12f, 34f, 34f), Color.WHITE) })
             add("traffic-light", trafficLight())
-            add("road-stop", dot(Icons.Filled.StopCircle, c(0xC32E43)))
+            add("road-stop", stopSign())
+            add("road-give-way", giveWaySign())
             app.kite.core.Overpass.ControlKind.entries.filter { it.warning }.forEach { kind ->
                 add("warning-sign-${kind.name}", dot(app.kite.ui.warningSignIcon(kind), c(0xAB5917)))
             }
@@ -522,6 +683,7 @@ object MapIcons {
             }
         }
         atlasTheme = theme
+        atlasDark = dark
         atlas = images
         return images
     }
@@ -548,7 +710,7 @@ object MapIcons {
     fun folderSprite(colorHex: String): String = PlaceFolder.spriteId(colorHex)
 
     fun registerImages(dark: Boolean, accentArgb: Int? = null, add: (String, Bitmap) -> Unit) {
-        overlayImages().forEach { (id, asset) -> add(id, asset) }
+        overlayImages(dark).forEach { (id, asset) -> add(id, asset) }
         for (marker in DriveMarker.entries) {
             val bitmap = drivePuck(marker, dark, accentArgb = accentArgb)
             add(marker.sprite, bitmap)
@@ -809,6 +971,78 @@ object MapIcons {
         canvas.drawBitmap(bitmap, null, RectF(0f, 0f, 72f, 72f), Paint(Paint.FILTER_BITMAP_FLAG))
     }
 
+    /** Crisp red octagon STOP traffic sign with white rim and bold white STOP lettering. */
+    private fun stopSign(): Bitmap = image(44f, 44f) { cv ->
+        val p = 4.5f
+        val s = 44f - 2f * p
+        val cCut = s * 0.2929f
+        fun octagonPath(inset: Float): Path {
+            val l = p + inset
+            val r = 44f - p - inset
+            val cut = (r - l) * 0.2929f
+            return Path().apply {
+                moveTo(l + cut, l)
+                lineTo(r - cut, l)
+                lineTo(r, l + cut)
+                lineTo(r, r - cut)
+                lineTo(r - cut, r)
+                lineTo(l + cut, r)
+                lineTo(l, r - cut)
+                lineTo(l, l + cut)
+                close()
+            }
+        }
+        // Subtle drop shadow
+        cv.save(); cv.translate(0f, 1.8f)
+        cv.drawPath(octagonPath(-0.8f), paint(c(0x000000, 0.30f)).apply {
+            maskFilter = BlurMaskFilter(2.5f, BlurMaskFilter.Blur.NORMAL)
+        })
+        cv.restore()
+        // Outer white plate + red octagon fill + crisp inner white trim
+        cv.drawPath(octagonPath(-1.2f), paint(Color.WHITE))
+        cv.drawPath(octagonPath(0.6f), paint(c(0xD91E2A)))
+        cv.drawPath(octagonPath(2.4f), paint(Color.WHITE, Paint.Style.STROKE, 1.3f))
+        // Bold centered STOP text
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 10.6f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.04f
+        }
+        val fm = textPaint.fontMetrics
+        val baseline = 22f - (fm.ascent + fm.descent) / 2f
+        cv.drawText("STOP", 22f, baseline, textPaint)
+    }
+
+    /** Crisp European Give Way (Dej přednost v jízdě) inverted red-bordered white triangle. */
+    private fun giveWaySign(): Bitmap = image(44f, 44f) { cv ->
+        fun triPath(inset: Float): Path {
+            val top = 5.5f + inset * 0.85f
+            val bottom = 39.5f - inset * 1.35f
+            val left = 4.2f + inset * 1.15f
+            val right = 39.8f - inset * 1.15f
+            return Path().apply {
+                moveTo(left, top)
+                lineTo(right, top)
+                lineTo(22f, bottom)
+                close()
+            }
+        }
+        val roundJoin = CornerPathEffect(3.2f)
+        // Subtle drop shadow
+        cv.save(); cv.translate(0f, 1.8f)
+        cv.drawPath(triPath(-0.8f), paint(c(0x000000, 0.28f)).apply {
+            pathEffect = roundJoin
+            maskFilter = BlurMaskFilter(2.4f, BlurMaskFilter.Blur.NORMAL)
+        })
+        cv.restore()
+        // Thin white halo, vivid red outer triangle, crisp white inner triangle
+        cv.drawPath(triPath(-1.0f), paint(Color.WHITE).apply { pathEffect = roundJoin })
+        cv.drawPath(triPath(0.5f), paint(c(0xD91E2A)).apply { pathEffect = roundJoin })
+        cv.drawPath(triPath(4.8f), paint(Color.WHITE).apply { pathEffect = CornerPathEffect(1.6f) })
+    }
+
     fun drivePuck(marker: DriveMarker, dark: Boolean, tilted: Boolean = false, accentArgb: Int? = null): Bitmap = when (marker) {
         DriveMarker.ARROW -> puck(dark)
         DriveMarker.MATERIAL3 -> material3Puck(dark, accentArgb)
@@ -1012,33 +1246,133 @@ object MapIcons {
         val labelFill = if (selected) colors.onAccent else colors.accent
         val labelInk = if (selected) colors.accent else colors.onAccent
         val catTint = category?.second?.let { 0xFF000000.toInt() or it } ?: kind?.color ?: colors.accent
+        if (price != null && !cluster) {
+            // Compact crisp Vela-style price pill with integrated circular icon badge + subtle pointer
+            val pricePaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (selected) colors.onAccent else colors.text
+                textSize = 11.5f
+                typeface = Typeface.create(calloutTypeface, Typeface.BOLD)
+            }
+            val priceW = pricePaint.measureText(price)
+            val pillH = 25f
+            val pillW = (28f + priceW + 10f).coerceIn(64f, 126f)
+            val totalW = pillW + 6f
+            val totalH = pillH + 10f
+            return imageHiRes(totalW, totalH) { canvas ->
+                val left = 3f
+                val top = 1.5f
+                val box = RectF(left, top, left + pillW, top + pillH)
+                val midX = box.centerX()
+                val pointer = Path().apply {
+                    moveTo(midX - 4.5f, box.bottom - 1.5f)
+                    lineTo(midX + 4.5f, box.bottom - 1.5f)
+                    lineTo(midX, box.bottom + 5.5f)
+                    close()
+                }
+                canvas.drawRoundRect(RectF(left + 0.5f, top + 2f, left + pillW + 0.5f, top + pillH + 2f), 12.5f, 12.5f, paint(0x320A131C))
+                val borderPaint = paint(if (selected) colors.onAccent else colors.accent.copyAlpha(0.75f), Paint.Style.STROKE, if (selected) 1.8f else 1.3f)
+                val fillPaint = paint(fill)
+                canvas.drawRoundRect(box, 12.5f, 12.5f, borderPaint)
+                canvas.drawPath(pointer, borderPaint)
+                canvas.drawRoundRect(box, 12.5f, 12.5f, fillPaint)
+                canvas.drawPath(pointer, fillPaint)
+                val iconBg = if (selected) colors.onAccent.copyAlpha(0.20f) else colors.accent.copyAlpha(0.14f)
+                val iconCx = left + 12.5f
+                val iconCy = box.centerY()
+                canvas.drawCircle(iconCx, iconCy, 8.8f, paint(iconBg))
+                drawIcon(canvas, glyph, RectF(iconCx - 5.5f, iconCy - 5.5f, iconCx + 5.5f, iconCy + 5.5f), if (selected) colors.onAccent else catTint)
+                val textY = box.centerY() - (pricePaint.ascent() + pricePaint.descent()) / 2f
+                canvas.drawText(price, left + 25.5f, textY, pricePaint)
+            }
+        }
+        if (cluster) {
+            // Distinct Vela-style double-ring cluster disc with bold centered count
+            val countPaint = badgeText(colors.onAccent, true).apply { textSize = 13.5f }
+            val side = 28f
+            return imageHiRes(side * 2f, side * 2f) { canvas ->
+                val cx = side
+                val cy = side
+                canvas.drawCircle(cx, cy + 1.5f, 19.5f, paint(0x360A131C))
+                canvas.drawCircle(cx, cy, 20.5f, paint(colors.accent.copyAlpha(0.24f)))
+                canvas.drawCircle(cx, cy, 15.8f, paint(colors.accent))
+                canvas.drawCircle(cx, cy, 15.8f, paint(colors.onAccent.copyAlpha(0.92f), Paint.Style.STROKE, 2.1f))
+                val textY = cy - (countPaint.ascent() + countPaint.descent()) / 2f
+                canvas.drawText(label, cx, textY, countPaint)
+            }
+        }
         val text = badgeText(labelInk, true).apply { textSize = 11.5f }
-        val textLabel = if (cluster) "×$label" else label
+        val textLabel = label
         val halfWidth = maxOf(8.5f, text.measureText(textLabel) / 2 + 5.5f)
-        val priceText = badgeText(foreground, false).apply { textSize = 14f }
-        val priceWidth = price?.let { priceText.measureText(it) + 13f } ?: 0f
-        val side = if (price == null) 28f else 19f + priceWidth
-        return image(side * 2f, 64f) { canvas ->
+        val side = 28f
+        return imageHiRes(side * 2f, 64f) { canvas ->
             canvas.translate(side - 22f, 0f)
-            if (price != null) {
-                val priceBox = RectF(38f, 22f, 38f + priceWidth, 42f)
-                canvas.drawRoundRect(priceBox, 7f, 7f, paint(fill))
-                canvas.drawRoundRect(priceBox, 7f, 7f, paint(colors.accent, Paint.Style.STROKE, 1.4f))
-                canvas.drawText(price, priceBox.centerX(), priceBox.centerY() - (priceText.ascent() + priceText.descent()) / 2f, priceText)
-            }
-            if (cluster) {
-                // Subtle depth halo ring behind the unified category cluster pin
-                canvas.drawCircle(22f, 32f, 17.5f, paint(colors.accent and 0x00FFFFFF or 0x38000000))
-            }
             canvas.drawCircle(22f, 33.5f, 14.8f, paint(0x380D1822))
             canvas.drawCircle(22f, 32f, 14.4f, paint(fill))
-            canvas.drawCircle(22f, 32f, 14.4f, paint(colors.accent, Paint.Style.STROKE, if (selected || cluster) 2.2f else 1.6f))
+            canvas.drawCircle(22f, 32f, 14.4f, paint(colors.accent, Paint.Style.STROKE, if (selected) 2.2f else 1.6f))
             drawIcon(canvas, glyph, RectF(13.5f, 23.5f, 30.5f, 40.5f), if (selected) foreground else catTint)
             val center = 33f
             val tag = RectF(center - halfWidth, 8f, center + halfWidth, 23f)
             canvas.drawRoundRect(tag, 8f, 8f, paint(labelFill))
             canvas.drawRoundRect(tag, 8f, 8f, paint(fill, Paint.Style.STROKE, 1.1f))
             canvas.drawText(textLabel, center, tag.centerY() - (text.ascent() + text.descent()) / 2, text)
+        }
+    }
+
+    fun publitVehicleColor(mode: String?, vehicle: Vehicle, dark: Boolean = false): Int =
+        TransitColors.symbolColorInt(mode, vehicle, dark)
+
+    /** Clean colored line shield placed along transit network routes on the map (Publiť style). */
+    fun routeLineShield(line: String, fillHex: String, dark: Boolean): Bitmap {
+        val text = line.trim().take(7).ifEmpty { "•" }
+        val fillColor = TransitColors.strokeColorInt(fillHex, dark)
+        val inkColor = TransitColors.badgeTextColorInt(fillColor)
+        val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = inkColor
+            textSize = if (text.length <= 3) 10.5f else 9.4f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(calloutTypeface, Typeface.BOLD)
+        }
+        val textW = textPaint.measureText(text)
+        val cardW = (textW + 10f).coerceIn(20f, 52f)
+        val cardH = 16.5f
+        val pad = 2.5f
+        val totalW = cardW + pad * 2f
+        val totalH = cardH + pad * 2f
+        val rim = if (dark) 0xFF0F172A.toInt() else Color.WHITE
+        return imageHiRes(totalW, totalH) { canvas ->
+            val shadow = RectF(pad, pad + 0.9f, pad + cardW, pad + cardH + 0.9f)
+            val box = RectF(pad, pad, pad + cardW, pad + cardH)
+            canvas.drawRoundRect(shadow, 4.8f, 4.8f, paint(if (dark) 0x55000000 else 0x330A131C))
+            canvas.drawRoundRect(box, 4.8f, 4.8f, paint(fillColor))
+            canvas.drawRoundRect(box, 4.8f, 4.8f, paint(rim, Paint.Style.STROKE, 1.2f))
+            val textY = box.centerY() - (textPaint.ascent() + textPaint.descent()) / 2f
+            canvas.drawText(text, box.centerX(), textY, textPaint)
+        }
+    }
+
+    /** Publiť-style live vehicle line card: crisp colored rounded rectangle with white border & bold line number. */
+    fun liveVehicleCardBadge(line: String, fillColor: Int): Bitmap {
+        val text = line.trim().take(7).ifEmpty { "•" }
+        val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = Color.WHITE
+            textSize = if (text.length <= 3) 13.0f else 11.2f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(calloutTypeface, Typeface.BOLD)
+        }
+        val textW = textPaint.measureText(text)
+        val cardW = (textW + 14f).coerceIn(28f, 64f)
+        val cardH = 22f
+        val pad = 4f
+        val totalW = cardW + pad * 2f
+        val totalH = cardH + pad * 2f
+        return imageHiRes(totalW, totalH) { canvas ->
+            val shadow = RectF(pad, pad + 1.4f, pad + cardW, pad + cardH + 1.4f)
+            val box = RectF(pad, pad, pad + cardW, pad + cardH)
+            canvas.drawRoundRect(shadow, 6.5f, 6.5f, paint(0x440A131C))
+            canvas.drawRoundRect(box, 6.5f, 6.5f, paint(fillColor))
+            canvas.drawRoundRect(box, 6.5f, 6.5f, paint(Color.WHITE, Paint.Style.STROKE, 1.7f))
+            val textY = box.centerY() - (textPaint.ascent() + textPaint.descent()) / 2f
+            canvas.drawText(text, box.centerX(), textY, textPaint)
         }
     }
 
@@ -1053,73 +1387,112 @@ object MapIcons {
     ): Bitmap {
         val fill = if (selected) colors.accent else colors.surface
         val titleInk = if (selected) colors.onAccent else colors.text
-        val subInk = if (selected) colors.onAccent.copyAlpha(0.86f) else colors.text.copyAlpha(0.72f)
+        val subInk = if (selected) colors.onAccent.copyAlpha(0.88f) else colors.text.copyAlpha(0.68f)
         val accentInk = if (selected) colors.onAccent else colors.accent
-        val titlePaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        val titlePaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
             color = titleInk
-            textSize = 13f
+            textSize = 12.2f
+            hinting = Paint.HINTING_ON
             typeface = Typeface.create(calloutTypeface, Typeface.BOLD)
         }
-        val subPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        val pricePaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+            color = accentInk
+            textSize = 10.8f
+            hinting = Paint.HINTING_ON
+            typeface = Typeface.create(calloutTypeface, Typeface.BOLD)
+        }
+        val subPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
             color = subInk
-            textSize = 11.5f
+            textSize = 10.2f
+            hinting = Paint.HINTING_ON
             typeface = calloutTypeface
         }
-        val metaPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentInk
-            textSize = 11.5f
+        val detourPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+            color = if (selected) colors.onAccent else colors.text
+            textSize = 10.0f
+            hinting = Paint.HINTING_ON
             typeface = Typeface.create(calloutTypeface, Typeface.BOLD)
         }
-        val title = android.text.TextUtils.ellipsize(name, titlePaint, 134f, android.text.TextUtils.TruncateAt.END).toString()
-        val line2Parts = buildList {
-            rating?.let { add("★ ${String.format(java.util.Locale.US, "%.1f", it)}") }
-            price?.let { add(it) }
-        }
-        val line2 = line2Parts.joinToString(" · ")
-        val detourLabel = detourMinutes?.let { "+$it min" }.orEmpty()
-        val textW = maxOf(
-            titlePaint.measureText(title),
-            if (line2.isNotEmpty()) subPaint.measureText(line2) else 0f,
-            if (detourLabel.isNotEmpty()) metaPaint.measureText(detourLabel) else 0f,
-        )
-        val iconCol = 22f
-        val width = (iconCol + textW + 22f).coerceIn(88f, 178f)
-        val hasLine2 = line2.isNotEmpty()
+        val title = android.text.TextUtils.ellipsize(name, titlePaint, 118f, android.text.TextUtils.TruncateAt.END).toString()
+        val detourLabel = detourMinutes?.let { "+${it}m" }.orEmpty()
+        val ratingLabel = rating?.let { "★ ${String.format(java.util.Locale.US, "%.1f", it)}" }.orEmpty()
+        val hasPrice = !price.isNullOrBlank()
         val hasDetour = detourLabel.isNotEmpty()
-        val boxH = when {
-            hasLine2 && hasDetour -> 52f
-            hasLine2 || hasDetour -> 40f
-            else -> 28f
+        val hasRating = ratingLabel.isNotEmpty()
+        val hasRow2 = hasPrice || hasDetour || hasRating
+
+        val row1W = titlePaint.measureText(title)
+        val pricePillW = if (hasPrice) pricePaint.measureText(price.orEmpty()) + 11f else 0f
+        val detourPillW = if (hasDetour) detourPaint.measureText(detourLabel) + 10f else 0f
+        val ratingW = if (hasRating) subPaint.measureText(ratingLabel) else 0f
+        val row2Parts = buildList {
+            if (pricePillW > 0f) add(pricePillW)
+            if (detourPillW > 0f) add(detourPillW)
+            if (ratingW > 0f) add(ratingW)
         }
-        val totalH = boxH + 10f
+        val row2W = if (row2Parts.isEmpty()) 0f else row2Parts.sum() + (row2Parts.size - 1) * 4.5f
+
+        val iconAreaW = 31f
+        val contentW = maxOf(row1W, row2W)
+        val cardW = (iconAreaW + contentW + 13f).coerceIn(96f, 166f)
+        val cardH = if (hasRow2) 44f else 31f
+        val totalW = cardW + 6f
+        val totalH = cardH + 10f
         val glyph = if (isFuel) Icons.Filled.LocalGasStation else Icons.Filled.Place
-        return image(width, totalH) { canvas ->
-            val mid = width / 2f
-            val box = RectF(1.5f, 1.5f, width - 1.5f, boxH)
+        return imageHiRes(totalW, totalH) { canvas ->
+            val left = 3f
+            val top = 1.5f
+            val box = RectF(left, top, left + cardW, top + cardH)
+            val mid = box.centerX()
             val pointer = Path().apply {
-                moveTo(mid - 6f, boxH - 1f)
-                lineTo(mid + 6f, boxH - 1f)
-                lineTo(mid, totalH - 1.5f)
+                moveTo(mid - 5.5f, box.bottom - 1.5f)
+                lineTo(mid + 5.5f, box.bottom - 1.5f)
+                lineTo(mid, box.bottom + 6f)
                 close()
             }
-            val shadow = paint(0x360A131C)
-            canvas.drawRoundRect(RectF(2.5f, 3f, width - 0.5f, boxH + 1.5f), 10f, 10f, shadow)
-            val borderPaint = paint(if (selected) colors.onAccent else colors.accent, Paint.Style.STROKE, if (selected) 2f else 1.4f)
+            canvas.drawRoundRect(RectF(left + 0.5f, top + 2f, left + cardW + 0.5f, top + cardH + 2f), 12.5f, 12.5f, paint(0x380A131C))
+            val borderPaint = paint(if (selected) colors.onAccent else colors.accent.copyAlpha(0.68f), Paint.Style.STROKE, if (selected) 2.0f else 1.4f)
             val fillPaint = paint(fill)
-            canvas.drawRoundRect(box, 10f, 10f, borderPaint)
+            canvas.drawRoundRect(box, 12.5f, 12.5f, borderPaint)
             canvas.drawPath(pointer, borderPaint)
-            canvas.drawRoundRect(box, 10f, 10f, fillPaint)
+            canvas.drawRoundRect(box, 12.5f, 12.5f, fillPaint)
             canvas.drawPath(pointer, fillPaint)
-            drawIcon(canvas, glyph, RectF(8f, 8f, 23f, 23f), accentInk)
-            val tx = 27f
-            canvas.drawText(title, tx, 17.5f, titlePaint)
-            var y = 31.5f
-            if (hasLine2) {
-                canvas.drawText(line2, tx, y, subPaint)
-                y += 13.5f
-            }
-            if (hasDetour) {
-                canvas.drawText(detourLabel, tx, y, metaPaint)
+
+            val iconCx = left + 15.5f
+            val iconCy = box.centerY()
+            val iconBg = if (selected) colors.onAccent.copyAlpha(0.22f) else colors.accent.copyAlpha(0.16f)
+            canvas.drawCircle(iconCx, iconCy, 10.6f, paint(iconBg))
+            drawIcon(canvas, glyph, RectF(iconCx - 6.6f, iconCy - 6.6f, iconCx + 6.6f, iconCy + 6.6f), accentInk)
+
+            val tx = left + 31f
+            if (!hasRow2) {
+                val ty = box.centerY() - (titlePaint.ascent() + titlePaint.descent()) / 2f
+                canvas.drawText(title, tx, ty, titlePaint)
+            } else {
+                canvas.drawText(title, tx, top + 16.5f, titlePaint)
+                var cx = tx
+                val pillTop = top + 22f
+                val pillBottom = top + 37.5f
+                if (hasPrice) {
+                    val pRect = RectF(cx, pillTop, cx + pricePillW, pillBottom)
+                    val pBg = if (selected) colors.onAccent.copyAlpha(0.22f) else colors.accent.copyAlpha(0.16f)
+                    canvas.drawRoundRect(pRect, 7.5f, 7.5f, paint(pBg))
+                    val py = pRect.centerY() - (pricePaint.ascent() + pricePaint.descent()) / 2f
+                    canvas.drawText(price.orEmpty(), cx + 5.5f, py, pricePaint)
+                    cx += pricePillW + 4.5f
+                }
+                if (hasDetour) {
+                    val dRect = RectF(cx, pillTop, cx + detourPillW, pillBottom)
+                    val dBg = if (selected) colors.onAccent.copyAlpha(0.18f) else colors.text.copyAlpha(0.09f)
+                    canvas.drawRoundRect(dRect, 7.5f, 7.5f, paint(dBg))
+                    val dy = dRect.centerY() - (detourPaint.ascent() + detourPaint.descent()) / 2f
+                    canvas.drawText(detourLabel, cx + 5f, dy, detourPaint)
+                    cx += detourPillW + 4.5f
+                }
+                if (hasRating && cx + ratingW <= box.right - 5f) {
+                    val ry = (pillTop + pillBottom) / 2f - (subPaint.ascent() + subPaint.descent()) / 2f
+                    canvas.drawText(ratingLabel, cx, ry, subPaint)
+                }
             }
         }
     }

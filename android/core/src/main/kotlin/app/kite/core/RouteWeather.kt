@@ -48,6 +48,33 @@ object RouteWeather {
         return read(response.body, schedule)
     }
 
+    /** Single-point hourly forecast at [at] for [departure] epoch millis (used by Voice AI when no route is active). */
+    suspend fun pointForecast(at: LatLng, departure: Long): Forecast? {
+        val lat = String.format(java.util.Locale.ROOT, "%.4f", at.lat)
+        val lng = String.format(java.util.Locale.ROOT, "%.4f", at.lng)
+        val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lng" +
+            "&timeformat=unixtime&timezone=GMT&forecast_days=7" +
+            "&hourly=temperature_2m,precipitation_probability,weather_code,precipitation,snowfall"
+        val response = Http.getOrNull(url, client = client)?.takeIf { it.ok } ?: return null
+        val root = Json.obj(response.body) ?: return null
+        val hourly = root["hourly"].asMap() ?: return null
+        val times = hourly["time"].asList().orEmpty()
+        val seconds = departure / 1000
+        val nearest = times.indices.minByOrNull { abs((times[it].num() ?: -1.0) - seconds) } ?: return null
+        val epoch = times[nearest].num()?.toLong() ?: return null
+        if (abs(epoch - seconds) > 5400) return null
+        fun number(key: String) = hourly[key].asList()?.getOrNull(nearest).num()
+        val temperature = number("temperature_2m") ?: return null
+        val code = number("weather_code")?.toInt() ?: return null
+        return Forecast(
+            Sample(0.0, departure, at, arrival = true),
+            temperature.roundToInt(),
+            number("precipitation_probability")?.toInt(),
+            code,
+            roadRisk(temperature, code, number("precipitation"), number("snowfall")),
+        )
+    }
+
     internal fun read(data: ByteArray, schedule: List<Sample>): List<Forecast> {
         val rows = Json.parse(data).asList() ?: return emptyList()
         if (rows.size != schedule.size) return emptyList()

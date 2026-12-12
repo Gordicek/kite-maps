@@ -454,7 +454,11 @@ internal object GoogleWebSession {
             val payload = withTimeoutOrNull(20_000L) { deferred.await() }.orEmpty()
             if (payload.isBlank()) GoogleTransitParser.GoogleTransitResult(emptyList(), tzOffsetSeconds)
             else withContext(Dispatchers.Default) {
-                GoogleTransitParser.parseWithMeta(payload, origin, destination)
+                val parsed = GoogleTransitParser.parseWithMeta(payload, origin, destination)
+                parsed.copy(trips = parsed.trips.filter { trip ->
+                    options.accepts(trip) && (timeMillis == null ||
+                        if (arriveBy) trip.arrive?.let { it <= timeMillis } == true else trip.depart?.let { it >= timeMillis } == true)
+                })
             }
         } finally {
             pending.remove(id)

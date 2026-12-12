@@ -118,7 +118,7 @@ internal fun PlaceActionBar(
                     Text(localizeLabel("Directions"), fontSize = if (isCompact) 18.sp else 20.sp, fontWeight = FontWeight.ExtraBold, color = interfaceOnAccent, maxLines = 1)
                 }
                 Row(
-                    Modifier.heightIn(min = h).clip(pillShape).background(tonalBg).clickable(onClick = onGo).padding(horizontal = 22.dp),
+                    Modifier.heightIn(min = h).glossCard(pillShape).clickable(onClick = onGo).padding(horizontal = 22.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -642,34 +642,61 @@ fun PlaceBody(model: AppModel, place: Place) {
             }
         }
         if (mediaTabs.size > 1) {
-            Surface(color = interfaceSurface, shape = RoundedCornerShape(22.dp)) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    mediaTabs.forEach { label ->
-                        val active = selectedTab == label
-                        val icon = when (label) {
-                            "Reviews" -> Icons.Filled.Star
-                            "Photos" -> Icons.Filled.PhotoLibrary
-                            "About" -> Icons.Filled.Info
-                            else -> Icons.Filled.Place
-                        }
-                        Row(Modifier.clip(CircleShape).background(if (active) interfaceAccent else Color.Transparent)
-                            .clickable { tab = label }.padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            val ink = if (active) interfaceOnAccent else secondaryText
-                            Icon(icon, null, tint = ink, modifier = Modifier.size(17.dp))
-                            Text(if (label == "Overview") kt("Overview", "Přehled") else if (label == "Photos") kt("Photos", "Fotky") else localizeLabel(label),
-                                color = ink, maxLines = 1, fontWeight = FontWeight.SemiBold)
-                        }
+            val stretch = mediaTabs.size <= 3
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(interfaceSurface)
+                    .then(if (stretch) Modifier else Modifier.horizontalScroll(rememberScrollState()))
+                    .padding(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                mediaTabs.forEach { label ->
+                    val active = selectedTab == label
+                    val icon = when (label) {
+                        "Reviews" -> Icons.Filled.Star
+                        "Photos" -> Icons.Filled.PhotoLibrary
+                        "About" -> Icons.Filled.Info
+                        else -> Icons.Filled.Place
+                    }
+                    Row(
+                        Modifier
+                            .then(if (stretch) Modifier.weight(1f) else Modifier)
+                            .heightIn(min = 42.dp)
+                            .clip(CircleShape)
+                            .background(if (active) interfaceAccent else Color.Transparent)
+                            .clickable { tab = label }
+                            .padding(horizontal = if (stretch) 10.dp else 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val ink = if (active) interfaceOnAccent else primaryText
+                        Icon(icon, null, tint = if (active) interfaceOnAccent else secondaryText, modifier = Modifier.size(19.dp))
+                        Text(
+                            when (label) {
+                                "Overview" -> kt("Overview", "Přehled")
+                                "Photos" -> kt("Photos", "Fotky")
+                                "Reviews" -> kt("Reviews", "Recenze")
+                                else -> localizeLabel(label)
+                            },
+                            color = ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = KType.footnote,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                        )
                     }
                 }
             }
         }
         when (selectedTab) {
             "Reviews" -> {
-                PlaceAssistantCard(model, mediaPlace, reviews, nextReviewPage) { more, next ->
-                    mergeReviews(more)
-                    nextReviewPage = next
+                if (AppSettings.placeShowGuide) {
+                    PlaceAssistantCard(model, mediaPlace, reviews, nextReviewPage) { more, next ->
+                        mergeReviews(more)
+                        nextReviewPage = next
+                    }
                 }
                 val count = reviews.orEmpty().size
                 val canUseWeb = !webReviewsLoaded && count < 45 && count < (mediaPlace.reviewCount ?: Int.MAX_VALUE)
@@ -728,10 +755,12 @@ fun PlaceBody(model: AppModel, place: Place) {
                 }
                 if (!isMinimal) {
                     IndoorPlaceActions(model, place, station = TransitMapStop.isStop(place))
-                    PlaceAssistantCard(model, mediaPlace, reviews, nextReviewPage) { more, next ->
-                    mergeReviews(more)
-                    nextReviewPage = next
-                }
+                    if (AppSettings.placeShowGuide) {
+                        PlaceAssistantCard(model, mediaPlace, reviews, nextReviewPage) { more, next ->
+                            mergeReviews(more)
+                            nextReviewPage = next
+                        }
+                    }
                 }
                 if (showReviews && (reviews.orEmpty().isNotEmpty() || !mediaPlace.featuredReview.isNullOrBlank())) {
                     ReviewOverview(mediaPlace, reviews, canReview) { tab = "Reviews" }
@@ -953,10 +982,16 @@ private fun PlaceActions(model: AppModel, place: Place, driveSeconds: Double?) {
     var more by remember { mutableStateOf(false) }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         driveSeconds?.let {
-            Row(Modifier.height(52.dp).border(1.dp, secondaryText.copy(alpha = 0.35f), CircleShape).padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.DirectionsCar, null, tint = primaryText, modifier = Modifier.size(20.dp))
-                Text("${Fmt.duration(it)} drive", fontWeight = FontWeight.Bold, color = primaryText)
+            val dist = model.userLatLng?.let { here -> Fmt.distance(here.distanceTo(place.location)) }
+            Row(Modifier.height(44.dp).glossCard(CircleShape).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Icon(Icons.Filled.DirectionsCar, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                Text(
+                    if (dist != null) "${Fmt.duration(it)} · $dist" else "${Fmt.duration(it)} ${kt("drive", "jízdy")}",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryText,
+                )
             }
         }
         if (AppSettings.placeShowFlyover && AppSettings.standardMap && AppSettings.activeMapboxToken != null && !AppSettings.satellite && model.streetView == null) {
@@ -1060,18 +1095,18 @@ private fun PlaceOverview(model: AppModel, place: Place) {
 
 @Composable
 internal fun PlaceInfoCard(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String, open: (() -> Unit)? = null) {
-    val accent = MaterialTheme.colorScheme.primary
+    val accent = interfaceAccentText
     val context = LocalContext.current
-    Surface(color = interfaceGround, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.16f))) {
+    Box(Modifier.fillMaxWidth().glossCard(RoundedCornerShape(20.dp))) {
         Copyable(value, onClick = open ?: { context.copy(value) }) {
-            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Row(Modifier.fillMaxWidth().padding(13.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.12f)),
+                Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(interfaceAccent.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center) {
-                    Icon(icon, null, tint = accent, modifier = Modifier.size(21.dp))
+                    Icon(icon, null, tint = accent, modifier = Modifier.size(20.dp))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(label, fontWeight = FontWeight.SemiBold, color = primaryText)
+                    Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = primaryText)
                     Text(value, fontSize = KType.footnote, color = secondaryText, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
                 Icon(if (open == null) Icons.Filled.ContentCopy else Icons.Filled.OpenInNew,
@@ -1083,15 +1118,15 @@ internal fun PlaceInfoCard(icon: androidx.compose.ui.graphics.vector.ImageVector
 
 @Composable
 internal fun OpeningHoursCard(place: Place, expanded: Boolean, toggle: () -> Unit) {
-    val accent = MaterialTheme.colorScheme.primary
-    Surface(color = interfaceGround, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.16f))) {
+    val accent = interfaceAccentText
+    Box(Modifier.fillMaxWidth().glossCard(RoundedCornerShape(20.dp))) {
         Column(Modifier.fillMaxWidth()) {
             Copyable(place.hours.joinToString("\n"), onClick = toggle) {
-                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                Row(Modifier.fillMaxWidth().padding(13.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.12f)),
+                    Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(interfaceAccent.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Schedule, null, tint = accent, modifier = Modifier.size(21.dp))
+                        Icon(Icons.Outlined.Schedule, null, tint = accent, modifier = Modifier.size(20.dp))
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(localizeLabel("Opening hours"), fontWeight = FontWeight.SemiBold, color = primaryText)
@@ -1151,11 +1186,10 @@ fun DepartureBoard(place: Place, maxRows: Int = 8, heading: Boolean = true, expa
     var board by remember(place.id) { mutableStateOf<Transitous.Board?>(null) }
     var loaded by remember(place.id) { mutableStateOf(false) }
     var expanded by remember(place.id) { mutableStateOf(false) }
-    LaunchedEffect(place.id) {
-        var resolvedId: String? = null
+    val preference = AppSettings.czechTransitSource
+    LaunchedEffect(place.id, preference) {
         while (true) {
-            val b = optionalData("Transit") { Transitous.departuresAtStop(place, resolvedId) }
-            if (b != null) resolvedId = b.stopId
+            val b = optionalData("Transit") { app.kite.core.TransitRouter.board(place, preference, null, false) }
             board = b
             loaded = true
             delay(30_000)
@@ -1200,7 +1234,7 @@ fun DepartureBoard(place: Place, maxRows: Int = 8, heading: Boolean = true, expa
                         Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null)
                     }
                 }
-                Text(localizeLabel("Live times in green · Transitous"), fontSize = KType.caption, color = secondaryText)
+                TransitSourceFooter(b.provider, b.fallbackReason != null)
             }
             loaded -> Text(if (b == null) kt("Departures for this stop are unavailable.", "Odjezdy pro tuto zastávku nejsou dostupné.")
                 else kt("No upcoming departures at this stop.", "Z této zastávky teď žádný spoj neodjíždí."),
@@ -1214,9 +1248,10 @@ fun DepartureBoard(place: Place, maxRows: Int = 8, heading: Boolean = true, expa
 }
 
 @Composable
-internal fun DepartureRow(d: Transitous.Departure, onDeparture: ((Transitous.Departure) -> Unit)?, showStop: Boolean = false) {
+internal fun DepartureRow(d: Transitous.Departure, onDeparture: ((Transitous.Departure) -> Unit)?,
+                          showStop: Boolean = false, absoluteTime: Boolean = false) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-        .then(if (onDeparture != null && d.tripId != null) Modifier.tap { onDeparture(d) } else Modifier)
+        .then(if (onDeparture != null && (d.tripId != null || d.obehyTripId != null)) Modifier.tap { onDeparture(d) } else Modifier)
         .background(interfaceSurface).padding(horizontal = 10.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         LineChip(TransitLeg(isWalk = false, mode = d.mode, line = d.line, color = d.color, textColor = d.textColor))
@@ -1229,12 +1264,16 @@ internal fun DepartureRow(d: Transitous.Departure, onDeparture: ((Transitous.Dep
             }
         }
         Column(horizontalAlignment = Alignment.End) {
-            if (onDeparture != null && d.tripId != null) {
+            if (onDeparture != null && (d.tripId != null || d.obehyTripId != null)) {
                 Icon(Icons.Filled.Map, "Show service on map", Modifier.size(16.dp), tint = interfaceAccentText)
             }
-            Text(countdown(d.time), fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold,
-                color = if (d.delayMinutes != null) Vela.open else primaryText)
-            d.delayMinutes?.takeIf { it != 0 }?.let { late ->
+            Text(if (absoluteTime) Fmt.time(java.util.Date(d.time)) else countdown(d.time),
+                fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold,
+                color = if (d.cancelled) Vela.closed else if (d.delayMinutes != null && !d.stale) interfaceAccentText else primaryText)
+            if (d.cancelled || d.stale) Text(
+                if (d.cancelled) kt("Cancelled", "Zrušeno") else transitRealtimeLabel(app.kite.core.TransitRealtimeKind.STALE),
+                color = if (d.cancelled) Vela.closed else secondaryText, fontSize = KType.caption2)
+            d.delayMinutes?.takeIf { it != 0 && !d.cancelled }?.let { late ->
                 Text(transitDelay(late), fontSize = KType.caption2,
                     color = if (late > 0) Vela.closed else Vela.open)
             }
@@ -1599,6 +1638,7 @@ fun LineChip(leg: TransitLeg) {
 fun vehicleIcon(v: TransitLeg.Vehicle) = when (v) {
     TransitLeg.Vehicle.WALK -> Icons.AutoMirrored.Filled.DirectionsWalk
     TransitLeg.Vehicle.BUS -> Icons.Filled.DirectionsBus
+    TransitLeg.Vehicle.TROLLEYBUS -> Icons.Filled.DirectionsBus
     TransitLeg.Vehicle.METRO -> Icons.Filled.Subway
     TransitLeg.Vehicle.TRAM -> Icons.Filled.Tram
     TransitLeg.Vehicle.TRAIN -> Icons.Filled.Train

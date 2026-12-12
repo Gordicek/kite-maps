@@ -76,6 +76,11 @@ private data class BrowseSheetFrame(val kind: BrowseSheetKind, val place: Place?
 @Composable
 fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     val resultScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(model.browseListScrollRequest) {
+        val targetId = model.browseListScrollRequest?.second ?: return@LaunchedEffect
+        val idx = model.visibleResults.indexOfFirst { it.id == targetId }
+        if (idx >= 0) resultScroll.animateScrollToItem(idx)
+    }
     LaunchedEffect(model.results, model.sort, model.openNowOnly, model.rating4Only, model.priceFilter) {
         resultScroll.scrollToItem(0)
     }
@@ -95,21 +100,10 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     }
     val assistant = AssistantSettings.session
     var voiceQuery by rememberSaveable { mutableStateOf<String?>(null) }
-    val (listening, dictate) = rememberInlineDictation(
-        onWords = { words ->
-            if (AssistantSettings.session != null) {
-                openSearch()
-                voiceQuery = words
-            }
-        },
-        onError = { model.notice = kt("Speech not recognised. Check microphone access or try again.",
-            "Řeč se nepodařilo rozpoznat. Zkontrolujte přístup k mikrofonu nebo to zkuste znovu.") },
-    )
     LaunchedEffect(model.searchPrompt) {
         if (model.consumeSearchPrompt()) openSearch()
     }
     val showCategories = model.placesMenuExpanded
-    var nearbyDepartures by rememberSaveable { mutableStateOf(false) }
     val horizon = remember { HorizonSurvey() }
     var horizonOpen by rememberSaveable { mutableStateOf(false) }
     val hasSheet = model.selected != null || model.results.isNotEmpty()
@@ -128,7 +122,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
         val controlsVisible by remember { derivedStateOf { idle || controlsAlphaState.value > 0.01f } }
         val risk = model.areaRisk
         val showRisk = s.wazeOn && s.wazePolice && s.policeRisk && risk != null && PoliceRisk.level(risk) != PoliceRisk.Level.LOW
-        val bottomClearance = 86.dp
+        val bottomClearance = 72.dp
         val topClearance = if (model.resumeOffer != null) 256.dp else 156.dp
 
         var showVehicleSheet by remember { mutableStateOf(false) }
@@ -168,31 +162,38 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 controlSize = 48.dp,
             ) { placed ->
                 when (placed.id) {
-                    MapControlId.ASK_AI_VOICE -> MapFab(if (listening) Icons.Filled.Stop else Icons.Filled.Mic,
-                        size = 48.dp, tint = if (listening) interfaceAccentText else null,
+                    MapControlId.ASK_AI_VOICE -> MapFab(
+                        MapControlIcons.voiceAiIcon(model.voiceAssistantOpen),
+                        size = 48.dp,
+                        tint = if (model.voiceAssistantOpen) interfaceAccentText else null,
+                        controlId = placed.id,
+                        preserveIcon = true,
                         modifier = Modifier.semantics {
-                            contentDescription = if (listening) kt("Stop listening", "Ukončit poslech") else MapControlId.ASK_AI_VOICE.label
-                        }, onClick = dictate)
-                    MapControlId.LAYERS -> MapFab(Icons.Outlined.Layers, size = 48.dp) {
+                            contentDescription = if (model.voiceAssistantOpen) kt("Close Voice AI", "Zavřít hlasovou AI") else MapControlId.ASK_AI_VOICE.label
+                        },
+                        onClick = { model.voiceAssistantOpen = !model.voiceAssistantOpen },
+                    )
+                    MapControlId.LAYERS -> MapFab(Icons.Outlined.Layers, size = 48.dp, controlId = placed.id) {
                         model.placesMenuExpanded = false
                         model.showLayers = true
                     }
-                    MapControlId.DEPARTURES -> MapFab(Icons.Filled.DirectionsTransit, size = 48.dp) { nearbyDepartures = true }
-                    MapControlId.PARKING -> MapFab(Icons.Filled.LocalParking, size = 48.dp, tint = if (s.parking != null) interfaceAccentText else null) {
+                    MapControlId.DEPARTURES -> MapFab(Icons.Filled.DirectionsTransit, size = 48.dp, controlId = placed.id) { model.openNearbyDepartures() }
+                    MapControlId.PARKING -> MapFab(Icons.Filled.LocalParking, size = 48.dp, tint = if (s.parking != null) interfaceAccentText else null, controlId = placed.id) {
                         val p = s.parking
                         if (p != null) model.select(p) else model.saveParking()
                     }
                     MapControlId.MAP_LOOK -> MapLookButton(model.browseLook, 48.dp) { model.cycleBrowseLook(ctx) }
                     MapControlId.COMPASS -> CompassButton({ model.mapHeading }, model.currentCompass, size = 48.dp, onClick = model::toggleBrowseCompass)
                     MapControlId.POLICE_RISK -> if (risk != null) PoliceRiskButton(risk, opensLeft = !placed.isLeft)
-                    MapControlId.ZOOM_IN -> MapFab(Icons.Filled.Add, size = 48.dp,
+                    MapControlId.ZOOM_IN -> MapFab(Icons.Filled.Add, size = 48.dp, controlId = placed.id,
                         modifier = Modifier.semantics { contentDescription = localizeLabel("Zoom in") }) { model.zoomBrowse(1) }
-                    MapControlId.ZOOM_OUT -> MapFab(Icons.Filled.Remove, size = 48.dp,
+                    MapControlId.ZOOM_OUT -> MapFab(Icons.Filled.Remove, size = 48.dp, controlId = placed.id,
                         modifier = Modifier.semantics { contentDescription = localizeLabel("Zoom out") }) { model.zoomBrowse(-1) }
                     MapControlId.STREET_VIEW -> MapFab(
                         Icons.Filled.Streetview,
                         size = 48.dp,
                         tint = if (s.streetViewCoverage) interfaceAccentText else null,
+                        controlId = placed.id,
                     ) {
                         s.streetViewCoverage = !s.streetViewCoverage
                     }
@@ -200,14 +201,16 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                         Icons.Filled.Toll,
                         size = 48.dp,
                         tint = if (s.vehicleProfile != VehicleProfile.CAR_VIGNETTE) interfaceAccentText else null,
+                        controlId = placed.id,
                     ) { showVehicleSheet = true }
-                    MapControlId.FUEL_SEARCH -> MapFab(Icons.Filled.LocalGasStation, size = 48.dp) {
+                    MapControlId.FUEL_SEARCH -> MapFab(Icons.Filled.LocalGasStation, size = 48.dp, controlId = placed.id) {
                         model.search(kt("gas stations", "čerpací stanice"), kt("Fuel", "Benzínky"))
                     }
                     MapControlId.MEASURE -> MapFab(
                         Icons.Filled.Straighten,
                         size = 48.dp,
                         tint = if (model.measurement != null) interfaceAccentText else null,
+                        controlId = placed.id,
                     ) {
                         if (model.measurement != null) {
                             model.measurement = null
@@ -222,76 +225,27 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                         Icons.Filled.Speed,
                         size = 48.dp,
                         tint = if (s.mapSpeedCameras) interfaceAccentText else null,
+                        controlId = placed.id,
                     ) { s.mapSpeedCameras = !s.mapSpeedCameras }
                     MapControlId.SATELLITE -> MapFab(
                         Icons.Filled.SatelliteAlt,
                         size = 48.dp,
                         tint = if (s.satellite) interfaceAccentText else null,
+                        controlId = placed.id,
                     ) { s.satellite = !s.satellite }
                     MapControlId.NIGHT_MAP -> {
                         val isDarkNow = s.mapStyleMode == MapStyleMode.DARK || (s.mapStyleMode != MapStyleMode.LIGHT && dark)
                         MapFab(
-                            if (isDarkNow) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                            MapControlIcons.nightMapIcon(isDarkNow),
                             size = 48.dp,
+                            controlId = placed.id,
+                            preserveIcon = true,
                         ) {
                             s.mapStyleMode = if (isDarkNow) MapStyleMode.LIGHT else MapStyleMode.DARK
                         }
                     }
                     MapControlId.MY_LOCATION -> LocateButton(model, enabled = idle)
                     else -> Unit
-                }
-            }
-        }
-        if (s.streetViewCoverage && idle && !s.noGoogle) {
-            Row(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 122.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    Modifier
-                        .shadow(6.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(interfaceAccent.copy(alpha = 0.95f))
-                        .tap { s.streetViewCoverage = false }
-                        .padding(horizontal = 13.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(Icons.Filled.Streetview, null, tint = interfaceOnAccent, modifier = Modifier.size(16.dp))
-                    Text(
-                        kt("Street View", "Street View"),
-                        color = interfaceOnAccent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Icon(Icons.Filled.Close, kt("Turn off", "Vypnout"), tint = interfaceOnAccent.copy(alpha = 0.9f), modifier = Modifier.size(15.dp))
-                }
-                Row(
-                    Modifier
-                        .shadow(6.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(if (model.hideMapPois) interfaceAccent else interfaceSheet.copy(alpha = 0.95f))
-                        .tap { model.hideMapPois = !model.hideMapPois }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Icon(
-                        if (model.hideMapPois) Icons.Filled.VisibilityOff else Icons.Filled.Place,
-                        null,
-                        tint = if (model.hideMapPois) interfaceOnAccent else interfaceAccentText,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        if (model.hideMapPois) kt("Icons off", "Ikonky skryty") else kt("Hide icons", "Skrýt ikonky"),
-                        color = if (model.hideMapPois) interfaceOnAccent else primaryText,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
                 }
             }
         }
@@ -336,9 +290,11 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                         val shown = checkNotNull(frame.place)
                         key(shown.id) {
                             val peekContent = detent == SheetDetent.PEEK
-                            var showBody by remember { mutableStateOf(!peekContent) }
-                            LaunchedEffect(peekContent) {
-                                if (peekContent) {
+                            var dragFraction by remember { mutableFloatStateOf(if (peekContent) 0f else 1f) }
+                            val revealing = !peekContent || dragFraction > 0.02f
+                            var showBody by remember { mutableStateOf(revealing) }
+                            LaunchedEffect(revealing) {
+                                if (!revealing) {
                                     delay((MAP_CARD_MOTION_MS + 40L).coerceAtLeast(180L))
                                     showBody = false
                                 } else {
@@ -350,6 +306,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                 animationSpec = tween(if (reducedMotion) 0 else MAP_CARD_MOTION_MS, easing = FastOutSlowInEasing),
                                 label = "placePeek",
                             )
+                            val livePeekProgress = (peekProgress * (1f - dragFraction)).coerceIn(0f, 1f)
                             Box {
                                 val extraTop = when (s.placeActionBarStyle) {
                                     PlaceActionBarStyle.BOLD_TOP -> 40f
@@ -368,40 +325,50 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                     else -> 434f + extraTop
                                 }
                                 val placeHalf = (targetCardDp / full.value.coerceAtLeast(1f)).coerceIn(0.36f, 0.56f)
-                                BottomSheet(detent, { if (active) model.detent = it }, full, placePeekHeight, opaque = true,
+                                BottomSheet(detent, { if (active) { model.detent = it; model.nudgeCameraForSheetDetent(it) } }, full, placePeekHeight, opaque = true,
                                     halfFraction = placeHalf,
-                                    dismissOnDragFromExpanded = false, detentAnimationMillis = MAP_CARD_MOTION_MS, stablePeekContent = true, acceptsInput = active, onDismiss = { if (active) model.closePlace() },
+                                    dismissOnDragFromExpanded = false, detentAnimationMillis = MAP_CARD_MOTION_MS, stablePeekContent = true, acceptsInput = active,
+                                    onDragFraction = { dragFraction = it },
+                                    onDismiss = { if (active) model.closePlace() },
                                     floatingAbove = if (active && detent != SheetDetent.FULL &&
-                                        (model.placeIndoorPlan?.first == shown.id ||
+                                        (model.wazeInfo != null ||
+                                            model.placeIndoorPlan?.first == shown.id ||
                                             (s.placeShowFlyover && s.standardMap && s.activeMapboxToken != null && !s.satellite && CityBoundaryLookup.isGeographicCandidate(shown)))) {
                                         {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                if (model.placeIndoorPlan?.first == shown.id) {
-                                                    Row(
-                                                        Modifier
-                                                            .clip(CircleShape)
-                                                            .glass(CircleShape, solid = true)
-                                                            .tap { model.openIndoor(shown) }
-                                                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        Icon(Icons.Filled.Apartment, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
-                                                        Text(kt("Indoor floors", "Patra uvnitř"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = primaryText)
-                                                    }
-                                                }
-                                                if (s.placeShowFlyover && s.standardMap && s.activeMapboxToken != null && !s.satellite && CityBoundaryLookup.isGeographicCandidate(shown)) {
-                                                    Row(
-                                                        Modifier
-                                                            .clip(CircleShape)
-                                                            .glass(CircleShape, solid = true)
-                                                            .tap { model.startFlyover(shown) }
-                                                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        Icon(Icons.Filled.ViewInAr, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
-                                                        Text(kt("3D Flyover", "3D Flyover"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                SheetWazeOverlay(model, detent)
+                                                val showIndoor = model.placeIndoorPlan?.first == shown.id
+                                                val showFlyover = s.placeShowFlyover && s.standardMap && s.activeMapboxToken != null && !s.satellite && CityBoundaryLookup.isGeographicCandidate(shown)
+                                                if (showIndoor || showFlyover) {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        if (showIndoor) {
+                                                            Row(
+                                                                Modifier
+                                                                    .clip(CircleShape)
+                                                                    .glass(CircleShape, solid = true)
+                                                                    .tap { model.openIndoor(shown) }
+                                                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                            ) {
+                                                                Icon(Icons.Filled.Apartment, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                                                                Text(kt("Indoor floors", "Patra uvnitř"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                                                            }
+                                                        }
+                                                        if (showFlyover) {
+                                                            Row(
+                                                                Modifier
+                                                                    .clip(CircleShape)
+                                                                    .glass(CircleShape, solid = true)
+                                                                    .tap { model.startFlyover(shown) }
+                                                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                            ) {
+                                                                Icon(Icons.Filled.ViewInAr, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                                                                Text(kt("3D Flyover", "3D Flyover"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -409,28 +376,36 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                                     } else null,
                                     header = {
                                         Box(Modifier.fillMaxWidth()) {
-                                            if (!peekContent || showBody) {
+                                            if (revealing || showBody) {
                                                 Box(Modifier.graphicsLayer {
-                                                    alpha = (1f - peekProgress * 1.4f).coerceIn(0f, 1f)
+                                                    alpha = (1f - livePeekProgress * 1.4f).coerceIn(0f, 1f)
                                                 }) {
                                                     PlaceHeader(model, shown)
                                                 }
                                             }
-                                            if (peekContent || peekProgress > 0.01f) {
+                                            if (peekContent || livePeekProgress > 0.01f) {
                                                 Box(Modifier.align(Alignment.TopStart).graphicsLayer {
-                                                    alpha = ((peekProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                                                    alpha = ((livePeekProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
                                                 }) {
                                                     PlacePeek(model, shown)
                                                 }
                                             }
                                         }
                                     }, content = {
-                                        if (showBody) PlaceBody(model, shown)
+                                        if (showBody || revealing) PlaceBody(model, shown)
                                     })
                             }
                         }
                     }
-                    BrowseSheetKind.RESULTS -> BottomSheet(detent, { if (active) model.detent = it }, full, 230.dp,
+                    BrowseSheetKind.RESULTS -> BottomSheet(detent, {
+                        if (active) {
+                            model.detent = it
+                            model.nudgeCameraForSheetDetent(it)
+                        }
+                    }, full, 230.dp,
+                        floatingAbove = if (active && detent != SheetDetent.FULL && model.wazeInfo != null) {
+                            { SheetWazeOverlay(model, detent) }
+                        } else null,
                         onDismiss = { if (active) model.clearSearch() }, header = { ResultsHeader(model) }, content = { ResultsList(model, list = resultScroll) })
                     BrowseSheetKind.MAP -> Unit
                 }
@@ -439,7 +414,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
 
         if (!hasSheet || model.detent != SheetDetent.FULL) Column(
             Modifier.fillMaxWidth().statusBarsPadding().padding(top = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             SearchBar(model, onOpen = ::openSearch)
             val commuteBucket by remember {
@@ -452,33 +427,67 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
             LaunchedEffect(idle, s.quickCommuteChips, s.home?.id, s.work?.id, s.defaultMode, commuteBucket) {
                 if (idle && s.quickCommuteChips) model.refreshCommuteEtas()
             }
-            val commuteColors = AssistChipDefaults.assistChipColors(
-                containerColor = interfaceSurface.copy(alpha = 0.96f),
-                labelColor = primaryText,
-                leadingIconContentColor = interfaceAccentText,
-                trailingIconContentColor = secondaryText,
-            )
-            val placesColors = commuteColors
+            @Composable
+            fun SearchPillChip(
+                label: String,
+                icon: androidx.compose.ui.graphics.vector.ImageVector,
+                active: Boolean = false,
+                trailing: androidx.compose.ui.graphics.vector.ImageVector? = null,
+                onClick: () -> Unit,
+            ) {
+                val dark = LocalDark.current
+                Surface(
+                    onClick = onClick,
+                    shape = CircleShape,
+                    color = if (active) interfaceAccent else interfaceSheet.copy(alpha = 0.96f),
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            active -> interfaceAccent
+                            dark -> Color.White.copy(alpha = 0.14f)
+                            else -> Color.Black.copy(alpha = 0.08f)
+                        },
+                    ),
+                    shadowElevation = 6.dp,
+                    tonalElevation = 4.dp,
+                ) {
+                    Row(
+                        Modifier.padding(start = 7.dp, end = if (trailing != null) 9.dp else 12.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(if (active) interfaceOnAccent.copy(alpha = 0.18f) else interfaceAccent.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(icon, null, Modifier.size(15.dp), tint = if (active) interfaceOnAccent else interfaceAccentText)
+                        }
+                        Text(
+                            label,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) interfaceOnAccent else primaryText,
+                            maxLines = 1,
+                        )
+                        if (trailing != null) {
+                            Icon(trailing, null, Modifier.size(16.dp), tint = if (active) interfaceOnAccent else secondaryText)
+                        }
+                    }
+                }
+            }
             @Composable
             fun CommuteChips() {
                 if (!s.quickCommuteChips) return
                 s.home?.let { home ->
                     val eta = model.homeEtaSeconds?.let { " · ${Fmt.shortDuration(it)}" }.orEmpty()
-                    AssistChip(
-                        onClick = { model.openDirections(home) },
-                        label = { Text(kt("Home", "Domů") + eta, fontWeight = FontWeight.SemiBold) },
-                        leadingIcon = { Icon(Icons.Filled.Home, null, Modifier.size(16.dp)) },
-                        colors = commuteColors,
-                    )
+                    SearchPillChip(kt("Home", "Domů") + eta, Icons.Filled.Home) { model.openDirections(home) }
                 }
                 s.work?.let { work ->
                     val eta = model.workEtaSeconds?.let { " · ${Fmt.shortDuration(it)}" }.orEmpty()
-                    AssistChip(
-                        onClick = { model.openDirections(work) },
-                        label = { Text(kt("Work", "Práce") + eta, fontWeight = FontWeight.SemiBold) },
-                        leadingIcon = { Icon(Icons.Filled.Work, null, Modifier.size(16.dp)) },
-                        colors = commuteColors,
-                    )
+                    SearchPillChip(kt("Work", "Práce") + eta, Icons.Filled.Work) { model.openDirections(work) }
                 }
                 for (stop in s.favoriteStops) {
                     val stopIcon = when (app.kite.core.TransitMapStop.vehicle(stop)) {
@@ -487,63 +496,301 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                         app.kite.core.TransitLeg.Vehicle.METRO -> Icons.Filled.Subway
                         else -> Icons.Filled.DirectionsBus
                     }
-                    AssistChip(
-                        onClick = { model.openSaved(stop) },
-                        label = { Text(stop.name, fontWeight = FontWeight.SemiBold, maxLines = 1) },
-                        leadingIcon = { Icon(stopIcon, null, Modifier.size(16.dp)) },
-                        colors = commuteColors,
-                    )
+                    SearchPillChip(stop.name, stopIcon) { model.openSaved(stop) }
                 }
             }
-            if (idle && s.categoryMenu) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            @Composable
+            fun LiveTransitModeStrip() {
+                val dark = LocalDark.current
+                val activeModes = s.transitVisibleModes
+                val allModes = app.kite.core.TransitModeFilter.entries.toSet()
+                val allOn = activeModes.size == allModes.size
+                @Composable
+                fun ModeCircle(
+                    icon: androidx.compose.ui.graphics.vector.ImageVector,
+                    desc: String,
+                    active: Boolean,
+                    activeColor: Color = interfaceAccent,
+                    activeInk: Color = interfaceOnAccent,
+                    onDoubleClick: (() -> Unit)? = null,
+                    onClick: () -> Unit,
+                ) {
+                    val bg = if (active) {
+                        if (dark) activeColor.copy(alpha = 0.92f) else activeColor
+                    } else {
+                        if (dark) Color(0xFF1A2230).copy(alpha = 0.92f) else interfaceSheet.copy(alpha = 0.92f)
+                    }
+                    val fg = if (active) {
+                        activeInk
+                    } else {
+                        if (dark) Color(0xFFCBD5E1) else primaryText.copy(alpha = 0.85f)
+                    }
+                    val borderCol = if (active) {
+                        if (dark) Color.White.copy(alpha = 0.24f) else Color.Transparent
+                    } else {
+                        if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = bg,
+                        border = BorderStroke(1.dp, borderCol),
+                        shadowElevation = 5.dp,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .combinedClickable(onClick = onClick, onDoubleClick = onDoubleClick),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(icon, desc, tint = fg, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+                // Publiť-style icon-only circular mode bar: tap All to select all, tap again / double-tap to clear all.
+                ModeCircle(
+                    icon = Icons.Filled.GridView,
+                    desc = kt("All transit modes", "Všechny druhy dopravy"),
+                    active = allOn,
+                    activeColor = interfaceAccent,
+                    activeInk = interfaceOnAccent,
+                    onDoubleClick = { s.transitVisibleModes = emptySet() },
+                ) {
+                    s.transitVisibleModes = if (allOn) emptySet() else allModes
+                }
+                val modeItems = listOf(
+                    Triple(app.kite.core.TransitModeFilter.TRAIN, Icons.Filled.Train, kt("Train", "Vlak")),
+                    Triple(app.kite.core.TransitModeFilter.METRO, Icons.Filled.Subway, kt("Metro", "Metro")),
+                    Triple(app.kite.core.TransitModeFilter.TRAM, Icons.Filled.Tram, kt("Tram", "Tramvaj")),
+                    Triple(app.kite.core.TransitModeFilter.BUS, Icons.Filled.DirectionsBus, kt("Bus", "Autobus")),
+                    Triple(app.kite.core.TransitModeFilter.FERRY, Icons.Filled.DirectionsBoat, kt("Ferry", "Loď")),
+                    Triple(app.kite.core.TransitModeFilter.CABLE, Icons.Filled.Terrain, kt("Cable", "Lanovka")),
+                )
+                for ((mode, icon, label) in modeItems) {
+                    val group = if (mode == app.kite.core.TransitModeFilter.BUS) {
+                        setOf(app.kite.core.TransitModeFilter.BUS, app.kite.core.TransitModeFilter.TROLLEYBUS)
+                    } else setOf(mode)
+                    val on = mode in activeModes
+                    val modeColor = Color(
+                        app.kite.core.TransitColors.symbolColorInt(
+                            mode.name,
+                            app.kite.core.TransitLeg.Vehicle.of(mode.name),
+                            dark,
+                        )
+                    )
+                    ModeCircle(
+                        icon = icon,
+                        desc = label,
+                        active = on,
+                        activeColor = modeColor,
+                        activeInk = Color.White,
+                    ) {
+                        s.transitVisibleModes = if (on) activeModes - group else activeModes + group
+                    }
+                }
+            }
+            var liveMapZoom by remember { mutableDoubleStateOf(model.visibleCamera?.invoke()?.zoom ?: 15.0) }
+            LaunchedEffect(idle, s.liveTransitVehicles, s.transitLines) {
+                if (idle && (s.liveTransitVehicles || s.transitLines)) {
+                    while (true) {
+                        liveMapZoom = model.visibleCamera?.invoke()?.zoom ?: liveMapZoom
+                        kotlinx.coroutines.delay(350)
+                    }
+                }
+            }
+            val svBarActive = s.streetViewCoverage && idle && !s.noGoogle
+            val transitBarActive = idle && (s.liveTransitVehicles || s.transitLines)
+            if (transitBarActive) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp).horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    LiveTransitModeStrip()
+                }
+            } else if (idle && s.categoryMenu) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
                     Row(
                         Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        AssistChip({ model.placesMenuExpanded = !showCategories }, { Text(localizeLabel("Places")) },
-                            leadingIcon = { Icon(Icons.Filled.Category, null, Modifier.size(18.dp)) },
-                            trailingIcon = { Icon(if (showCategories) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null) },
-                            colors = if (showCategories) AssistChipDefaults.assistChipColors(containerColor = interfaceAccent,
-                                labelColor = interfaceOnAccent, leadingIconContentColor = interfaceOnAccent,
-                                trailingIconContentColor = interfaceOnAccent) else placesColors)
+                        SearchPillChip(
+                            label = localizeLabel("Places"),
+                            icon = Icons.Filled.Category,
+                            active = showCategories,
+                            trailing = if (showCategories) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        ) { model.placesMenuExpanded = !showCategories }
                         CommuteChips()
                     }
-                    AnimatedVisibility(
-                        visible = s.rainRadar && !showCategories && !searchOpen,
-                        enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(170)) + expandVertically(tween(180)),
-                        exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(tween(140)),
-                    ) {
-                        RadarCaption(Modifier.padding(top = 6.dp, end = 52.dp), overview = model::showRadarOverview)
-                    }
                     if (showMapbox) MapboxAttribution(Modifier.align(Alignment.End))
-                    AnimatedVisibility(showCategories,
-                        enter = androidx.compose.animation.expandVertically() + fadeIn(),
-                        exit = androidx.compose.animation.shrinkVertically() + fadeOut()) {
-                        Column(Modifier.widthIn(min = 190.dp).heightIn(max = 300.dp).clip(RoundedCornerShape(18.dp))
-                            .background(interfaceSheet).verticalScroll(rememberScrollState()).padding(vertical = 5.dp)) {
-                            for (category in Category.all) {
-                                IconRow(category.icon, category.label) {
-                                    model.placesMenuExpanded = false
-                                    model.search(category.query, localizeLabel(category.label))
+                    AnimatedVisibility(
+                        visible = showCategories,
+                        enter = expandVertically(androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) + fadeIn(tween(150)),
+                        exit = shrinkVertically(tween(150)) + fadeOut(tween(110)),
+                    ) {
+                        Column(
+                            Modifier
+                                .padding(top = 8.dp)
+                                .fillMaxWidth()
+                                .widthIn(max = 360.dp)
+                                .heightIn(max = 340.dp)
+                                .shadow(10.dp, RoundedCornerShape(24.dp))
+                                .glass(RoundedCornerShape(24.dp), solid = true)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    kt("Nearby places", "Místa v okolí"),
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = primaryText,
+                                )
+                                Box(
+                                    Modifier.size(26.dp).clip(CircleShape).background(secondaryText.copy(alpha = 0.14f))
+                                        .tap { model.placesMenuExpanded = false },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.Close, kt("Close", "Zavřít"), tint = secondaryText, modifier = Modifier.size(15.dp))
+                                }
+                            }
+                            Column(
+                                Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                for (pair in Category.all.chunked(2)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                        for (category in pair) {
+                                            Row(
+                                                Modifier
+                                                    .weight(1f)
+                                                    .glossCard(RoundedCornerShape(15.dp))
+                                                    .tap {
+                                                        model.placesMenuExpanded = false
+                                                        model.search(category.query, localizeLabel(category.label))
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Box(
+                                                    Modifier.size(28.dp).clip(RoundedCornerShape(9.dp))
+                                                        .background(interfaceAccent.copy(alpha = 0.16f)),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(category.icon, null, tint = interfaceAccentText, modifier = Modifier.size(16.dp))
+                                                }
+                                                Text(
+                                                    localizeLabel(category.label),
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = primaryText,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
                     }
                 }
             } else if (idle) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).horizontalScroll(rememberScrollState()),
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     CommuteChips()
                     Category.all.forEach { category ->
-                        AssistChip({ model.search(category.query, localizeLabel(category.label)) }, { Text(localizeLabel(category.label)) },
-                            leadingIcon = { Icon(category.icon, null, Modifier.size(16.dp)) },
-                            colors = placesColors)
+                        SearchPillChip(localizeLabel(category.label), category.icon) {
+                            model.search(category.query, localizeLabel(category.label))
+                        }
                     }
                 }
             }
-            if (showMapbox && (!idle || !s.categoryMenu))
+            if ((svBarActive || transitBarActive) && !showCategories && !searchOpen) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (svBarActive) {
+                        Surface(
+                            onClick = { s.streetViewCoverage = false },
+                            shape = CircleShape,
+                            color = interfaceAccent.copy(alpha = 0.95f),
+                            shadowElevation = 5.dp,
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(Icons.Filled.Streetview, null, tint = interfaceOnAccent, modifier = Modifier.size(15.dp))
+                                Text(
+                                    kt("Street View", "Street View"),
+                                    color = interfaceOnAccent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Icon(Icons.Filled.Close, kt("Turn off", "Vypnout"), tint = interfaceOnAccent.copy(alpha = 0.9f), modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                    if (transitBarActive && liveMapZoom < KiteMap.TRANSIT_STOPS_ZOOM) {
+                        Surface(
+                            shape = CircleShape,
+                            color = interfaceSheet.copy(alpha = 0.94f),
+                            border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.22f)),
+                            shadowElevation = 5.dp,
+                        ) {
+                            Text(
+                                kt("Zoom in to see stops", "Přibližte mapu a uvidíte zastávky"),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryText,
+                            )
+                        }
+                    }
+                    val iconsHidden = model.hideMapPois
+                    Surface(
+                        onClick = { model.toggleActiveLayerHideIcons() },
+                        shape = CircleShape,
+                        color = if (iconsHidden) interfaceAccent else interfaceSheet.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, if (iconsHidden) Color.Transparent else secondaryText.copy(alpha = 0.22f)),
+                        shadowElevation = 5.dp,
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                if (iconsHidden) Icons.Filled.VisibilityOff else Icons.Filled.Place,
+                                null,
+                                tint = if (iconsHidden) interfaceOnAccent else interfaceAccentText,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                if (iconsHidden) kt("Icons off", "Ikonky skryty") else kt("Hide icons", "Skrýt ikonky"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (iconsHidden) interfaceOnAccent else primaryText,
+                            )
+                        }
+                    }
+                }
+            }
+            if (showMapbox && (!idle || !s.categoryMenu || transitBarActive))
                 MapboxAttribution(Modifier.align(Alignment.End).padding(end = 16.dp))
             AnimatedVisibility(
                 visible = model.selected == null && model.canSearchHere && !model.searching,
@@ -557,8 +804,8 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     Text(stringResource(R.string.search_here))
                 }
             }
-            if (idle && !s.categoryMenu) AnimatedVisibility(
-                visible = s.rainRadar && !showCategories && !searchOpen,
+            AnimatedVisibility(
+                visible = idle && s.rainRadar && !showCategories && !searchOpen,
                 enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(170)) + expandVertically(tween(180)),
                 exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(tween(140)),
             ) {
@@ -654,32 +901,108 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
             Column(Modifier.fillMaxSize().background(searchBackground).systemBarsPadding().imePadding().padding(top = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val session = AssistantSettings.session
-                var ask by remember(session) { mutableStateOf(false) }
-                var submitOnOpen by remember(session) { mutableStateOf(false) }
-                if ((ask || voiceQuery != null) && session != null) {
-                    val back = { ask = false; voiceQuery = null }
-                    androidx.activity.compose.BackHandler(onBack = back)
-                    key(voiceQuery) {
-                        NearbyAssistant(model, session, voiceQuery ?: model.query, submitOnOpen || voiceQuery != null, onBack = back,
-                            onPlace = { place -> voiceQuery = null; dismiss(); model.select(place) },
-                            onOuting = { plan -> voiceQuery = null; dismiss(); model.openSavedPlan(plan) })
+                var aiMode by remember(session) { mutableStateOf(voiceQuery != null) }
+                var aiSubmitNonce by remember(session) { mutableIntStateOf(if (voiceQuery != null) 1 else 0) }
+                LaunchedEffect(voiceQuery) {
+                    val vq = voiceQuery
+                    if (vq != null && session != null) {
+                        model.query = vq
+                        aiMode = true
+                        aiSubmitNonce++
                     }
-                } else {
-                    SearchBar(model, editing = true, onOpen = {}, onBack = { keyboard?.hide(); dismiss() }, finish = finish,
-                        onAssistant = if (session != null) ({ keyboard?.hide(); submitOnOpen = false; ask = true }) else null)
-                    if (session != null && MapAssistant.suggest(model.query)) {
-                        TextButton({ keyboard?.hide(); submitOnOpen = true; ask = true }, Modifier.padding(horizontal = 16.dp)) {
-                            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(kt("Ask AI", "Zeptat se AI"))
+                }
+                androidx.activity.compose.BackHandler(enabled = aiMode) {
+                    aiMode = false
+                    voiceQuery = null
+                }
+                SearchBar(
+                    model = model,
+                    editing = true,
+                    onOpen = {},
+                    onBack = {
+                        if (aiMode) {
+                            aiMode = false
+                            voiceQuery = null
+                        } else {
+                            keyboard?.hide()
+                            dismiss()
+                        }
+                    },
+                    finish = finish,
+                    aiActive = aiMode && session != null,
+                    onSubmitOverride = if (aiMode && session != null) ({
+                        if (model.query.isNotBlank()) {
+                            keyboard?.hide()
+                            aiSubmitNonce++
+                        }
+                    }) else null,
+                    onAssistant = if (session != null) ({
+                        aiMode = !aiMode
+                        if (!aiMode) voiceQuery = null
+                    }) else null,
+                )
+                AnimatedVisibility(
+                    visible = session != null && !aiMode && MapAssistant.suggest(model.query),
+                    enter = fadeIn(tween(150)) + expandVertically(tween(170)),
+                    exit = fadeOut(tween(110)) + shrinkVertically(tween(130)),
+                ) {
+                    Surface(
+                        onClick = {
+                            keyboard?.hide()
+                            aiMode = true
+                            aiSubmitNonce++
+                        },
+                        shape = CircleShape,
+                        color = interfaceAccent.copy(alpha = 0.13f),
+                        border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.30f)),
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(16.dp), tint = interfaceAccentText)
+                            Text(kt("Ask AI about this", "Zeptat se AI na tento dotaz"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = interfaceAccentText)
                         }
                     }
-                    SuggestionsPanel(model, Modifier.weight(1f), done = finish)
+                }
+                AnimatedContent(
+                    targetState = aiMode && session != null,
+                    modifier = Modifier.weight(1f),
+                    transitionSpec = {
+                        if (AppSettings.reducedMotion) EnterTransition.None togetherWith ExitTransition.None
+                        else (fadeIn(tween(190)) + slideInVertically(tween(210)) { it / 14 }) togetherWith
+                            fadeOut(tween(120))
+                    },
+                    label = "search-ai-mode",
+                ) { showingAi ->
+                    if (showingAi && session != null) {
+                        InlineSearchAiPanel(
+                            model = model,
+                            session = session,
+                            query = model.query,
+                            submitNonce = aiSubmitNonce,
+                            onQueryChange = { q -> model.query = q },
+                            onPlace = { place ->
+                                voiceQuery = null
+                                dismiss()
+                                model.select(place)
+                            },
+                            onOpenOutingSheet = { prompt ->
+                                voiceQuery = null
+                                dismiss()
+                                model.openOutingPlanner(prompt, autoSubmit = prompt.isNotBlank())
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        SuggestionsPanel(model, Modifier.fillMaxSize(), done = finish)
+                    }
                 }
             }
         }
     }
-    if (nearbyDepartures) NearbyDepartures(model) { nearbyDepartures = false }
     if (horizonOpen && s.horizonPeaksEnabled && s.horizonPeaksLayer) HorizonView(model, horizon) { horizonOpen = false }
     LaunchedEffect(s.horizonPeaksEnabled, s.horizonPeaksLayer) {
         if (!s.horizonPeaksEnabled || !s.horizonPeaksLayer) horizonOpen = false
@@ -694,8 +1017,9 @@ private fun LocateButton(model: AppModel, enabled: Boolean = true) {
     var menu by remember { mutableStateOf(false) }
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box {
+        val shape = mapControlButtonShape()
         Box(
-            Modifier.size(48.dp).glass(CircleShape, solid = true).combinedClickable(
+            Modifier.size(48.dp).glass(shape, solid = true).combinedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true, color = interfaceAccent),
                 enabled = enabled,
@@ -704,7 +1028,7 @@ private fun LocateButton(model: AppModel, enabled: Boolean = true) {
             ),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Filled.MyLocation, "Centre on me", tint = mapControlTint, modifier = Modifier.size(23.dp))
+            Icon(MapControlIcons.iconFor(MapControlId.MY_LOCATION), "Centre on me", tint = mapControlIconTint(MapControlId.MY_LOCATION), modifier = Modifier.size(23.dp))
         }
         DropdownMenu(menu, { menu = false }) {
             model.userLatLng?.let { u ->
@@ -725,6 +1049,8 @@ private fun SearchBar(
     model: AppModel, onOpen: () -> Unit, editing: Boolean = false,
     onBack: () -> Unit = model::backFromSearch, finish: () -> Unit = {},
     onAssistant: (() -> Unit)? = null,
+    aiActive: Boolean = false,
+    onSubmitOverride: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val requester = remember { FocusRequester() }
@@ -739,67 +1065,123 @@ private fun SearchBar(
     val voice = rememberDictation({ finish(); model.search(it) }) {
         model.notice = kt("Voice input is unavailable on this phone.", "Hlasové zadávání není v tomto telefonu dostupné.")
     }
-    Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(54.dp).glass(CircleShape, solid = true).padding(start = 12.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (editing || model.results.isNotEmpty() || model.selected != null) {
-            Box(Modifier.size(44.dp).clip(CircleShape).tap(onBack), contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"), tint = primaryText, modifier = Modifier.size(26.dp))
-            }
-        } else {
-            Icon(Icons.Filled.Search, voicePrompt, tint = secondaryText, modifier = Modifier.tap(onOpen).padding(start = 8.dp).size(24.dp))
-        }
-        if (editing) {
-            BasicTextField(model.query, { q -> model.query = q; model.typed(q) },
-                Modifier.weight(1f).focusRequester(requester),
-                singleLine = true,
-                textStyle = TextStyle(fontSize = 19.sp, fontWeight = FontWeight.Medium, color = primaryText, fontFamily = LocalAppFont.current),
-                cursorBrush = SolidColor(mapControlTint),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { if (model.query.isNotBlank()) { finish(); model.search() } }),
-                decorationBox = { field ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (model.query.isEmpty()) Text(voicePrompt, fontSize = 19.sp, fontWeight = FontWeight.Medium, color = secondaryText)
-                        field()
-                    }
-                })
-        } else {
-            Box(Modifier.weight(1f).fillMaxHeight().tap(onOpen), contentAlignment = Alignment.CenterStart) {
-                Text(model.query.ifEmpty { voicePrompt }, fontSize = 19.sp, fontWeight = FontWeight.Medium,
-                    color = if (model.query.isEmpty()) secondaryText else primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (editing && model.query.isNotEmpty()) {
-            Box(Modifier.size(40.dp).clip(CircleShape).tap {
-                model.query = ""
-                model.typed("")
-                if (model.results.isNotEmpty() || model.selected != null) model.clearSearch()
-            }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Close, localizeLabel("Clear search"), tint = secondaryText, modifier = Modifier.size(20.dp))
-            }
-        }
-        if (editing && onAssistant != null) AssistantChip(onAssistant)
-        if (!editing && AssistantSettings.session != null && model.query.isEmpty() && model.results.isEmpty() && model.selected == null) {
-            Box(Modifier.size(40.dp).clip(CircleShape).tap { model.voiceAssistantOpen = true }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.AutoAwesome, kt("Talk to Kite AI", "Mluvit s AI"), tint = interfaceAccentText, modifier = Modifier.size(20.dp))
-            }
-        }
-        when {
-            editing && model.query.isNotBlank() -> IconButton({ finish(); model.search() }) {
-                Icon(Icons.Filled.Search, kt("Search for ${model.query}", "Hledat ${model.query}"), tint = mapControlTint)
-            }
-            !editing && (model.query.isNotEmpty() || model.results.isNotEmpty() || model.selected != null) -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (model.searching) {
-                        CircularProgressIndicator(Modifier.padding(end = 4.dp).size(18.dp), strokeWidth = 2.5.dp, color = interfaceAccentText)
-                    }
-                    Box(Modifier.size(44.dp).clip(CircleShape).tap { model.clearSearch() }, contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Close, localizeLabel("Clear search"), tint = primaryText, modifier = Modifier.size(22.dp))
-                    }
+    val dark = LocalDark.current
+    val pillShape = RoundedCornerShape(28.dp)
+    Surface(
+        modifier = Modifier
+            .padding(horizontal = 14.dp)
+            .fillMaxWidth()
+            .height(56.dp)
+            .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)),
+        shape = pillShape,
+        color = if (editing) interfaceSurface else interfaceSheet.copy(alpha = 0.96f),
+        border = androidx.compose.foundation.BorderStroke(
+            width = if (editing) 1.4.dp else 1.dp,
+            color = if (editing) interfaceAccent.copy(alpha = 0.55f)
+            else if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
+        ),
+        shadowElevation = if (editing) 3.dp else 9.dp,
+        tonalElevation = if (editing) 2.dp else 6.dp,
+    ) {
+        Row(
+            Modifier.fillMaxSize().padding(start = 8.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (editing || model.results.isNotEmpty() || model.selected != null) {
+                Box(
+                    Modifier.size(42.dp).clip(CircleShape).background(interfaceGround.copy(alpha = 0.65f)).tap(onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"), tint = primaryText, modifier = Modifier.size(22.dp))
+                }
+            } else {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(interfaceAccent.copy(alpha = 0.14f))
+                        .tap(onOpen),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Search, voicePrompt, tint = interfaceAccentText, modifier = Modifier.size(21.dp))
                 }
             }
-            model.searching -> CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 3.dp, color = interfaceAccentText)
-            else -> Box(Modifier.size(48.dp).clip(CircleShape).tap { voice() }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Mic, localizeLabel("Search by voice"), tint = primaryText, modifier = Modifier.size(24.dp))
+            if (editing) {
+                BasicTextField(model.query, { q -> model.query = q; model.typed(q) },
+                    Modifier.weight(1f).focusRequester(requester),
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Medium, color = primaryText, fontFamily = LocalAppFont.current),
+                    cursorBrush = SolidColor(interfaceAccent),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        if (onSubmitOverride != null) onSubmitOverride()
+                        else if (model.query.isNotBlank()) { finish(); model.search() }
+                    }),
+                    decorationBox = { field ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (model.query.isEmpty()) Text(
+                                if (aiActive) kt("Ask AI or describe a trip…", "Zeptej se AI nebo popiš výlet…") else voicePrompt,
+                                fontSize = 18.sp, fontWeight = FontWeight.Medium, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            field()
+                        }
+                    })
+            } else {
+                Box(Modifier.weight(1f).fillMaxHeight().tap(onOpen), contentAlignment = Alignment.CenterStart) {
+                    Text(model.query.ifEmpty { voicePrompt }, fontSize = 18.sp, fontWeight = FontWeight.Medium,
+                        color = if (model.query.isEmpty()) secondaryText else primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (editing && model.query.isNotEmpty()) {
+                Box(Modifier.size(36.dp).clip(CircleShape).background(interfaceGround).tap {
+                    model.query = ""
+                    model.typed("")
+                    if (model.results.isNotEmpty() || model.selected != null) model.clearSearch()
+                }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Close, localizeLabel("Clear search"), tint = secondaryText, modifier = Modifier.size(18.dp))
+                }
+            }
+            if (editing && onAssistant != null) AssistantChip(onAssistant, active = aiActive)
+            if (!editing && AssistantSettings.session != null && model.query.isEmpty() && model.results.isEmpty() && model.selected == null) {
+                Box(
+                    Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(interfaceAccent.copy(alpha = 0.14f))
+                        .tap { model.voiceAssistantOpen = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, kt("Talk to Kite AI", "Mluvit s AI"), tint = interfaceAccentText, modifier = Modifier.size(19.dp))
+                }
+            }
+            when {
+                editing && model.query.isNotBlank() -> Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(interfaceAccent).tap {
+                        if (onSubmitOverride != null) onSubmitOverride()
+                        else { finish(); model.search() }
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(if (aiActive) Icons.Filled.AutoAwesome else Icons.Filled.Search, kt("Search for ${model.query}", "Hledat ${model.query}"), tint = interfaceOnAccent, modifier = Modifier.size(20.dp))
+                }
+                !editing && (model.query.isNotEmpty() || model.results.isNotEmpty() || model.selected != null) -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (model.searching) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.5.dp, color = interfaceAccentText)
+                        }
+                        Box(Modifier.size(38.dp).clip(CircleShape).background(interfaceSurface).tap { model.clearSearch() }, contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Close, localizeLabel("Clear search"), tint = primaryText, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+                model.searching -> CircularProgressIndicator(Modifier.padding(10.dp).size(22.dp), strokeWidth = 2.8.dp, color = interfaceAccentText)
+                else -> Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(interfaceSurface).tap { voice() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Mic, localizeLabel("Search by voice"), tint = primaryText, modifier = Modifier.size(20.dp))
+                }
             }
         }
     }
@@ -848,21 +1230,45 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
             if (scrolling) keyboard?.hide()
         }
     }
-    Column(modifier.fillMaxWidth().background(interfaceGround)
-        .verticalScroll(scroll).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (s.noGoogle) Text(localizeLabel("OpenStreetMap search"), color = primaryText, modifier = Modifier.padding(vertical = 10.dp))
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(interfaceGround)
+            .verticalScroll(scroll)
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (s.noGoogle) Text(localizeLabel("OpenStreetMap search"), color = primaryText, modifier = Modifier.padding(vertical = 8.dp))
             else {
                 for (src in SearchSource.entries) {
-                    FilterChip(
-                        selected = s.searchSource == src,
+                    val active = s.searchSource == src
+                    Surface(
                         onClick = { model.setSearchSource(src) },
-                        label = { Text(src.displayName, maxLines = 1) },
-                    )
+                        shape = CircleShape,
+                        color = if (active) interfaceAccent else interfaceSurface,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (active) interfaceAccent else secondaryText.copy(alpha = 0.16f),
+                        ),
+                    ) {
+                        Text(
+                            src.displayName,
+                            fontSize = 13.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) interfaceOnAccent else primaryText,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                        )
+                    }
                 }
             }
-            AssistChip(
+            Surface(
                 onClick = {
                     val text = clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
                     if (!text.isNullOrBlank()) {
@@ -870,83 +1276,189 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                         model.openLink(text)
                     } else android.widget.Toast.makeText(ctx, kt("No link in clipboard", "Ve schránce není odkaz"), android.widget.Toast.LENGTH_SHORT).show()
                 },
-                label = { Text(kt("Paste link", "Vložit odkaz")) },
-                leadingIcon = { Icon(Icons.Filled.Link, null, Modifier.size(18.dp)) },
-            )
+                shape = CircleShape,
+                color = interfaceSurface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.16f)),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Link, null, Modifier.size(15.dp), tint = interfaceAccentText)
+                    Text(kt("Paste link", "Vložit odkaz"), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = primaryText)
+                }
+            }
         }
         val sug = model.suggestions
-        if (model.query.isNotBlank()) {
-            IconRow(Icons.Filled.Search, "Search for “${model.query.trim()}”") { done(); model.search() }
-        }
-        if (model.query.isEmpty() && (s.osmOnlySearch || s.noGoogle)) {
-            val osmCategories = listOf(
-                Category(kt("Drinking water", "Pitná voda"), Icons.Filled.WaterDrop, "Drinking water"),
-                Category(kt("Public toilets", "Veřejné WC"), Icons.Filled.Wc, "Public toilets"),
-                Category(kt("Parking", "Parkoviště"), Icons.Filled.LocalParking, "Parking"),
-                Category(kt("Bike parking", "Stojany na kola"), Icons.Filled.PedalBike, "Bicycle parking"),
-                Category(kt("Viewpoint", "Vyhlídka"), Icons.Filled.Landscape, "Viewpoint"),
-                Category(kt("Bench", "Lavička"), Icons.Filled.Weekend, "Bench"),
-            )
-            CategoryTileGrid(osmCategories, columns = 3, modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) { c ->
-                done()
-                model.search(c.query, title = c.label)
-            }
-        } else if (model.query.isNotEmpty() && !(sug.places.isEmpty() && sug.queries.isEmpty())) {
-            sug.places.take(6).forEach { p ->
-                IconRow(Icons.Filled.Place, p.name, p.address, p.distanceMeters?.let { Fmt.distance(it) }, height = 54.dp) { done(); model.openSuggestion(p) }
-            }
-            sug.queries.take(5).forEach { q -> IconRow(Icons.Filled.Search, q) { done(); model.search(q) } }
-        } else {
-            Shortcuts(model, done)
-            if (s.recentPlaces.isNotEmpty() || s.recents.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 14.dp, bottom = 4.dp)) {
-                    Text(localizeLabel("Recent"), fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = secondaryText, modifier = Modifier.weight(1f))
-                    Text(localizeLabel("Clear"), fontSize = KType.subheadline, color = interfaceAccentText, modifier = Modifier.tap { s.recents = emptyList(); s.recentPlaces = emptyList() })
+        val hasQuery = model.query.isNotBlank()
+        androidx.compose.animation.AnimatedContent(
+            targetState = when {
+                model.query.isEmpty() && (s.osmOnlySearch || s.noGoogle) -> 0
+                hasQuery && (sug.places.isNotEmpty() || sug.queries.isNotEmpty()) -> 1
+                hasQuery -> 2
+                else -> 3
+            },
+            transitionSpec = {
+                if (AppSettings.reducedMotion) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                else (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(170)) +
+                    androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(190)) { it / 16 }) togetherWith
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(110))
+            },
+            label = "search-body",
+        ) { mode ->
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (hasQuery) {
+                    Surface(
+                        color = interfaceAccent.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(18.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.25f)),
+                        onClick = { done(); model.search() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                Modifier.size(32.dp).clip(CircleShape).background(interfaceAccent),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Search, null, Modifier.size(17.dp), tint = interfaceOnAccent)
+                            }
+                            Text(
+                                kt("Search for “${model.query.trim()}”", "Hledat „${model.query.trim()}“"),
+                                fontWeight = FontWeight.Bold,
+                                color = interfaceAccentText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
-                val shown = s.recentPlaces.take(5)
-                shown.forEach { p -> key(p.id) {
-                    var menu by remember(p.id) { mutableStateOf(false) }
-                    val remove = {
-                        s.recentPlaces = s.recentPlaces.filter { it.id != p.id }
-                        s.recents = s.recents.filterNot { it == p.name }
+                when (mode) {
+                    0 -> {
+                        val osmCategories = listOf(
+                            Category(kt("Drinking water", "Pitná voda"), Icons.Filled.WaterDrop, "Drinking water"),
+                            Category(kt("Public toilets", "Veřejné WC"), Icons.Filled.Wc, "Public toilets"),
+                            Category(kt("Parking", "Parkoviště"), Icons.Filled.LocalParking, "Parking"),
+                            Category(kt("Bike parking", "Stojany na kola"), Icons.Filled.PedalBike, "Bicycle parking"),
+                            Category(kt("Viewpoint", "Vyhlídka"), Icons.Filled.Landscape, "Viewpoint"),
+                            Category(kt("Bench", "Lavička"), Icons.Filled.Weekend, "Bench"),
+                        )
+                        CategoryTileGrid(osmCategories, columns = 3, modifier = Modifier.padding(vertical = 4.dp)) { c ->
+                            done()
+                            model.search(c.query, title = c.label)
+                        }
                     }
-                    val save = { if (!s.isSaved(p)) s.savePlace(p, emptySet()) }
-                    RecentSwipe(remove, onSave = save.takeUnless { s.isSaved(p) }) {
-                        Box {
-                            IconRow(Icons.Filled.Schedule, p.name, p.address ?: p.category,
-                                model.userLatLng?.let { Fmt.distance(it.distanceTo(p.location)) },
-                                onLongClick = { menu = true }) { done(); model.openSuggestion(p) }
-                            DropdownMenu(menu, { menu = false }) {
-                                if (!s.isSaved(p)) DropdownMenuItem(text = { Text(localizeLabel("Save place")) },
-                                    leadingIcon = { Icon(Icons.Filled.BookmarkAdd, null) }, onClick = { menu = false; save() })
-                                DropdownMenuItem(text = { Text(localizeLabel("Remove from recents")) }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                                    onClick = { menu = false; remove() })
+                    1 -> {
+                        if (sug.places.isNotEmpty()) {
+                            Surface(
+                                color = interfaceSurface,
+                                shape = RoundedCornerShape(22.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.10f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column {
+                                    sug.places.take(6).forEachIndexed { idx, p ->
+                                        if (idx > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = secondaryText.copy(alpha = 0.12f))
+                                        IconRow(Icons.Filled.Place, p.name, p.address, p.distanceMeters?.let { Fmt.distance(it) }, height = 56.dp) {
+                                            done(); model.openSuggestion(p)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (sug.queries.isNotEmpty()) {
+                            Surface(
+                                color = interfaceSurface,
+                                shape = RoundedCornerShape(22.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.10f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column {
+                                    sug.queries.take(5).forEachIndexed { idx, q ->
+                                        if (idx > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = secondaryText.copy(alpha = 0.12f))
+                                        IconRow(Icons.Filled.Search, q) { done(); model.search(q) }
+                                    }
+                                }
                             }
                         }
                     }
-                } }
-                s.recents.filter { q -> shown.none { it.name == q } }.take(6).forEach { q -> key(q) {
-                    var menu by remember(q) { mutableStateOf(false) }
-                    val remove = { s.recents = s.recents.filter { it != q } }
-                    RecentSwipe(remove) {
-                        Box {
-                            IconRow(Icons.Filled.Search, q, onLongClick = { menu = true }) { done(); model.search(q) }
-                            DropdownMenu(menu, { menu = false }) {
-                                DropdownMenuItem(text = { Text(localizeLabel("Remove from recents")) }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                                    onClick = { menu = false; remove() })
+                    2 -> {
+                        // Typing with no local suggestions yet; primary search card above handles submission.
+                    }
+                    else -> {
+                        Shortcuts(model, done)
+                        if (s.recentPlaces.isNotEmpty() || s.recents.isNotEmpty()) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(localizeLabel("Recent"), fontSize = KType.subheadline, fontWeight = FontWeight.Bold, color = secondaryText, modifier = Modifier.weight(1f))
+                                Text(localizeLabel("Clear"), fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = interfaceAccentText,
+                                    modifier = Modifier.clip(CircleShape).tap { s.recents = emptyList(); s.recentPlaces = emptyList() }.padding(horizontal = 8.dp, vertical = 4.dp))
+                            }
+                            Surface(
+                                color = interfaceSurface,
+                                shape = RoundedCornerShape(22.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.10f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column {
+                                    val shown = s.recentPlaces.take(5)
+                                    val recentQueries = s.recents.filter { q -> shown.none { it.name == q } }.take(6)
+                                    shown.forEachIndexed { idx, p ->
+                                        if (idx > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = secondaryText.copy(alpha = 0.12f))
+                                        key(p.id) {
+                                            var menu by remember(p.id) { mutableStateOf(false) }
+                                            val remove = {
+                                                s.recentPlaces = s.recentPlaces.filter { it.id != p.id }
+                                                s.recents = s.recents.filterNot { it == p.name }
+                                            }
+                                            val save = { if (!s.isSaved(p)) s.savePlace(p, emptySet()) }
+                                            RecentSwipe(remove, onSave = save.takeUnless { s.isSaved(p) }) {
+                                                Box(Modifier.background(interfaceSurface)) {
+                                                    IconRow(Icons.Filled.Schedule, p.name, p.address ?: p.category,
+                                                        model.userLatLng?.let { Fmt.distance(it.distanceTo(p.location)) },
+                                                        onLongClick = { menu = true }) { done(); model.openSuggestion(p) }
+                                                    DropdownMenu(menu, { menu = false }) {
+                                                        if (!s.isSaved(p)) DropdownMenuItem(text = { Text(localizeLabel("Save place")) },
+                                                            leadingIcon = { Icon(Icons.Filled.BookmarkAdd, null) }, onClick = { menu = false; save() })
+                                                        DropdownMenuItem(text = { Text(localizeLabel("Remove from recents")) }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                                            onClick = { menu = false; remove() })
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    recentQueries.forEachIndexed { idx, q ->
+                                        if (shown.isNotEmpty() || idx > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = secondaryText.copy(alpha = 0.12f))
+                                        key(q) {
+                                            var menu by remember(q) { mutableStateOf(false) }
+                                            val remove = { s.recents = s.recents.filter { it != q } }
+                                            RecentSwipe(remove) {
+                                                Box(Modifier.background(interfaceSurface)) {
+                                                    IconRow(Icons.Filled.Search, q, onLongClick = { menu = true }) { done(); model.search(q) }
+                                                    DropdownMenu(menu, { menu = false }) {
+                                                        DropdownMenuItem(text = { Text(localizeLabel("Remove from recents")) }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                                            onClick = { menu = false; remove() })
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
+                        Text(localizeLabel("Nearby"), fontSize = KType.subheadline, fontWeight = FontWeight.Bold, color = secondaryText,
+                            modifier = Modifier.padding(horizontal = 6.dp).padding(top = 6.dp))
+                        CategoryTileGrid(Category.all, columns = 3) { c ->
+                            done()
+                            model.search(c.query, title = c.label)
+                        }
+                        Spacer(Modifier.height(72.dp))
                     }
-                } }
+                }
             }
-            // Recents first, like every maps app: most searches are for somewhere you've been.
-            Text(localizeLabel("Nearby"), fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = secondaryText,
-                modifier = Modifier.padding(horizontal = 18.dp).padding(top = 14.dp, bottom = 8.dp))
-            CategoryTileGrid(Category.all, columns = 3, modifier = Modifier.padding(horizontal = 6.dp)) { c ->
-                done()
-                model.search(c.query, title = c.label)
-            }
-            Spacer(Modifier.height(72.dp))
         }
     }
 }

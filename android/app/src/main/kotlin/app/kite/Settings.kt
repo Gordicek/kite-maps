@@ -148,10 +148,11 @@ enum class MapPoiDensity(
     val dotMaxZoom: Double,
     val iconPadding: Double,
     val osmMinZoom: Double,
+    val overlapZoom: Double,
 ) {
-    LESS("Sparse", "Méně míst", 14.2, 15.8, 14.0, 15.5, 9.0, 14.5),
-    BALANCED("Balanced", "Vyvážená", 12.9, 14.5, 12.5, 14.5, 5.5, 12.0),
-    MORE("Dense (all)", "Vše (hustá)", 12.5, 13.85, 12.0, 14.2, 2.0, 11.6);
+    LESS("Sparse", "Úsporná", 14.0, 15.5, 13.0, 24.0, 5.0, 14.5, 18.0),
+    BALANCED("Balanced", "Vyvážená", 13.0, 14.5, 12.0, 24.0, 2.5, 13.0, 17.5),
+    MORE("Smart", "Chytrá", 12.5, 14.0, 11.5, 24.0, 1.5, 12.5, 17.0);
 
     val displayName: String get() = kt(en, cs)
 }
@@ -208,7 +209,7 @@ enum class SearchSource(val en: String, val cs: String) {
 }
 
 enum class MapPlacesSource(val en: String, val cs: String) {
-    BOTH("Both", "Obojí"),
+    BOTH("Smart (Google + OSM)", "Chytré (Google + OSM)"),
     GOOGLE("Google Maps", "Google Maps"),
     OPENSTREETMAP("OpenStreetMap", "OpenStreetMap"),
     OFF("Off", "Vypnuto");
@@ -216,21 +217,60 @@ enum class MapPlacesSource(val en: String, val cs: String) {
     val label: String get() = kt(en, cs)
 }
 
-enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark"), SUN("Sunrise & sunset") }
+enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark"), BLACK("Pure black"), SUN("Sunrise & sunset") }
 
 enum class InterfacePalette(val label: Int) {
-    KITE(R.string.palette_kite), EXPRESSIVE(R.string.palette_expressive);
+    KITE(R.string.palette_kite),
+    GLOSSY(R.string.palette_kite),
+    EXPRESSIVE(R.string.palette_expressive);
+
+    val displayName: String
+        get() = when (this) {
+            KITE -> kt("Classic Kite", "Klasický Kite")
+            GLOSSY -> kt("Glossy", "Glossy")
+            EXPRESSIVE -> kt("Material 3 Expressive", "Material 3 Expressive")
+        }
+
+    val subtitle: String
+        get() = when (this) {
+            KITE -> kt("Original crisp Kite blue & clean surfaces", "Původní čistý modrý vzhled Kite")
+            GLOSSY -> kt("Obsidian glass depth, warm copper shine", "Obsidian sklo, lesk a měděný akcent")
+            EXPRESSIVE -> kt("Google Material You dynamic tonal containers", "Autentický Google Material 3 s dynamickými tóny")
+        }
 
     companion object {
         val available: List<InterfacePalette>
-            get() = if (android.os.Build.VERSION.SDK_INT >= 31) entries else listOf(KITE)
+            get() = entries
 
-        fun fromPreference(value: String?): InterfacePalette =
-            if (value == "WALLPAPER" || value == EXPRESSIVE.name) EXPRESSIVE else KITE
+        fun fromPreference(value: String?): InterfacePalette = when (value) {
+            "WALLPAPER", EXPRESSIVE.name -> EXPRESSIVE
+            GLOSSY.name -> GLOSSY
+            else -> KITE
+        }
     }
 }
 enum class SettingsIconColors(val label: String) {
     AUTOMATIC("Follow appearance"), COLORFUL("Colorful"), ACCENT("Control accent"), MONOCHROME("Monochrome")
+}
+
+enum class MapControlIconStyle(val en: String, val cs: String, val shortEn: String, val shortCs: String) {
+    AUTO("Follow theme", "Podle vzhledu", "Theme", "Vzhled"),
+    COLORFUL("Colorful", "Barevné", "Color", "Barvy"),
+    ACCENT("Accent color", "Barva akcentu", "Accent", "Akcent"),
+    MONOCHROME("Monochrome", "Jednobarevné", "Mono", "Mono");
+
+    val label: String get() = kt(en, cs)
+    val shortLabel: String get() = kt(shortEn, shortCs)
+}
+
+/** Bespoke icon sets for the floating map-control buttons. */
+enum class MapControlIconPack(val en: String, val cs: String, val shortEn: String, val shortCs: String) {
+    CLASSIC("Classic", "Klasické", "Classic", "Klasik"),
+    MODERN("Modern sleek", "Moderní", "Modern", "Moderní"),
+    DUOTONE("Duotone", "Duotone", "Duotone", "Duotone");
+
+    val label: String get() = kt(en, cs)
+    val shortLabel: String get() = kt(shortEn, shortCs)
 }
 enum class UnitsMode(val label: String) {
     AUTO("Automatic"), METRIC("Kilometers"), IMPERIAL("Miles and feet"), YARDS("Miles and yards (UK)")
@@ -402,6 +442,14 @@ object AppSettings {
         { p -> AppFont.entries.firstOrNull { it.name == p.getString("appFont", null) } ?: AppFont.ROUNDED },
         { e, v -> e.putString("appFont", v.name) })
     var advancedLayersSheet by bool("advancedLayersSheet", false)
+    var layersGridView by bool("layersGridViewDefault", true)
+    var showPlanningTab by bool("showPlanningTab", false)
+    var mapControlIconStyle: MapControlIconStyle by Pref("mapControlIconStyle", { p ->
+        MapControlIconStyle.entries.firstOrNull { it.name == p.getString("mapControlIconStyle", null) } ?: MapControlIconStyle.AUTO
+    }, { e, v -> e.putString("mapControlIconStyle", v.name) })
+    var mapControlIconPack: MapControlIconPack by Pref("mapControlIconPack", { p ->
+        MapControlIconPack.entries.firstOrNull { it.name == p.getString("mapControlIconPack", null) } ?: MapControlIconPack.CLASSIC
+    }, { e, v -> e.putString("mapControlIconPack", v.name) })
     var guidanceCardStyle by Pref("guidanceCardStyle",
         { p -> GuidanceCardStyle.entries.firstOrNull { it.name == p.getString("guidanceCardStyle", null) } ?: GuidanceCardStyle.CLASSIC },
         { e, style -> e.putString("guidanceCardStyle", style.name) })
@@ -437,6 +485,7 @@ object AppSettings {
         { e, v -> e.putString("roadStripStyle", v.name) })
     var wazeMapPercent by int("wazeMapPercent", 100)
     var wazeStripPercent by int("wazeStripPercent", 100)
+    var mapPoiScalePercent by int("mapPoiScalePercent", 100)
     var googleIconPercent by int("googleIconPercent", 100)
     var osmIconPercent by int("osmIconPercent", 100)
     var resultIconPercent by int("resultIconPercent", 100)
@@ -503,6 +552,8 @@ object AppSettings {
         amoledDark = false
         appFont = AppFont.ROUNDED
         settingsIconColors = SettingsIconColors.AUTOMATIC
+        mapControlIconPack = MapControlIconPack.CLASSIC
+        mapControlIconStyle = MapControlIconStyle.AUTO
     }
 
     var browseControlsLayout: MapControlsLayout by Pref("browseControlsLayout",
@@ -726,6 +777,31 @@ object AppSettings {
     var driveEngine by routeEngine("driveEngine")
     var walkEngine by routeEngine("walkEngine")
     var bikeEngine by routeEngine("bikeEngine")
+    var valhallaUrl: String by Pref("valhallaUrl",
+        { p ->
+            val v = p.getString("valhallaUrl", null).orEmpty().trim().ifBlank { Valhalla.DEFAULT_BASE_URL }
+            Valhalla.baseUrl = v
+            v
+        },
+        { e, v ->
+            val clean = v.trim().ifBlank { Valhalla.DEFAULT_BASE_URL }
+            Valhalla.baseUrl = clean
+            e.putString("valhallaUrl", clean)
+        })
+    var trafficProvider: TrafficProvider by Pref("trafficProvider",
+        { p -> TrafficProvider.entries.firstOrNull { it.name == p.getString("trafficProvider", null) } ?: TrafficProvider.DEFAULT },
+        { e, v -> e.putString("trafficProvider", v.name) })
+    var datexUrl: String by Pref("datexUrl",
+        { p ->
+            val v = p.getString("datexUrl", null).orEmpty().trim()
+            DatexTraffic.customUrl = v
+            v
+        },
+        { e, v ->
+            val clean = v.trim()
+            DatexTraffic.customUrl = clean
+            e.putString("datexUrl", clean)
+        })
     fun routeEngine(mode: TravelMode): RouteEngine = when (mode) {
         TravelMode.DRIVE -> driveEngine
         TravelMode.WALK -> walkEngine
@@ -764,6 +840,7 @@ object AppSettings {
     var arrivalParking by bool("arrivalParking", true)
     var aheadSignals by bool("aheadSignals", true)
     var aheadStops by bool("aheadStops", true)
+    var aheadGiveWay by bool("aheadGiveWay", true)
     var aheadRail by bool("aheadRail", true)
     var aheadCrossings by bool("aheadCrossings", true)
     var aheadWaze by bool("aheadWaze", true)
@@ -777,6 +854,7 @@ object AppSettings {
     fun showsControl(kind: Overpass.ControlKind) = when (kind) {
         Overpass.ControlKind.SIGNAL -> aheadSignals
         Overpass.ControlKind.STOP -> aheadStops
+        Overpass.ControlKind.GIVE_WAY -> aheadGiveWay
         Overpass.ControlKind.RAIL -> aheadRail
         Overpass.ControlKind.CROSSING -> aheadCrossings
         else -> kind in roadWarningSigns
@@ -834,8 +912,13 @@ object AppSettings {
     var placeShowPopularTimes by bool("placeShowPopularTimes", true)
     var placeShowFuelPrice by bool("placeShowFuelPrice", true)
     var placeShowDetails by bool("placeShowDetails", true)
+    var placeShowGuide by bool("placeShowGuide", true)
     /** Street View blue-line coverage overlay on the map. */
     var streetViewCoverage by bool("streetViewCoverage", false)
+    /** Remembered POI icon suppression while Street View coverage or split Street View is active. */
+    var streetViewHideIcons by bool("streetViewHideIcons", false)
+    /** Remembered POI icon suppression while Public Transport / Live Vehicles layers are active. */
+    var transitHideIcons by bool("transitHideIcons", false)
     /** "Use Kite without Google": search and routes from open data only. */
     var noGoogle by bool("noGoogle")
     var waitForPopularTimes by bool("waitForPopularTimes", true)
@@ -892,6 +975,22 @@ object AppSettings {
     /** Where the car is parked, with when in `statusText`. */
     var parking: Place? by place("parking")
     var welcomed by bool("welcomed")
+    /** Simple mode (recommended): applies optimal defaults and hides technical settings & layer tabs. */
+    var simpleMode by bool("simpleMode", true)
+
+    fun applySimpleModeDefaults() {
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            googleMapPlaces = !noGoogle
+            openMapPlaces = true
+            mapPoiDensity = MapPoiDensity.BALANCED
+            czechTransitSource = CzechTransitSource.BOTH
+            mapSmoothnessMeter = false
+            lighterMap = false
+            mapPoiScalePercent = 100
+            resultIconPercent = 100
+            wazeMapPercent = 100
+        }
+    }
     var defaultMode: TravelMode by Pref("defaultMode", { p -> TravelMode.entries.firstOrNull { it.raw == p.getInt("defaultMode", 0) } ?: TravelMode.DRIVE },
         { e, v -> e.putInt("defaultMode", v.raw) })
     var savedPlans: List<SavedPlan> by Pref("savedPlans",
@@ -903,6 +1002,27 @@ object AppSettings {
         { e, v -> e.putFloat("transitWalkingPace", v.toFloat()) })
     val learnedWalkingPace: Double? get() =
         transitWalkingPace.takeIf { learnTransitWalkingPace && it in 0.65..2.2 }
+    var czechTransitSource by Pref("czechTransitSource", { p ->
+        CzechTransitSource.entries.firstOrNull { it.name == p.getString("czechTransitSource", null) }
+            ?: CzechTransitSource.BOTH
+    }, { e, value -> e.putString("czechTransitSource", value.name) })
+    /** Live vehicle refresh interval in seconds for Oběhy.cz (3, 5, 10 default, 20). */
+    var obehyRefreshSeconds by Pref("obehyRefreshSeconds", { p ->
+        val raw = p.getInt("obehyRefreshSeconds", 10)
+        if (raw in setOf(3, 5, 10, 20)) raw else 10
+    }, { e, value -> e.putInt("obehyRefreshSeconds", value.coerceIn(3, 20)) })
+    var liveTransitVehicles by bool("liveTransitVehicles")
+    /** Visible public transport modes on the map & live vehicles filter (Publiť-style). */
+    var transitVisibleModes: Set<TransitModeFilter> by Pref("transitVisibleModes",
+        { p ->
+            val raw = p.getString("transitVisibleModes", null)
+            when (raw) {
+                null -> TransitModeFilter.entries.toSet()
+                "", "NONE" -> emptySet()
+                else -> raw.split(',').mapNotNull { name -> TransitModeFilter.entries.firstOrNull { it.name == name } }.toSet()
+            }
+        },
+        { e, v -> e.putString("transitVisibleModes", if (v.isEmpty()) "NONE" else v.joinToString(",") { it.name }) })
     var transitExitAlerts by bool("transitExitAlerts", true)
     var placeFolders: List<PlaceFolder> by Pref("placeFolders",
         { p -> p.getString("placeFolders", null)?.let { Json.parse(it).asMaps()?.mapNotNull(PlaceFolder::fromMap) }.orEmpty() },
@@ -944,6 +1064,21 @@ object AppSettings {
     // --- 1.4.0 Navigation, Stop Search, PiP & Pre-Route Card Customization ---
     /** Driving Road Ahead lookahead in km: 0 = Auto (3 km city / 15 km highway), else 3 / 5 / 10 / 20 / 30 km. */
     var drivingAheadRangeKm: Int by Pref("drivingAheadRangeKm", { it.getInt("drivingAheadRangeKm", 0) }, { e, v -> e.putInt("drivingAheadRangeKm", v) })
+    /** 0 = Auto (3 km), otherwise fixed city lookahead in km. */
+    var drivingAheadCityKm: Int by Pref("drivingAheadCityKm", { p ->
+        if (p.contains("drivingAheadCityKm")) p.getInt("drivingAheadCityKm", 0)
+        else p.getInt("drivingAheadRangeKm", 0).takeIf { it > 0 }?.coerceIn(1, 10) ?: 0
+    }, { e, v -> e.putInt("drivingAheadCityKm", v) })
+    /** 0 = Auto (15 km), otherwise fixed highway lookahead in km. */
+    var drivingAheadHighwayKm: Int by Pref("drivingAheadHighwayKm", { p ->
+        if (p.contains("drivingAheadHighwayKm")) p.getInt("drivingAheadHighwayKm", 0)
+        else p.getInt("drivingAheadRangeKm", 0).takeIf { it > 0 }?.coerceIn(5, 50) ?: 0
+    }, { e, v -> e.putInt("drivingAheadHighwayKm", v) })
+
+    fun effectiveDrivingAheadCityKm(cityKm: Int = drivingAheadCityKm): Int = if (cityKm <= 0) 3 else cityKm.coerceIn(1, 15)
+    fun effectiveDrivingAheadHighwayKm(highwayKm: Int = drivingAheadHighwayKm): Int = if (highwayKm <= 0) 15 else highwayKm.coerceIn(5, 50)
+    fun effectiveDrivingAheadFetchMeters(cityKm: Int = drivingAheadCityKm, highwayKm: Int = drivingAheadHighwayKm): Double =
+        (maxOf(effectiveDrivingAheadCityKm(cityKm), effectiveDrivingAheadHighwayKm(highwayKm), 12).coerceAtMost(30) * 1_000).toDouble()
     /** Show only same-side-of-road gas stations during navigation (both ambient icons & on-route search). */
     var navFuelSameSideOnly: Boolean by bool("navFuelSameSideOnly", false)
     /** Default presentation when searching stops while driving: MAP_AHEAD or LIST_FIRST. */
@@ -962,6 +1097,12 @@ object AppSettings {
     var directionsCardStyle: DirectionsCardStyle by Pref("directionsCardStyle",
         { p -> DirectionsCardStyle.entries.firstOrNull { it.name == p.getString("directionsCardStyle", null) } ?: DirectionsCardStyle.CLASSIC },
         { e, v -> e.putString("directionsCardStyle", v.name) })
+    var directionsCompactHeader: Boolean by bool("directionsCompactHeader", false)
+    var directionsShowModeTabs: Boolean by bool("directionsShowModeTabs", true)
+    var directionsShowEtaClock: Boolean by bool("directionsShowEtaClock", true)
+    var directionsShowTrafficPill: Boolean by bool("directionsShowTrafficPill", true)
+    var directionsShowRouteSummary: Boolean by bool("directionsShowRouteSummary", true)
+    var directionsFullWidthStart: Boolean by bool("directionsFullWidthStart", true)
     var directionsShowAlternatives: Boolean by bool("directionsShowAlternatives", true)
     var directionsStepsExpanded: Boolean by bool("directionsStepsExpanded", false)
     var directionsShowTimePicker: Boolean by bool("directionsShowTimePicker", true)
@@ -969,6 +1110,58 @@ object AppSettings {
     var directionsShowLiveCams: Boolean by bool("directionsShowLiveCams", true)
     var directionsShowRehearse: Boolean by bool("directionsShowRehearse", true)
     var directionsShowOfflineDownload: Boolean by bool("directionsShowOfflineDownload", true)
+    var directionsShowSmartParking: Boolean by bool("directionsShowSmartParking", true)
+
+    /** Voice AI TTS engine: Android System / Google Neural vs optional Cloud Neural (Gemini / OpenAI). */
+    var aiVoiceEngine: AiVoiceEngine by Pref("aiVoiceEngine",
+        { p -> AiVoiceEngine.entries.firstOrNull { it.name == p.getString("aiVoiceEngine", null) } ?: AiVoiceEngine.SYSTEM_NEURAL },
+        { e, v -> e.putString("aiVoiceEngine", v.name) })
+    /** Selected Android TTS voice ID for Czech Voice AI (empty = auto best neural/high-quality voice). */
+    var aiSystemVoiceCs: String by Pref("aiSystemVoiceCs",
+        { p -> p.getString("aiSystemVoiceCs", null).orEmpty() },
+        { e, v -> e.putString("aiSystemVoiceCs", v) })
+    /** Selected Android TTS voice ID for English Voice AI (empty = auto best neural/high-quality voice). */
+    var aiSystemVoiceEn: String by Pref("aiSystemVoiceEn",
+        { p -> p.getString("aiSystemVoiceEn", null).orEmpty() },
+        { e, v -> e.putString("aiSystemVoiceEn", v) })
+    /** Speech rate for Voice AI system TTS (0.80f..1.30f). */
+    var aiVoiceRate: Float by Pref("aiVoiceRate",
+        { p -> p.getFloat("aiVoiceRate", 1.0f).coerceIn(0.80f, 1.30f) },
+        { e, v -> e.putFloat("aiVoiceRate", v.coerceIn(0.80f, 1.30f)) })
+    /** Speech pitch for Voice AI system TTS (0.85f..1.15f). */
+    var aiVoicePitch: Float by Pref("aiVoicePitch",
+        { p -> p.getFloat("aiVoicePitch", 1.0f).coerceIn(0.85f, 1.15f) },
+        { e, v -> e.putFloat("aiVoicePitch", v.coerceIn(0.85f, 1.15f)) })
+    /** Selected Cloud Neural voice name (Gemini prebuilt voice or OpenAI voice). */
+    var aiCloudVoiceName: String by Pref("aiCloudVoiceName",
+        { p -> p.getString("aiCloudVoiceName", null).orEmpty().ifBlank { "Aoede" } },
+        { e, v -> e.putString("aiCloudVoiceName", v) })
+    /** Allow typing manual text messages inside the Voice AI overlay in addition to speaking. */
+    var voiceAiTextInput: Boolean by bool("voiceAiTextInput", true)
+    /** When the user sends a typed message in Voice AI, keep replies silent by default. */
+    var voiceAiSilentTypedReplies: Boolean by bool("voiceAiSilentTypedReplies", true)
+
+    /** Opt-in smart entrance lookup when planning routes (off by default so routes load fast & normal). */
+    var autoSmartEntrance by bool("autoSmartEntrance", false)
+
+    fun resetPreRouteCard() {
+        directionsCardStyle = DirectionsCardStyle.CLASSIC
+        directionsCompactHeader = false
+        directionsShowModeTabs = true
+        directionsShowEtaClock = true
+        directionsShowTrafficPill = true
+        directionsShowRouteSummary = true
+        directionsFullWidthStart = true
+        directionsShowAlternatives = true
+        directionsStepsExpanded = false
+        directionsShowTimePicker = true
+        directionsShowArrivalInfo = true
+        directionsShowLiveCams = true
+        directionsShowRehearse = true
+        directionsShowOfflineDownload = true
+        directionsShowSmartParking = true
+        showVehicleProfileStrip = true
+    }
 
     /** Countries where apps may not warn of speed cameras (France, Germany, Switzerland and a few more). */
     val camerasRestricted: Boolean get() = Locale.getDefault().country in setOf("FR", "DE", "CH", "CY", "SK", "TR")
@@ -1041,7 +1234,102 @@ object AppSettings {
             .take(60).associate { it.key to it.value }
     }
 
-    /** Instant 0ms local history & saved-place matches ranked by prefix match, frequency, and recency. */
+    /** Personal places (Home, Work, Shortcuts, Parking, Saved + folder tags) matched with diacritic folding. */
+    fun personalSearchMatches(query: String, user: LatLng?, limit: Int = 6): List<Place> {
+        val folded = Place.fold(query).trim()
+        if (folded.isEmpty()) return emptyList()
+        val tokens = folded.split(' ').filter { it.isNotEmpty() }
+        val now = System.currentTimeMillis()
+        fun scoreAgainst(primary: String, aliases: List<String>, bonus: Double): Double? {
+            val allFields = (listOf(primary) + aliases).map { Place.fold(it).trim() }.filter { it.isNotEmpty() }
+            if (allFields.isEmpty()) return null
+            val combined = allFields.joinToString(" ")
+            val matched = allFields.any { it.startsWith(folded) || it.contains(folded) } ||
+                (tokens.size > 1 && tokens.all { t -> combined.contains(t) })
+            if (!matched) return null
+            val bestFieldScore = allFields.maxOf { f ->
+                when {
+                    f == folded -> 52.0
+                    f.startsWith(folded) -> 32.0
+                    f.split(' ', '-', ',', '/').any { it.startsWith(folded) } -> 18.0
+                    f.contains(folded) -> 9.0
+                    else -> 6.0
+                }
+            }
+            val key = Place.fold(primary).trim()
+            val u = recentUsage[key]
+            val freq = (u?.first ?: 0).toDouble()
+            val ageDays = if (u != null) ((now - u.second).coerceAtLeast(0L) / 86_400_000.0) else 30.0
+            val recency = 5.0 / (1.0 + ageDays * 0.25)
+            return bestFieldScore + bonus + freq * 3.0 + recency
+        }
+
+        val folderNamesByPlace = HashMap<String, MutableList<String>>()
+        for (f in placeFolders) {
+            for (memberId in f.members) {
+                folderNamesByPlace.getOrPut(memberId) { ArrayList() }.add(f.name)
+            }
+        }
+
+        data class Scored(val place: Place, val score: Double)
+        val candidates = ArrayList<Scored>()
+
+        home?.let { h ->
+            val aliases = listOf("home", "domu", "doma", "domov", h.address.orEmpty())
+            scoreAgainst(h.name, aliases, bonus = 20.0)?.let { sc ->
+                candidates += Scored(
+                    h.copy(category = h.category ?: kt("Home", "Domů")),
+                    sc,
+                )
+            }
+        }
+        work?.let { w ->
+            val aliases = listOf("work", "prace", "praci", "kancelar", "office", w.address.orEmpty())
+            scoreAgainst(w.name, aliases, bonus = 20.0)?.let { sc ->
+                candidates += Scored(
+                    w.copy(category = w.category ?: kt("Work", "Práce")),
+                    sc,
+                )
+            }
+        }
+        for (scPlace in placeShortcuts) {
+            val aliases = listOf(scPlace.address.orEmpty(), scPlace.category.orEmpty(), "shortcut", "zkratka")
+            scoreAgainst(scPlace.name, aliases, bonus = 24.0)?.let { sc ->
+                candidates += Scored(
+                    scPlace.copy(category = scPlace.category ?: kt("Shortcut", "Zkratka")),
+                    sc,
+                )
+            }
+        }
+        parking?.let { pk ->
+            val aliases = listOf("parking", "parkovani", "auto", "car", pk.address.orEmpty())
+            scoreAgainst(pk.name, aliases, bonus = 10.0)?.let { sc ->
+                candidates += Scored(pk, sc)
+            }
+        }
+        for (p in saved) {
+            val folders = folderNamesByPlace[p.id].orEmpty()
+            val aliases = listOf(p.address.orEmpty(), p.category.orEmpty()) + folders
+            scoreAgainst(p.name, aliases, bonus = 14.0)?.let { sc ->
+                val cat = p.category ?: folders.firstOrNull() ?: kt("Saved", "Uloženo")
+                candidates += Scored(p.copy(category = cat), sc)
+            }
+        }
+
+        val out = ArrayList<Place>()
+        val seenIds = HashSet<String>()
+        val seenNames = HashSet<String>()
+        for (entry in candidates.sortedByDescending { it.score }) {
+            val foldedName = Place.fold(entry.place.name)
+            if (!seenIds.add(entry.place.id)) continue
+            if (foldedName.isNotEmpty() && !seenNames.add(foldedName)) continue
+            out += if (user != null) entry.place.copy(distanceMeters = user.distanceTo(entry.place.location)) else entry.place
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    /** Instant 0ms local history, shortcuts, home/work & saved-place matches ranked by prefix match, frequency, and recency. */
     fun localHistoryMatches(query: String, user: LatLng?): Pair<List<Place>, List<String>> {
         val folded = Place.fold(query).trim()
         if (folded.isEmpty()) return emptyList<Place>() to emptyList()
@@ -1060,17 +1348,21 @@ object AppSettings {
             }
             return prefix + freq * 4.5 + recency
         }
-        val pool = (recentPlaces + saved).distinctBy { Place.fold(it.name) }
-        val matchedPlaces = pool.filter { p ->
-            val fn = Place.fold(p.name)
-            val fa = Place.fold(p.address.orEmpty())
-            fn.startsWith(folded) || fn.contains(folded) || (folded.length >= 2 && fa.contains(folded))
+        val personal = personalSearchMatches(query, user, limit = 5)
+        val seenIds = personal.mapTo(HashSet()) { it.id }
+        val seenNames = personal.mapTo(HashSet()) { Place.fold(it.name) }
+        val recentMatched = recentPlaces.filter { p ->
+            p.id !in seenIds && Place.fold(p.name) !in seenNames && run {
+                val fn = Place.fold(p.name)
+                val fa = Place.fold(p.address.orEmpty())
+                fn.startsWith(folded) || fn.contains(folded) || (folded.length >= 2 && fa.contains(folded))
+            }
         }.sortedByDescending { p ->
-            val savedBonus = if (isSaved(p)) 4.0 else 0.0
-            usageScore(p.name) + savedBonus
-        }.take(4).map { p ->
+            usageScore(p.name)
+        }.take((6 - personal.size).coerceAtLeast(0)).map { p ->
             if (user != null) p.copy(distanceMeters = user.distanceTo(p.location)) else p
         }
+        val matchedPlaces = (personal + recentMatched).take(6)
         val placeNames = matchedPlaces.mapTo(HashSet()) { Place.fold(it.name) }
         val matchedQueries = recents.filter { r ->
             val fr = Place.fold(r)
@@ -1104,7 +1396,17 @@ object AppSettings {
 enum class StopSearchStartView { MAP_AHEAD, LIST_FIRST }
 enum class StopPinBadgeStyle { CALLOUT_CARD, COMPACT_PRICE, CLASSIC_PIN }
 enum class PipMetricsStyle { COMPACT_TEXT, SIGN_AND_SPEED, HUD_PILLS }
-enum class DirectionsCardStyle { CLASSIC, CLEAN_VELA }
+enum class AiVoiceEngine { SYSTEM_NEURAL, CLOUD_NEURAL }
+enum class DirectionsCardStyle(val en: String, val cs: String, val subtitleEn: String, val subtitleCs: String) {
+    CLASSIC("Classic", "Klasický", "Bold ETA & full detail cards", "Výrazný čas a detailní karty"),
+    CLEAN_VELA("Vela Clean", "Vela Clean", "Airy floating pills & zero clutter", "Vzdušný minimalistický styl bez šumu"),
+    COMPACT_BAR("Compact Express", "Kompaktní", "Single-row header, maximum map view", "Jednořádková hlavička, maximum mapy"),
+    SPLIT_DASHBOARD("Dashboard", "Přehledový", "Structured metric tiles & live traffic", "Dlaždice údajů a stav provozu"),
+    IMMERSIVE_GLASS("Hero Glass", "Tónovaný Hero", "Tinted accent banner & modern pills", "Tónovaný akcentní panel a čipy");
+
+    val title: String get() = kt(en, cs)
+    val subtitle: String get() = kt(subtitleEn, subtitleCs)
+}
 
 /** A drive in progress: where to, by way of where, and when it was last being driven. */
 data class SavedTrip(val destination: Place, val stops: List<Place>, val mode: Int, val atMillis: Long) {
@@ -1168,9 +1470,10 @@ internal data class MapPinSizes(val google: Double, val osm: Double, val search:
     companion object {
         fun read(navigating: Boolean = false): MapPinSizes {
             val scale = if (navigating) AppSettings.navigationIconPercent.coerceIn(60, 200) / 100.0 else 1.0
+            val poiScale = AppSettings.mapPoiScalePercent.coerceIn(85, 120) / 100.0 * scale
             return MapPinSizes(
-                AppSettings.googleIconPercent.coerceIn(60, 160) / 100.0 * scale,
-                AppSettings.osmIconPercent.coerceIn(60, 160) / 100.0 * scale,
+                poiScale,
+                poiScale,
                 AppSettings.resultIconPercent.coerceIn(60, 160) / 100.0 * scale,
             )
         }

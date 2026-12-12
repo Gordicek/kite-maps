@@ -127,25 +127,36 @@ object OpenMapStyle {
         return out.toString()
     }
 
-    fun filter(groups: Set<OpenPlaceGroup>, hiddenNames: Set<String> = emptySet(), browsing: Boolean = false): String {
+    fun filter(
+        groups: Set<OpenPlaceGroup>,
+        hiddenNames: Set<String> = emptySet(),
+        browsing: Boolean = false,
+        density: MapPoiDensity = MapPoiDensity.BALANCED,
+        osmFillIn: Boolean = true,
+    ): String {
         fun matches(values: Set<OpenPlaceGroup>): String {
             val names = values.joinToString(",") { '"' + it.name + '"' }
             return """["in",$group,["literal",[$names]]]"""
         }
         val enabled = matches(groups)
+        val landmarks = """["in",$category,["literal",["theatre","museum","cinema","castle","attraction","monument","place_of_worship","library","townhall","gallery","arts_centre","stadium","zoo"]]]"""
         val facilities = matches(setOf(OpenPlaceGroup.WATER, OpenPlaceGroup.TOILETS))
         val closeFacilities = matches(setOf(OpenPlaceGroup.WATER, OpenPlaceGroup.TOILETS,
             OpenPlaceGroup.PARKING, OpenPlaceGroup.BIKE, OpenPlaceGroup.TRANSIT))
         fun show(rank: Int, more: String = "false") =
             """["all",$enabled,["any",["<=",["number",["get","rank"],999],$rank],$more]]"""
-        val base = if (browsing) """["step",["zoom"],${show(2)},13.2,${show(5)},14,${show(15)},15,${show(32, facilities)},
-            16,${show(64, closeFacilities)},17,$enabled]"""
-        else """["step",["zoom"],${show(2)},13.2,${show(4)},14,${show(8)},15,${show(18, facilities)},
-            16,${show(32, closeFacilities)},17,${show(68, closeFacilities)}]"""
-        val suppress = hiddenNames.asSequence().map { it.trim() }.filter { it.length >= 2 }.distinct().take(40).toList()
+        // Vela-style strict per-block zoom-tiered OSM POI rank budgets: clean when zoomed out, rich when zoomed in.
+        val base = when {
+            !browsing -> """["step",["zoom"],${show(1, landmarks)},13.5,${show(3, landmarks)},14.5,${show(6, landmarks)},15.5,${show(12, """["any",$landmarks,$facilities]""")},16.5,${show(24, """["any",$landmarks,$closeFacilities]""")},17.5,${show(48, closeFacilities)}]"""
+            !osmFillIn -> """["step",["zoom"],${show(1, landmarks)},14.5,${show(2, landmarks)},15.5,${show(4, """["any",$landmarks,$facilities]""")},16.5,${show(8, """["any",$landmarks,$closeFacilities]""")},17.5,${show(18, closeFacilities)}]"""
+            density == MapPoiDensity.LESS -> """["step",["zoom"],${show(1, landmarks)},15.0,${show(3, landmarks)},16.0,${show(6, """["any",$landmarks,$facilities]""")},17.0,${show(12, """["any",$landmarks,$closeFacilities]""")},18.0,$enabled]"""
+            density == MapPoiDensity.BALANCED -> """["step",["zoom"],${show(2, landmarks)},14.0,${show(4, landmarks)},15.0,${show(8, """["any",$landmarks,$facilities]""")},16.0,${show(16, """["any",$landmarks,$closeFacilities]""")},17.5,$enabled]"""
+            else -> """["step",["zoom"],${show(3, landmarks)},13.5,${show(6, landmarks)},14.5,${show(12, """["any",$landmarks,$facilities]""")},15.5,${show(24, """["any",$landmarks,$closeFacilities]""")},17.0,$enabled]"""
+        }
+        val suppress = hiddenNames.asSequence().map { it.trim().lowercase() }.filter { it.length >= 2 }.distinct().toList()
         if (suppress.isEmpty()) return base
         val lit = suppress.joinToString(",") { '"' + escapeJson(it) + '"' }
-        val notHidden = """["all",["!",["in",["downcase",["coalesce",["get","name"],""]],["literal",[$lit]]]],["!",["in",["downcase",["coalesce",["get","name:en"],""]],["literal",[$lit]]]]]"""
+        val notHidden = """["all",["!",["in",["downcase",["coalesce",["get","name"],""]],["literal",[$lit]]]],["!",["in",["downcase",["coalesce",["get","name:cs"],""]],["literal",[$lit]]]],["!",["in",["downcase",["coalesce",["get","name:en"],""]],["literal",[$lit]]]]]"""
         return """["all",$base,$notHidden]"""
     }
 

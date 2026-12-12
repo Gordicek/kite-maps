@@ -298,7 +298,78 @@ object MapAssistant {
         val action: String = "none",
         val query: String = "",
         val onHighwayOnly: Boolean = false,
+        val sameSideOnly: Boolean = false,
+        val language: String = "",
+        val travelMode: String = "",
+        val routeEngine: String = "",
+        val routePreference: String = "",
+        val keepListening: Boolean = false,
+        val departureOffsetMinutes: Int = 0,
+        val controlCommand: String = "",
+        val transitMode: String = "",
+        val resultIndex: Int? = null,
     )
+
+    data class SynthesizedAudio(
+        val bytes: ByteArray,
+        val mimeType: String,
+        val sampleRateHz: Int = 24000,
+    )
+
+    /** Cloud TTS request outcome: synthesized audio, or a human-readable error for diagnostics. */
+    data class SpeechSynthesisResult(val audio: SynthesizedAudio? = null, val error: String? = null)
+
+    /** Detects whether a spoken utterance is Czech or English (or explicit switch request). */
+    fun detectVoiceLanguage(text: String, fallbackTag: String): String {
+        val lower = text.trim().lowercase(java.util.Locale.ROOT)
+        if (lower.isEmpty()) return fallbackTag
+        val explicitCzech = listOf(
+            "mluv česky", "mluv cesky", "přepni do češtiny", "prepni do cestiny", "do češtiny",
+            "česky prosím", "cesky prosim", "speak czech", "switch to czech", "in czech",
+        )
+        if (explicitCzech.any(lower::contains)) return "cs-CZ"
+        val explicitEnglish = listOf(
+            "speak english", "switch to english", "in english", "mluv anglicky", "přepni do angličtiny",
+            "prepni do anglictiny", "anglicky prosím", "anglicky prosim",
+        )
+        if (explicitEnglish.any(lower::contains)) return "en-US"
+
+        val czechChars = "áčďéěíňóřšťúůýž"
+        val czechDiacritics = lower.count { it in czechChars }
+
+        val tokens = word.findAll(Place.fold(lower)).map { it.value }.toSet()
+        val czechWords = setOf(
+            "ano", "jo", "jasne", "naviguj", "ukaz", "najdi", "vyhledej", "vylet", "naplanuj",
+            "trasa", "trasu", "trase", "nejrychlejsi", "benzinka", "benzinky", "cerpaci", "zastavka", "zastavku",
+            "pomoci", "jedu", "jedeme", "chci", "prosim", "dekuju", "dekuji", "ahoj", "cau", "dobry",
+            "kolik", "kdy", "kde", "kam", "dalnici", "dalnice", "bez", "myta", "zastav", "ukonci",
+            "misto", "kava", "kavarna", "restaurace", "obed", "parkovani", "parkuji", "moje", "strane", "cestou",
+            "pocasi", "dest", "prsi", "hlaseni", "kolona", "policie", "lepsi", "rychlejsi", "prepni",
+            "mhd", "tramvaj", "autobus", "vlak", "nastupiste", "zpozdeni", "vystupovat", "prestup",
+            "ujel", "ujela", "nadrazi", "pesky", "jdu", "dostanu",
+            "uloz", "pokracuj", "zapni", "vypni", "ztlum", "nocni", "nejlevnejsi", "nafta", "benzin", "domu",
+        )
+        val englishWords = setOf(
+            "yes", "yeah", "sure", "navigate", "show", "find", "search", "trip", "plan", "route",
+            "fastest", "gas", "fuel", "station", "stop", "using", "drive", "take", "please", "thanks",
+            "hello", "hey", "how", "when", "where", "highway", "tolls", "avoid", "cancel", "place",
+            "coffee", "cafe", "restaurant", "lunch", "parking", "along", "ahead", "weather", "rain",
+            "traffic", "faster", "switch", "transit", "bus", "tram", "train", "platform", "delay",
+            "resume", "continue", "cheapest", "save", "mute", "unmute", "overview", "night",
+        )
+        val csWordHits = tokens.count { it in czechWords }
+        val enWordHits = tokens.count { it in englishWords }
+        val csScore = csWordHits * 2 + if (enWordHits == 0) czechDiacritics else minOf(czechDiacritics, 1)
+        val enScore = enWordHits * 2
+        return when {
+            enWordHits > 0 && csWordHits == 0 -> "en-US"
+            csWordHits > 0 && enWordHits == 0 -> "cs-CZ"
+            csScore > enScore && csScore >= 2 -> "cs-CZ"
+            enScore > csScore && enScore >= 2 -> "en-US"
+            czechDiacritics >= 1 && enWordHits == 0 -> "cs-CZ"
+            else -> fallbackTag
+        }
+    }
 
     suspend fun converse(
         profile: AiProfile,
@@ -308,23 +379,270 @@ object MapAssistant {
     ): VoiceReply {
         val payload = mapOf(
             "context" to context,
-            "conversation" to history.takeLast(8).map { mapOf("role" to it.role, "text" to it.text.take(400)) },
+            "conversation" to history.takeLast(10).map { mapOf("role" to it.role, "text" to it.text.take(450)) },
         )
         val raw = ask(profile, """
-            You are Kite's friendly, sharp hands-free voice co-pilot in $language (like Google Maps conversational AI).
-            Speak naturally in 1–3 concise, clear sentences with ZERO markdown, bullet points, or asterisks — it will be read aloud via TTS!
-            If the user asks to find a stop along the route (e.g. fuel, coffee, food while navigating), set action="search_stop", query="<short search term>", and onHighwayOnly=true ONLY if they explicitly want directly on the highway / motorway / rest area without exiting.
-            If the user asks to navigate/drive to a place, set action="navigate" and query="<place name>".
-            If the user asks to search/show a place on the map, set action="search_place" and query="<place or category>".
-            Otherwise set action="none" and answer their question helpfully using the provided context (current location, route, destination, ETA, speed).
-            Return ONLY JSON: {"spoken":"...","action":"none|search_stop|navigate|search_place","query":"","onHighwayOnly":false}.
+            You are Kite's autonomous, intelligent voice & chat co-pilot for driving, walking, cycling, and public transport (works BOTH while navigating and on the browse map!).
+            LANGUAGE RULE: ALWAYS match the user's language in their latest message! If the user speaks/writes Czech or asks to speak Czech, reply naturally in Czech and set "language":"cs-CZ". If English, reply in English and set "language":"en-US". Default language is $language.
+            SPEECH STYLE: Speak naturally in 1–3 concise, clear sentences with ZERO markdown, bullet points, emojis, or asterisks!
+            AUTONOMOUS ACTIONS — choose the single best action:
+            1. "show_place": Show, look up, or inspect a specific place/landmark/business on the map.
+               - Works BOTH outside navigation AND during active navigation (it previews the place safely on the map without losing the active route, so mention they can say "pokračuj v navigaci" / "resume navigation" or "přidej jako zastávku"!).
+               - Set query="<place name>" and keepListening=true.
+            2. "resume_navigation": User wants to return to active navigation, close an in-nav place preview, or unpause navigation (e.g. "Pokračuj v navigaci", "Zpět na trasu", "Resume navigation").
+            3. "open_street_view": User asks to open Street View (works even WITHOUT navigation! e.g. "Zapni Street View", "Ukaž tohle místo ve Street View", "Ukaž Karlštejn ve Street View"). Set query="<place name>" or "" (empty = currently selected place or user's current location).
+            4. "start_navigation": Start navigating directly to a place, OR confirm navigating to currently shown place, OR navigate to Home / Work / Parked car / Shortcut / Saved place.
+               - Check context.home, context.work, context.parking, context.shortcuts, context.savedPlaces!
+               - For Home set query="home", Work="work", Parked car="parking", shortcut/saved="<exact name>". If confirming selected place, query="".
+               - Set travelMode: "drive"|"bike"|"walk"|"", routeEngine: "google"|"mapbox"|"osrm"|"", routePreference: "fastest"|"no_tolls"|"no_highways"|"".
+            5. "plan_route": Preview/compare routes without immediately starting turn-by-turn guidance. Set query="<destination>", optional travelMode/routeEngine/routePreference.
+            6. "plan_trip": Plan a multi-stop trip / day trip / outing (e.g. "Naplánuj výlet na 3 hodiny kolem Olomouce"). Set query="<full trip request>".
+            7. "check_route": User asks what's ahead on the route (Waze alerts, traffic jams, police, accidents, closures) OR asks to check if there is a faster/better alternative route (e.g. "Zkontroluj co je na cestě", "Není lepší trasa?", "Check traffic ahead"). Set keepListening=true so they can confirm switching!
+            8. "switch_alternative": User confirms switching to the faster alternative route just offered (e.g. "Ano, přepni na rychlejší", "Yes, switch route").
+            9. "check_weather": User asks about weather along the route, at a destination/city, OR future departure weather (e.g. "Jaké bude počasí po cestě?", "Jaké bude počasí, když vyjedu za hodinu?", "Weather in Prague in 2 hours").
+               - Set departureOffsetMinutes to the requested offset in minutes (0 = now, 60 = in 1 hour, 120 = in 2 hours, etc.).
+               - Set query="<city/place>" ONLY if asking about a specific place outside the active route, otherwise "".
+            10. "check_transit": User asks about public transport (MHD / bus / tram / train):
+               - transitMode="rescue": User missed a tram/bus/train or is walking and asks how to still get to a destination ("Jdu pěšky, ujela mi tramvaj, jak se dostanu na nádraží?", "Ujel mi autobus do centra", "I missed my tram, how do I get to the station?"). Set query="home"|"work"|"<place name>" (or "" if context.transitRide.destination or context.plannedDestination already names the destination).
+               - transitMode="departures": nearby departures right now ("Kdy jede nejbližší autobus/tramvaj odsud?").
+               - transitMode="nearest_stop_to": find and show the nearest stop from which they can reach a destination ("Ukaž mi nejbližší zastávku ze které se dostanu domů"). Set query="home"|"work"|"<place name>".
+               - transitMode="route": plan a public transport connection to a destination ("Jak se dostanu MHD na nádraží?"). Set query="home"|"work"|"<place name>".
+            11. "cheapest_fuel": User asks for the cheapest fuel/gas/diesel along the route or nearby ("Kde je po cestě nejlevnější benzín / nafta?"). Set keepListening=true so they can add it as a stop or navigate there.
+            12. "search_stop": Find stops along active/planned route (fuel, supermarket, grocery, coffee, food, toilets). IMPORTANT: Whenever context.navigating == true, ANY search for a supermarket, store, cafe, restaurant, or fuel MUST use "search_stop" (NEVER "search_place"!). Set query="<short term>", onHighwayOnly, sameSideOnly, keepListening=true.
+            13. "add_stop": Immediately add a specific named stop to active navigation. Set query="<place name>".
+            14. "search_place": General multi-result category search on the browse map ONLY when context.navigating == false ("Najdi dobré kavárny v okolí"). Set query="<search query>", keepListening=true.
+            15. "show_list": User asks to open/expand the full list of currently shown search results or route stops ("Ukaž mi list", "Otevři celý seznam", "Show full list"). Set keepListening=true.
+            16. "focus_result": User refers to one of the places in context.stopResults or context.visibleResults ("Líbí se mi ta Shellka, ukaž mi ji na mapě", "Ukaž ten druhý Lidl", "Show OMV on map"). Set query="<place name/brand>" and optional resultIndex=<1-based index from list>, keepListening=true.
+            17. "show_map_overview": User asks to collapse the full list back to the map overview ("Ukaž všechny na mapě", "Zpět na mapu"). Set keepListening=true.
+            18. "save_parking": User asks to remember where they parked ("Zapamatuj si kde parkuji", "Save my parking spot").
+            19. "save_place": User asks to save the currently shown place or a named place to favorites ("Ulož tohle místo"). Set query="" or "<place name>".
+            20. "nav_control": Quick hands-free app/map control (works with or without navigation). Set controlCommand to one of: "mute"|"unmute"|"night_on"|"night_off"|"overview"|"avoid_tolls"|"allow_tolls"|"avoid_highways"|"allow_highways".
+            21. "stop_navigation": Stop/cancel active navigation.
+            22. "switch_language": Only switch assistant language ("cs-CZ" or "en-US"), keepListening=true.
+            23. "none": Answer directly using context! ALWAYS inspect context.transitRide and context.plannedTransit to accurately answer live MHD questions (which platform/nástupiště, whether it is delayed/zpoždění, how many minutes/stops until getting off/vystupovat, where to transfer), as well as ETA, speed, Waze reports ahead, or general advice. Set keepListening=true unless they said goodbye/thanks.
+            Return ONLY JSON:
+            {"spoken":"...","language":"cs-CZ|en-US","action":"none|show_place|resume_navigation|open_street_view|start_navigation|plan_route|plan_trip|check_route|switch_alternative|check_weather|check_transit|cheapest_fuel|search_stop|add_stop|search_place|show_list|focus_result|show_map_overview|save_parking|save_place|nav_control|stop_navigation|switch_language","query":"","resultIndex":null,"travelMode":"","routeEngine":"","routePreference":"","onHighwayOnly":false,"sameSideOnly":false,"departureOffsetMinutes":0,"controlCommand":"","transitMode":"","keepListening":false}
         """.trimIndent(), payload, fast = true)
-        val spoken = (raw["spoken"] as? String)?.trim()?.take(600)?.takeIf(String::isNotBlank)
+        return parseVoiceReply(raw, language)
+    }
+
+    internal fun parseVoiceReply(raw: Map<String, Any?>, fallbackLanguage: String): VoiceReply {
+        val spoken = (raw["spoken"] as? String)?.trim()?.take(650)?.takeIf(String::isNotBlank)
             ?: error("Empty voice reply")
-        val action = (raw["action"] as? String)?.trim()?.lowercase().orEmpty().ifBlank { "none" }
-        val query = (raw["query"] as? String)?.trim()?.take(140).orEmpty()
+        val action = (raw["action"] as? String)?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty().ifBlank { "none" }
+        val query = (raw["query"] as? String)?.trim()?.take(220).orEmpty()
         val onHighwayOnly = raw["onHighwayOnly"] == true
-        return VoiceReply(spoken, action, query, onHighwayOnly)
+        val sameSideOnly = raw["sameSideOnly"] == true
+        val rawLang = (raw["language"] as? String)?.trim().orEmpty()
+        val lang = when {
+            rawLang.startsWith("cs", ignoreCase = true) -> "cs-CZ"
+            rawLang.startsWith("en", ignoreCase = true) -> "en-US"
+            rawLang.isNotBlank() -> rawLang
+            else -> fallbackLanguage
+        }
+        val travelMode = (raw["travelMode"] as? String)?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val routeEngine = (raw["routeEngine"] as? String)?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val routePreference = (raw["routePreference"] as? String)?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val keepListening = raw["keepListening"] == true
+        val departureOffsetMinutes = (raw["departureOffsetMinutes"].num()?.toInt() ?: 0).coerceIn(0, 10_080)
+        val controlCommand = (raw["controlCommand"] as? String)?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val transitMode = (raw["transitMode"] as? String)?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val resultIndex = raw["resultIndex"].num()?.toInt()?.takeIf { it in 1..50 }
+        return VoiceReply(
+            spoken = spoken,
+            action = action,
+            query = query,
+            onHighwayOnly = onHighwayOnly,
+            sameSideOnly = sameSideOnly,
+            language = lang,
+            travelMode = travelMode,
+            routeEngine = routeEngine,
+            routePreference = routePreference,
+            keepListening = keepListening,
+            departureOffsetMinutes = departureOffsetMinutes,
+            controlCommand = controlCommand,
+            transitMode = transitMode,
+            resultIndex = resultIndex,
+        )
+    }
+
+    data class TransitRescueOption(
+        val line: String,
+        val vehicle: String,
+        val stopName: String,
+        val platform: String?,
+        val headsign: String?,
+        val minutesUntilDeparture: Int,
+        val departureClock: String,
+        val walkMeters: Int,
+        val walkMinutes: Int,
+        val delayMinutes: Int?,
+        val totalMinutes: Int,
+        val transfers: Int,
+        val oppositeDirectionNearby: Boolean,
+        val compassHint: String?,
+    )
+
+    /**
+     * Generates a concrete, voice-friendly rescue answer grounded strictly in live TransitRouter data:
+     * exact line number, exact stop name, platform / direction (correct side of the street toward destination),
+     * departure countdown, and 1-tap navigation prompt.
+     */
+    suspend fun explainTransitRescue(
+        profile: AiProfile,
+        userRequest: String,
+        targetName: String,
+        options: List<TransitRescueOption>,
+        language: String,
+    ): String? {
+        if (options.isEmpty() || !profile.valid) return null
+        val rows = options.take(3).mapIndexed { i, o ->
+            buildMap<String, Any?> {
+                put("rank", i + 1)
+                put("line", o.line)
+                put("vehicle", o.vehicle)
+                put("stopName", o.stopName)
+                o.platform?.let { put("platform", it) }
+                o.headsign?.let { put("directionHeadsign", it) }
+                put("minutesUntilDeparture", o.minutesUntilDeparture)
+                put("departureClock", o.departureClock)
+                put("walkMeters", o.walkMeters)
+                put("walkMinutes", o.walkMinutes)
+                o.delayMinutes?.let { put("delayMinutes", it) }
+                put("totalMinutes", o.totalMinutes)
+                put("transfers", o.transfers)
+                put("hasOppositeDirectionStopNearby", o.oppositeDirectionNearby)
+                o.compassHint?.let { put("walkDirectionHint", it) }
+            }
+        }
+        val payload = mapOf(
+            "userRequest" to userRequest.take(320),
+            "destination" to targetName,
+            "liveTransitOptions" to rows,
+        )
+        val raw = ask(
+            profile,
+            """
+            You are Kite's calm, practical live public transport co-pilot answering in $language.
+            The user missed a connection or is walking and needs to reach "$targetName".
+            Use ONLY the liveTransitOptions from TransitRouter (real Oběhy / Transitous data). NEVER invent line numbers, stops, platforms, or times.
+            In 2–3 natural spoken sentences (ZERO markdown, bullets, or emojis):
+            1. Name the exact best line number and vehicle (e.g. tramvaj 4 / bus 16) and exact departure time & countdown (and delay if > 0).
+            2. Clearly state the EXACT boarding stop name, platform/nástupiště (if present), and direction/směr (directionHeadsign) so the user stands on the CORRECT side of the street toward "$targetName" (never the opposite direction!), plus walking distance/minutes from their GPS.
+            3. Mention they can tap the button below to immediately start walking navigation to that exact stop and continue with transit guidance.
+            Return ONLY JSON: {"spoken":"..."}.
+            """.trimIndent(),
+            payload,
+            fast = true,
+        )
+        return (raw["spoken"] as? String)?.trim()?.take(650)?.takeIf(String::isNotBlank)
+    }
+
+    /** Picks the best public customer driving entrance / car park for a large venue (never employee/delivery gates). */
+    suspend fun pickBestDrivingEntrance(
+        profile: AiProfile,
+        place: Place,
+        candidates: List<ArrivalHelp.DrivingEntrance>,
+        language: String,
+    ): Pair<Int, String>? {
+        if (candidates.size < 2 || !profile.valid) return null
+        val rows = candidates.take(5).mapIndexed { idx, c ->
+            buildMap<String, Any?> {
+                put("index", idx)
+                put("label", c.label)
+                put("kind", c.kind)
+                put("distanceMeters", c.distanceMeters.toInt())
+                c.fee?.let { put("paid", it) }
+                c.spaces?.let { put("spaces", it) }
+            }
+        }
+        val raw = ask(
+            profile,
+            """
+            You are an expert car navigation assistant choosing the single best PUBLIC CUSTOMER car entrance or parking lot for a driver visiting "${place.name}" (${place.category ?: "venue"}).
+            Rules:
+            - Prefer main public customer parking entrances (parking_entrance, multi-storey/surface customer car parks, free or main mall parking).
+            - NEVER choose staff/employee/delivery/service entrances or roads passing underneath the building.
+            - Return ONLY JSON: {"index": 0, "reason": "short 2-5 word label in $language"}.
+            """.trimIndent(),
+            mapOf("destination" to place.name, "candidates" to rows),
+            fast = true,
+        )
+        val idx = raw["index"].num()?.toInt()?.takeIf { it in candidates.indices } ?: return null
+        val reason = (raw["reason"] as? String)?.trim()?.take(60).orEmpty()
+        return idx to reason
+    }
+
+    /** Optional ultra-natural Cloud Neural TTS using the user's existing Gemini or OpenAI-compatible API key. */
+    suspend fun synthesizeSpeech(profile: AiProfile, text: String, voiceName: String): SynthesizedAudio? =
+        synthesizeSpeechDetailed(profile, text, voiceName).audio
+
+    /** Like [synthesizeSpeech], but reports why cloud speech failed so settings can show diagnostics. */
+    suspend fun synthesizeSpeechDetailed(profile: AiProfile, text: String, voiceName: String): SpeechSynthesisResult {
+        val clean = text.trim().take(700)
+        if (clean.isEmpty() || !profile.valid) return SpeechSynthesisResult(error = "No API key saved for cloud TTS")
+        return try {
+            when (profile.provider) {
+                AiProvider.GEMINI -> {
+                    val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
+                        .toHttpUrlOrNull() ?: return SpeechSynthesisResult(error = "Invalid Gemini TTS endpoint")
+                    val voice = voiceName.ifBlank { "Aoede" }
+                    val payload = mapOf(
+                        "contents" to listOf(mapOf("parts" to listOf(mapOf("text" to "Read aloud naturally, without adding any extra words:\n$clean")))),
+                        "generationConfig" to mapOf(
+                            "responseModalities" to listOf("AUDIO"),
+                            "speechConfig" to mapOf(
+                                "voiceConfig" to mapOf(
+                                    "prebuiltVoiceConfig" to mapOf("voiceName" to voice)
+                                )
+                            ),
+                        ),
+                    )
+                    val res = Http.post(url.toString(), Json.write(payload).toByteArray(), "application/json", profile.headers(url), client)
+                    if (!res.ok) return SpeechSynthesisResult(
+                        error = "Gemini TTS HTTP ${res.code}" + if (res.code == 429) " (quota/rate limit)" else "",
+                    )
+                    val root = Json.obj(res.body) ?: return SpeechSynthesisResult(error = "Gemini TTS returned no audio")
+                    val parts = root["candidates"].asMaps()?.firstOrNull()?.get("content").asMap()?.get("parts").asMaps().orEmpty()
+                    val inline = parts.firstNotNullOfOrNull { it["inlineData"].asMap() }
+                        ?: return SpeechSynthesisResult(error = "Gemini TTS returned no audio")
+                    val b64 = (inline["data"] as? String)?.takeIf(String::isNotBlank)
+                        ?: return SpeechSynthesisResult(error = "Gemini TTS returned no audio")
+                    val mime = (inline["mimeType"] as? String).orEmpty().ifBlank { "audio/L16;codec=pcm;rate=24000" }
+                    val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24000
+                    val bytes = java.util.Base64.getDecoder().decode(b64)
+                    if (bytes.isEmpty()) SpeechSynthesisResult(error = "Gemini TTS returned no audio")
+                    else SpeechSynthesisResult(audio = SynthesizedAudio(bytes, mime, rate))
+                }
+                AiProvider.COMPATIBLE -> {
+                    val chatUrl = profile.endpoint() ?: return SpeechSynthesisResult(error = "Invalid TTS server URL")
+                    val speechUrl = chatUrl.newBuilder()
+                        .encodedPath(chatUrl.encodedPath.removeSuffix("/chat/completions") + "/audio/speech")
+                        .build()
+                    val voice = voiceName.lowercase(java.util.Locale.ROOT).takeIf {
+                        it in setOf("alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer")
+                    } ?: "nova"
+                    val payload = mapOf(
+                        "model" to "gpt-4o-mini-tts",
+                        "input" to clean,
+                        "voice" to voice,
+                        "response_format" to "mp3",
+                    )
+                    val res = Http.post(speechUrl.toString(), Json.write(payload).toByteArray(), "application/json", profile.headers(speechUrl), client)
+                    if (!res.ok || res.body.isEmpty()) SpeechSynthesisResult(
+                        error = "TTS endpoint HTTP ${res.code} (only OpenAI / compatible /audio/speech supported)",
+                    )
+                    else SpeechSynthesisResult(audio = SynthesizedAudio(res.body, "audio/mpeg", 24000))
+                }
+                AiProvider.OPENROUTER -> SpeechSynthesisResult(
+                    error = "OpenRouter does not support TTS voice synthesis — use Gemini API or OpenAI.",
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            SpeechSynthesisResult(error = e.message?.takeIf(String::isNotBlank) ?: "Cloud TTS request failed")
+        }
     }
 
     internal fun body(profile: AiProfile, instructions: String, data: Any, fast: Boolean = false): Map<String, Any> {

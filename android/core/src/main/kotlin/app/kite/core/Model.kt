@@ -99,8 +99,28 @@ data class Place(
 }
 
 enum class RouteEngine(val label: String) {
-    AUTO("Automatic"), OPENSTREETMAP("OpenStreetMap · OSRM"), GOOGLE("Google Maps"), MAPBOX("Mapbox"),
+    AUTO("Automatic"), OPENSTREETMAP("OpenStreetMap · OSRM"), VALHALLA("Valhalla (OpenStreetMap)"), GOOGLE("Google Maps"), MAPBOX("Mapbox"),
 }
+
+/** Source for live traffic congestion overlay and route traffic updates. */
+enum class TrafficProvider(val label: String) {
+    DEFAULT("Default (Google / Mapbox)"),
+    DATEX_II("Open Data / DATEX II"),
+    WAZE_JAMS("Waze Live Jams"),
+}
+
+/** A live congestion or closure polyline segment from an external traffic provider (DATEX II or Waze Live Jams). */
+data class LiveTrafficSegment(
+    val id: String,
+    val points: List<LatLng>,
+    /** 1 = moderate/slow, 2 = heavy, 3 = standstill / closure. */
+    val level: Int,
+    val speedKmh: Double? = null,
+    val delaySeconds: Int? = null,
+    val road: String? = null,
+    val description: String? = null,
+    val source: TrafficProvider = TrafficProvider.WAZE_JAMS,
+)
 
 enum class TravelMode(val raw: Int, val label: String, val osrmBackend: String, val osrmProfile: String) {
     DRIVE(0, "Drive", "routed-car", "driving"),

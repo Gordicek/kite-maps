@@ -134,10 +134,109 @@ object Waze {
         return if (p.lng < -25) "na" else "row"
     }
 
-    fun url(south: Double, west: Double, north: Double, east: Double): String {
+    fun url(south: Double, west: Double, north: Double, east: Double, includeTraffic: Boolean = false): String {
         val env = env(LatLng((south + north) / 2, (west + east) / 2))
         val q = String.format(java.util.Locale.US, "top=%.5f&bottom=%.5f&left=%.5f&right=%.5f", north, south, west, east)
-        return "https://www.waze.com/live-map/api/georss?$q&env=$env&types=alerts"
+        val types = if (includeTraffic) "alerts,traffic" else "alerts"
+        return "https://www.waze.com/live-map/api/georss?$q&env=$env&types=$types"
+    }
+
+    /** Parse full Waze Live Jams polylines (`jams[]`, level 1..5, speedKMH, delay, street) into LiveTrafficSegments. */
+    fun parseJams(data: ByteArray): List<LiveTrafficSegment>? {
+        val root = Json.obj(data) ?: return null
+        val raw = root["jams"].asMaps() ?: return emptyList()
+        val out = mutableListOf<LiveTrafficSegment>()
+        for (j in raw) {
+            val linePts = j["line"].asMaps().orEmpty().mapNotNull { pt ->
+                val y = pt["y"].num() ?: return@mapNotNull null
+                val x = pt["x"].num() ?: return@mapNotNull null
+                LatLng(y, x)
+            }
+            if (linePts.size < 2) continue
+            val rawLevel = j["level"].int() ?: 2
+            val level = when {
+                rawLevel >= 4 -> 3 // standstill / severe
+                rawLevel == 3 -> 2 // heavy
+                else -> 1 // moderate / slow
+            }
+            val speedKmh = j["speedKMH"].num() ?: j["speed"].num()?.times(3.6)
+            val delay = j["delay"].int()?.takeIf { it > 0 }
+            val street = (j["street"] as? String)?.trim()?.takeIf(String::isNotBlank)
+            val id = (j["uuid"] as? String) ?: j["id"]?.toString()
+                ?: "${linePts.first().lat},${linePts.first().lng}-${linePts.last().lat},${linePts.last().lng}"
+            val desc = buildString {
+                if (street != null) append(street)
+                if (delay != null) {
+                    if (isNotEmpty()) append(" · ")
+                    append("+${(delay / 60).coerceAtLeast(1)} min")
+                }
+                if (speedKmh != null && speedKmh >= 0) {
+                    if (isNotEmpty()) append(" · ")
+                    append("${speedKmh.toInt()} km/h")
+                }
+            }.ifBlank { null }
+            out += LiveTrafficSegment(
+                id = "waze-jam-$id",
+                points = linePts,
+                level = level,
+                speedKmh = speedKmh,
+                delaySeconds = delay,
+                road = street,
+                description = desc,
+                source = TrafficProvider.WAZE_JAMS,
+            )
+        }
+        return out
+    }
+
+    private suspend fun fetchGeoRss(u: String): ByteArray? {
+        val fb = fallback
+        if (lastStatus?.viaPage == true && fb != null) {
+            val data = fb(u)
+            if (data != null) return data
+        }
+        var status = 0
+        for (attempt in 0 until 2) {
+            if (attempt == 1) {
+                if (openedPage) break
+                openedPage = true
+                Http.getOrNull(pageURL, headers, session)
+            }
+            val r = Http.getOrNull(u, headers, session)
+            if (r == null) { status = 0; break }
+            status = r.code
+            if (status == 200) return r.body
+            if (status != 403 && status != 401) break
+        }
+        if ((status == 403 || status == 401) && fb != null) {
+            return fb(u)
+        }
+        return null
+    }
+
+    /** Full Waze live traffic jam polylines in a bounding box. Null when Waze didn't answer. */
+    suspend fun jams(south: Double, west: Double, north: Double, east: Double): List<LiveTrafficSegment>? {
+        val data = fetchGeoRss(url(south, west, north, east, includeTraffic = true)) ?: return null
+        return parseJams(data)
+    }
+
+    /** Full Waze live traffic jam polylines along a route polyline (~15 km boxes). */
+    suspend fun jamsAlongRoute(line: List<LatLng>): List<LiveTrafficSegment>? {
+        if (line.size < 2) return emptyList()
+        val found = LinkedHashMap<String, LiveTrafficSegment>()
+        var answered = false
+        for (piece in Overpass.pieces(line, 15_000.0)) {
+            val pad = 0.004
+            val list = jams(
+                piece.minOf { it.lat } - pad,
+                piece.minOf { it.lng } - pad,
+                piece.maxOf { it.lat } + pad,
+                piece.maxOf { it.lng } + pad,
+            ) ?: continue
+            answered = true
+            for (seg in list) found[seg.id] = seg
+        }
+        return if (answered) found.values.toList() else null
     }
 
     const val pageURL = "https://www.waze.com/live-map/"

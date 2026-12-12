@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -42,6 +43,7 @@ internal enum class SettingsScreen(val en: String, val cs: String) {
     APPEARANCE("App appearance", "Vzhled aplikace"),
     PLACES("Search & my places", "Vyhledávání a moje místa"),
     PLACE_CARD_STUDIO("Place card studio", "Editor karty místa"),
+    PRE_ROUTE_STUDIO("Pre-route card studio", "Studio karty před trasou"),
     INTEGRATIONS("Links & quick search", "Odkazy a systémové hledání"),
     LANGUAGE("Language & units", "Jazyk a jednotky"),
     ASSISTANT("AI assistant", "AI asistent"),
@@ -54,48 +56,139 @@ internal enum class SettingsScreen(val en: String, val cs: String) {
 }
 
 private data class MenuEntry(
-    val screen: SettingsScreen, val en: String, val cs: String, val icon: ImageVector, val fallback: Long,
+    val screen: SettingsScreen,
+    val titleEn: String,
+    val titleCs: String,
+    val en: String,
+    val cs: String,
+    val icon: ImageVector,
+    val fallback: Long,
 ) {
+    val label: String get() = kt(titleEn, titleCs)
     val detail: String get() = kt(en, cs)
 }
 
-private val menu = listOf(
-    ("Map & layout" to "Mapa a rozložení") to listOf(
-        MenuEntry(SettingsScreen.MAP, "Colors, 3D, terrain, satellite and performance", "Barvy, 3D zobrazení, terén, satelit a výkon", Icons.Filled.Map, 0x2874AA),
-        MenuEntry(SettingsScreen.CONTROLS, "Add, remove and drag map icons for map & navigation", "Přidat, odebrat a přesunout ikonky pro mapu i navigaci", Icons.Filled.DashboardCustomize, 0x0F766E),
-        MenuEntry(SettingsScreen.CONTENT, "Google & OSM places, density, icon packs and layers", "Místa Google i OSM, hustota, sady ikon a vrstvy", Icons.Filled.Layers, 0x526780),
-        MenuEntry(SettingsScreen.OFFLINE, "Download and manage map areas", "Stažené oblasti a jejich správa", Icons.Filled.Download, 0x315E91),
+private val simpleMenu = listOf(
+    MenuEntry(
+        SettingsScreen.APPEARANCE,
+        "Appearance", "Vzhled",
+        "App theme, colors, font & map lighting", "Motiv aplikace, barvy, písmo a režim mapy",
+        Icons.Filled.Palette, 0x2B5B7A,
     ),
-    ("Navigation & travel" to "Navigace a cestování") to listOf(
-        MenuEntry(SettingsScreen.ROUTING, "Vehicle, vignettes, tolls and route previews", "Vozidlo, dálniční známky, mýto a náhled trasy", Icons.Filled.Route, 0x117575),
-        MenuEntry(SettingsScreen.NAVIGATION, "Voice, driving camera, lane & card studio, parking", "Hlas, jízdní kamera, studio karet a šipek, parkování", Icons.Filled.Navigation, 0x117575),
-        MenuEntry(SettingsScreen.TRANSIT, "Walking guidance, departures and transfers", "Pěší navigace, odjezdy a přestupy", Icons.Filled.DirectionsTransit, 0x7251A1),
-        MenuEntry(SettingsScreen.TRAFFIC, "Congestion, rain radar and Waze road reports", "Provoz, srážkový radar a hlášení Waze", Icons.Filled.WarningAmber, 0xAB4E37),
-        MenuEntry(SettingsScreen.CAMERAS, "Speed radars, live cameras and road ahead bar", "Radary, živé kamery a lišta událostí před vámi", Icons.Filled.Speed, 0xDC2626),
+    MenuEntry(
+        SettingsScreen.LANGUAGE,
+        "Language, units & voice", "Jazyk, jednotky a hlas",
+        "Language, distance units & voice guidance", "Jazyk aplikace, jednotky vzdálenosti a hlas",
+        Icons.Filled.Translate, 0x136C7C,
     ),
-    ("Personalization" to "Přizpůsobení") to listOf(
-        MenuEntry(SettingsScreen.APPEARANCE, "Dark themes, fonts, Material 3 colors, motion and icon", "Tmavé motivy, písma, barvy Material 3, animace a ikona", Icons.Filled.Palette, 0x815797),
-        MenuEntry(SettingsScreen.PLACES, "Search engine, Home/Work, shortcuts, place card studio & links", "Vyhledávač, Domů/Práce, zkratky, editor karty a odkazy", Icons.Filled.Search, 0x117575),
-        MenuEntry(SettingsScreen.ASSISTANT, "Gemini, OpenRouter, API key and voice search", "Gemini, OpenRouter, API klíč a hlasové hledání", Icons.Filled.AutoAwesome, 0x7251A1),
-        MenuEntry(SettingsScreen.LANGUAGE, "App language, voice and units", "Jazyk aplikace, hlas a jednotky", Icons.Filled.Translate, 0x136C7C),
+    MenuEntry(
+        SettingsScreen.NAVIGATION,
+        "Navigation", "Navigace",
+        "Voice, speed alerts, tolls, parking & transit", "Hlas, rychlostní limity, mýto, parkování a MHD",
+        Icons.Filled.Navigation, 0x16A34A,
     ),
-    ("System & data" to "Systém a data") to listOf(
-        MenuEntry(SettingsScreen.PRIVACY, "Mapbox, Google, route providers and tokens", "Mapbox, Google, poskytovatelé tras a tokeny", Icons.Filled.Storage, 0x526780),
-        MenuEntry(SettingsScreen.BACKUP, "Export and restore saved places, shortcuts and settings", "Export a obnova uložených míst, zkratek a nastavení", Icons.Filled.Backup, 0x0F766E),
-        MenuEntry(SettingsScreen.ABOUT, "Version, diagnostics, credits and licenses", "Verze, diagnostika, poděkování a licence", Icons.Filled.Info, 0x526780),
+    MenuEntry(
+        SettingsScreen.OFFLINE,
+        "Offline maps", "Offline mapy",
+        "Download regions for offline use", "Stahování oblastí pro použití bez internetu",
+        Icons.Filled.Download, 0x0284C7,
+    ),
+    MenuEntry(
+        SettingsScreen.BACKUP,
+        "Backup & restore", "Záloha a obnovení",
+        "Export & import places, lists and routes", "Export a import míst, seznamů a tras",
+        Icons.Filled.Backup, 0x7C3AED,
+    ),
+    MenuEntry(
+        SettingsScreen.ABOUT,
+        "About", "O aplikaci",
+        "Version, credits & licenses", "Verze, poděkování a licence",
+        Icons.Filled.Info, 0x526780,
     ),
 )
 
-private val menuByScreen by lazy { menu.flatMap { it.second }.associateBy { it.screen } }
+private val menu = listOf(
+    MenuEntry(
+        SettingsScreen.MAP,
+        "Map & appearance", "Mapa a vzhled",
+        "Map style, colors, 3D, basemaps", "Vzhled mapy, barvy, 3D, podklady",
+        Icons.Filled.Map, 0x2563EB,
+    ),
+    MenuEntry(
+        SettingsScreen.CONTENT,
+        "Map content & icons", "Obsah mapy a ikony",
+        "Smart Google + OSM places, density, icon packs", "Chytrá místa Google + OSM, hustota, sady ikon",
+        Icons.Filled.Layers, 0x0F766E,
+    ),
+    MenuEntry(
+        SettingsScreen.NAVIGATION,
+        "Navigation & routes", "Navigace a trasy",
+        "Planning, voice, lanes, camera", "Plánování, hlas, jízdní pruhy, kamera",
+        Icons.Filled.Navigation, 0x16A34A,
+    ),
+    MenuEntry(
+        SettingsScreen.TRANSIT,
+        "Public transport & walking", "Veřejná doprava a chůze",
+        "Czech transit source, live vehicles, departures", "Zdroj dat ČR, živá vozidla, odjezdy",
+        Icons.Filled.DirectionsTransit, 0x7251A1,
+    ),
+    MenuEntry(
+        SettingsScreen.TRAFFIC,
+        "Traffic & alerts", "Doprava a výstrahy",
+        "Traffic, reports, speed cameras, Waze", "Provoz, hlášení, radary, Waze",
+        Icons.Filled.WarningAmber, 0xD97706,
+    ),
+    MenuEntry(
+        SettingsScreen.OFFLINE,
+        "Offline maps", "Offline mapy",
+        "Area downloads, storage", "Stahování oblastí, úložiště",
+        Icons.Filled.Download, 0x0284C7,
+    ),
+    MenuEntry(
+        SettingsScreen.ASSISTANT,
+        "AI & search", "AI a vyhledávání",
+        "Smart search, summaries, shortcuts, links", "Chytré hledání, přehledy, zkratky, odkazy",
+        Icons.Filled.AutoAwesome, 0x9333EA,
+    ),
+    MenuEntry(
+        SettingsScreen.APPEARANCE,
+        "Design & personalization", "Design a personalizace",
+        "Theme, colors, dock, card studios", "Motiv, barvy, spodní lišta, studia karet",
+        Icons.Filled.Palette, 0xEC4899,
+    ),
+    MenuEntry(
+        SettingsScreen.BACKUP,
+        "Backup & restore", "Záloha a obnovení",
+        "Export & import places, lists, routes and settings", "Export a import míst, seznamů, tras a nastavení",
+        Icons.Filled.Backup, 0x7C3AED,
+    ),
+    MenuEntry(
+        SettingsScreen.PRIVACY,
+        "Data sources & advanced", "Zdroje dat a pokročilé",
+        "Mapbox, route providers, privacy, diagnostics", "Mapbox, poskytovatelé tras, soukromí, diagnostika",
+        Icons.Filled.Code, 0x475569,
+    ),
+)
+
+private val menuByScreen by lazy { menu.associateBy { it.screen } }
 
 private fun menuEntryFor(screen: SettingsScreen): MenuEntry = menuByScreen[screen] ?: when (screen) {
-    SettingsScreen.GUIDANCE_STYLE -> MenuEntry(screen, "Guidance cards, turn arrows and lane arrows", "Navigační karty, šipky odbočení a pruhy", Icons.Filled.AutoAwesome, 0x117575)
-    SettingsScreen.ROAD_AHEAD -> MenuEntry(screen, "Events bar ahead, design, position and size", "Lišta událostí na trase, styl, poloha a velikost", Icons.Filled.ViewStream, 0x0F766E)
-    SettingsScreen.PLACE_CARD_STUDIO -> MenuEntry(screen, "Visual place card & photo layout studio", "Vizuální editor karty místa a fotek", Icons.Filled.ViewAgenda, 0x0F766E)
-    SettingsScreen.INTEGRATIONS -> MenuEntry(screen, "Google Maps links and Quick Search Launcher", "Odkazy Google Map a Quick Search Launcher", Icons.Filled.Link, 0x2563EB)
-    SettingsScreen.DIAGNOSTICS -> MenuEntry(screen, "Diagnostics & service checks", "Diagnostika a kontrola služeb", Icons.Filled.BugReport, 0x64748B)
+    SettingsScreen.CONTROLS -> MenuEntry(screen, screen.en, screen.cs, "Add, remove and drag map icons", "Přidat, odebrat a přesunout ikonky", Icons.Filled.DashboardCustomize, 0x0F766E)
+    SettingsScreen.CONTENT -> MenuEntry(screen, screen.en, screen.cs, "Google & OSM places, density, icon packs", "Místa Google i OSM, hustota, sady ikon", Icons.Filled.Layers, 0x526780)
+    SettingsScreen.ROUTING -> MenuEntry(screen, screen.en, screen.cs, "Vehicle, vignettes, tolls and route previews", "Vozidlo, dálniční známky, mýto a náhled trasy", Icons.Filled.Route, 0x117575)
+    SettingsScreen.TRANSIT -> MenuEntry(screen, screen.en, screen.cs, "Walking guidance, departures and transfers", "Pěší navigace, odjezdy a přestupy", Icons.Filled.DirectionsTransit, 0x7251A1)
+    SettingsScreen.CAMERAS -> MenuEntry(screen, screen.en, screen.cs, "Speed radars, live cameras and road ahead bar", "Radary, živé kamery a lišta událostí", Icons.Filled.Speed, 0xDC2626)
+    SettingsScreen.PLACES -> MenuEntry(screen, screen.en, screen.cs, "Search engine, Home/Work, shortcuts & links", "Vyhledávač, Domů/Práce, zkratky a odkazy", Icons.Filled.Search, 0x117575)
+    SettingsScreen.LANGUAGE -> MenuEntry(screen, screen.en, screen.cs, "App language, voice and units", "Jazyk aplikace, hlas a jednotky", Icons.Filled.Translate, 0x136C7C)
+    SettingsScreen.ABOUT -> MenuEntry(screen, screen.en, screen.cs, "Version, diagnostics, credits and licenses", "Verze, diagnostika, poděkování a licence", Icons.Filled.Info, 0x526780)
+    SettingsScreen.GUIDANCE_STYLE -> MenuEntry(screen, screen.en, screen.cs, "Guidance cards, turn arrows and lane arrows", "Navigační karty, šipky odbočení a pruhy", Icons.Filled.AutoAwesome, 0x117575)
+    SettingsScreen.ROAD_AHEAD -> MenuEntry(screen, screen.en, screen.cs, "Events bar ahead, design, position and size", "Lišta událostí na trase, styl, poloha a velikost", Icons.Filled.ViewStream, 0x0F766E)
+    SettingsScreen.PLACE_CARD_STUDIO -> MenuEntry(screen, screen.en, screen.cs, "Visual place card & photo layout studio", "Vizuální editor karty místa a fotek", Icons.Filled.ViewAgenda, 0x0F766E)
+    SettingsScreen.PRE_ROUTE_STUDIO -> MenuEntry(screen, screen.en, screen.cs, "Pre-route card styles, metrics & live preview", "Styly karty před trasou, údaje a živý náhled", Icons.Filled.ViewAgenda, 0x16A34A)
+    SettingsScreen.INTEGRATIONS -> MenuEntry(screen, screen.en, screen.cs, "Google Maps links and Quick Search Launcher", "Odkazy Google Map a Quick Search Launcher", Icons.Filled.Link, 0x2563EB)
+    SettingsScreen.DIAGNOSTICS -> MenuEntry(screen, screen.en, screen.cs, "Diagnostics & service checks", "Diagnostika a kontrola služeb", Icons.Filled.BugReport, 0x64748B)
     SettingsScreen.DRIVING -> menuByScreen.getValue(SettingsScreen.NAVIGATION)
-    else -> MenuEntry(screen, screen.en, screen.cs, Icons.Filled.Settings, 0x526780)
+    else -> MenuEntry(screen, screen.en, screen.cs, screen.en, screen.cs, Icons.Filled.Settings, 0x526780)
 }
 
 internal data class SettingMatch(
@@ -116,6 +209,7 @@ internal data class SettingMatch(
 private val wordBreak = Regex("[^\\p{L}\\p{N}]+")
 
 private val searchIndex = listOf(
+    SettingMatch(SettingsScreen.MENU, "Simple mode", "Jednoduchý režim", "simple advanced pokročilý režim rozhraní nastavení"),
     SettingMatch(SettingsScreen.ASSISTANT, "AI assistant", "AI asistent", "umělá inteligence Gemini OpenRouter Ollama API klíč smart search hlas"),
     SettingMatch(SettingsScreen.CONTENT, "Horizon Peaks", "Vrcholy na obzoru", "kopce hory obzor horizon peaks turistika hiking", "Horizon Peaks"),
     SettingMatch(SettingsScreen.APPEARANCE, "App font", "Písmo aplikace", "font písmo typografie nunito serif mono sans", "App font"),
@@ -127,10 +221,15 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.CAMERAS, "License plate cameras", "Kamery na SPZ", "spz anpr číslo"),
     SettingMatch(SettingsScreen.CAMERAS, "Live cameras", "Živé kamery", "webkamery fotografie cctv"),
     SettingMatch(SettingsScreen.PLACE_CARD_STUDIO, "Place card studio", "Editor karty místa", "karta místa fotky karusel mřížka minimalistický vzhled styl tlačítka", "Place card studio"),
+    SettingMatch(SettingsScreen.PRE_ROUTE_STUDIO, "Pre-route card studio", "Studio karty před trasou", "karta před trasou vela clean kompaktní styl preview alternativy kroky", "Pre-route card studio"),
+    SettingMatch(SettingsScreen.ROAD_AHEAD, "Lookahead distance", "Dosah lišty dopředu", "lookahead km vzdálenost lišta dálnice město auto", "Lookahead distance"),
+    SettingMatch(SettingsScreen.NAVIGATION, "Fuel stations on my side only", "Benzínky jen na mojí straně cesty", "benzínky palivo strana dálnice směr fuel same side", "Fuel stations on my side only"),
+    SettingMatch(SettingsScreen.NAVIGATION, "Stop badge style on map", "Styl štítků zastávek na mapě", "štítky zastávky benzínky pin karta cena preview", "Stop badge style on map"),
     SettingMatch(SettingsScreen.ROAD_AHEAD, "Mapped warning signs", "Výstražné dopravní značky", "zvěř zvířata práce smyk zúžení děti zpomalovací práh", "Road ahead and map alerts"),
     SettingMatch(SettingsScreen.ROAD_AHEAD, "Icons beside the line", "Ikony vedle čáry", "lišta road ahead události čísla"),
     SettingMatch(SettingsScreen.ROAD_AHEAD, "Road ahead strip", "Lišta událostí před vámi", "ahead bar lišta události semafory radary"),
-    SettingMatch(SettingsScreen.ROAD_AHEAD, "Road ahead and map alerts", "Události na trase a upozornění", "semafory stopky přejezdy přechody hlášení"),
+    SettingMatch(SettingsScreen.ROAD_AHEAD, "Road ahead and map alerts", "Události na trase a upozornění", "semafory stopky dej přednost yield give way přejezdy přechody hlášení"),
+    SettingMatch(SettingsScreen.ROAD_AHEAD, "Give way signs", "Značky Dej přednost", "dej přednost give way yield stop stopky značka", "Road ahead and map alerts"),
     SettingMatch(SettingsScreen.ROAD_AHEAD, "Road ahead design", "Vzhled lišty událostí", "pás lajna karta"),
     SettingMatch(SettingsScreen.NAVIGATION, "Voice guidance", "Hlasová navigace", "hlas pokyny mluvení zvuk ztlumit voice"),
     SettingMatch(SettingsScreen.NAVIGATION, "Navigation controls layout", "Rozložení tlačítek v navigaci", "ikonky navigace tlačítka"),
@@ -157,8 +256,8 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.MAP, "Refresh OSM map data", "Aktualizovat OSM mapová data", "osm mezipaměť cache obnovit"),
     SettingMatch(SettingsScreen.MAP, "Mapbox Standard", "Mapbox Standard", "provider 3d poskytovatel"),
     SettingMatch(SettingsScreen.MAP, "Default browsing view", "Výchozí pohled při prohlížení", "2d 3d perspektiva naklonění"),
-    SettingMatch(SettingsScreen.MAP, "Default navigation view", "Výchozí pohled při navigaci", "2d 3d předvolba zoom"),
-    SettingMatch(SettingsScreen.MAP, "Navigation start animation", "Animace při spuštění navigace", "kamera zoom přiblížení přelet flyover"),
+    SettingMatch(SettingsScreen.NAVIGATION, "Default navigation view", "Výchozí pohled při navigaci", "2d 3d předvolba zoom"),
+    SettingMatch(SettingsScreen.NAVIGATION, "Navigation start animation", "Animace při spuštění navigace", "kamera zoom přiblížení přelet flyover"),
     SettingMatch(SettingsScreen.MAP, "Tilt to 3D when opening a place", "Naklonit mapu při otevření místa", "3d karta náhled místa"),
     SettingMatch(SettingsScreen.MAP, "3D buildings", "3D budovy", "patra buildings domy"),
     SettingMatch(SettingsScreen.MAP, "3D terrain", "3D terén", "terrain povrch kopce"),
@@ -183,12 +282,17 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.ROUTING, "Avoid tolls", "Vyhnout se mýtu", "platba poplatky známka"),
     SettingMatch(SettingsScreen.ROUTING, "Avoid highways", "Vyhnout se dálnicím", "dálnice motorways"),
     SettingMatch(SettingsScreen.ROUTING, "Offer a route without tolls", "Nabízet trasu bez mýta", "mýto dálnice alternativa"),
-    SettingMatch(SettingsScreen.ROUTING, "Weather along the route", "Počasí na trase", "předpověď forecast déšť"),
+    SettingMatch(SettingsScreen.PRE_ROUTE_STUDIO, "Weather along the route", "Počasí na trase", "předpověď forecast déšť"),
     SettingMatch(SettingsScreen.ROUTING, "Prepare profile when guidance starts", "Přednačíst profil trasy", "výška stoupání elevation povrch"),
+    SettingMatch(SettingsScreen.TRANSIT, "Data source for Czechia", "Zdroj dat pro Česko", "oběhy obehy transitous poskytovatel mhd"),
+    SettingMatch(SettingsScreen.TRANSIT, "Live vehicles", "Živá vozidla", "vozidlo gps poloha autobus vlak oběhy"),
     SettingMatch(SettingsScreen.TRANSIT, "Nearby departures", "Odjezdy v okolí", "odjezdy vlak autobus tramvaj zastávky mhd"),
     SettingMatch(SettingsScreen.TRANSIT, "Notify before my stop", "Hlídač výstupní zastávky", "upozornění zastávka mhd"),
     SettingMatch(SettingsScreen.TRANSIT, "Walking side panel", "Boční panel při chůzi", "pěší semafory přechody"),
     SettingMatch(SettingsScreen.TRANSIT, "Learn my walking pace", "Učit se tempo chůze", "přestup walking tempo"),
+    SettingMatch(SettingsScreen.TRAFFIC, "Traffic jams provider", "Zdroj dopravních zácp", "datex ndic dopravniinfo waze live jams kolony zácpy provider zdroj", "Traffic jams provider"),
+    SettingMatch(SettingsScreen.PRIVACY, "Valhalla server URL", "URL serveru Valhalla", "valhalla router routing engine osm server url", "Valhalla server URL"),
+    SettingMatch(SettingsScreen.PRIVACY, "DATEX II feed URL", "URL DATEX II dopravního feedu", "datex ndic dopravniinfo feed url doprava", "DATEX II feed URL"),
     SettingMatch(SettingsScreen.TRAFFIC, "Traffic on the map", "Provoz na mapě", "kolony hustota doprava"),
     SettingMatch(SettingsScreen.TRAFFIC, "Live traffic on the route", "Aktuální provoz na trase", "zpoždění kolony"),
     SettingMatch(SettingsScreen.TRAFFIC, "Use Waze reports", "Hlášení Waze", "policie nehody uzavírky zácpy"),
@@ -197,6 +301,8 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.APPEARANCE, "App theme", "Barevný režim aplikace", "světlý tmavý dark light systém slunce", "App theme"),
     SettingMatch(SettingsScreen.APPEARANCE, "Reduced motion", "Omezit animace", "animace přechody otevírání zavírání motion", "Reduced motion"),
     SettingMatch(SettingsScreen.APPEARANCE, "Settings icon colors", "Barvy ikon nastavení", "barevné monochromatické ikony akcent"),
+    SettingMatch(SettingsScreen.APPEARANCE, "Map button icon colors", "Barvy ikon na mapě", "mapové ikony tlačítka barevné akcent monochromatické"),
+    SettingMatch(SettingsScreen.APPEARANCE, "Show Planning tab", "Zobrazit záložku Plánování", "plánování spodní lišta dock skrýt vypnout tab"),
     SettingMatch(SettingsScreen.APPEARANCE, "AMOLED black", "AMOLED černá", "oled černý tmavý true black dark"),
     SettingMatch(SettingsScreen.APPEARANCE, "Overall appearance", "Celkový vzhled", "expressive material tapeta wallpaper motiv"),
     SettingMatch(SettingsScreen.APPEARANCE, "Dark interface panels", "Barva tmavých panelů", "černá dark černé karty"),
@@ -231,17 +337,40 @@ internal fun searchSettings(query: String): List<SettingMatch> {
 
 internal val LocalSettingTarget = compositionLocalOf<String?> { null }
 
+internal fun settingsTargetMatches(
+    title: String,
+    target: String,
+    localize: (String) -> String = { it },
+): Boolean {
+    val foldedTitle = Place.fold(title)
+    val foldedTarget = Place.fold(target)
+    if (foldedTitle == foldedTarget) return true
+    if (searchIndex.any { entry ->
+            Place.fold(entry.target) == foldedTarget &&
+                (foldedTitle == Place.fold(entry.cs) || foldedTitle == Place.fold(entry.en))
+        }) return true
+    return Place.fold(localize(title)) == Place.fold(localize(target))
+}
+
 @Composable
 internal fun Modifier.settingsTarget(title: String): Modifier {
     val target = LocalSettingTarget.current ?: return this
-    if (Place.fold(localizeLabel(title)) != Place.fold(localizeLabel(target)) && Place.fold(title) != Place.fold(target)) return this
+    if (!settingsTargetMatches(title, target, ::localizeLabel)) return this
     val requester = remember { BringIntoViewRequester() }
-    val highlight = interfaceAccent.copy(alpha = 0.12f)
+    var pulsed by remember(target) { mutableStateOf(false) }
     LaunchedEffect(target) {
-        delay(140)
+        delay(260)
         requester.bringIntoView()
+        pulsed = true
+        delay(1250)
+        pulsed = false
     }
-    return bringIntoViewRequester(requester).background(highlight)
+    val highlight by androidx.compose.animation.animateColorAsState(
+        targetValue = if (pulsed) interfaceAccent.copy(alpha = 0.14f) else Color.Transparent,
+        animationSpec = androidx.compose.animation.core.tween(320),
+        label = "settingTargetHighlight",
+    )
+    return bringIntoViewRequester(requester).background(highlight, RoundedCornerShape(14.dp))
 }
 
 @Composable
@@ -255,46 +384,117 @@ internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
     }
     val hasQuery = remember(query) { settingsWords(query).isNotEmpty() }
     val matches = remember(query) { searchSettings(query) }
-    TextField(
-        value = query,
-        onValueChange = { query = it },
-        singleLine = true,
-        shape = androidx.compose.foundation.shape.CircleShape,
-        placeholder = { Text(kt("Search settings", "Hledat v nastavení"), color = secondaryText) },
-        leadingIcon = { Icon(Icons.Filled.Search, null, tint = secondaryText) },
-        trailingIcon = if (query.isNotEmpty()) ({ IconButton({ query = "" }) {
-            Icon(Icons.Filled.Close, kt("Clear search", "Vymazat hledání"), tint = secondaryText)
-        } }) else null,
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = interfaceSurface,
-            unfocusedContainerColor = interfaceSurface,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-            disabledIndicatorColor = Color.Transparent,
-            focusedTextColor = primaryText,
-            unfocusedTextColor = primaryText,
-            cursorColor = interfaceAccentText,
-        ),
-        modifier = Modifier.fillMaxWidth(),
-    )
+    val simple = AppSettings.simpleMode
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(interfaceSurface),
+    ) {
+        TextField(
+            value = query,
+            onValueChange = { query = it },
+            singleLine = true,
+            shape = androidx.compose.foundation.shape.CircleShape,
+            placeholder = { Text(kt("Search settings", "Hledat v nastavení"), color = secondaryText, fontSize = KType.subheadline) },
+            leadingIcon = { Icon(Icons.Filled.Search, null, tint = secondaryText) },
+            trailingIcon = if (query.isNotEmpty()) ({ IconButton({ query = "" }) {
+                Icon(Icons.Filled.Close, kt("Clear search", "Vymazat hledání"), tint = secondaryText)
+            } }) else null,
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = KType.subheadline),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+                focusedTextColor = primaryText,
+                unfocusedTextColor = primaryText,
+                cursorColor = interfaceAccentText,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
     if (hasQuery) {
         SettingsGroup(kt("Search results", "Výsledky hledání")) {
             if (matches.isEmpty()) Text(kt("No settings found", "Žádná odpovídající nastavení"), Modifier.padding(16.dp),
                 color = secondaryText)
             matches.forEachIndexed { index, result ->
                 val item = menuEntryFor(result.screen)
-                if (index > 0) HorizontalDivider(Modifier.padding(start = 62.dp))
+                if (index > 0) HorizontalDivider(Modifier.padding(start = 66.dp), color = secondaryText.copy(alpha = 0.10f))
                 SettingsMenuRow(item, result.label, result.screen.title) { visit(result.screen, result.target.ifBlank { null }) }
             }
         }
         return
     }
-    for ((heading, entries) in menu) {
-        SettingsGroup(kt(heading.first, heading.second)) {
-            entries.forEachIndexed { index, item ->
-                if (index > 0) HorizontalDivider(Modifier.padding(start = 62.dp))
-                SettingsMenuRow(item, item.screen.title, item.detail) { visit(item.screen) }
+    // Simple vs. Advanced mode switcher card (always reachable at top of Settings)
+    SettingsGroup(
+        header = kt("Interface mode", "Režim rozhraní"),
+        footer = if (simple) {
+            kt(
+                "Simple mode applies Kite's best defaults (Vela Smart POI, Oběhy + Transitous MHD) and keeps Settings & Layers clean.",
+                "Režim Simple automaticky nastaví nejlepší výchozí volby (Chytrá místa Vela, MHD Oběhy + Transitous) a udržuje Nastavení i Vrstvy přehledné.",
+            )
+        } else {
+            kt(
+                "Advanced mode unlocks all routing & traffic engines, Overpass tuning, pin sliders, card studios and diagnostics.",
+                "Režim Advanced odemyká všechny routing/traffic enginy, detaily Overpass, posuvníky pinů, studia karet i diagnostiku.",
+            )
+        },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(interfaceGround)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(
+                    true to kt("Simple", "Simple"),
+                    false to kt("Advanced", "Advanced"),
+                ).forEach { (isSimpleOption, label) ->
+                    val active = simple == isSimpleOption
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(if (active) interfaceAccent else Color.Transparent)
+                            .tap {
+                                AppSettings.simpleMode = isSimpleOption
+                                if (isSimpleOption) AppSettings.applySimpleModeDefaults()
+                            }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            if (isSimpleOption) Icons.Filled.AutoAwesome else Icons.Filled.Tune,
+                            null,
+                            tint = if (active) interfaceOnAccent else secondaryText,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            label,
+                            fontSize = KType.subheadline,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) interfaceOnAccent else secondaryText,
+                        )
+                    }
+                }
             }
+        }
+    }
+    val entries = if (simple) simpleMenu else menu
+    SettingsGroup {
+        entries.forEachIndexed { index, item ->
+            if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = secondaryText.copy(alpha = 0.10f))
+            SettingsMenuRow(item, item.label, item.detail) { visit(item.screen) }
         }
     }
 }
@@ -309,8 +509,9 @@ internal fun settingsIconPlate(original: Long, themeColor: Color? = LocalSetting
         SettingsIconColors.ACCENT -> interfaceAccent
         SettingsIconColors.MONOCHROME -> primaryText
     }
+    val resolvedOriginal = if (original == 0x0F766EL) 0x2B5B7AL else original
     return ink?.copy(alpha = if (mode == SettingsIconColors.MONOCHROME) 0.13f else 0.28f)
-        ?.compositeOver(interfaceSurface) ?: Color(0xFF000000 or original)
+        ?.compositeOver(interfaceSurface) ?: Color(0xFF000000 or resolvedOriginal)
 }
 
 @Composable
@@ -323,14 +524,14 @@ private fun SettingsMenuRow(item: MenuEntry, title: String, subtitle: String, op
     }
     val plate = settingsIconPlate(item.fallback, themedColor)
     val tint = guidanceInk(plate)
-    Row(Modifier.fillMaxWidth().tap(open).padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(42.dp).background(plate, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
+    Row(Modifier.fillMaxWidth().tap(open).padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.size(42.dp).background(plate, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
             Icon(item.icon, null, tint = tint, modifier = Modifier.size(22.dp))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, fontSize = KType.body, fontWeight = FontWeight.Bold, color = primaryText)
-            Text(subtitle, fontSize = KType.caption, color = secondaryText)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = KType.callout, fontWeight = FontWeight.SemiBold, color = primaryText)
+            Text(subtitle, fontSize = KType.footnote, color = secondaryText)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText)
     }

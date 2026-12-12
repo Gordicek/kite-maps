@@ -93,4 +93,18 @@ class RoadStartTests {
         assertEquals(false, failed.startRequested)
         assertEquals("Could not connect", failed.errors[driving])
     }
+
+    @Test fun voiceNavigationRouteOverridesStayScopedToDirectionsState() {
+        val plan = DirectionsState(
+            destination = end,
+            mode = TravelMode.DRIVE,
+            startRequested = true,
+            engineOverride = app.kite.core.RouteEngine.GOOGLE,
+            avoidTollsOverride = false,
+            avoidHighwaysOverride = true,
+        )
+        assertEquals(app.kite.core.RouteEngine.GOOGLE, plan.engineOverride)
+        assertEquals(false, plan.avoidTollsOverride)
+        assertEquals(true, plan.avoidHighwaysOverride)
+    }
 }

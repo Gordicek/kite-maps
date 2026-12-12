@@ -3,6 +3,7 @@
 package app.kite.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.draw.clip
@@ -19,9 +20,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.kite.*
 import app.kite.core.Place
+import app.kite.core.TransitAboard
 import app.kite.core.TransitCall
+import app.kite.core.TransitColors
 import app.kite.core.TransitLeg
 import app.kite.core.TransitLive
 import app.kite.core.TransitMapStop
@@ -46,6 +50,7 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
     var tripDetent by remember { mutableStateOf(SheetDetent.FULL) }
     var showDepartures by remember(journey.legIndex) { mutableStateOf(false) }
     var showSwitchTrip by remember { mutableStateOf(false) }
+    var showAboardPicker by remember { mutableStateOf(false) }
     var showAccess by remember(journey.legIndex, phase) { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -162,16 +167,52 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
                             }
                         }
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         TextButton({ showDepartures = true }) { Text(localizeLabel("Departures")) }
+                        OutlinedButton(
+                            onClick = model::skipMissedTransitRide,
+                            enabled = !model.transitSkipping,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            if (model.transitSkipping) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                            } else {
+                                Icon(Icons.Filled.FastForward, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                            }
+                            Text(kt("Missed ride", "Ujel mi spoj"), fontSize = 12.5.sp)
+                        }
                         Button(model::boardTransit, enabled = !journey.boarding) {
-                            Text(if (journey.boarding) "Preparing ride…" else "I'm on board")
+                            Text(if (journey.boarding) kt("Preparing ride…", "Připravuji jízdu…") else kt("I'm on board", "Jsem ve spoji"))
                         }
                     }
                 }
                 TransitGuidance.Phase.RIDE -> {
                     val positionAt = journey.lastAlongAt
                     val gps = positionAt != null && now - positionAt <= 20_000
+                    val dark = LocalDark.current
+                    if (journey.vehicleTrackedByGps) {
+                        val okCol = if (dark) Vela.openDark else Vela.open
+                        Surface(
+                            shape = CircleShape,
+                            color = okCol.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, okCol.copy(alpha = 0.34f)),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(Icons.Filled.GpsFixed, null, tint = okCol, modifier = Modifier.size(14.dp))
+                                Text(
+                                    kt("Vehicle tracked on your GPS", "Vozidlo sledováno na tvé GPS"),
+                                    color = okCol, fontSize = KType.caption, fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
                     val next = if (gps) journey.nextStop else journey.scheduledNext(now, status)
                     next?.let {
                         val updated = status?.matchCall(it) ?: it
@@ -193,6 +234,129 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
                     TextButton(model::advanceTransitLeg) { Text(localizeLabel("I'm off the vehicle")) }
                 }
                 TransitGuidance.Phase.COMPLETE -> {}
+            }
+            // Proactive Publiť-style ride watch banners (MISSED, WRONG_VEHICLE, PAST_EXIT, OFF_ROUTE_WALK).
+            val rideAlert = journey.activeAlert
+            if (phase != TransitGuidance.Phase.COMPLETE && rideAlert != TransitGuidance.RideAlert.NONE) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(
+                                when (rideAlert) {
+                                    TransitGuidance.RideAlert.WRONG_VEHICLE -> Icons.Filled.DirectionsTransit
+                                    TransitGuidance.RideAlert.PAST_EXIT -> Icons.Filled.WrongLocation
+                                    TransitGuidance.RideAlert.OFF_ROUTE_WALK -> Icons.Filled.AltRoute
+                                    else -> Icons.Filled.Schedule
+                                },
+                                null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                when (rideAlert) {
+                                    TransitGuidance.RideAlert.MISSED -> kt("Missed this ride?", "Ujel ti tento spoj?")
+                                    TransitGuidance.RideAlert.WRONG_VEHICLE -> kt("Wrong vehicle?", "Jedeš špatným spojem?")
+                                    TransitGuidance.RideAlert.PAST_EXIT -> kt("Passed your exit stop?", "Přejel jsi výstupní zastávku?")
+                                    TransitGuidance.RideAlert.OFF_ROUTE_WALK -> kt("Off walking path", "Mimo pěší trasu")
+                                    TransitGuidance.RideAlert.NONE -> ""
+                                },
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = KType.subheadline,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(journey::dismissAlert, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Filled.Close, kt("Dismiss", "Zavřít"), tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            when (rideAlert) {
+                                TransitGuidance.RideAlert.MISSED, TransitGuidance.RideAlert.PAST_EXIT -> {
+                                    Button(
+                                        onClick = model::skipMissedTransitRide,
+                                        enabled = !model.transitSkipping,
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    ) {
+                                        if (model.transitSkipping) {
+                                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                            Spacer(Modifier.width(6.dp))
+                                        }
+                                        Text(if (rideAlert == TransitGuidance.RideAlert.PAST_EXIT) kt("Route from here", "Navigovat odsud") else kt("Take next ride", "Vzít další"))
+                                    }
+                                }
+                                TransitGuidance.RideAlert.WRONG_VEHICLE -> {
+                                    Button(
+                                        onClick = { showAboardPicker = true; model.loadAboardCandidates() },
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    ) {
+                                        Text(kt("Pick my vehicle", "Vybrat můj spoj"))
+                                    }
+                                    OutlinedButton(
+                                        onClick = model::skipMissedTransitRide,
+                                        enabled = !model.transitSkipping,
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    ) {
+                                        Text(kt("Take next", "Vzít další"))
+                                    }
+                                }
+                                TransitGuidance.RideAlert.OFF_ROUTE_WALK -> {
+                                    Button(
+                                        onClick = { journey.dismissAlert(); model.retryTransitWalk() },
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    ) {
+                                        Text(kt("Recalculate walk", "Přepočítat chůzi"))
+                                    }
+                                }
+                                TransitGuidance.RideAlert.NONE -> {}
+                            }
+                        }
+                    }
+                }
+            }
+            // Proactive "Catch an earlier connection" suggestion during walking phase.
+            val faster = journey.fasterWay
+            if (phase == TransitGuidance.Phase.WALK && faster != null) {
+                val dark = LocalDark.current
+                val okCol = if (dark) Vela.openDark else Vela.open
+                Surface(
+                    color = okCol.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, okCol.copy(alpha = 0.34f)),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.Bolt, null, tint = okCol, modifier = Modifier.size(18.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                kt(
+                                    "Catch an earlier ride · ${journey.fasterMinutesSaved} min faster",
+                                    "Stihneš dřívější spoj · o ${journey.fasterMinutesSaved} min dříve",
+                                ),
+                                color = okCol, fontWeight = FontWeight.Bold, fontSize = KType.caption,
+                            )
+                            val lineNames = faster.rides.mapNotNull { it.line.takeIf(String::isNotBlank) }.joinToString(" → ")
+                            if (lineNames.isNotEmpty()) {
+                                Text(lineNames, color = primaryText, fontSize = KType.caption)
+                            }
+                        }
+                        TextButton({ model.switchTransitTrip(faster) }) {
+                            Text(kt("Switch", "Přepnout"), fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(journey::dismissFasterWay, modifier = Modifier.size(26.dp)) {
+                            Icon(Icons.Filled.Close, kt("Dismiss", "Zavřít"), tint = secondaryText, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
             }
             if (phase != TransitGuidance.Phase.COMPLETE && transferAtRisk) {
                 Surface(
@@ -347,12 +511,23 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
             }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             OutlinedButton(
+                onClick = { showSwitchTrip = false; showAboardPicker = true; model.loadAboardCandidates() },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Filled.DirectionsTransit, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(kt("I'm already on board", "Už jedu ve spoji"))
+            }
+            OutlinedButton(
                 onClick = { showSwitchTrip = false; model.replanTransit() },
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(kt("Open full route planner", "Otevřít celý plánovač trasy"))
             }
         }
+    }
+    if (showAboardPicker) {
+        AboardVehiclePickerSheet(model) { showAboardPicker = false }
     }
     if (showDepartures) TripSheet("Departures", "Done", { showDepartures = false }) {
         val call = leg?.calls?.firstOrNull()
@@ -366,6 +541,96 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
         title = { Text(localizeLabel("End this trip?")) },
         confirmButton = { TextButton(model::endNavigation) { Text(localizeLabel("End trip")) } },
         dismissButton = { TextButton({ confirmEnd = false }) { Text(localizeLabel("Keep going")) } })
+}
+
+/**
+ * Publiť-style "I'm already on board" ("Už jedu ve spoji") vehicle picker:
+ * lists nearby transit vehicles (~400 m) and plans the rest of the journey straight from the moving vehicle.
+ */
+@Composable
+internal fun AboardVehiclePickerSheet(model: AppModel, close: () -> Unit) {
+    val dark = LocalDark.current
+    TripSheet(kt("I'm already on board", "Už jedu ve spoji"), kt("Close", "Zavřít"), close) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    kt("Tap the vehicle you are riding (~400 m)", "Vyber spoj, ve kterém právě jedeš (~400 m)"),
+                    color = secondaryText, fontSize = KType.footnote, modifier = Modifier.weight(1f),
+                )
+                TextButton(model::loadAboardCandidates, enabled = !model.aboardLoading && !model.aboardPlanning) {
+                    Text(kt("Refresh", "Obnovit"))
+                }
+            }
+            if (model.aboardLoading || model.aboardPlanning) {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 22.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (model.aboardPlanning) kt("Planning from your vehicle…", "Plánuji z jedoucího spoje…")
+                        else kt("Scanning nearby vehicles…", "Hledám spoje v okolí…"),
+                        color = secondaryText,
+                    )
+                }
+            }
+            model.aboardError?.let { err ->
+                Text(err, color = if (dark) Vela.closedDark else Vela.closed, fontSize = KType.footnote)
+            }
+            for (cand in model.aboardCandidates.orEmpty()) {
+                val badgeBg = Color(TransitColors.symbolColorInt(cand.mode, cand.vehicle, dark))
+                val badgeInk = Color(TransitColors.badgeTextColorInt(TransitColors.symbolColorInt(cand.mode, cand.vehicle, dark)))
+                Surface(
+                    color = interfaceSurface,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = 0.12f) else secondaryText.copy(alpha = 0.16f)),
+                    onClick = {
+                        if (!model.aboardPlanning) {
+                            model.planFromAboardVehicle(cand, onDone = close)
+                        }
+                    },
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Surface(color = badgeBg, shape = RoundedCornerShape(10.dp)) {
+                            Row(
+                                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(vehicleIcon(cand.vehicle), null, Modifier.size(16.dp), tint = badgeInk)
+                                Text(cand.line, color = badgeInk, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                cand.headsign?.takeIf(String::isNotBlank)?.let { kt("Towards $it", "Směr $it") }
+                                    ?: cand.line,
+                                color = primaryText, fontWeight = FontWeight.SemiBold, fontSize = KType.subheadline,
+                                maxLines = 1,
+                            )
+                            val dist = Fmt.distance(cand.distanceMeters)
+                            val src = if (cand.realTime) kt("Live GPS", "Živě GPS") else kt("Estimated", "Odhad")
+                            val delayText = cand.delayMinutes?.takeIf { it != 0 }?.let { transitDelay(it) }
+                            Text(
+                                listOfNotNull(dist, src, delayText).joinToString(" · "),
+                                color = secondaryText, fontSize = KType.caption,
+                            )
+                        }
+                        Icon(Icons.Filled.ChevronRight, null, tint = secondaryText)
+                    }
+                }
+            }
+        }
+    }
 }
 
 internal fun transitDelay(minutes: Int): String = when {
@@ -403,7 +668,11 @@ internal fun TransitStatus(
                     fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = ink)
             }
         } else Text(delay?.let(::transitDelay) ?: kt("Scheduled time", "Podle jízdního řádu"), fontSize = KType.caption, color = ink)
-        live?.position?.let {
+        if (live?.stale == true || leg.stale) {
+            val label = kt("Last known update", "Poslední známá aktualizace")
+            val at = live?.updatedAt?.let { Fmt.time(java.util.Date(it)) }
+            Text(listOfNotNull(label, at).joinToString(" · "), fontSize = KType.caption, color = secondaryText)
+        } else live?.position?.let {
             Text(if (live.gps) kt("Live vehicle position on map", "Živá poloha vozu na mapě")
                 else kt("Estimated vehicle position on map", "Odhadovaná poloha vozu na mapě"),
                 fontSize = KType.caption, color = secondaryText)
@@ -431,6 +700,7 @@ internal fun TransitVehicleCard(info: TransitVehicleInfo, onClose: () -> Unit, m
     val kind = when (info.vehicle) {
         TransitLeg.Vehicle.WALK, TransitLeg.Vehicle.OTHER -> kt("Transit vehicle", "Vozidlo veřejné dopravy")
         TransitLeg.Vehicle.BUS -> kt("Bus", "Autobus")
+        TransitLeg.Vehicle.TROLLEYBUS -> kt("Trolleybus", "Trolejbus")
         TransitLeg.Vehicle.TRAM -> kt("Tram", "Tramvaj")
         TransitLeg.Vehicle.TRAIN -> kt("Train", "Vlak")
         TransitLeg.Vehicle.METRO -> kt("Metro", "Metro")

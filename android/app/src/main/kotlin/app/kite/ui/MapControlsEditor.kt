@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -85,7 +86,8 @@ internal fun MapControlsEditorScreen(
     var activeSpacedFromY by remember { mutableStateOf<Float?>(null) }
     var draggingRoadAhead by remember { mutableStateOf(false) }
     var roadAheadPreviewY by remember { mutableFloatStateOf(s.roadAheadSideY(initialMode)) }
-    var trayOpen by remember { mutableStateOf(true) }
+    var trayOpen by remember { mutableStateOf(false) }
+    var chromeHidden by remember { mutableStateOf(false) }
     var snapEnabled by remember { mutableStateOf(true) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var liveStepY by remember { mutableFloatStateOf(MapControlsLayout.EQUAL_STEP_Y) }
@@ -198,37 +200,111 @@ internal fun MapControlsEditorScreen(
                 ) { selected = null },
         )
 
+        val hideEditorChrome = chromeHidden || draggingId != null || draggingRoadAhead
+
         // Exact 1:1 runtime layout matching BrowseOverlay / NavigationOverlay
         if (!mode.isNav) {
             Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                // Authentic SearchBar chrome at exact BrowseOverlay height
-                Row(
-                    Modifier
+                // Authentic SearchBar chrome at the exact real Browse.kt position & style
+                Surface(
+                    modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 60.dp, start = 16.dp, end = 16.dp)
+                        .padding(top = 6.dp, start = 14.dp, end = 14.dp)
                         .fillMaxWidth()
-                        .height(54.dp)
-                        .glass(CircleShape, solid = true)
-                        .padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .height(56.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    color = interfaceSheet.copy(alpha = 0.96f),
+                    border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)),
+                    shadowElevation = 9.dp,
+                    tonalElevation = 6.dp,
                 ) {
-                    Icon(Icons.Filled.Search, null, tint = secondaryText, modifier = Modifier.size(22.dp))
-                    Text(
-                        kt("Where to?", "Kam jedete?"),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = secondaryText,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(Icons.Filled.Mic, null, tint = primaryText, modifier = Modifier.size(22.dp))
+                    Row(
+                        Modifier.fillMaxSize().padding(start = 8.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Search, null, tint = interfaceAccentText, modifier = Modifier.size(21.dp))
+                        }
+                        Text(
+                            kt("Where to?", "Kam jedete?"),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = secondaryText,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).background(interfaceSurface),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Mic, null, tint = primaryText, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+
+                // Clean-view preview of the real compact bottom dock (Map · Saved · Settings), non-interactive
+                if (hideEditorChrome) {
+                    Row(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 6.dp)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = interfaceSheet.copy(alpha = 0.96f),
+                            border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)),
+                            shadowElevation = 9.dp,
+                            tonalElevation = 6.dp,
+                            modifier = Modifier.fillMaxWidth().widthIn(max = 312.dp).height(50.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                listOf(
+                                    Triple(Icons.Filled.Map, kt("Map", "Mapa"), true),
+                                    Triple(Icons.Filled.Bookmark, kt("Saved", "Uložené"), false),
+                                    Triple(Icons.Filled.Settings, kt("Settings", "Nastavení"), false),
+                                ).forEach { (icon, title, on) ->
+                                    Column(
+                                        Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clip(CircleShape)
+                                            .background(if (on) interfaceAccent.copy(alpha = if (dark) 0.22f else 0.14f) else Color.Transparent),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+                                    ) {
+                                        Icon(icon, title, tint = if (on) interfaceAccentText else secondaryText, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            title,
+                                            fontSize = 10.sp,
+                                            lineHeight = 11.sp,
+                                            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (on) interfaceAccentText else secondaryText,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // 1:1 real-size interactive control canvas (EXACT same padding as Browse.kt)
                 EditorDragCanvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 156.dp, bottom = 86.dp, start = 16.dp, end = 16.dp),
+                        .padding(top = 156.dp, bottom = 72.dp, start = 16.dp, end = 16.dp),
                     canvasKey = mode,
                     layout = layout,
                     selected = selected,
@@ -293,8 +369,8 @@ internal fun MapControlsEditorScreen(
                     .systemBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Authentic real DrivingBanner right below the compact top mode pill
-                Box(Modifier.padding(top = 96.dp, start = 12.dp, end = 12.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                // Authentic real DrivingBanner at the exact real Navigation.kt position
+                Box(Modifier.padding(top = 4.dp, start = 12.dp, end = 12.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     DrivingBanner(sampleTurn, 340.0, null, compact = true, preview = false, onSteps = null)
                 }
 
@@ -466,13 +542,19 @@ internal fun MapControlsEditorScreen(
             }
         }
 
-        // Floating M3 two-tier studio toolbar with explicit Save button
-        Column(
-            Modifier
+        // Floating M3 two-tier studio toolbar — auto-hides while dragging or when user taps Clean View!
+        AnimatedVisibility(
+            visible = !hideEditorChrome,
+            modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 6.dp),
+            enter = fadeIn(tween(150)) + slideInVertically(tween(170)) { -it / 2 },
+            exit = fadeOut(tween(100)) + slideOutVertically(tween(120)) { -it / 2 },
+        ) {
+        Column(
+            Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
@@ -509,6 +591,7 @@ internal fun MapControlsEditorScreen(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
@@ -534,127 +617,214 @@ internal fun MapControlsEditorScreen(
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
 
-            // Compact secondary studio actions: Undo, Snap ON/OFF, Smart Align Edges, Reset
+            // Compact secondary studio actions in a fixed-height pill: Undo, Snap, Align,
+            // Icon Pack, Icon Color, Reset — horizontally scrollable so the bar NEVER balloons
+            // in height and Reset never wraps, no matter which pack/color labels are shown.
             Row(
                 Modifier
                     .align(Alignment.CenterHorizontally)
+                    .fillMaxWidth()
                     .shadow(6.dp, CircleShape)
                     .clip(CircleShape)
                     .background(interfaceSheet.copy(alpha = 0.95f))
                     .border(1.dp, secondaryText.copy(alpha = 0.16f), CircleShape)
+                    .height(40.dp)
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(
                     Modifier
-                        .clip(CircleShape)
-                        .background(if (undoStack.isNotEmpty()) interfaceChip else Color.Transparent)
-                        .clickable(enabled = undoStack.isNotEmpty()) {
-                            val prev = undoStack.lastOrNull() ?: return@clickable
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            undoStacks[mode] = undoStack.dropLast(1)
-                            draftLayouts[mode] = prev
-                            selected = null
-                        }
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Undo,
-                        kt("Undo", "Zpět"),
-                        tint = if (undoStack.isNotEmpty()) primaryText else secondaryText.copy(alpha = 0.36f),
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        kt("Undo", "Zpět"),
-                        color = if (undoStack.isNotEmpty()) primaryText else secondaryText.copy(alpha = 0.36f),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Row(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(if (snapEnabled) interfaceAccent.copy(alpha = 0.16f) else interfaceChip)
-                        .border(
-                            1.dp,
-                            if (snapEnabled) interfaceAccent.copy(alpha = 0.55f) else Color.Transparent,
-                            CircleShape,
-                        )
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            snapEnabled = !snapEnabled
-                        }
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        if (snapEnabled) Icons.Filled.GridOn else Icons.Filled.GridOff,
-                        null,
-                        tint = if (snapEnabled) interfaceAccentText else secondaryText,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        if (snapEnabled) kt("Snap", "Magnet") else kt("Free", "Volně"),
-                        color = if (snapEnabled) interfaceAccentText else secondaryText,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Row(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(interfaceChip)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            updateLayout(layout.withAlignedColumns(liveStepY))
-                        }
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(Icons.Filled.AutoFixHigh, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
-                    Text(kt("Align", "Zarovnat"), color = primaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Row(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(interfaceChip)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val def = MapControlsLayout.defaultFor(mode)
-                            updateLayout(def)
-                            if (mode.isNav) {
-                                draftRoadAheadY[mode] = 0.5f
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(if (undoStack.isNotEmpty()) interfaceChip else Color.Transparent)
+                            .clickable(enabled = undoStack.isNotEmpty()) {
+                                val prev = undoStack.lastOrNull() ?: return@clickable
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                undoStacks[mode] = undoStack.dropLast(1)
+                                draftLayouts[mode] = prev
+                                selected = null
                             }
-                            selected = null
-                        }
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(Icons.Filled.RestartAlt, null, tint = secondaryText, modifier = Modifier.size(16.dp))
-                    Text(kt("Reset", "Výchozí"), color = secondaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Undo,
+                            kt("Undo", "Zpět"),
+                            tint = if (undoStack.isNotEmpty()) primaryText else secondaryText.copy(alpha = 0.36f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            kt("Undo", "Zpět"),
+                            color = if (undoStack.isNotEmpty()) primaryText else secondaryText.copy(alpha = 0.36f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(if (snapEnabled) interfaceAccent.copy(alpha = 0.16f) else interfaceChip)
+                            .border(
+                                1.dp,
+                                if (snapEnabled) interfaceAccent.copy(alpha = 0.55f) else Color.Transparent,
+                                CircleShape,
+                            )
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                snapEnabled = !snapEnabled
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            if (snapEnabled) Icons.Filled.GridOn else Icons.Filled.GridOff,
+                            null,
+                            tint = if (snapEnabled) interfaceAccentText else secondaryText,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            if (snapEnabled) kt("Snap", "Magnet") else kt("Free", "Volně"),
+                            color = if (snapEnabled) interfaceAccentText else secondaryText,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(interfaceChip)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                updateLayout(layout.withAlignedColumns(liveStepY))
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Filled.AutoFixHigh, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
+                        Text(kt("Align", "Zarovnat"), color = primaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(interfaceChip)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val packs = MapControlIconPack.entries
+                                s.mapControlIconPack = packs[(s.mapControlIconPack.ordinal + 1) % packs.size]
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Filled.AutoAwesomeMosaic, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
+                        Text(s.mapControlIconPack.shortLabel, color = primaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(interfaceChip)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val styles = MapControlIconStyle.entries
+                                s.mapControlIconStyle = styles[(s.mapControlIconStyle.ordinal + 1) % styles.size]
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Filled.Palette, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
+                        Text(s.mapControlIconStyle.shortLabel, color = primaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(interfaceChip)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val def = MapControlsLayout.defaultFor(mode)
+                                updateLayout(def)
+                                if (mode.isNav) {
+                                    draftRoadAheadY[mode] = 0.5f
+                                }
+                                selected = null
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Filled.RestartAlt, null, tint = secondaryText, modifier = Modifier.size(16.dp))
+                        Text(kt("Reset", "Výchozí"), color = secondaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
+        }
+        AnimatedVisibility(
+            visible = chromeHidden && draggingId == null && !draggingRoadAhead,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                // Nav mode clears the TripBar; Browse mode clears the 50.dp dock preview below.
+                .padding(bottom = if (mode.isNav) 76.dp else 68.dp),
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(100)),
+        ) {
+            Row(
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .shadow(8.dp, CircleShape)
+                    .glass(CircleShape, solid = true)
+                    .clickable { chromeHidden = false }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Filled.Visibility, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                Text(
+                    kt("Show tools", "Zobrazit ovládání"),
+                    color = primaryText,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
 
-        // Bottom icon & Road Ahead tray — cleanly elevated above TripBar / system nav bar (never covers DrivingBanner!).
+        // Bottom icon & Road Ahead tray — auto-hides while dragging or in clean preview mode!
         val sel = selected?.let(layout::get)
-        Column(
-            Modifier
+        AnimatedVisibility(
+            visible = !hideEditorChrome,
+            modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp)
                 .padding(bottom = if (mode.isNav) 74.dp else 14.dp),
+            enter = fadeIn(tween(150)) + slideInVertically(tween(170)) { it / 2 },
+            exit = fadeOut(tween(100)) + slideOutVertically(tween(120)) { it / 2 },
+        ) {
+        Column(
+            Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -699,24 +869,56 @@ internal fun MapControlsEditorScreen(
 
             if (!trayOpen) {
                 Row(
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .shadow(10.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(interfaceAccent)
-                        .clickable { trayOpen = true }
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Filled.KeyboardArrowUp, null, tint = interfaceOnAccent, modifier = Modifier.size(20.dp))
-                    Text(
-                        if (mode.isNav) kt("Edit buttons (${layout.items.size}/${available.size}) & Road Ahead", "Tlačítka (${layout.items.size}/${available.size}) a Lišta")
-                        else kt("Edit buttons (${layout.items.size}/${available.size})", "Upravit tlačítka (${layout.items.size}/${available.size})"),
-                        color = interfaceOnAccent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Row(
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .shadow(10.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(interfaceAccent)
+                            .clickable { trayOpen = true }
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.KeyboardArrowUp, null, tint = interfaceOnAccent, modifier = Modifier.size(20.dp))
+                        Text(
+                            if (mode.isNav) kt("Edit buttons (${layout.items.size}/${available.size}) & Road Ahead", "Tlačítka (${layout.items.size}/${available.size}) a Lišta")
+                            else kt("Edit buttons (${layout.items.size}/${available.size})", "Upravit tlačítka (${layout.items.size}/${available.size})"),
+                            color = interfaceOnAccent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    Row(
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .shadow(8.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(interfaceSheet.copy(alpha = 0.96f))
+                            .border(1.dp, secondaryText.copy(alpha = 0.22f), CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                chromeHidden = true
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.VisibilityOff, null, tint = primaryText, modifier = Modifier.size(20.dp))
+                        Text(
+                            kt("Hide", "Skrýt"),
+                            color = primaryText,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
 
@@ -901,7 +1103,7 @@ internal fun MapControlsEditorScreen(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
-                                            id.icon,
+                                            MapControlIcons.iconFor(id),
                                             null,
                                             tint = if (present) interfaceAccentText else secondaryText,
                                             modifier = Modifier.size(20.dp),
@@ -927,6 +1129,7 @@ internal fun MapControlsEditorScreen(
                     }
                 }
             }
+        }
         }
         if (confirmDiscard) {
             AlertDialog(
@@ -1210,23 +1413,24 @@ private fun EditorDragCanvas(
                             SpeedBadge(mps = 13.9, limitKmh = 50.0, reliable = true)
                         }
                     } else {
+                        val ctrlShape = mapControlButtonShape()
                         Box(
                             itemModifier
                                 .size(controlSize)
-                                .shadow(if (isDragging) 12.dp else 4.dp, CircleShape)
-                                .clip(CircleShape)
+                                .shadow(if (isDragging) 12.dp else 4.dp, ctrlShape)
+                                .clip(ctrlShape)
                                 .background(if (isDragging || isSelected) interfaceAccent else interfaceSheet.copy(alpha = 0.95f))
                                 .border(
                                     width = if (isDragging || isSelected) 2.dp else 1.dp,
                                     color = if (isDragging || isSelected) interfaceOnAccent else secondaryText.copy(alpha = 0.28f),
-                                    shape = CircleShape,
+                                    shape = ctrlShape,
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                placed.id.icon,
+                                MapControlIcons.iconFor(placed.id),
                                 placed.id.label,
-                                tint = if (isDragging || isSelected) interfaceOnAccent else mapControlTint,
+                                tint = if (isDragging || isSelected) interfaceOnAccent else mapControlIconTint(placed.id),
                                 modifier = Modifier.size(22.dp),
                             )
                         }

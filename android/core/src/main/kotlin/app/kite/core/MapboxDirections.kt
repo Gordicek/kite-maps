@@ -69,8 +69,11 @@ object MapboxDirections {
         return OSRM.parseRoot(root, mode, source = "mapbox")
     }
 
-    /** Refresh congestion on the next stretch only if the new route follows the same roads. */
-    fun refreshTraffic(line: List<LatLng>, previous: List<TrafficSpan>, fresh: Route, from: Double): List<TrafficSpan>? {
+    /**
+     * Refresh congestion on the shared geometric prefix of [line] and [fresh], even when [fresh]
+     * branches onto an alternate way further ahead (so a jam directly in front of the car still updates).
+     */
+    fun refreshTraffic(line: List<LatLng>, previous: List<TrafficSpan>, fresh: Route, from: Double, allowPartialPrefix: Boolean = true): List<TrafficSpan>? {
         if (line.size < 2 || fresh.polyline.size < 2) return null
         val cum = Geo.cumulative(line)
         val fc = Geo.cumulative(fresh.polyline)
@@ -84,21 +87,24 @@ object MapboxDirections {
         if (window.size < 2) return null
         val wc = Geo.cumulative(window)
         val begin = Geo.project(fresh.polyline.first(), window, wc)
-        if (begin.offset > 22 || kotlin.math.abs(begin.along + start - from) > 160) return null
-        val count = kotlin.math.ceil(maxDistance / 150.0).toInt()
+        if (begin.offset > 30 || kotlin.math.abs(begin.along + start - from) > 180) return null
+        val stepSize = 100.0
+        val count = kotlin.math.ceil(maxDistance / stepSize).toInt().coerceAtLeast(1)
         var end = 0.0
         var lastMatch = begin.along
         for (i in 1..count) {
             val distance = maxDistance * i / count
             val match = Geo.project(Geo.point(fresh.polyline, distance, fc), window, wc)
-            if (match.offset > 22 || match.along < lastMatch ||
-                kotlin.math.abs(match.along - begin.along - distance) > 140) break
+            if (match.offset > 28 || match.along < lastMatch - 15 ||
+                kotlin.math.abs(match.along - begin.along - distance) > 160) break
             end = distance
-            lastMatch = match.along
+            lastMatch = maxOf(lastMatch, match.along)
         }
-        if (end + 0.01 < minOf(4500.0, maxDistance)) return null
+        val minRequired = if (allowPartialPrefix) minOf(200.0, maxDistance) else minOf(4500.0, maxDistance)
+        if (end + 0.01 < minRequired) return null
         val first = begin.along + start
         val last = lastMatch + start
+        if (last <= first + 1.0) return null
         fun along(distance: Double) = first + (last - first) * distance / end
         val kept = previous.flatMap { span ->
             val stop = span.startMeters + span.lengthMeters
@@ -112,7 +118,7 @@ object MapboxDirections {
             if (span.startMeters >= end) return@mapNotNull null
             val a = along(span.startMeters)
             val b = along(minOf(end, span.startMeters + span.lengthMeters))
-            TrafficSpan(span.level, a, b - a)
+            if (b - a > 1.0) TrafficSpan(span.level, a, b - a) else null
         }).sortedBy { it.startMeters }
     }
 

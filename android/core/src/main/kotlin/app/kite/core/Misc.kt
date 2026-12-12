@@ -449,7 +449,10 @@ object StreetView {
 
 /** Posted speed limits along a route from the public Valhalla server (FOSSGIS): a whole drive in under a second. */
 object Valhalla {
-    const val endpoint = "https://valhalla1.openstreetmap.de/trace_attributes"
+    const val DEFAULT_BASE_URL = "https://valhalla1.openstreetmap.de"
+    @Volatile var baseUrl: String = DEFAULT_BASE_URL
+    val endpoint: String get() = "${baseUrl.trimEnd('/')}/trace_attributes"
+    val routeEndpoint: String get() = "${baseUrl.trimEnd('/')}/route"
     private val client = Http.client(15)
 
     data class Limits(val limits: List<SpeedLimit>, val ways: List<Overpass.LimitWay>, val entries: List<RoundaboutEntry> = emptyList())
@@ -601,7 +604,7 @@ object Valhalla {
             "directions_options" to mapOf("units" to "kilometers", "narrative" to false),
         )
         return try {
-            val r = Http.post("https://valhalla1.openstreetmap.de/route", Json.write(body).toByteArray(), "application/json",
+            val r = Http.post(routeEndpoint, Json.write(body).toByteArray(), "application/json",
                 mapOf("User-Agent" to OSRM.userAgent), client)
             if (r.code == 200) parseLine(r.body) else null
         } catch (e: CancellationException) { throw e } catch (e: Exception) { null }

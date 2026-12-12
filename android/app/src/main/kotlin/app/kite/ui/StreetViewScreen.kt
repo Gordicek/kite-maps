@@ -506,27 +506,28 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val svIconsOff = AppSettings.streetViewHideIcons
                 Row(
                     Modifier
                         .height(40.dp)
                         .clip(CircleShape)
-                        .background(if (model.hideMapPois) interfaceAccent else interfaceSheet.copy(alpha = 0.94f))
-                        .tap { model.hideMapPois = !model.hideMapPois }
+                        .background(if (svIconsOff) interfaceAccent else interfaceSheet.copy(alpha = 0.94f))
+                        .tap { AppSettings.streetViewHideIcons = !AppSettings.streetViewHideIcons }
                         .padding(horizontal = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
-                        if (model.hideMapPois) Icons.Filled.VisibilityOff else Icons.Filled.Place,
+                        if (svIconsOff) Icons.Filled.VisibilityOff else Icons.Filled.Place,
                         kt("Toggle map icons", "Přepnout ikonky na mapě"),
-                        tint = if (model.hideMapPois) interfaceOnAccent else interfaceAccentText,
+                        tint = if (svIconsOff) interfaceOnAccent else interfaceAccentText,
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        if (model.hideMapPois) kt("Off", "Skryté") else kt("Icons", "Ikonky"),
+                        if (svIconsOff) kt("Off", "Skryté") else kt("Icons", "Ikonky"),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (model.hideMapPois) interfaceOnAccent else primaryText,
+                        color = if (svIconsOff) interfaceOnAccent else primaryText,
                     )
                 }
                 FilledTonalIconButton({ model.centerStreetView(pano.location) }) {
