@@ -633,7 +633,7 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
                         tripId = tripId,
                         serviceDate = null,
                         headsign = headsign,
-                        delay = delaySec,
+                        delay = delaySec?.let { it / 60 },
                         source = if (realTime) "${provider.wire}-rt" else "${provider.wire}-tt",
                     )
                     if (out.size >= 360) break

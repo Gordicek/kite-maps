@@ -309,6 +309,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                             val livePeekProgress = (peekProgress * (1f - dragFraction)).coerceIn(0f, 1f)
                             Box {
                                 val extraTop = when (s.placeActionBarStyle) {
+                                    PlaceActionBarStyle.INK, PlaceActionBarStyle.AIR -> 0f
                                     PlaceActionBarStyle.BOLD_TOP -> 40f
                                     PlaceActionBarStyle.M3_TONAL -> 18f
                                     PlaceActionBarStyle.COMPACT_ROW -> -12f
@@ -547,6 +548,15 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                         }
                     }
                 }
+                ModeCircle(
+                    icon = Icons.Filled.Sensors,
+                    desc = if (s.liveTransitVehicles) kt("Hide live vehicles", "Skrýt živá vozidla")
+                        else kt("Show live vehicles", "Zobrazit živá vozidla"),
+                    active = s.liveTransitVehicles,
+                    activeColor = interfaceAccent,
+                ) {
+                    app.kite.LayerPreset.set(app.kite.MapLayer.LIVE_VEHICLES, !s.liveTransitVehicles)
+                }
                 // Publiť-style icon-only circular mode bar: tap All to select all, tap again / double-tap to clear all.
                 ModeCircle(
                     icon = Icons.Filled.GridView,
@@ -583,7 +593,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                         desc = label,
                         active = on,
                         activeColor = modeColor,
-                        activeInk = Color.White,
+                        activeInk = guidanceInk(modeColor),
                     ) {
                         s.transitVisibleModes = if (on) activeModes - group else activeModes + group
                     }
@@ -1019,7 +1029,7 @@ private fun LocateButton(model: AppModel, enabled: Boolean = true) {
     Box {
         val shape = mapControlButtonShape()
         Box(
-            Modifier.size(48.dp).glass(shape, solid = true).combinedClickable(
+            Modifier.size(48.dp).mapButtonSurface(shape).combinedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true, color = interfaceAccent),
                 enabled = enabled,

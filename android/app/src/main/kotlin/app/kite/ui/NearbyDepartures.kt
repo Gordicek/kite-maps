@@ -53,12 +53,9 @@ internal fun NearbyDepartures(model: AppModel, height: Dp, close: () -> Unit) {
                 }
             } else {
                 val area = OutdoorData.bounds(point, 900.0)
-                for (client in TransitRouter.nearbyMotis(point, preferred)) {
-                    val result = optionalData("Nearby stops") { client.stops(area, grouped = true) } ?: continue
-                    stops = result.filter { it.at.distanceTo(point) <= 900 }
-                        .sortedBy { it.at.distanceTo(point) }.distinctBy { it.parentId ?: it.id }
-                    if (stops.orEmpty().isNotEmpty()) break
-                }
+                val result = optionalData("Nearby stops") { TransitRouter.mapStops(area, point, preferred, grouped = true) }
+                if (result != null) stops = result.filter { it.at.distanceTo(point) <= 900 }
+                    .sortedBy { it.at.distanceTo(point) }.distinctBy { it.provider to (it.parentId ?: it.id) }
                 loaded = true
             }
         }

@@ -111,25 +111,31 @@ private fun PipGuidance(
     val bold = style == GuidanceCardStyle.BOLD
     val horizon = style == GuidanceCardStyle.HORIZON
     val horizonRoad = style == GuidanceCardStyle.HORIZON_ROAD
+    val ink = style == GuidanceCardStyle.INK
+    val air = style == GuidanceCardStyle.AIR
     val glass = style == GuidanceCardStyle.GLASS
     val dark = LocalDark.current
     val horizonGreen = if (dark) Color(0xFF23663E) else Color(0xFF2D7B4A)
 
-    val cardShape = RoundedCornerShape(if (slim) 12.dp else if (horizon) 18.dp else if (horizonRoad) 16.dp else if (vela) 14.dp else 16.dp)
+    val cardShape = RoundedCornerShape(if (ink) 10.dp else if (air) 28.dp else if (slim) 12.dp else if (horizon) 18.dp else if (horizonRoad) 16.dp else if (vela) 14.dp else 16.dp)
     val drivePanel = when {
+        ink -> interfaceAccent
+        air -> interfaceSurface
         horizonRoad -> horizonGreen
         glass -> interfaceSheet.copy(alpha = 0.80f)
         bold -> MaterialTheme.colorScheme.surfaceContainerHighest
         else -> interfaceSheet
     }
     val drivePanelInset = if (horizonRoad) Color(0xFF132026) else if (glass) interfaceChip.copy(alpha = 0.84f) else interfaceChip
-    val drivePanelAccent = if (horizonRoad) Color.White else interfaceAccentText
-    val driveInk = if (horizonRoad) Color.White else primaryText
+    val drivePanelAccent = if (ink) interfaceOnAccent else if (horizonRoad) Color.White else interfaceAccentText
+    val driveInk = if (ink) interfaceOnAccent else if (horizonRoad) Color.White else primaryText
 
     val arrowUsesAccent = !horizonRoad && (arrowStyle == TurnArrowStyle.M3_PILL ||
         (arrowStyle == TurnArrowStyle.STANDARD && bold) ||
         (arrowStyle == TurnArrowStyle.VELA_LARGE && vela))
     val iconBackground = when {
+        ink -> interfaceOnAccent
+        air -> interfaceTonal
         horizonRoad && arrowStyle == TurnArrowStyle.M3_PILL -> Color.Black.copy(alpha = 0.22f)
         horizonRoad -> Color.Transparent
         arrowStyle == TurnArrowStyle.MINIMAL || (arrowStyle == TurnArrowStyle.STANDARD && slim) -> Color.Transparent
@@ -140,6 +146,8 @@ private fun PipGuidance(
         else -> drivePanelInset
     }
     val iconInk = when {
+        ink -> interfaceAccent
+        air -> guidanceInk(interfaceTonal)
         horizonRoad -> Color.White
         iconBackground == Color.Transparent -> if (vela || arrowStyle == TurnArrowStyle.MINIMAL) drivePanelAccent else guidanceInk(drivePanel)
         arrowUsesAccent -> guidanceInk(interfaceAccent)

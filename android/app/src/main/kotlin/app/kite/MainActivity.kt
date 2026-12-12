@@ -461,7 +461,6 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                 val inCz = CzechGeography.boxIntersectsCzechia(area)
                 if (zoom >= 10.0) {
                     var vehicles: List<ObehyVehicle> = emptyList()
-                    var usedObehy = false
                     if (preferObehy && inCz) {
                         val cooldown = ObehyApi.rateLimitRemainingMs(now)
                         if (cooldown > 0L) {
@@ -502,21 +501,17 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                                     .asSequence().filter { it.position != null && now - it.reportedAt < 5 * 60_000 }
                                     .filter { it.position?.let { at -> at.lat in area.s..area.n && at.lng in area.w..area.e } == true }
                                     .sortedBy { it.position!!.distanceTo(current) }.take(if (zoom < 12.5) 100 else 250).toList()
-                                usedObehy = vehicles.isNotEmpty()
                             }
                             cache.entries.removeAll { now - it.value.first > 5 * 60_000 }
                         }
                     }
-                    // Automatic Transitous live/timetable fallback in BOTH (Smart) and TRANSITOUS modes.
-                    val needTransitousFallback = source == CzechTransitSource.TRANSITOUS ||
-                        (source == CzechTransitSource.BOTH && !usedObehy)
-                    if (needTransitousFallback) {
+                    if (source != CzechTransitSource.OBEHY) {
                         val fallback = optionalData("Transitous vehicles") {
                             TransitousClient.mapLiveVehicles(area, zoom.toInt())
                         }.orEmpty()
                         val current = model.viewport.first
                         if (current.distanceTo(center) < 9_000) {
-                            vehicles = fallback
+                            vehicles = app.kite.core.SmartTransit.vehicles(vehicles, fallback)
                                 .asSequence().filter { it.position != null }
                                 .sortedBy { it.position!!.distanceTo(current) }
                                 .take(if (zoom < 12.5) 100 else 250)
@@ -1076,6 +1071,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     if (!inPip) model.obehyScreen?.let { screen ->
         ObehyDetailSheets(model, screen) {
             model.obehyScreen = null
+            if (model.selectedLiveVehicle != null) model.clearActiveObehyLine()
             model.selectedLiveVehicle = null
         }
     }
@@ -1138,8 +1134,7 @@ private fun MapLayersOverlay(model: AppModel, kiteMap: KiteMap, scenery: MapboxS
         Box(Modifier.fillMaxSize()) {
             val dismiss = if (open) Modifier.clickable(interactionSource = null, indication = null, onClick = ::close) else Modifier
             Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = 0.36f * progress.value) }.then(dismiss))
-            val inCzechia = CzechGeography.isInCzechia(model.userLatLng ?: model.viewport.first)
-            LayersSheet(sections, model.wazeLiveCount, inCzechia = inCzechia, acceptsInput = open, panelModifier = Modifier.graphicsLayer {
+            LayersSheet(sections, model.wazeLiveCount, acceptsInput = open, panelModifier = Modifier.graphicsLayer {
                 translationY = (1f - progress.value) * size.height
             }, close = ::close)
         }

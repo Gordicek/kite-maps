@@ -354,7 +354,7 @@ private fun MiniCardWireframe(style: DirectionsCardStyle, selected: Boolean) {
                 }
                 Box(Modifier.fillMaxWidth().height(9.dp).clip(CircleShape).background(accent.copy(alpha = 0.85f)))
             }
-            DirectionsCardStyle.CLEAN_VELA -> Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            DirectionsCardStyle.AIR, DirectionsCardStyle.CLEAN_VELA -> Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.width(42.dp).height(11.dp).clip(CircleShape).background(accent))
                     Box(Modifier.weight(1f).height(7.dp).clip(CircleShape).background(muted))
@@ -383,7 +383,7 @@ private fun MiniCardWireframe(style: DirectionsCardStyle, selected: Boolean) {
                     Box(Modifier.width(30.dp).height(18.dp).clip(CircleShape).background(accent))
                 }
             }
-            DirectionsCardStyle.SPLIT_DASHBOARD -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            DirectionsCardStyle.INK, DirectionsCardStyle.SPLIT_DASHBOARD -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(Modifier.weight(1f).height(22.dp).clip(RoundedCornerShape(6.dp)).background(accent.copy(alpha = 0.2f)))
                     Box(Modifier.weight(1f).height(22.dp).clip(RoundedCornerShape(6.dp)).background(muted.copy(alpha = 0.35f)))
@@ -423,8 +423,9 @@ private fun PreRouteLivePreviewCard(
     modifier: Modifier = Modifier,
 ) {
     val cardShape = when (style) {
-        DirectionsCardStyle.CLEAN_VELA -> RoundedCornerShape(26.dp)
+        DirectionsCardStyle.AIR, DirectionsCardStyle.CLEAN_VELA -> RoundedCornerShape(26.dp)
         DirectionsCardStyle.COMPACT_BAR -> RoundedCornerShape(22.dp)
+        DirectionsCardStyle.INK -> RoundedCornerShape(10.dp)
         DirectionsCardStyle.IMMERSIVE_GLASS -> RoundedCornerShape(24.dp)
         else -> RoundedCornerShape(22.dp)
     }
@@ -480,7 +481,7 @@ private fun PreRouteLivePreviewCard(
                         }
                     }
                 }
-                DirectionsCardStyle.SPLIT_DASHBOARD -> {
+                DirectionsCardStyle.INK, DirectionsCardStyle.SPLIT_DASHBOARD -> {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         PreviewMetricTile(kt("Time", "Čas"), "38 min", interfaceAccentText, Modifier.weight(1f))
                         PreviewMetricTile(kt("Distance", "Vzdálenost"), "46 km", primaryText, Modifier.weight(1f))
@@ -516,7 +517,7 @@ private fun PreRouteLivePreviewCard(
                         PreviewGoPill(compact = true)
                     }
                 }
-                DirectionsCardStyle.CLEAN_VELA -> {
+                DirectionsCardStyle.AIR, DirectionsCardStyle.CLEAN_VELA -> {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -558,7 +559,7 @@ private fun PreRouteLivePreviewCard(
 
             if (showModeTabs && style != DirectionsCardStyle.COMPACT_BAR) {
                 val modeShape = when (style) {
-                    DirectionsCardStyle.SPLIT_DASHBOARD -> RoundedCornerShape(10.dp)
+                    DirectionsCardStyle.INK, DirectionsCardStyle.SPLIT_DASHBOARD -> RoundedCornerShape(10.dp)
                     DirectionsCardStyle.IMMERSIVE_GLASS -> RoundedCornerShape(12.dp)
                     DirectionsCardStyle.CLASSIC -> RoundedCornerShape(12.dp)
                     else -> CircleShape
@@ -616,8 +617,8 @@ private fun PreRouteLivePreviewCard(
             if (showAlternatives && style != DirectionsCardStyle.COMPACT_BAR) {
                 val altShape = RoundedCornerShape(
                     when (style) {
-                        DirectionsCardStyle.SPLIT_DASHBOARD -> 10.dp
-                        DirectionsCardStyle.CLEAN_VELA -> 16.dp
+                        DirectionsCardStyle.INK, DirectionsCardStyle.SPLIT_DASHBOARD -> 10.dp
+                        DirectionsCardStyle.AIR, DirectionsCardStyle.CLEAN_VELA -> 16.dp
                         else -> 12.dp
                     },
                 )
@@ -650,7 +651,7 @@ private fun PreRouteLivePreviewCard(
 
             if (fullWidthStart && style != DirectionsCardStyle.COMPACT_BAR) {
                 val startShape = when (style) {
-                    DirectionsCardStyle.SPLIT_DASHBOARD -> RoundedCornerShape(12.dp)
+                    DirectionsCardStyle.INK, DirectionsCardStyle.SPLIT_DASHBOARD -> RoundedCornerShape(12.dp)
                     DirectionsCardStyle.IMMERSIVE_GLASS -> RoundedCornerShape(16.dp)
                     else -> CircleShape
                 }
@@ -672,7 +673,7 @@ private fun PreRouteLivePreviewCard(
             // Preview bottom utility row (Steps · Rehearse · Share) reflecting the chosen style
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val utilShape = when (style) {
-                    DirectionsCardStyle.SPLIT_DASHBOARD -> RoundedCornerShape(10.dp)
+                    DirectionsCardStyle.INK, DirectionsCardStyle.SPLIT_DASHBOARD -> RoundedCornerShape(10.dp)
                     DirectionsCardStyle.COMPACT_BAR -> RoundedCornerShape(10.dp)
                     else -> CircleShape
                 }

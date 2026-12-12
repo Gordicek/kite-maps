@@ -518,7 +518,7 @@ fun MapLookButton(look: MapLook, size: Dp = 52.dp, onClick: () -> Unit) {
     val shape = mapControlButtonShape()
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
-        Modifier.size(size).glass(shape, solid = true).clickable(
+        Modifier.size(size).mapButtonSurface(shape).clickable(
             interactionSource = interactionSource,
             indication = ripple(bounded = true, color = interfaceAccent),
             onClick = onClick,
@@ -539,7 +539,7 @@ fun CompassButton(heading: () -> Double, enabled: Boolean, size: Dp = 44.dp, onC
     val shape = mapControlButtonShape()
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
-        Modifier.size(size).glass(shape, solid = true)
+        Modifier.size(size).mapButtonSurface(shape)
             .then(if (enabled) Modifier.border(1.5.dp, interfaceAccent, shape) else Modifier)
             .clickable(
                 interactionSource = interactionSource,

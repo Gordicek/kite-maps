@@ -65,6 +65,8 @@ private val PHOTO_SIZE_REGEX = Regex("=w\\d+-h\\d+")
 @Composable
 internal fun PlaceCardTitle(name: String, lines: Int, cardStyle: PlaceCardStyle = AppSettings.placeCardStyle) {
     val (size, lineH, weight) = when (cardStyle) {
+        PlaceCardStyle.INK -> Triple(26.sp, 30.sp, FontWeight.Black)
+        PlaceCardStyle.AIR -> Triple(24.sp, 30.sp, FontWeight.Medium)
         PlaceCardStyle.BOLD -> Triple(27.sp, 31.sp, FontWeight.Black)
         PlaceCardStyle.EDITORIAL -> Triple(26.sp, 30.sp, FontWeight.Bold)
         PlaceCardStyle.HORIZON -> Triple(24.sp, 28.sp, FontWeight.ExtraBold)
@@ -72,8 +74,17 @@ internal fun PlaceCardTitle(name: String, lines: Int, cardStyle: PlaceCardStyle 
         PlaceCardStyle.COMPACT, PlaceCardStyle.MINIMAL -> Triple(21.sp, 25.sp, FontWeight.Bold)
         PlaceCardStyle.FULL -> Triple(25.sp, 29.sp, FontWeight.ExtraBold)
     }
-    Text(name, fontSize = size, lineHeight = lineH, fontWeight = weight,
-        color = primaryText, maxLines = lines, overflow = TextOverflow.Ellipsis)
+    val titleModifier = when (cardStyle) {
+        PlaceCardStyle.INK -> Modifier.clip(RoundedCornerShape(9.dp)).background(interfaceAccent).padding(horizontal = 10.dp, vertical = 4.dp)
+        PlaceCardStyle.AIR -> Modifier.padding(vertical = 6.dp)
+        else -> Modifier
+    }
+    Text(name, titleModifier, fontSize = size, lineHeight = lineH, fontWeight = weight,
+        color = when (cardStyle) {
+            PlaceCardStyle.INK -> interfaceOnAccent
+            PlaceCardStyle.AIR -> interfaceAccentText
+            else -> primaryText
+        }, maxLines = lines, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -93,6 +104,8 @@ internal fun PlaceActionBar(
     val isBold = cardStyle == PlaceCardStyle.BOLD
     val isCompact = cardStyle == PlaceCardStyle.COMPACT || cardStyle == PlaceCardStyle.MINIMAL
     val pillShape = when {
+        cardStyle == PlaceCardStyle.INK -> RoundedCornerShape(10.dp)
+        cardStyle == PlaceCardStyle.AIR -> CircleShape
         isM3 -> RoundedCornerShape(18.dp)
         isHorizon -> RoundedCornerShape(14.dp)
         else -> CircleShape
@@ -106,6 +119,32 @@ internal fun PlaceActionBar(
     }
     val tonalInk = if (isM3) MaterialTheme.colorScheme.onSecondaryContainer else interfaceAccentText
     when (actionBarStyle) {
+        PlaceActionBarStyle.INK, PlaceActionBarStyle.AIR -> {
+            val ink = actionBarStyle == PlaceActionBarStyle.INK
+            val shape = if (ink) RoundedCornerShape(10.dp) else CircleShape
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(if (ink) 4.dp else 8.dp)) {
+                @Composable
+                fun RowScope.action(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, primary: Boolean = false,
+                                    menu: @Composable () -> Unit = {}, run: () -> Unit) {
+                    Box(if (primary) Modifier.weight(1f) else Modifier.width(48.dp)) {
+                        Surface(onClick = run, modifier = Modifier.fillMaxWidth().height(50.dp), shape = shape,
+                            color = if (primary) interfaceAccent else if (ink) interfaceTonal else interfaceSheet,
+                            contentColor = if (primary) interfaceOnAccent else interfaceAccentText,
+                            border = if (primary || ink) null else androidx.compose.foundation.BorderStroke(1.dp, interfaceAccent.copy(alpha = .40f))) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(icon, if (primary) null else label, modifier = Modifier.size(22.dp))
+                                if (primary) Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        menu()
+                    }
+                }
+                action(Icons.Filled.Directions, kt("Route", "Trasa"), true, run = onDirections)
+                action(Icons.Filled.Navigation, kt("Go", "Jet"), run = onGo)
+                action(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, kt("Save", "Uložit"), run = onSave)
+                action(Icons.Filled.Share, kt("Share", "Sdílet"), menu = shareMenu, run = onShare)
+            }
+        }
         PlaceActionBarStyle.HERO_PILL -> {
             val h = if (isBold) 58.dp else if (isCompact) 48.dp else 54.dp
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -256,6 +295,9 @@ internal fun PlacePeek(model: AppModel, place: Place) {
             PlaceCardTitle(place.name, lines = 1)
             PlaceMetaLine(place, showStars = false, here = model.userLatLng)
         }
+        if (place.id == model.settings.parking?.id) {
+            CircleIconButton(Icons.Outlined.Cancel, description = kt("Clear parking spot", "Smazat parkování")) { model.clearParking() }
+        }
         CircleIconButton(Icons.Filled.Directions, description = localizeLabel("Directions")) { model.openDirections(place) }
         CircleIconButton(Icons.Filled.Close, description = localizeLabel("Close place")) { model.closePlace(restoreViewport = false) }
     }
@@ -271,6 +313,13 @@ fun PlaceHeader(model: AppModel, place: Place, onClose: () -> Unit = { model.clo
             Box(Modifier.weight(1f)) {
                 Copyable(place.name) {
                     PlaceCardTitle(place.name, lines = 2)
+                }
+            }
+            if (place.id == model.settings.parking?.id) {
+                TextButton(onClick = { model.clearParking() }) {
+                    Icon(Icons.Outlined.Cancel, null, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(kt("Clear spot", "Smazat"), color = interfaceAccentText, fontWeight = FontWeight.Bold)
                 }
             }
             CircleIconButton(Icons.Filled.Close, description = localizeLabel("Close place")) { onClose() }
@@ -493,9 +542,9 @@ fun PlaceBody(model: AppModel, place: Place) {
     LaunchedEffect(place.id, allowsGoogle) {
         if (!allowsGoogle || place.featureId != null || place.source != "osm" ||
             place.name.equals(OpenMapStyle.title(null, place.category, null), ignoreCase = true)) return@LaunchedEffect
-        delay(maxOf(400, model.placeFocusDelay()))
+        delay(70L)
         val matches = try {
-            GoogleClient.shared.search(place.name, place.location, 2_000.0, pages = 1)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GoogleClient.shared.search(place.name, place.location, 2_000.0, pages = 1) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -536,7 +585,7 @@ fun PlaceBody(model: AppModel, place: Place) {
     LaunchedEffect(mediaId, canReview, attempt) {
         if (mediaId == null || !canReview) return@LaunchedEffect
         reviewsFailed = false
-        delay(maxOf(220, model.placeFocusDelay()))
+        delay(150L)
         try {
             val page = GoogleClient.shared.reviewsPage(mediaId)
             mergeReviews(page.reviews)
@@ -999,7 +1048,6 @@ private fun PlaceActions(model: AppModel, place: Place, driveSeconds: Double?) {
         }
         telUrl(place.phone)?.let { PillButton("Call", Icons.Filled.Phone) { ctx.open(it) } }
         webUrl(place.website)?.let { PillButton("Website", Icons.Filled.Language) { ctx.open(it) } }
-        if (place.id == model.settings.parking?.id) PillButton("Clear spot", Icons.Outlined.Cancel) { model.clearParking() }
         Box {
             Row(Modifier.height(40.dp).clip(CircleShape).background(interfaceGround).clickable { more = true }.padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

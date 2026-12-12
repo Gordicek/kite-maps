@@ -15,15 +15,15 @@ import kotlin.math.*
 internal object OutdoorRouteTiles {
     private const val TILE_COUNT = 4096
     private const val RADIUS = 6378137.0
-    const val MIN_ZOOM = 12.8
+    const val MIN_ZOOM = 11.0
     const val LABEL_ZOOM = 14.3
-    const val WIDTH = """["interpolate",["linear"],["zoom"],12,1.8,16,3.8,20,5.6]"""
+    const val WIDTH = """["interpolate",["linear"],["zoom"],10.5,0.85,12,1.8,16,3.8,20,5.6]"""
 
-    enum class Mode(val host: String, val raster: String) {
+    enum class Mode(val host: String, val prefix: String) {
         HIKING("hiking", OpenMapStyle.HIKING),
         CYCLING("cycling", OpenMapStyle.CYCLING);
 
-        val source get() = "$raster-vector"
+        val source get() = "$prefix-vector"
         val labels get() = "$source-labels"
         val enabled get() = if (this == HIKING) AppSettings.hikingTrails else AppSettings.bikeTrails
     }
@@ -41,7 +41,7 @@ internal object OutdoorRouteTiles {
         val right = xs.max()
         val top = ys.min()
         val bottom = ys.max()
-        if ((right - left + 1) * (bottom - top + 1) > 16) return emptyList()
+        if ((right - left + 1) * (bottom - top + 1) > 25) return emptyList()
         return (left..right).flatMap { col -> (top..bottom).map { row -> Tile(Math.floorMod(col, TILE_COUNT), row) } }
     }
 

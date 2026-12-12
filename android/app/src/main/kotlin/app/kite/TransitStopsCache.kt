@@ -109,7 +109,9 @@ object TransitStopsCache {
             else -> 220
         }
         return byId.values
-            .sortedBy { it.location.distanceTo(center) }
+            .map { it to it.location.distanceTo(center) }
+            .sortedBy { it.second }
             .take(cap)
+            .map { it.first }
     }
 }

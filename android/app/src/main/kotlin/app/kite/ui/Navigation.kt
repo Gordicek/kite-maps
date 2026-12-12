@@ -1925,6 +1925,8 @@ internal fun GuidanceStylePreview() {
                                     val subtitle = when (style) {
                                         GuidanceCardStyle.HORIZON_ROAD -> kt("Green sign + 3D road", "Zelená cedule + 3D silnice")
                                         GuidanceCardStyle.HORIZON -> kt("Floating split card", "Plovoucí dělená karta")
+                                        GuidanceCardStyle.INK -> kt("Solid accent, high contrast", "Výrazná barva, vysoký kontrast")
+                                        GuidanceCardStyle.AIR -> kt("Light outline, rounded corners", "Jemný obrys, oblé rohy")
                                         GuidanceCardStyle.CLASSIC -> kt("Balanced Material 3", "Vyvážený Material 3")
                                         GuidanceCardStyle.VELA -> kt("Large bold distance", "Velká výrazná vzdálenost")
                                         GuidanceCardStyle.BOLD -> kt("High contrast accent", "Vysoký kontrast a akcent")
@@ -2106,6 +2108,17 @@ private fun CardStyleMiniPreview(style: GuidanceCardStyle) {
                     }
                 }
             }
+            GuidanceCardStyle.INK, GuidanceCardStyle.AIR -> {
+                val ink = style == GuidanceCardStyle.INK
+                val shape = RoundedCornerShape(if (ink) 3.dp else 12.dp)
+                val fg = if (ink) interfaceOnAccent else interfaceAccentText
+                Row(Modifier.fillMaxSize().clip(shape).background(if (ink) interfaceAccent else interfaceSurface)
+                    .border(1.dp, interfaceAccent.copy(alpha = .45f), shape).padding(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(13.dp).clip(shape).background(fg))
+                    Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(fg))
+                }
+            }
             GuidanceCardStyle.CLASSIC -> {
                 Row(Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp)).background(surface).border(1.dp, secondaryText.copy(alpha = 0.28f), RoundedCornerShape(7.dp)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(13.dp).clip(RoundedCornerShape(4.dp)).background(chip))
@@ -2255,13 +2268,17 @@ internal fun DrivingBanner(
     val bold = style == GuidanceCardStyle.BOLD
     val horizon = style == GuidanceCardStyle.HORIZON
     val horizonRoad = style == GuidanceCardStyle.HORIZON_ROAD
+    val ink = style == GuidanceCardStyle.INK
+    val air = style == GuidanceCardStyle.AIR
     val glass = style == GuidanceCardStyle.GLASS
     val dark = LocalDark.current
     val usePerspectiveLanes = AppSettings.laneArrowStyle == LaneArrowStyle.PERSPECTIVE
-    val shape = RoundedCornerShape(if (slim) 16.dp else if (horizon) 24.dp else if (horizonRoad) 20.dp else if (vela) 18.dp else 22.dp)
+    val shape = RoundedCornerShape(if (ink) 10.dp else if (air) 28.dp else if (slim) 16.dp else if (horizon) 24.dp else if (horizonRoad) 20.dp else if (vela) 18.dp else 22.dp)
     val horizonGreen = if (dark) Color(0xFF23663E) else Color(0xFF2D7B4A)
     val horizonAsphalt = Color(0xFF132026)
     val drivePanel = when {
+        ink -> interfaceAccent
+        air -> interfaceSurface
         horizonRoad -> horizonGreen
         glass -> interfaceSheet.copy(alpha = 0.78f)
         bold -> MaterialTheme.colorScheme.surfaceContainerHighest
@@ -2272,13 +2289,15 @@ internal fun DrivingBanner(
         glass -> interfaceChip.copy(alpha = 0.82f)
         else -> interfaceChip
     }
-    val drivePanelAccent = if (horizonRoad) Color.White else interfaceAccentText
-    val driveInk = if (horizonRoad) Color.White else primaryText
+    val drivePanelAccent = if (ink) interfaceOnAccent else if (horizonRoad) Color.White else interfaceAccentText
+    val driveInk = if (ink) interfaceOnAccent else if (horizonRoad) Color.White else primaryText
     val insetInk = if (horizonRoad) Color.White.copy(alpha = 0.94f) else guidanceInk(drivePanelInset)
     val arrowUsesAccent = !horizonRoad && (arrowStyle == TurnArrowStyle.M3_PILL ||
         (arrowStyle == TurnArrowStyle.STANDARD && bold) ||
         (arrowStyle == TurnArrowStyle.VELA_LARGE && vela))
     val iconBackground = when {
+        ink -> interfaceOnAccent
+        air -> interfaceTonal
         horizonRoad && arrowStyle == TurnArrowStyle.M3_PILL -> Color.Black.copy(alpha = 0.22f)
         horizonRoad -> Color.Transparent
         arrowStyle == TurnArrowStyle.MINIMAL || (arrowStyle == TurnArrowStyle.STANDARD && slim) -> Color.Transparent
@@ -2289,6 +2308,8 @@ internal fun DrivingBanner(
         else -> drivePanelInset
     }
     val iconInk = when {
+        ink -> interfaceAccent
+        air -> guidanceInk(interfaceTonal)
         horizonRoad -> Color.White
         iconBackground == Color.Transparent -> if (vela || arrowStyle == TurnArrowStyle.MINIMAL) drivePanelAccent else guidanceInk(drivePanel)
         arrowUsesAccent -> guidanceInk(interfaceAccent)
@@ -2296,6 +2317,8 @@ internal fun DrivingBanner(
         else -> guidanceInk(iconBackground)
     }
     val cardBorder = when {
+        ink -> BorderStroke(1.dp, interfaceOnAccent.copy(alpha = .26f))
+        air -> BorderStroke(1.dp, interfaceAccent.copy(alpha = .40f))
         horizonRoad -> BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
         bold || vela -> BorderStroke(1.2.dp, drivePanelAccent.copy(alpha = if (vela) 0.42f else 0.56f))
         horizon -> BorderStroke(1.dp, drivePanelAccent.copy(alpha = 0.30f))

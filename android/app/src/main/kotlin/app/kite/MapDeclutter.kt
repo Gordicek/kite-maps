@@ -223,11 +223,18 @@ internal object MapDeclutter {
             .map { it.key }
             .toSet()
 
+        // The largest permitted match is 150 m. Three adjacent latitude bands
+        // cover that radius everywhere, including near the date line.
+        fun band(pin: VisiblePin) = kotlin.math.floor(pin.location.lat * 110_000 / DEDUPE_SAME_NAME_M).toInt()
+        val nearby = googlePins.groupBy(::band)
         val hidden = LinkedHashSet<String>()
         var matched = 0
         for (osm in osmPins) {
             if (osm.rawName.isBlank()) continue
-            val isTwin = googlePins.any { g -> sameBusiness(osm, g, localGeneric) }
+            val row = band(osm)
+            val isTwin = (row - 1..row + 1).any { key ->
+                nearby[key]?.any { g -> sameBusiness(osm, g, localGeneric) } == true
+            }
             if (isTwin) {
                 matched++
                 hidden += osm.rawName.trim().lowercase()

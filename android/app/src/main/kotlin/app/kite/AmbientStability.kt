@@ -62,7 +62,7 @@ internal object AmbientProminence {
  * prominence) so subsequent refetches or partial batches never reshuffle icon priorities.
  */
 internal class AmbientStability {
-    private val sticky = HashMap<String, Double>()
+    private val sticky = java.util.concurrent.ConcurrentHashMap<String, Double>()
 
     fun keyOf(place: Place): String {
         val id = place.id
@@ -75,10 +75,12 @@ internal class AmbientStability {
     /** Freeze prominences once a pool with real signal arrives; ignore empty or all-zero pools. */
     fun remember(places: List<Place>) {
         if (places.isEmpty()) return
-        val scored = places.map { it to AmbientProminence.score(it) }
-        if (scored.none { it.second > 0.0 }) return
-        for ((place, score) in scored) {
-            sticky.getOrPut(keyOf(place)) { score }
+        for (place in places) {
+            val key = keyOf(place)
+            if (sticky.containsKey(key)) continue
+            val score = AmbientProminence.score(place)
+            // Do not freeze a sparse stub just because another place already has reviews.
+            if (score > 0.0 && AmbientPlaces.reviewed(place)) sticky.putIfAbsent(key, score)
         }
         // Keep memory bounded across very long browsing sessions while retaining the latest viewport.
         if (sticky.size > 4_000) {

@@ -53,7 +53,6 @@ fun LayersSheet(
     liveCount: Int? = null,
     acceptsInput: Boolean = true,
     panelModifier: Modifier = Modifier,
-    inCzechia: Boolean = true,
     close: () -> Unit,
 ) {
     val s = AppSettings
@@ -82,15 +81,12 @@ fun LayersSheet(
         LayerCard(MapLayer.PLATE_CAMERAS, Icons.Filled.Pin, kt("Plate cameras", "Kamery SPZ")),
         LayerCard(MapLayer.SURVEILLANCE, Icons.Filled.Videocam, kt("Surveillance", "Dohledové kamery")),
         LayerCard(MapLayer.LIVE_CAMERAS, Icons.Filled.LiveTv, kt("Live cameras", "Živé kamery")),
-    ) + if (hasHeatmap) listOf(LayerCard(MapLayer.POLICE_HEAT, Icons.Filled.LocalFireDepartment,
-        kt("Police heat map", "Mapa policejních hlášení"), wide = true, available = !s.noGoogle)) else emptyList()
+    )
     val paths = listOf(
         LayerCard(MapLayer.HIKING, Icons.Filled.Hiking, kt("Hiking routes", "Turistické trasy")),
         LayerCard(MapLayer.CYCLING, Icons.Filled.PedalBike, kt("Cycling routes", "Cyklistické trasy")),
         LayerCard(MapLayer.FOOTPATHS, Icons.Filled.DirectionsWalk, kt("Footpaths", "Chodníky")),
         LayerCard(MapLayer.CYCLEWAYS, Icons.Filled.PedalBike, kt("Cycleways", "Cyklostezky")),
-        LayerCard(MapLayer.TRANSIT, Icons.Filled.Tram, kt("Public transport", "Veřejná doprava")),
-        LayerCard(MapLayer.LIVE_VEHICLES, Icons.Filled.DirectionsTransit, kt("Live vehicles", "Živá vozidla"), available = inCzechia),
         LayerCard(MapLayer.HORIZON_PEAKS, Icons.Filled.Landscape, kt("Horizon Peaks", "Vrcholy na obzoru"),
             available = s.horizonPeaksEnabled),
         LayerCard(MapLayer.STREET_VIEW, Icons.Filled.Streetview, kt("Street View lines", "Street View pokrytí"), wide = true, available = !s.noGoogle),
@@ -307,9 +303,9 @@ fun LayersSheet(
                                                     MapLayer.TRAFFIC.shown, true) { LayerPreset.set(MapLayer.TRAFFIC, it, editing) })
                                                 add(QuickLayerTile(QuickPreviewKind.TRANSIT, kt("Transit", "MHD"),
                                                     s.transitLines, true) { LayerPreset.set(MapLayer.TRANSIT, it, editing) })
-                                                if (inCzechia) {
-                                                    add(QuickLayerTile(QuickPreviewKind.LIVE_VEHICLES, kt("Live vehicles", "Živá vozidla"),
-                                                        s.liveTransitVehicles, true) { LayerPreset.set(MapLayer.LIVE_VEHICLES, it, editing) })
+                                                if (hasHeatmap) {
+                                                    add(QuickLayerTile(QuickPreviewKind.POLICE_HEAT, kt("Police heat map", "Mapa policejních hlášení"),
+                                                        s.wazeOn && s.wazeHeatmap, !s.noGoogle) { LayerPreset.set(MapLayer.POLICE_HEAT, it, editing) })
                                                 }
                                                 add(QuickLayerTile(QuickPreviewKind.BUILDINGS_3D, kt("3D map", "3D mapa"),
                                                     MapLayer.BUILDINGS.shown, !s.satellite) {
@@ -379,8 +375,8 @@ fun LayersSheet(
                                                 GlossLayerSwitchRow(
                                                     layer = MapLayer.TRANSIT,
                                                     icon = Icons.Filled.DirectionsTransit,
-                                                    title = kt("Public transport", "Veřejná doprava"),
-                                                    subtitle = kt("Transit lines & stops", "MHD, zastávky"),
+                                                    title = kt("Transit", "MHD"),
+                                                    subtitle = kt("Lines and stops", "Linky a zastávky"),
                                                     checked = s.transitLines,
                                                     available = true,
                                                     onCheckedChange = { LayerPreset.set(MapLayer.TRANSIT, it, editing) },
@@ -394,16 +390,16 @@ fun LayersSheet(
                                                         TransitLineFilterChips()
                                                     }
                                                 }
-                                                if (inCzechia) {
+                                                if (hasHeatmap) {
                                                     HorizontalDivider(Modifier.padding(start = 74.dp), color = secondaryText.copy(alpha = 0.10f))
                                                     GlossLayerSwitchRow(
-                                                        layer = MapLayer.LIVE_VEHICLES,
-                                                        icon = Icons.Filled.DirectionsTransit,
-                                                        title = kt("Live vehicles", "Živá vozidla"),
-                                                        subtitle = "Oběhy.cz",
-                                                        checked = s.liveTransitVehicles,
-                                                        available = true,
-                                                        onCheckedChange = { LayerPreset.set(MapLayer.LIVE_VEHICLES, it, editing) },
+                                                        layer = MapLayer.POLICE_HEAT,
+                                                        icon = Icons.Filled.LocalFireDepartment,
+                                                        title = kt("Police heat map", "Mapa policejních hlášení"),
+                                                        subtitle = kt("Reported patrols", "Hlášené hlídky"),
+                                                        checked = s.wazeOn && s.wazeHeatmap,
+                                                        available = !s.noGoogle,
+                                                        onCheckedChange = { LayerPreset.set(MapLayer.POLICE_HEAT, it, editing) },
                                                     )
                                                 }
                                                 HorizontalDivider(Modifier.padding(start = 74.dp), color = secondaryText.copy(alpha = 0.10f))
@@ -470,13 +466,24 @@ fun LayersSheet(
                                                 GlossLayerSwitchRow(
                                                     layer = MapLayer.HIKING,
                                                     icon = Icons.Filled.Hiking,
-                                                    title = kt("Hiking & cycling", "Turistika a kolo"),
-                                                    subtitle = kt("Marked trails & bikeways", "Značené trasy a cyklostezky"),
-                                                    checked = s.hikingTrails || s.footpaths || s.bikeTrails || s.cycleways,
+                                                    title = kt("Hiking", "Turistika"),
+                                                    subtitle = kt("Marked trails and paths", "Značené trasy a pěšiny"),
+                                                    checked = s.hikingTrails || s.footpaths,
                                                     available = true,
                                                     onCheckedChange = { on ->
                                                         LayerPreset.set(MapLayer.HIKING, on, editing)
                                                         LayerPreset.set(MapLayer.FOOTPATHS, on, editing)
+                                                    },
+                                                )
+                                                HorizontalDivider(Modifier.padding(start = 74.dp), color = secondaryText.copy(alpha = 0.10f))
+                                                GlossLayerSwitchRow(
+                                                    layer = MapLayer.CYCLING,
+                                                    icon = Icons.Filled.PedalBike,
+                                                    title = kt("Cycling", "Kolo"),
+                                                    subtitle = kt("Cycle routes and lanes", "Cyklotrasy a cyklostezky"),
+                                                    checked = s.bikeTrails || s.cycleways,
+                                                    available = true,
+                                                    onCheckedChange = { on ->
                                                         LayerPreset.set(MapLayer.CYCLING, on, editing)
                                                         LayerPreset.set(MapLayer.CYCLEWAYS, on, editing)
                                                     },
@@ -810,7 +817,7 @@ private fun GlossLayerSwitchRow(
 }
 
 private enum class QuickPreviewKind {
-    STREET_VIEW, TRAFFIC, TRANSIT, LIVE_VEHICLES, HIKING, CYCLING, BUILDINGS_3D, RADAR, ALERTS
+    STREET_VIEW, TRAFFIC, TRANSIT, POLICE_HEAT, HIKING, CYCLING, BUILDINGS_3D, RADAR, ALERTS
 }
 
 private data class QuickLayerTile(
@@ -837,11 +844,11 @@ private fun VisualLayerTileCard(tile: QuickLayerTile, modifier: Modifier = Modif
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(62.dp)
+                .aspectRatio(360f / 220f)
                 .clip(RoundedCornerShape(15.dp))
                 .border(if (active) 2.5.dp else 1.dp, border, RoundedCornerShape(15.dp)),
         ) {
-            VisualLayerPreviewCanvas(tile.kind, dark, Modifier.fillMaxSize())
+            VisualLayerPreview(tile.kind, dark, Modifier.fillMaxSize())
             if (active) {
                 Box(
                     Modifier
@@ -872,12 +879,12 @@ private fun VisualLayerTileCard(tile: QuickLayerTile, modifier: Modifier = Modif
 }
 
 @Composable
-private fun VisualLayerPreviewCanvas(kind: QuickPreviewKind, dark: Boolean, modifier: Modifier) {
+private fun VisualLayerPreview(kind: QuickPreviewKind, dark: Boolean, modifier: Modifier) {
     val (layer, icon) = when (kind) {
         QuickPreviewKind.STREET_VIEW -> MapLayer.STREET_VIEW to Icons.Filled.Streetview
         QuickPreviewKind.TRAFFIC -> MapLayer.TRAFFIC to Icons.Filled.Traffic
         QuickPreviewKind.TRANSIT -> MapLayer.TRANSIT to Icons.Filled.DirectionsTransit
-        QuickPreviewKind.LIVE_VEHICLES -> MapLayer.LIVE_VEHICLES to Icons.Filled.DirectionsTransit
+        QuickPreviewKind.POLICE_HEAT -> MapLayer.POLICE_HEAT to Icons.Filled.LocalFireDepartment
         QuickPreviewKind.HIKING -> MapLayer.HIKING to Icons.Filled.Hiking
         QuickPreviewKind.CYCLING -> MapLayer.CYCLING to Icons.Filled.PedalBike
         QuickPreviewKind.BUILDINGS_3D -> MapLayer.BUILDINGS to Icons.Filled.Apartment
@@ -898,11 +905,11 @@ private fun LayerThumbnail(
         basemap -> if (dark) R.drawable.layer_preview_default_dark else R.drawable.layer_preview_default_light
         layer == MapLayer.TRAFFIC -> if (dark) R.drawable.layer_preview_traffic_dark else R.drawable.layer_preview_traffic_light
         layer == MapLayer.TRANSIT -> if (dark) R.drawable.layer_preview_transit_dark else R.drawable.layer_preview_transit_light
-        layer == MapLayer.LIVE_VEHICLES -> if (dark) R.drawable.layer_preview_live_vehicles_dark else R.drawable.layer_preview_live_vehicles_light
+        layer == MapLayer.POLICE_HEAT -> if (dark) R.drawable.layer_preview_police_heat_dark else R.drawable.layer_preview_police_heat_light
         layer == MapLayer.BUILDINGS || layer == MapLayer.TERRAIN_3D || layer == MapLayer.TREES || layer == MapLayer.LAMPS ->
             if (dark) R.drawable.layer_preview_3d_map_dark else R.drawable.layer_preview_3d_map_light
         layer == MapLayer.RADAR -> if (dark) R.drawable.layer_preview_weather_dark else R.drawable.layer_preview_weather_light
-        layer == MapLayer.REPORTS || layer == MapLayer.SPEED_CAMERAS || layer == MapLayer.POLICE_HEAT ->
+        layer == MapLayer.REPORTS || layer == MapLayer.SPEED_CAMERAS ->
             if (dark) R.drawable.layer_preview_alerts_dark else R.drawable.layer_preview_alerts_light
         layer == MapLayer.STREET_VIEW -> if (dark) R.drawable.layer_preview_street_view_dark else R.drawable.layer_preview_street_view_light
         layer == MapLayer.HIKING || layer == MapLayer.FOOTPATHS || layer == MapLayer.HILLSHADE || layer == MapLayer.HORIZON_PEAKS ->

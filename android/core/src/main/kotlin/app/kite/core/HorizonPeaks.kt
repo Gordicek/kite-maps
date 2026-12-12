@@ -79,6 +79,18 @@ object HorizonPeaks {
         return ViewPoint((1 + across / horizontalTangent) / 2, (1 - up / verticalTangent) / 2)
     }
 
+    /** Choose distinct skyline bearings, with a bias towards peaks clearly above the local horizon. */
+    fun skyline(landmarks: List<Landmark>): List<Landmark> {
+        val ranked = landmarks.filter { !it.screened && (it.angle ?: -90.0) >= 0.18 }
+            .sortedByDescending { (it.angle ?: 0.0).coerceAtMost(8.0) + (it.summit.elevation ?: 0.0) / 1400.0 }
+        val visible = mutableListOf<Landmark>()
+        for (peak in ranked) {
+            if (visible.none { kotlin.math.abs(relativeBearing(it.bearing, peak.bearing)) < 7.0 }) visible += peak
+            if (visible.size == 24) break
+        }
+        return visible
+    }
+
     fun landmark(origin: LatLng, height: Double?, summit: Summit, terrain: List<Pair<Double, Double?>>): Landmark {
         val distance = origin.distanceTo(summit.at)
         val angle = if (height == null || summit.elevation == null) null else angle(height, summit.elevation, distance)

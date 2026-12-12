@@ -10,6 +10,33 @@ import org.junit.Test
 class Phase1PoiEngineTests {
     private val prague = LatLng(50.0875, 14.4212)
 
+    @Test fun firstPinsAreSparseAndIndependentOfArrivalOrder() {
+        val cafe = Place("cafe", "Kavárna", prague, "google")
+        val major = cafe.copy(id = "museum")
+        val other = cafe.copy(id = "station", location = LatLng(50.117, 14.42))
+        assertEquals(listOf(3, 0, 0), AmbientPlaces.revealTiers(listOf(cafe, major, other), doubleArrayOf(6.1, 7.3, 7.0)).toList())
+        assertEquals(listOf(0, 3), AmbientPlaces.revealTiers(listOf(major, cafe), doubleArrayOf(7.3, 6.1)).toList())
+        for (density in MapPoiDensity.entries) {
+            assertTrue(density.reviewedZoom >= 14.5)
+            assertTrue(density.dotMinZoom < density.reviewedZoom)
+            assertTrue(density.osmMinZoom >= density.reviewedZoom)
+            for (reviewed in listOf(null, false, true)) {
+                val filter = KiteMap.ambientVisibility(reviewed, density)
+                assertTrue(filter.contains("blockTier"))
+                assertTrue(app.kite.core.Json.parse(filter) is List<*>)
+            }
+        }
+    }
+
+    @Test fun partialRecordsDoNotFreezeAnEmptyScore() {
+        val stability = AmbientStability()
+        val p = Place("1", "Kavárna", prague, "google", category = "cafe")
+        stability.remember(listOf(p, p.copy(id = "2", reviewCount = 500)))
+        val rich = p.copy(reviewCount = 900, rating = 4.7)
+        stability.remember(listOf(rich))
+        assertEquals(AmbientProminence.score(rich), stability.prominenceOf(p), .001)
+    }
+
     @Test fun ambientStabilityFreezesProminenceAfterFirstRichPaintAndResetsCleanly() {
         val stability = AmbientStability()
         val rich = Place("p-1", "Café Louvre", prague, "google", category = "cafe", rating = 4.6, reviewCount = 4200)
@@ -109,8 +136,8 @@ class Phase1PoiEngineTests {
             osmFillIn = true,
         )
         assertTrue("step" in smartFilter && "rank" in smartFilter)
-        assertEquals("""["step",["zoom"],false,17.0,true]""", KiteMap.ambientIconAllowOverlap(MapPoiDensity.MORE))
-        assertEquals("""["step",["zoom"],false,17.5,true]""", KiteMap.ambientIconAllowOverlap(MapPoiDensity.BALANCED))
-        assertEquals("""["step",["zoom"],false,18.0,true]""", KiteMap.ambientIconAllowOverlap(MapPoiDensity.LESS))
+        assertEquals("""["step",["zoom"],false,19.0,true]""", KiteMap.ambientIconAllowOverlap(MapPoiDensity.MORE))
+        assertEquals("""["step",["zoom"],false,19.5,true]""", KiteMap.ambientIconAllowOverlap(MapPoiDensity.BALANCED))
+        assertEquals("""["step",["zoom"],false,20.0,true]""", KiteMap.ambientIconAllowOverlap(MapPoiDensity.LESS))
     }
 }

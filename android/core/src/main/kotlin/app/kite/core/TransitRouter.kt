@@ -2,7 +2,7 @@ package app.kite.core
 
 /**
  * Central transit source selection. A domestic Czech query can opt into Oběhy,
- * with Transitous as fallback and Google appended when enabled. Paging cursors are namespaced per
+ * with Transitous as a supplement in Smart mode or as fallback and Google appended when enabled. Paging cursors are namespaced per
  * provider so following a cursor never crosses servers, and filters are never relaxed: a chain
  * step uses the caller's [TransitOptions] unchanged.
  */
@@ -30,6 +30,12 @@ object TransitRouter {
     /** Fast map stops query with automatic Oběhy -> Transitous fallback in BOTH mode. */
     suspend fun mapStops(box: Box, center: LatLng, preferred: CzechTransitSource, grouped: Boolean = false): List<Transitous.Stop>? {
         val clients = nearbyMotis(center, preferred)
+        if (preferred == CzechTransitSource.BOTH && clients.size == 2) {
+            return SmartTransit.combine(
+                { if (ObehyMotisClient.coolingDown()) null else ObehyMotisClient.stops(box, grouped) },
+                { if (TransitousClient.coolingDown()) null else TransitousClient.stops(box, grouped) },
+                SmartTransit::stops)
+        }
         var empty: List<Transitous.Stop>? = null
         for (client in clients) {
             if (client.coolingDown()) continue
@@ -49,6 +55,12 @@ object TransitRouter {
     /** Smart network lines query with automatic Oběhy -> Transitous fallback. */
     suspend fun mapNetworkLines(box: Box, center: LatLng, zoom: Int, preferred: CzechTransitSource): List<Transitous.MapLine>? {
         val clients = nearbyMotis(center, preferred)
+        if (preferred == CzechTransitSource.BOTH && clients.size == 2) {
+            return SmartTransit.combine(
+                { if (ObehyMotisClient.coolingDown()) null else ObehyMotisClient.mapNetworkLines(box, zoom) },
+                { if (TransitousClient.coolingDown()) null else TransitousClient.mapNetworkLines(box, zoom) },
+                SmartTransit::lines)
+        }
         var empty: List<Transitous.MapLine>? = null
         for (client in clients) {
             if (client.coolingDown()) continue
@@ -66,6 +78,11 @@ object TransitRouter {
     }
 
     suspend fun nearbyDepartures(point: LatLng, radiusMeters: Int, preferred: CzechTransitSource): List<Transitous.Departure>? {
+        if (preferred == CzechTransitSource.BOTH && CzechGeography.isInCzechia(point)) {
+            return SmartTransit.combine(
+                { nearbyDepartures(point, radiusMeters, CzechTransitSource.OBEHY) },
+                { TransitousClient.nearbyDepartures(point, radiusMeters) }, SmartTransit::departures)
+        }
         if (prefersObehy(preferred) && CzechGeography.isInCzechia(point) && !ObehyApi.isRateLimited()) {
             val native = try {
                 ObehyApi.nearbyBoard(point, radiusMeters)
@@ -87,6 +104,24 @@ object TransitRouter {
 
     suspend fun board(place: Place, preferred: CzechTransitSource, at: Long?, arrivals: Boolean,
                       grouped: Boolean = place.id.startsWith(TransitMapStop.STATION_PREFIX), cursor: String? = null): Transitous.Board? {
+        val pair = SmartTransit.split(cursor)
+        if (pair != null || cursor == null && preferred == CzechTransitSource.BOTH && CzechGeography.isInCzechia(place.location)) {
+            // Resolve the corresponding platform in each feed. Stop IDs are local to the feed.
+            suspend fun load(client: MotisClient, token: String?): Transitous.Board? {
+                val local = place.source == client.provider.wire ||
+                    client == ObehyMotisClient && place.source == TransitProviderId.OBEHY_API.wire
+                val stop = if (local) place else {
+                    val nearby = client.stops(OutdoorData.bounds(place.location, 180.0), grouped).orEmpty()
+                    val match = client.matchMapStop(place, nearby) ?: return null
+                    if (!grouped && match.at.distanceTo(place.location) > 30) return null
+                    match.asPlace(grouped)
+                }
+                return board(stop, if (client == ObehyMotisClient) CzechTransitSource.OBEHY else CzechTransitSource.TRANSITOUS,
+                    at, arrivals, grouped, token)
+            }
+            return SmartTransit.combine({ load(ObehyMotisClient, pair?.first) },
+                { load(TransitousClient, pair?.second) }, SmartTransit::boards)
+        }
         val page = cursor?.let(::decodeProviderCursor)
         if (cursor != null && page == null) return null
         val exact = place.id.startsWith(TransitMapStop.PLATFORM_PREFIX) || place.id.startsWith(TransitMapStop.STATION_PREFIX)
@@ -148,6 +183,20 @@ object TransitRouter {
         from: LatLng, to: LatLng, timeMillis: Long?, arriveBy: Boolean,
         options: TransitOptions, preferred: CzechTransitSource, noGoogle: Boolean, cursor: String?,
     ): TransitPage {
+        val pair = SmartTransit.split(cursor)
+        if (pair != null || cursor == null && preferred == CzechTransitSource.BOTH && CzechGeography.isDomesticCzech(from, to)) {
+            suspend fun load(client: MotisClient, token: String?): TransitPage? {
+                if (client.coolingDown()) return null
+                val page = client.plan(from, to, timeMillis = timeMillis, arriveBy = arriveBy,
+                    options = options, cursor = token?.let(::decodeProviderCursor)?.second)
+                return page.copy(provider = client.provider,
+                    earlier = page.earlier?.let { encodeProviderCursor(client.provider, it) },
+                    later = page.later?.let { encodeProviderCursor(client.provider, it) })
+            }
+            return SmartTransit.combine({ load(ObehyMotisClient, pair?.first) },
+                { load(TransitousClient, pair?.second) }, SmartTransit::plans)
+                ?: TransitPage(emptyList(), status = TransitQueryStatus.UNAVAILABLE)
+        }
         // A paging cursor pins the whole chain to its own provider: never mix pages from two servers.
         val pinned = cursor?.let(::decodeProviderCursor)?.takeIf { (provider, _) -> provider in motisProviders }
         if (cursor != null && pinned == null) {

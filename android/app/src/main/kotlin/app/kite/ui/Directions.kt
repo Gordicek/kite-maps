@@ -752,6 +752,8 @@ private data class PreRouteTokens(
 )
 
 private fun preRouteTokens(style: DirectionsCardStyle = AppSettings.directionsCardStyle): PreRouteTokens = when (style) {
+    DirectionsCardStyle.INK -> PreRouteTokens(10.dp, 10.dp, 52.dp, 0.26f, accentBorder = true, softSelection = false, dense = false)
+    DirectionsCardStyle.AIR -> PreRouteTokens(28.dp, 30.dp, 56.dp, 0.18f, accentBorder = true, softSelection = true, dense = false)
     DirectionsCardStyle.CLASSIC -> PreRouteTokens(22.dp, 28.dp, 58.dp, 0f, accentBorder = false, softSelection = false, dense = false)
     DirectionsCardStyle.CLEAN_VELA -> PreRouteTokens(26.dp, 28.dp, 50.dp, 0.14f, accentBorder = false, softSelection = true, dense = false)
     DirectionsCardStyle.COMPACT_BAR -> PreRouteTokens(16.dp, 16.dp, 44.dp, 0.12f, accentBorder = false, softSelection = true, dense = true)
@@ -765,6 +767,7 @@ private fun PlannerMenu(icon: ImageVector, label: String, items: @Composable Col
     val tokens = preRouteTokens(style)
     var menu by remember { mutableStateOf(false) }
     val shape = when (style) {
+        DirectionsCardStyle.INK -> RoundedCornerShape(10.dp)
         DirectionsCardStyle.SPLIT_DASHBOARD -> RoundedCornerShape(14.dp)
         DirectionsCardStyle.COMPACT_BAR -> RoundedCornerShape(12.dp)
         else -> CircleShape
@@ -1911,6 +1914,20 @@ private fun RowScope.ModeTile(icon: ImageVector, on: Boolean, loading: Boolean, 
                 }
             }
         }
+        DirectionsCardStyle.INK, DirectionsCardStyle.AIR -> {
+            val ink = style == DirectionsCardStyle.INK
+            Surface(onClick = onClick, modifier = Modifier.weight(1f).height(56.dp),
+                color = if (on && ink) interfaceAccent else if (on) interfaceTonal else interfaceSurface,
+                contentColor = if (on && ink) interfaceOnAccent else if (on) interfaceAccentText else primaryText,
+                shape = if (ink) RoundedCornerShape(10.dp) else CircleShape,
+                border = BorderStroke(if (on) 1.5.dp else 1.dp, if (on) interfaceAccent else secondaryText.copy(alpha = .22f))) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Icon(icon, null, modifier = Modifier.size(22.dp))
+                    if (loading) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+                    else Text(time ?: "–", fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                }
+            }
+        }
         DirectionsCardStyle.IMMERSIVE_GLASS -> {
             val fg by androidx.compose.animation.animateColorAsState(if (on) interfaceAccentText else primaryText, motion, label = "glassFg")
             val bg by androidx.compose.animation.animateColorAsState(if (on) interfaceAccent.copy(alpha = 0.22f) else interfaceSurface, motion, label = "glassBg")
@@ -2549,7 +2566,7 @@ private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int,
                 }
             }
             TransitSourceFooter(TransitProviderId.entries.firstOrNull { it.wire == state.transitSource }
-                ?: trips.first().provider, state.transitFallback)
+                ?: trips.first().provider, state.transitFallback, trips.map { it.provider })
             state.transitPageError?.let { Text(it, color = secondaryText, fontSize = KType.caption) }
         }
         trips == null -> Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -844,6 +844,8 @@ fun Modifier.glossCard(shape: Shape, accentBorder: Boolean = false): Modifier {
 fun mapControlIconTint(id: MapControlId?, explicitTint: Color? = null): Color {
     if (explicitTint != null) return explicitTint.withContrast(interfaceSurface, primaryText)
     return when (AppSettings.mapControlIconStyle) {
+        MapControlIconStyle.INK -> primaryText
+        MapControlIconStyle.AIR -> interfaceAccentText
         MapControlIconStyle.AUTO -> mapControlTint
         MapControlIconStyle.ACCENT -> interfaceAccentText
         MapControlIconStyle.MONOCHROME -> primaryText
@@ -877,7 +879,18 @@ fun mapControlIconTint(id: MapControlId?, explicitTint: Color? = null): Color {
 /** Button shape for floating map controls: circles in Classic, soft rounded squares for the modern packs. */
 @Composable
 fun mapControlButtonShape(pack: MapControlIconPack = AppSettings.mapControlIconPack): Shape =
-    if (pack == MapControlIconPack.CLASSIC) CircleShape else androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+    when (AppSettings.mapControlIconStyle) {
+        MapControlIconStyle.INK -> androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+        MapControlIconStyle.AIR -> CircleShape
+        else -> if (pack == MapControlIconPack.CLASSIC) CircleShape else androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+    }
+
+@Composable
+fun Modifier.mapButtonSurface(shape: Shape): Modifier = when (AppSettings.mapControlIconStyle) {
+    MapControlIconStyle.INK -> clip(shape).background(interfaceTonal).border(1.dp, primaryText.copy(alpha = .30f), shape)
+    MapControlIconStyle.AIR -> clip(shape).background(interfaceSurface).border(1.dp, interfaceAccent.copy(alpha = .42f), shape)
+    else -> glass(shape, solid = true)
+}
 
 /** Round buttons floating on the map (layers, location, compass). */
 @Composable
@@ -897,7 +910,7 @@ fun MapFab(
     } else icon
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
-        modifier.size(size).glass(shape, solid = true).clickable(
+        modifier.size(size).mapButtonSurface(shape).clickable(
             interactionSource = interactionSource,
             indication = ripple(bounded = true, color = interfaceAccent),
             onClick = onClick,

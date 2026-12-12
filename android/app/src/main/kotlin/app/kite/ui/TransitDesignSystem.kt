@@ -19,8 +19,9 @@ internal fun transitProviderName(provider: TransitProviderId): String = when (pr
 }
 
 @Composable
-internal fun TransitSourceFooter(provider: TransitProviderId, fallback: Boolean = false) {
-    val source = transitProviderName(provider)
+internal fun TransitSourceFooter(provider: TransitProviderId, fallback: Boolean = false,
+                                additional: List<TransitProviderId> = emptyList()) {
+    val source = (listOf(provider) + additional).distinct().map { transitProviderName(it) }.distinct().joinToString(" + ")
     Text(
         if (fallback) kt("$source · fallback source", "$source · záložní zdroj") else source,
         Modifier.padding(vertical = 4.dp), color = secondaryText, fontSize = KType.caption,

@@ -62,6 +62,8 @@ enum class GuidanceCardStyle(val label: String, val csLabel: String) {
     BOLD("Bold", "Výrazná"),
     HORIZON("Horizon Split", "Horizon Split"),
     HORIZON_ROAD("Horizon Road", "Horizon Silnice"),
+    INK("Ink", "Inkoust"),
+    AIR("Air", "Vzdušný"),
     GLASS("Minimal Glass", "Minimal Glass");
 
     val displayName: String get() = kt(label, csLabel)
@@ -129,6 +131,8 @@ enum class PlaceCardStyle(val en: String, val cs: String) {
     EDITORIAL("Magazine", "Magazín"),
     BOLD("Bold", "Výrazná"),
     COMPACT("Compact", "Kompaktní"),
+    INK("Ink", "Inkoust"),
+    AIR("Air", "Vzdušný"),
     MINIMAL("Minimal", "Minimalistická"),
 }
 
@@ -136,6 +140,8 @@ enum class PlaceActionBarStyle(val en: String, val cs: String) {
     HERO_PILL("Big Directions + Go", "Velká Trasa + Jet"),
     COMPACT_ROW("Compact row", "Kompaktní řádek"),
     M3_TONAL("Material 3 tiles", "Material 3 dlaždice"),
+    INK("Ink", "Inkoust"),
+    AIR("Air", "Vzdušný"),
     BOLD_TOP("Bold split bar", "Výrazná lišta"),
 }
 
@@ -150,9 +156,9 @@ enum class MapPoiDensity(
     val osmMinZoom: Double,
     val overlapZoom: Double,
 ) {
-    LESS("Sparse", "Úsporná", 14.0, 15.5, 13.0, 24.0, 5.0, 14.5, 18.0),
-    BALANCED("Balanced", "Vyvážená", 13.0, 14.5, 12.0, 24.0, 2.5, 13.0, 17.5),
-    MORE("Smart", "Chytrá", 12.5, 14.0, 11.5, 24.0, 1.5, 12.5, 17.0);
+    LESS("Sparse", "Úsporná", 15.5, 17.0, 14.0, 24.0, 10.0, 16.0, 20.0),
+    BALANCED("Balanced", "Vyvážená", 15.0, 16.5, 13.5, 24.0, 7.5, 15.5, 19.5),
+    MORE("Smart", "Chytrá", 14.5, 16.0, 13.0, 24.0, 5.0, 15.0, 19.0);
 
     val displayName: String get() = kt(en, cs)
 }
@@ -257,6 +263,8 @@ enum class MapControlIconStyle(val en: String, val cs: String, val shortEn: Stri
     AUTO("Follow theme", "Podle vzhledu", "Theme", "Vzhled"),
     COLORFUL("Colorful", "Barevné", "Color", "Barvy"),
     ACCENT("Accent color", "Barva akcentu", "Accent", "Akcent"),
+    INK("Ink", "Inkoust", "Ink", "Inkoust"),
+    AIR("Air", "Vzdušný", "Air", "Vzdušný"),
     MONOCHROME("Monochrome", "Jednobarevné", "Mono", "Mono");
 
     val label: String get() = kt(en, cs)
@@ -294,6 +302,10 @@ enum class NavigationEntry(val en: String, val cs: String) {
 object AppSettings {
     private val d: SharedPreferences by lazy {
         KiteApp.app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).also {
+            // Older versions allowed the live overlay to be switched on without its parent.
+            if (it.getBoolean("liveTransitVehicles", false) && !it.getBoolean("transitLines", false)) {
+                it.edit().putBoolean("transitLines", true).apply()
+            }
             if (it.contains("pidAccessToken")) it.edit().remove("pidAccessToken").apply()
         }
     }
@@ -1410,6 +1422,8 @@ enum class DirectionsCardStyle(val en: String, val cs: String, val subtitleEn: S
     CLEAN_VELA("Vela Clean", "Vela Clean", "Airy floating pills & zero clutter", "Vzdušný minimalistický styl bez šumu"),
     COMPACT_BAR("Compact Express", "Kompaktní", "Single-row header, maximum map view", "Jednořádková hlavička, maximum mapy"),
     SPLIT_DASHBOARD("Dashboard", "Přehledový", "Structured metric tiles & live traffic", "Dlaždice údajů a stav provozu"),
+    INK("Ink", "Inkoust", "Strong contrast and squared buttons", "Silný kontrast a hranatá tlačítka"),
+    AIR("Air", "Vzdušný", "Soft outlines and open spacing", "Jemné obrysy a větší rozestupy"),
     IMMERSIVE_GLASS("Hero Glass", "Tónovaný Hero", "Tinted accent banner & modern pills", "Tónovaný akcentní panel a čipy");
 
     val title: String get() = kt(en, cs)

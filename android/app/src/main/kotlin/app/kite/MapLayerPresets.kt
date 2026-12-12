@@ -24,7 +24,7 @@ internal enum class MapLayer(val setting: kotlin.reflect.KMutableProperty0<Boole
         fun mask(layers: Iterable<MapLayer>): Int = layers.fold(0) { mask, layer -> mask or layer.bit }
         fun visibleMask(): Int = mask(entries.filter { it.shown })
         fun apply(mask: Int) = entries.forEach { layer ->
-            val shown = (mask and layer.bit) != 0
+            val shown = (mask and layer.bit) != 0 || (layer == TRANSIT && mask and LIVE_VEHICLES.bit != 0)
             if (layer.shown != shown) layer.shown = shown
         }
     }
@@ -80,8 +80,11 @@ internal enum class LayerPreset(vararg layers: MapLayer) {
         }
 
         fun set(layer: MapLayer, shown: Boolean, editing: LayerPreset? = null) {
-            if (layer.shown == shown) return
+            if (layer.shown == shown && !(layer == MapLayer.POLICE_HEAT && shown && !AppSettings.wazeOn)) return
             Snapshot.withMutableSnapshot {
+                if (layer == MapLayer.TRANSIT && !shown) MapLayer.LIVE_VEHICLES.shown = false
+                if (layer == MapLayer.LIVE_VEHICLES && shown) MapLayer.TRANSIT.shown = true
+                if (layer == MapLayer.POLICE_HEAT && shown) AppSettings.waze = true
                 layer.shown = shown
                 save(editing ?: CUSTOM, MapLayer.visibleMask())
             }

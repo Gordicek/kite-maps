@@ -1307,8 +1307,8 @@ private fun TransitSettings() {
     SettingsGroup(
         header = kt("Transit data source", "Zdroj dat MHD"),
         footer = kt(
-            "Both (Smart) prefers Oběhy.cz in Czechia and automatically falls back to Transitous abroad or when unavailable.",
-            "Obojí (Chytré) preferuje Oběhy.cz v ČR a automaticky přepne na Transitous v zahraničí nebo při výpadku.",
+            "Smart combines Czech services from Oběhy.cz with additional connections from Transitous. Abroad it uses Transitous.",
+            "V Česku chytrý režim doplní spoje z Oběhů o chybějící spojení z Transitous. V zahraničí používá Transitous.",
         ),
     ) {
         Segmented(CzechTransitSource.entries, settings.czechTransitSource, {
@@ -1319,21 +1319,13 @@ private fun TransitSettings() {
             }
         }) { settings.czechTransitSource = it }
         RowDivider()
-        ToggleRow(
-            kt("Live vehicles", "Živá vozidla"), Icons.Filled.DirectionsTransit, 0x126782,
-            settings.liveTransitVehicles,
-            detail = kt("Live vehicle positions on the map (Oběhy.cz & Transitous).", "Zobrazuje živé polohy vozidel na mapě (Oběhy.cz i Transitous)."),
-        ) { settings.liveTransitVehicles = it }
-        if (settings.liveTransitVehicles) {
-            RowDivider()
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    kt("Live refresh interval", "Interval obnovy živých poloh"),
-                    fontSize = 14.sp, fontWeight = FontWeight.Medium, color = primaryText,
-                )
-                Segmented(listOf(3, 5, 10, 20), settings.obehyRefreshSeconds, { "$it s" }) {
-                    settings.obehyRefreshSeconds = it
-                }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                kt("Live refresh interval", "Interval obnovy živých poloh"),
+                fontSize = 14.sp, fontWeight = FontWeight.Medium, color = primaryText,
+            )
+            Segmented(listOf(3, 5, 10, 20), settings.obehyRefreshSeconds, { "$it s" }) {
+                settings.obehyRefreshSeconds = it
             }
         }
     }
@@ -2527,9 +2519,6 @@ private fun MapContentSettings() {
         RowDivider()
         ToggleRow("Cycleways", Icons.Filled.PedalBike, 0x2563EB, s.cycleways,
             detail = kt("Dedicated cycle lanes and paths.", "Samostatné cyklostezky a cyklistické pruhy.")) { s.cycleways = it }
-        RowDivider()
-        ToggleRow("Public transport layer", Icons.Filled.Tram, 0x6750A4, s.transitLines,
-            detail = kt("Tram, metro and rail tracks directly on the map.", "Linky tramvají, metra a železnice na mapě.")) { s.transitLines = it }
     }
     MapIconDesignSettings()
     if (editOpenPlaces) TripSheet(kt("OpenStreetMap icons", "Ikony OpenStreetMap"), kt("Done", "Hotovo"), { editOpenPlaces = false }) {
@@ -2584,27 +2573,6 @@ private fun NavigationSettings(
             detail = kt("Customize button positions during navigation", "Uprav rozložení tlačítek při navigování"),
             open = openControls,
         )
-        RowDivider()
-        MapSettingLink(
-            kt("Mirror navigation controls & speedometer", "Prohodit strany tlačítek a rychloměru"),
-            Icons.Filled.SwapHoriz,
-            0x2563EB,
-            detail = kt(
-                "Mirrors all navigation buttons and speedometer left ↔ right. You can also drag them freely in the controls editor.",
-                "Zrcadlově prohodí tlačítka i rychloměr vlevo ↔ vpravo. Můžeš je také libovolně přetáhnout v editoru rozložení.",
-            ),
-            showChevron = false,
-        ) {
-            s.swapNavigationSides = !s.swapNavigationSides
-            s.navControlsLayout = MapControlsLayout(s.navControlsLayout.items.map { item -> item.copy(x = 1f - item.x) })
-            s.navBikeControlsLayout = MapControlsLayout(s.navBikeControlsLayout.items.map { item -> item.copy(x = 1f - item.x) })
-            s.navWalkControlsLayout = MapControlsLayout(s.navWalkControlsLayout.items.map { item -> item.copy(x = 1f - item.x) })
-            android.widget.Toast.makeText(
-                ctx,
-                kt("Navigation controls & speedometer mirrored", "Rozložení navigace zrcadlově prohozeno"),
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-        }
     }
     DrivingCameraAndParkingGroups()
     var editPip by rememberSaveable { mutableStateOf(false) }
@@ -3834,6 +3802,8 @@ private fun PlaceCardStudioSettings() {
                                         PlaceCardStyle.EDITORIAL -> kt("Airy magazine layout", "Vzdušný magazínový styl")
                                         PlaceCardStyle.BOLD -> kt("Large high-contrast title", "Výrazný velký nadpis")
                                         PlaceCardStyle.COMPACT -> kt("Tighter vertical rhythm", "Úspornější rozložení")
+                                        PlaceCardStyle.INK -> kt("Solid title band", "Zvýrazněný název")
+                                        PlaceCardStyle.AIR -> kt("Open title and spacing", "Vzdušný nadpis a mezery")
                                         PlaceCardStyle.MINIMAL -> kt("Essentials only", "Jen to nejdůležitější")
                                     }
                                     PlaceStudioTile(
@@ -3859,6 +3829,8 @@ private fun PlaceCardStudioSettings() {
                                         PlaceActionBarStyle.HERO_PILL -> kt("Big primary + Go pill", "Velká Trasa + Jet")
                                         PlaceActionBarStyle.COMPACT_ROW -> kt("All 4 actions in one row", "Všechny 4 akce v řádku")
                                         PlaceActionBarStyle.M3_TONAL -> kt("4 tonal square tiles", "4 tónované dlaždice")
+                                        PlaceActionBarStyle.INK -> kt("Squared controls", "Hranatá tlačítka")
+                                        PlaceActionBarStyle.AIR -> kt("Outlined circles", "Kruhová tlačítka s obrysem")
                                         PlaceActionBarStyle.BOLD_TOP -> kt("Equal split action bar", "Dělená výrazná lišta")
                                     }
                                     PlaceStudioTile(
@@ -4041,6 +4013,11 @@ private fun PlaceCardMiniPreview(style: PlaceCardStyle) {
             Box(Modifier.fillMaxWidth(0.7f).height(3.5.dp).clip(CircleShape).background(primaryText.copy(alpha = 0.65f)))
             Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(accent.copy(alpha = 0.75f)))
         }
+        PlaceCardStyle.INK, PlaceCardStyle.AIR -> Column(Modifier.size(44.dp, 26.dp).clip(shape).background(surface).padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+            Box(Modifier.fillMaxWidth(.8f).height(if (style == PlaceCardStyle.INK) 9.dp else 4.dp).clip(shape).background(interfaceAccent))
+            Box(Modifier.fillMaxWidth(.54f).height(3.dp).clip(shape).background(secondaryText.copy(alpha = .42f)))
+        }
         PlaceCardStyle.MINIMAL -> Column(Modifier.size(44.dp, 26.dp).clip(shape).background(surface).border(1.dp, secondaryText.copy(alpha = 0.2f), shape).padding(5.dp), verticalArrangement = Arrangement.Center) {
             Box(Modifier.fillMaxWidth(0.65f).height(4.dp).clip(CircleShape).background(primaryText.copy(alpha = 0.65f)))
             Spacer(Modifier.height(4.dp))
@@ -4073,6 +4050,11 @@ private fun PlaceActionMiniPreview(style: PlaceActionBarStyle) {
             PlaceActionBarStyle.M3_TONAL -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Box(Modifier.weight(1f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(accent))
                 repeat(3) { Box(Modifier.weight(1f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(interfaceChip)) }
+            }
+            PlaceActionBarStyle.INK, PlaceActionBarStyle.AIR -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                val shape = if (style == PlaceActionBarStyle.INK) RoundedCornerShape(2.dp) else CircleShape
+                Box(Modifier.weight(1f).height(9.dp).clip(shape).background(accent))
+                repeat(3) { Box(Modifier.size(8.dp).border(1.dp, accent, shape)) }
             }
             PlaceActionBarStyle.BOLD_TOP -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Box(Modifier.weight(1f).height(12.dp).clip(RoundedCornerShape(5.dp)).background(accent))

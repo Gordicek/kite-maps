@@ -624,6 +624,7 @@ class AppModel {
         boundaryJob?.cancel()
         highlightedArea = null
         closeTransitStop()
+        clearActiveObehyLine()
         selectedLiveVehicle = vehicle
         obehyScreen = app.kite.ui.ObehyScreen.Vehicle(vehicle.id, vehicle)
         loadLiveVehicleRouteOnMap(vehicle)
@@ -634,6 +635,18 @@ class AppModel {
         obehyVehicleRouteJob?.cancel()
         val fallbackColor = String.format("#%06X", TransitLeg(false, vehicle.mode).mapColor and 0xFFFFFF)
         obehyVehicleRouteJob = scope.launch {
+            if (vehicle.source?.startsWith("transitous-") == true) {
+                val id = vehicle.tripId ?: return@launch
+                val leg = optionalData("Transitous vehicle route") {
+                    withContext(Dispatchers.IO) { TransitousClient.fetchTripLeg(id) }
+                } ?: return@launch
+                ensureActive()
+                val stops = leg.calls.mapNotNull { call ->
+                    TransitMapStop.forCall(call.stopId, call.name, call.at, leg.mode)
+                }
+                showObehyRouteOnMap(listOf(leg.path).filter { it.size >= 2 }, stops, fallbackColor, frameRoute = false)
+                return@launch
+            }
             val today = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Prague")).toString()
             var tripId = vehicle.tripId
             var serviceDate = vehicle.serviceDate ?: today
@@ -1614,7 +1627,7 @@ class AppModel {
         val q = listOfNotNull(placeholder.name, placeholder.address).joinToString(" ")
         val pid = placeholder.id
         placeResolveJob = scope.launch {
-            delay(placeFocusDelay())
+            delay(70L)
             val found = runCatching { GoogleClient.shared.search(q, point, 1_000.0, pages = 1) }.getOrDefault(emptyList())
             ensureActive()
             if (selected?.id != pid) return@launch

@@ -57,21 +57,18 @@ object OpenMapStyle {
                     ["any",["==",["get","class"],"track"],["match",["get","subclass"],["path","footway","bridleway"],true,false]]]],
             ["match",["get","bicycle"],["no","dismount"],false,true],["match",["get","access"],["private","no"],false,true]]""",
     )
-    const val OUTDOOR_PATH_WIDTH = """["interpolate",["linear"],["zoom"],13.5,1.05,17,2.1,20,3.0]"""
+    const val OUTDOOR_PATH_WIDTH = """["interpolate",["linear"],["zoom"],10.5,0.55,13.5,1.05,17,2.1,20,3.0]"""
     fun outdoorPathColor(id: String, dark: Boolean) = when (id) {
         CYCLING_DETAIL -> if (dark) "#7CD5F1" else "#267C9C"
         else -> if (dark) "#ACC49A" else "#617A55"
     }
 
-    val trailLayers = mapOf(HIKING to "hiking", CYCLING to "cycling")
-    fun trailBrightness(dark: Boolean) = if (dark) 0.42 else 0.0
 
     val pathLayers = mapOf(
         WALK_PATHS to ("""["all",["==",["geometry-type"],"LineString"],["match",["get","subclass"],["path","footway","steps"],true,false],["!=",["get","foot"],"no"],["!=",["get","access"],"private"]]""" to 0xFF188858),
         BIKE_PATHS to ("""["all",["==",["geometry-type"],"LineString"],["any",["==",["get","subclass"],"cycleway"],["==",["get","bicycle"],"designated"]],["!=",["get","access"],"private"]]""" to 0xFF3276C6),
     )
     const val ATTRIBUTION = "© OpenStreetMap contributors · Waymarked Trails, CC BY-SA 3.0"
-    fun trailTile(kind: String) = "https://tile.waymarkedtrails.org/$kind/{z}/{x}/{y}.png"
 
     val detailIcons = linkedMapOf(
         "drinking_water" to "water", "water_point" to "water", "water_tap" to "water", "water_well" to "water",
@@ -169,10 +166,12 @@ object OpenMapStyle {
         // Vela-style strict per-block zoom-tiered OSM POI rank budgets: clean when zoomed out, rich when zoomed in.
         val budget = when {
             !browsing -> """["step",["zoom"],${show(1, landmarks)},13.5,${show(3, landmarks)},14.5,${show(6, landmarks)},15.5,${show(12, """["any",$landmarks,$facilities]""")},16.5,${show(24, """["any",$landmarks,$closeFacilities]""")},17.5,${show(48, closeFacilities)}]"""
-            !osmFillIn -> """["step",["zoom"],${show(1, landmarks)},14.5,${show(2, landmarks)},15.5,${show(4, """["any",$landmarks,$facilities]""")},16.5,${show(8, """["any",$landmarks,$closeFacilities]""")},17.5,${show(18, closeFacilities)}]"""
-            density == MapPoiDensity.LESS -> """["step",["zoom"],${show(1, landmarks)},15.0,${show(3, landmarks)},16.0,${show(6, """["any",$landmarks,$facilities]""")},17.0,${show(12, """["any",$landmarks,$closeFacilities]""")},18.0,true]"""
-            density == MapPoiDensity.BALANCED -> """["step",["zoom"],${show(2, landmarks)},14.0,${show(4, landmarks)},15.0,${show(8, """["any",$landmarks,$facilities]""")},16.0,${show(16, """["any",$landmarks,$closeFacilities]""")},17.5,true]"""
-            else -> """["step",["zoom"],${show(1, landmarks)},13.5,${show(3, landmarks)},14.5,${show(6, """["any",$landmarks,$facilities]""")},15.5,${show(12, """["any",$landmarks,$closeFacilities]""")},16.5,${show(20, closeFacilities)},17.5,true]"""
+            else -> {
+                val z = density.osmMinZoom
+                val late = if (osmFillIn) 12 else 6
+                val detail = if (osmFillIn && density == MapPoiDensity.MORE) "true" else show(24, closeFacilities)
+                """["step",["zoom"],${show(1, landmarks)},${z+1},${show(3, landmarks)},${z+2},${show(6, """["any",$landmarks,$facilities]""")},${z+2.5},${show(late, closeFacilities)},${z+3},$detail]"""
+            }
         }
         // Keep category and name expressions outside the zoom branches (one evaluation per feature).
         val base = """["all",$enabled,$budget]"""

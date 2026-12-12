@@ -25,7 +25,7 @@ internal class HorizonSurvey {
     private var last: CachedTerrain? = null
 
     suspend fun terrain(at: LatLng): Terrain? {
-        last?.takeIf { it.at.distanceTo(at) < 400 }?.let { return it.terrain }
+        last?.takeIf { it.at.distanceTo(at) < 100 }?.let { return it.terrain }
         val terrain = withContext(Dispatchers.Default) {
             val distances = listOf(180.0, 360.0, 620.0, 950.0, 1450.0, 2150.0, 3200.0, 4800.0,
                 6800.0, 9500.0, 13200.0, 18100.0, 24400.0, 31500.0, 38600.0, 45000.0)
@@ -67,7 +67,9 @@ internal class HorizonSurvey {
             val distance = at.distanceTo(summit.at)
             if (distance < 120 || distance > HorizonPeaks.RANGE_METERS) return@mapNotNull null
             val bearing = Geo.bearing(at, summit.at)
-            HorizonPeaks.landmark(at, terrain?.ground, summit, terrain?.foreground(bearing, distance).orEmpty())
+            val foreground = terrain?.foreground(bearing, distance).orEmpty()
+            if (foreground.isEmpty() || foreground.count { it.second != null } < foreground.size * .8) return@mapNotNull null
+            HorizonPeaks.landmark(at, terrain?.ground, summit, foreground)
         }
 
     private data class CachedSummits(val fresh: Boolean, val summits: List<HorizonPeaks.Summit>)

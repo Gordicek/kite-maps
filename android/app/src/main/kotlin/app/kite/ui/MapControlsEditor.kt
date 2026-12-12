@@ -1418,13 +1418,9 @@ private fun EditorDragCanvas(
                             itemModifier
                                 .size(controlSize)
                                 .shadow(if (isDragging) 12.dp else 4.dp, ctrlShape)
-                                .clip(ctrlShape)
-                                .background(if (isDragging || isSelected) interfaceAccent else interfaceSheet.copy(alpha = 0.95f))
-                                .border(
-                                    width = if (isDragging || isSelected) 2.dp else 1.dp,
-                                    color = if (isDragging || isSelected) interfaceOnAccent else secondaryText.copy(alpha = 0.28f),
-                                    shape = ctrlShape,
-                                ),
+                                .then(if (isDragging || isSelected) Modifier.clip(ctrlShape)
+                                    .background(interfaceAccent).border(2.dp, interfaceOnAccent, ctrlShape)
+                                    else Modifier.mapButtonSurface(ctrlShape)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(

@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -67,6 +68,19 @@ import kotlin.math.roundToInt
 internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> Unit) {
     var anchor by remember { mutableStateOf<LatLng?>(null) }
     val here = model.userLatLng
+    val nearHome = here != null && (AppSettings.home?.location?.distanceTo(here) ?: Double.MAX_VALUE) <= 55.0
+    var outside by remember(nearHome) { mutableStateOf(false) }
+    if (nearHome && !outside) {
+        AlertDialog(onDismissRequest = onClose, containerColor = interfaceSheet,
+            icon = { Icon(Icons.Filled.Landscape, null, tint = interfaceAccentText) },
+            title = { Text(kt("Near home", "Jsi poblíž domova")) },
+            text = { Text(kt("The skyline is paused. Start it if you have an open view.",
+                "Zobrazení vrcholů je pozastavené. Zapni ho, pokud máš volný výhled.")) },
+            confirmButton = { Button({ outside = true }) { Text(kt("Start camera", "Zapnout kameru")) } },
+            dismissButton = { TextButton(onClose) { Text(kt("Back to map", "Zpět na mapu")) } })
+        return
+    }
+    val highlight = androidx.compose.ui.graphics.lerp(interfaceAccent, Color.White, .52f)
     val locale = AppSettings.language.locale.toLanguageTag()
     var summits by remember { mutableStateOf<List<HorizonPeaks.Summit>?>(null) }
     var terrain by remember { mutableStateOf<HorizonSurvey.Terrain?>(null) }
@@ -75,7 +89,11 @@ internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> 
     var loadingTerrain by remember { mutableStateOf(true) }
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(here) {
-        if (here != null && anchor?.let { it.distanceTo(here) < 400 } != true) anchor = here
+        if (here != null && anchor?.let { it.distanceTo(here) < 100 } != true) {
+            terrain = null
+            landmarks = emptyList()
+            anchor = here
+        }
     }
     LaunchedEffect(anchor, locale, attempt) {
         val origin = anchor ?: return@LaunchedEffect
@@ -91,7 +109,7 @@ internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> 
     }
     LaunchedEffect(anchor, summits, terrain) {
         val origin = anchor ?: return@LaunchedEffect
-        landmarks = withContext(Dispatchers.Default) { survey.landmarks(origin, terrain, summits.orEmpty()) }
+        landmarks = withContext(Dispatchers.Default) { HorizonPeaks.skyline(survey.landmarks(origin, terrain, summits.orEmpty())) }
     }
 
     val ctx = LocalContext.current
@@ -188,29 +206,29 @@ internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> 
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Surface(color = Color(0xE8121E28), contentColor = Color.White, shape = RoundedCornerShape(22.dp)) {
+                Surface(color = interfaceSheet, contentColor = primaryText, shape = RoundedCornerShape(22.dp)) {
                     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Landscape, null, tint = Color(0xFF7CEAD9), modifier = Modifier.size(22.dp))
+                        Icon(Icons.Filled.Landscape, null, tint = interfaceAccentText, modifier = Modifier.size(22.dp))
                         Column(Modifier.weight(1f)) {
                             Text(kt("Horizon Peaks", "Vrcholy na obzoru"), style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold)
                             val countText = if (landmarks.isNotEmpty()) " · ${landmarks.count { !it.screened }} ${kt("peaks", "vrcholů")}" else ""
                             Text(
                                 (heading?.let { "${cardinal(it)} $it°" } ?: kt("Finding direction…", "Určuji směr…")) + countText,
-                                color = Color(0xFFBEE3EC),
+                                color = interfaceAccentText,
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }
                         IconButton({ showCalibrate = !showCalibrate }) {
                             Icon(Icons.Filled.Tune, kt("Calibrate compass", "Kalibrovat směr"),
-                                tint = if (showCalibrate || headingOffset != 0f) Color(0xFF7CEAD9) else Color.White)
+                                tint = if (showCalibrate || headingOffset != 0f) interfaceAccentText else primaryText)
                         }
                         IconButton({ listOpen = !listOpen }) {
                             Icon(Icons.AutoMirrored.Filled.FormatListBulleted, kt("List nearby peaks", "Seznam okolních vrcholů"),
-                                tint = if (listOpen) Color(0xFF7CEAD9) else Color.White)
+                                tint = if (listOpen) interfaceAccentText else primaryText)
                         }
-                        IconButton(onClose) { Icon(Icons.Filled.Close, kt("Close", "Zavřít"), tint = Color.White) }
+                        IconButton(onClose) { Icon(Icons.Filled.Close, kt("Close", "Zavřít"), tint = primaryText) }
                     }
                 }
 
@@ -227,7 +245,7 @@ internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> 
                                 val isCenter = step == 0
                                 Text(
                                     if (isCenter) "▼ ${cardinal(d)} $d°" else "${cardinal(d)} $d°",
-                                    color = if (isCenter) Color(0xFF7CEAD9) else Color.White.copy(alpha = 0.65f),
+                                    color = if (isCenter) highlight else Color.White.copy(alpha = 0.65f),
                                     fontSize = if (isCenter) 12.sp else 10.5.sp,
                                     fontWeight = if (isCenter) FontWeight.ExtraBold else FontWeight.Medium,
                                 )
@@ -252,7 +270,7 @@ internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> 
                                         Fmt.distance(peak.meters),
                                         "${cardinal(peak.bearing.roundToInt().mod(360))} ${peak.bearing.roundToInt().mod(360)}°",
                                     ).joinToString(" · ")
-                                    Text(stats, color = Color(0xFF8EE8DC), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                    Text(stats, color = highlight, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                 }
                                 IconButton({ pickedPeak = null }) {
                                     Icon(Icons.Filled.Close, null, tint = Color.White.copy(alpha = 0.7f))
@@ -263,7 +281,7 @@ internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> 
                                 Button(
                                     onClick = { onClose(); model.select(peakPlace) },
                                     modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E), contentColor = Color.White),
+                                    colors = ButtonDefaults.buttonColors(containerColor = interfaceAccent, contentColor = interfaceOnAccent),
                                 ) {
                                     Icon(Icons.Filled.Map, null, Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -272,7 +290,7 @@ internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> 
                                 OutlinedButton(
                                     onClick = { onClose(); model.openDirections(peakPlace) },
                                     modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF8EE8DC)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = highlight),
                                 ) {
                                     Icon(Icons.Filled.Navigation, null, Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -290,7 +308,7 @@ internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> 
                                 Text(
                                     kt("Compass alignment: ${headingOffset.roundToInt()}°", "Korekce kompasu: ${headingOffset.roundToInt()}°"),
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color(0xFF8EE8DC),
+                                    color = highlight,
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (headingOffset != 0f) {
@@ -312,7 +330,7 @@ internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> 
                         val named = landmarks.filterNot { it.screened }
                         named.sortedBy {
                             if (listHeading == null) it.meters else abs(HorizonPeaks.relativeBearing(it.bearing, listHeading))
-                        }.take(16)
+                        }.take(8)
                     }
                     Surface(color = interfaceSheet, shape = RoundedCornerShape(21.dp)) {
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
@@ -336,7 +354,7 @@ internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> 
                     }
                 }
 
-                val needsStatus = anchor == null || !access || cameraFailed || loadingPeaks || loadingTerrain || !hasPose || summits == null
+                val needsStatus = landmarks.isEmpty() || anchor == null || !access || cameraFailed || loadingPeaks || loadingTerrain || !hasPose || summits == null
                 if (needsStatus) {
                     Surface(color = Color(0xEB121E28), contentColor = Color.White, shape = RoundedCornerShape(20.dp)) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -349,19 +367,21 @@ internal fun HorizonView(model: AppModel, survey: HorizonSurvey, onClose: () -> 
                                 loadingTerrain -> kt("Loading terrain silhouette…", "Vykresluji obrys terénu…")
                                 loadingPeaks -> kt("Looking up peak names…", "Načítám názvy vrcholů…")
                                 summits == null -> kt("Could not load peaks from OSM.", "Nepodařilo se načíst vrcholy z OSM.")
-                                else -> kt("Waiting for orientation sensor…", "Čekám na orientační snímač…")
+                                terrain == null -> kt("Terrain unavailable. Visibility cannot be checked.", "Chybí terén pro ověření výhledu.")
+                                !hasPose -> kt("Waiting for orientation sensor…", "Čekám na orientační snímač…")
+                                else -> kt("No distinct peaks above the horizon here.", "Odtud nevystupují nad obzor žádné výrazné vrcholy.")
                             }
                             Text(note, style = MaterialTheme.typography.bodySmall)
                             if (anchor != null && (loadingPeaks || loadingTerrain)) {
-                                LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xFF7CEAD9), trackColor = Color(0xFF334756))
+                                LinearProgressIndicator(Modifier.fillMaxWidth(), color = highlight, trackColor = Color(0xFF334756))
                             }
                             if (!access) TextButton({ permission.launch(Manifest.permission.CAMERA) },
-                                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF7CEAD9))) {
+                                colors = ButtonDefaults.textButtonColors(contentColor = highlight)) {
                                 Icon(Icons.Filled.Videocam, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(kt("Enable camera", "Povolit kameru"))
-                            } else if (anchor != null && !loadingPeaks && !loadingTerrain && summits == null) {
-                                TextButton({ attempt++ }, colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF7CEAD9))) {
+                            } else if (anchor != null && !loadingPeaks && !loadingTerrain && (summits == null || terrain == null)) {
+                                TextButton({ attempt++ }, colors = ButtonDefaults.textButtonColors(contentColor = highlight)) {
                                     Text(kt("Retry", "Zkusit znovu"))
                                 }
                             }
@@ -438,19 +458,21 @@ private fun SkyOverlay(
     onPick: (HorizonPeaks.Landmark) -> Unit,
     cameraPose: () -> HorizonPeaks.Pose?,
 ) {
-    // Include peaks even if terrain DEM timed out (fallback angle = 0.0 horizon) so AR labels NEVER vanish!
-    val prominent = remember(peaks) {
-        peaks.filter { !it.screened }
-            .sortedByDescending { (it.summit.elevation ?: 500.0) / 1000.0 + (it.angle ?: 0.0) * 2.0 - it.meters / 55_000.0 }
-    }
+    val prominent = peaks
+    val highlight = androidx.compose.ui.graphics.lerp(interfaceAccent, Color.White, .52f)
+    val accent = interfaceAccent
+    val onAccent = interfaceOnAccent
+    val sheet = interfaceSheet
+    val titleInk = primaryText
+    val detailInk = secondaryText
     val titlePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = android.graphics.Typeface.DEFAULT_BOLD } }
     val subPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
-    val chipFill = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6101C26.toInt() } }
-    val selectedFill = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF50F766E.toInt() } }
-    val chipStroke = remember {
+    val chipFill = remember(sheet) { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = sheet.copy(alpha = .96f).toArgb() } }
+    val selectedFill = remember(accent) { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent.toArgb() } }
+    val chipStroke = remember(accent) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = 0x887CEAD9.toInt()
+            color = accent.copy(alpha = .5f).toArgb()
         }
     }
     val hitBoxes = remember { mutableListOf<Pair<Rect, HorizonPeaks.Landmark>>() }
@@ -480,7 +502,7 @@ private fun SkyOverlay(
             }
         }
         drawPath(path, Color(0xBC08131D), style = Stroke(width = 5.dp.toPx()))
-        drawPath(path, Color(0xFF7CEAD9), style = Stroke(width = 2.dp.toPx()))
+        drawPath(path, highlight, style = Stroke(width = 2.dp.toPx()))
 
         hitBoxes.clear()
         val occupied = mutableListOf<Rect>()
@@ -500,28 +522,28 @@ private fun SkyOverlay(
             val textW = maxOf(titlePaint.measureText(label), subPaint.measureText(sub))
             val boundsWidth = (textW + padX * 2).coerceAtMost(size.width - 2 * padX)
             val left = (at.x - boundsWidth / 2).coerceIn(padX, size.width - boundsWidth - padX)
-            val box = (0..3).map { row ->
+            val box = (0..1).map { row ->
                 val bottom = at.y - 14.dp.toPx() - row * (chipH + 6.dp.toPx())
                 Rect(left, bottom - chipH, left + boundsWidth, bottom)
             }.firstOrNull { candidate ->
                 candidate.top > 112.dp.toPx() && occupied.none { it.inflate(3.dp.toPx()).overlaps(candidate) }
             } ?: continue
             val isSel = peak.summit.id == selectedId
-            drawLine(if (isSel) Color.White else Color(0xFF7CEAD9), at, Offset(at.x.coerceIn(box.left, box.right), box.bottom), 1.5.dp.toPx())
-            drawCircle(if (isSel) Color.White else Color(0xFFB4FFF0), 3.5.dp.toPx(), at)
+            drawLine(if (isSel) Color.White else highlight, at, Offset(at.x.coerceIn(box.left, box.right), box.bottom), 1.5.dp.toPx())
+            drawCircle(if (isSel) Color.White else highlight, 3.5.dp.toPx(), at)
             drawIntoCanvas { canvas ->
                 val native = canvas.nativeCanvas
                 val radius = 10.dp.toPx()
                 native.drawRoundRect(box.left, box.top, box.right, box.bottom, radius, radius, if (isSel) selectedFill else chipFill)
                 native.drawRoundRect(box.left, box.top, box.right, box.bottom, radius, radius, chipStroke)
-                titlePaint.color = android.graphics.Color.WHITE
-                subPaint.color = if (isSel) 0xFFE0F2FE.toInt() else 0xFF8EE8DC.toInt()
+                titlePaint.color = (if (isSel) onAccent else titleInk).toArgb()
+                subPaint.color = (if (isSel) onAccent else detailInk).toArgb()
                 native.drawText(label, box.left + padX, box.top + 15.dp.toPx(), titlePaint)
                 native.drawText(sub, box.left + padX, box.top + 29.dp.toPx(), subPaint)
             }
             occupied += box
             hitBoxes += box to peak
-            if (occupied.size >= 12) break
+            if (occupied.size >= 4) break
         }
     }
 }

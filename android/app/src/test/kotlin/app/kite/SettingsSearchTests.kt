@@ -69,7 +69,13 @@ class SettingsSearchTests {
         assertEquals(6, RoadStripStyle.entries.size)
         assertTrue(PlaceCardStyle.HORIZON in PlaceCardStyle.entries)
         assertTrue(PlaceCardStyle.EDITORIAL in PlaceCardStyle.entries)
-        assertEquals(5, DirectionsCardStyle.entries.size)
+        assertEquals(7, DirectionsCardStyle.entries.size)
+        for (name in listOf("INK", "AIR")) {
+            assertEquals(name, PlaceCardStyle.valueOf(name).name)
+            assertEquals(name, PlaceActionBarStyle.valueOf(name).name)
+            assertEquals(name, GuidanceCardStyle.valueOf(name).name)
+            assertEquals(name, DirectionsCardStyle.valueOf(name).name)
+        }
         assertTrue(DirectionsCardStyle.CLEAN_VELA in DirectionsCardStyle.entries)
         assertTrue(DirectionsCardStyle.IMMERSIVE_GLASS in DirectionsCardStyle.entries)
     }
@@ -113,7 +119,8 @@ class SettingsSearchTests {
     }
 
     @Test fun mapControlIconStylesPlanningToggleAndCorridorAnchorsWork() {
-        assertEquals(4, MapControlIconStyle.entries.size)
+        assertEquals(6, MapControlIconStyle.entries.size)
+        assertTrue(MapControlIconStyle.entries.containsAll(listOf(MapControlIconStyle.INK, MapControlIconStyle.AIR)))
         assertTrue(searchSettings("plánování").any { it.screen == SettingsScreen.APPEARANCE && it.target == "Show Planning tab" })
         assertTrue(searchSettings("barvy ikon na mapě").any { it.screen == SettingsScreen.APPEARANCE && it.target == "Map button icon colors" })
         val anchorsMid = OutingPlanner.corridorAnchors(app.kite.core.LatLng(49.59, 17.25), app.kite.core.LatLng(50.08, 14.42), midpointOnly = true)

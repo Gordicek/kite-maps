@@ -46,7 +46,10 @@ private enum class LinePanel { OVERVIEW, TIMETABLE, TRIPS }
 internal fun ObehyDetailSheets(model: AppModel, root: ObehyScreen, close: () -> Unit) {
     var stack by remember(root) { mutableStateOf(listOf(root)) }
     val screen = stack.last()
-    val open: (ObehyScreen) -> Unit = { stack = stack + it }
+    val open: (ObehyScreen) -> Unit = { target ->
+        val existing = stack.indexOf(target)
+        stack = if (existing < 0) stack + target else stack.take(existing + 1)
+    }
     val back: () -> Unit = { if (stack.size > 1) stack = stack.dropLast(1) else close() }
     val title = when (screen) {
         ObehyScreen.Search -> kt("Czech public transport", "Česká veřejná doprava")
@@ -62,21 +65,25 @@ internal fun ObehyDetailSheets(model: AppModel, root: ObehyScreen, close: () -> 
         close()
         model.showObehyRouteOnMap(paths, stops, colorHex, frameRoute = true)
     }
-    TripSheet(title, if (stack.size > 1) kt("Back", "Zpět") else kt("Done", "Hotovo"), back) {
-        key(screen) {
-            when (screen) {
-                ObehyScreen.Search -> ObehyCatalogue(open) { stop ->
-                    close()
-                    model.tab = AppTab.MAP
-                    model.showTransitStop(stop)
-                    model.frame(listOf(stop.location), bottomFraction = 0.42f, top = 110, singlePointZoom = 15.0)
+    // A nested back action changes the screen but leaves the sheet mounted.
+    // Key its animation state so the old dismissal cannot lock the next screen.
+    key(stack.size) {
+        TripSheet(title, if (stack.size > 1) kt("Back", "Zpět") else kt("Done", "Hotovo"), back) {
+            key(screen) {
+                when (screen) {
+                    ObehyScreen.Search -> ObehyCatalogue(open) { stop ->
+                        close()
+                        model.tab = AppTab.MAP
+                        model.showTransitStop(stop)
+                        model.frame(listOf(stop.location), bottomFraction = 0.42f, top = 110, singlePointZoom = 15.0)
+                    }
+                    ObehyScreen.Circulations -> ObehyCirculations(open)
+                    is ObehyScreen.Line -> ObehyLine(model, screen, open, ::map)
+                    is ObehyScreen.Trip -> ObehyTrip(model, screen, open, ::map)
+                    is ObehyScreen.TripKey -> ObehyResolvedTrip(screen, open)
+                    is ObehyScreen.Vehicle -> ObehyVehicleDetails(model, screen, open, close)
+                    is ObehyScreen.Alert -> ObehyAlertDetails(screen)
                 }
-                ObehyScreen.Circulations -> ObehyCirculations(open)
-                is ObehyScreen.Line -> ObehyLine(model, screen, open, ::map)
-                is ObehyScreen.Trip -> ObehyTrip(model, screen, open, ::map)
-                is ObehyScreen.TripKey -> ObehyResolvedTrip(screen, open)
-                is ObehyScreen.Vehicle -> ObehyVehicleDetails(model, screen, open, close)
-                is ObehyScreen.Alert -> ObehyAlertDetails(screen)
             }
         }
     }
@@ -388,31 +395,47 @@ private fun ObehyVehicleDetails(
     open: (ObehyScreen) -> Unit,
     close: () -> Unit,
 ) {
-    val report = rememberObehy(screen.id) { ObehyApi.Passenger.vehicle(screen.id) }
-    val days = rememberObehy(screen.id) { ObehyApi.Passenger.vehicleDays(screen.id) }
+    val current = model.liveTransitVehicles.firstOrNull { it.id == screen.id } ?: screen.current
+    val transitous = current?.source?.startsWith("transitous-") == true
+    val estimated = current?.source?.endsWith("-tt") == true
+    val report = if (transitous) ObehyLoad(emptyMap(), true) else rememberObehy(screen.id) { ObehyApi.Passenger.vehicle(screen.id) }
+    var history by remember(screen.id) { mutableStateOf(false) }
+    val days = if (history) rememberObehy(screen.id) { ObehyApi.Passenger.vehicleDays(screen.id) } else ObehyLoad()
     val row = report.data?.obj("vehicle").orEmpty()
     val registry = report.data?.obj("registry").orEmpty()
     val lineObj = row.obj("line")
-    val active = tripTarget(row, screen.current?.serviceDate ?: today(), lineObj.lineName())
-        ?: screen.current?.let { vehicle -> vehicle.tripId?.let { ObehyScreen.Trip(it, vehicle.serviceDate ?: today(), vehicle.headsign ?: vehicle.line.orEmpty()) } }
-    val fleetTitle = registry.string("public_label") ?: row.obj("traits").string("fleet_number") ?: screen.id
-    val headsign = row.string("headsign") ?: screen.current?.headsign
-    val delayMin = row["delay_min"].int() ?: screen.current?.delay
-    val last = row.time("position_at") ?: screen.current?.let { Fmt.time(Date(it.reportedAt)) }
+    val active = if (transitous) null else tripTarget(row, current?.serviceDate ?: today(), lineObj.lineName())
+        ?: current?.let { vehicle -> vehicle.tripId?.let { ObehyScreen.Trip(it, vehicle.serviceDate ?: today(), vehicle.headsign ?: vehicle.line.orEmpty()) } }
+    val fleetTitle = registry.string("public_label") ?: row.obj("traits").string("fleet_number") ?: kt("Vehicle", "Vozidlo")
+    val headsign = row.string("headsign") ?: current?.headsign
+    val delayMin = current?.delay ?: row["delay_min"].int()
+    val last = current?.let { Fmt.time(Date(it.reportedAt)) } ?: row.time("position_at")
     val lineLeg = if (lineObj.isNotEmpty()) {
         TransitLeg(false, lineObj.string("mode").orEmpty(), lineObj.string("short_name").orEmpty(),
             Transitous.hex(lineObj["color"]), Transitous.hex(lineObj["text_color"]))
-    } else screen.current?.let { v ->
+    } else current?.let { v ->
         TransitLeg(false, v.mode, v.line.orEmpty())
     }
-    ObehyList {
+    val provider = if (transitous) TransitProviderId.TRANSITOUS else TransitProviderId.OBEHY_API
+    var expanded by remember(screen.id) { mutableStateOf(false) }
+    val showingSelected = model.selectedLiveVehicle?.id == screen.id
+    ObehyList(provider) {
         item {
             Surface(
-                color = interfaceSurface,
-                shape = RoundedCornerShape(20.dp),
+                color = interfaceTonal,
+                shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(listOfNotNull(
+                        if (transitous) "Transitous" else "Oběhy.cz",
+                        when {
+                            estimated -> kt("Timetable estimate", "Odhad podle jízdního řádu")
+                            transitous -> kt("Realtime estimate", "Odhad podle zpoždění")
+                            last != null -> kt("Last position", "Poslední poloha")
+                            else -> null
+                        }, last).joinToString(" · "), fontSize = KType.caption, color = interfaceAccentText,
+                        fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         lineLeg?.let { LineChip(it) }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -423,14 +446,9 @@ private fun ObehyVehicleDetails(
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2,
                             )
-                            Text(
-                                listOfNotNull(
-                                    fleetTitle.takeIf { it != headsign },
-                                    last?.let { kt("Live · $it", "Poloha · $it") },
-                                ).joinToString(" · "),
-                                color = secondaryText,
-                                fontSize = KType.caption,
-                            )
+                            if (!transitous && headsign != null && fleetTitle != headsign) {
+                                Text(fleetTitle, color = secondaryText, fontSize = KType.caption)
+                            }
                         }
                         delayMin?.let { d ->
                             val late = d > 0
@@ -448,7 +466,7 @@ private fun ObehyVehicleDetails(
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (model.activeObehyLineShape.isNotEmpty()) {
+                        if (showingSelected && model.activeObehyLineShape.isNotEmpty()) {
                             Button(
                                 onClick = {
                                     val paths = model.activeObehyLineShape
@@ -458,20 +476,44 @@ private fun ObehyVehicleDetails(
                                     model.showObehyRouteOnMap(paths, stops, color, frameRoute = true)
                                 },
                                 modifier = Modifier.weight(1f),
-                                shape = CircleShape,
-                            ) { Text(kt("Route on map", "Trasa na mapě"), maxLines = 1) }
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = interfaceAccent, contentColor = interfaceOnAccent),
+                                contentPadding = PaddingValues(10.dp),
+                            ) { Text(kt("Show route", "Ukázat trasu")) }
                         }
                         active?.let {
                             OutlinedButton(
                                 onClick = { open(it) },
                                 modifier = Modifier.weight(1f),
-                                shape = CircleShape,
-                            ) { Text(kt("Service & stops", "Spoj a zastávky"), maxLines = 1) }
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(10.dp),
+                            ) { Text(kt("Service & stops", "Spoj a zastávky"), color = interfaceAccentText) }
                         }
                     }
                 }
             }
         }
+        if (showingSelected && model.activeObehyStops.isNotEmpty()) {
+            val stops = model.activeObehyStops
+            item {
+                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (expanded) kt("Hide stops", "Skrýt zastávky") else kt("Stops", "Zastávky") + " · " + stops.size,
+                        color = interfaceAccentText, fontWeight = FontWeight.Bold)
+                }
+            }
+            val displayed = if (expanded || stops.size <= 3) stops else listOf(stops.first(), stops.last())
+            items(displayed) { stop ->
+                ObehyRow(stop.name, current?.position?.let { Fmt.distance(it.distanceTo(stop.location)) }) {
+                    val paths = model.activeObehyLineShape
+                    val color = model.activeObehyColor
+                    close()
+                    model.showObehyRouteOnMap(paths, stops, color, frameRoute = false)
+                    model.showTransitStop(stop, keepObehyLine = true)
+                    model.frame(listOf(stop.location), bottomFraction = .4f, top = 110, singlePointZoom = 16.0)
+                }
+            }
+        }
+        if (transitous) return@ObehyList
         contentState(report, false)
         val attrs = report.data?.rows("attributes").orEmpty()
         if (attrs.isNotEmpty()) {
@@ -483,7 +525,13 @@ private fun ObehyVehicleDetails(
         items(report.data?.rows("reports").orEmpty()) { source ->
             ObehyRow(source.localized("label") ?: source.string("source").orEmpty(), source.time("last_seen"))
         }
-        item { Text(kt("Operating days", "Provozní dny"), color = secondaryText, fontSize = KType.footnote, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp)) }
+        item {
+            OutlinedButton(onClick = { history = !history }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (history) kt("Hide history", "Skrýt historii") else kt("Operating history", "Historie provozu"),
+                    color = interfaceAccentText)
+            }
+        }
+        if (!history) return@ObehyList
         contentState(days, days.data?.rows("days").isNullOrEmpty())
         for (day in days.data?.rows("days").orEmpty()) {
             val date = day.string("service_date") ?: continue
@@ -604,10 +652,10 @@ private fun LineBadge(line: ObehyRecord) {
 }
 
 @Composable
-private fun ObehyList(content: LazyListScope.() -> Unit) {
+private fun ObehyList(provider: TransitProviderId = TransitProviderId.OBEHY_API, content: LazyListScope.() -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         content()
-        item { TransitSourceFooter(TransitProviderId.OBEHY_API) }
+        item { TransitSourceFooter(provider) }
     }
 }
 

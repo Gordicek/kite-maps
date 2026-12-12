@@ -312,7 +312,7 @@ internal fun TransitStopSheet(
                 item {
                     if (stale) Text(kt("Last updated", "Poslední aktualizace") + " · " + Fmt.time(Date(current.generatedAt)),
                         color = secondaryText, fontSize = KType.caption)
-                    TransitSourceFooter(current.provider, current.fallbackReason != null)
+                    TransitSourceFooter(current.provider, current.fallbackReason != null, current.departures.map { it.provider })
                 }
             }
         }

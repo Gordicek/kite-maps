@@ -13,6 +13,27 @@ import kotlin.math.ln
 import kotlin.math.roundToInt
 
 internal object AmbientPlaces {
+    /** Stable Web Mercator cells, independent of the camera centre or the order of network batches.
+     * Each zoom tier halves the cell width. Adjacent pins stay dots until their cells separate. */
+    fun revealTiers(places: List<Place>, scores: DoubleArray): IntArray {
+        require(places.size == scores.size)
+        val tiers = IntArray(places.size) { 3 }
+        val occupied = List(3) { HashSet<Long>() }
+        val order = places.indices.sortedWith(compareByDescending<Int> { scores[it] }.thenBy { places[it].id })
+        for (index in order) {
+            val location = places[index].location
+            if (!location.isWebMercatorCoordinate()) continue
+            val x = (location.lng + 180.0) / 360.0
+            val y = (1 - kotlin.math.asinh(kotlin.math.tan(Math.toRadians(location.lat))) / Math.PI) / 2
+            for (tier in 0..2) {
+                val count = 131072 shl tier
+                val key = ((x * count).toLong() shl 32) or (y * count).toLong()
+                if (occupied[tier].add(key)) tiers[index] = minOf(tiers[index], tier)
+            }
+        }
+        return tiers
+    }
+
     fun reviewed(place: Place): Boolean = place.rating != null || (place.reviewCount ?: 0) > 0
 
     private fun categoryPrior(place: Place): Double {
