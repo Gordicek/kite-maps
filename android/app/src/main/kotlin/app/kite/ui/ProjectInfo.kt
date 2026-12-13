@@ -27,8 +27,8 @@ internal const val ANDROID_RELEASES = "$ANDROID_PROJECT/releases"
 internal fun ProjectStory() {
     Text(
         kt(
-            "I'm Gordicek. I don't have a programming background. I built this Android fork of Kite Maps with ChatGPT 6.2 Sol because I wanted one app for driving, walking, transit and exploring places. It's a hobby project and still has plenty of bugs.",
-            "Jsem Gordicek a programování nerozumím. Tenhle Android fork Kite Maps jsem vytvořil s pomocí ChatGPT 6.2 Sol, protože jsem chtěl jednu aplikaci na jízdu, chůzi, MHD i prohlížení míst. Je to projekt pro radost a pořád má spoustu chyb.",
+            "Hi, I'm Gordicek. Kite Driving started because I wanted one fast, clean Android map app that handles daily driving, Czech public transport, live weather radar, and weekend hikes without ads, tracking, or switching between four different apps. It builds directly on the awesome open-source work of Kite Maps, Vela Maps, and Publit — built out of curiosity, tested every day on the road, and shared freely for anyone who wants to try it.",
+            "Ahoj, jsem Gordicek. Kite Driving vzniklo jednoduše proto, že jsem chtěl jednu rychlou a přehlednou mapovou aplikaci na Android, která zvládne každodenní řízení, české MHD, srážkový radar i víkendové výlety do přírody — bez reklam, sledování a přepínání mezi čtyřmi různými aplikacemi. Staví na skvělé otevřené práci projektů Kite Maps, Vela Maps a Publit, ladím ho postupně při reálném ježdění a dávám ho volně k dispozici každému, komu udělá radost.",
         ),
         fontSize = KType.subheadline, color = primaryText, modifier = Modifier.padding(14.dp),
     )
@@ -39,8 +39,8 @@ internal fun ForkChanges(close: () -> Unit) {
     val context = LocalContext.current
     val sections = listOf(
         kt("Map and appearance", "Mapa a vzhled") to kt(
-            "Optional Mapbox Standard with 3D Flyover tours, satellite (Google HD, ČÚZK Ortofoto, Esri) and offline maps, 3D terrain, buildings, trees and street lamps. Quick visual Layers sheet (with optional detailed mode), calibrated dark themes, Material 3 colors, 6 app fonts, 4 icon packs (Minimal Crisp default, Kite Pin, Material 3 Tonal, Kite Modern) and a free-drag Map Controls Layout Editor.",
-            "Volitelný Mapbox Standard s 3D Flyover oblety, satelit (Google HD, ČÚZK Ortofoto, Esri) a offline mapy, 3D terén, budovy, stromy a lampy. Rychlý vizuální panel vrstev (s volitelným podrobným režimem), kalibrované tmavé motivy, barvy Material 3, 6 písem aplikace, 4 sady ikonek (výchozí Minimal Crisp, Kite špendlík, Material 3 Tonal, Kite Modern) a volný editor tlačítek na mapě.",
+            "Material 3 Expressive interface with Palette Studio (5 palette styles, dynamic wallpaper or custom seed colors, surface shading, UI scale, gradient background, progressive blur, and dedicated font picker). Optional Mapbox Standard 3D with Flyover tours, MapLibre open vector maps, satellite (Google HD, ČÚZK Ortofoto, Esri), offline maps, and unified ČHMÚ observed + forecast weather radar.",
+            "Rozhraní Material 3 Expressive s vlastním studiem palet (5 stylů palet, dynamické barvy z tapety nebo vlastní akcent, tónování ploch, měřítko UI, jemný přechod pozadí, progresivní rozmazání a výběr písem). Volitelný Mapbox Standard 3D s Flyover oblety, otevřené mapy MapLibre, satelit (Google HD, ČÚZK Ortofoto, Esri), offline mapy a sjednocený srážkový radar ČHMÚ (měření i předpověď v jednom).",
         ),
         kt("Search and places", "Hledání a místa") to kt(
             "Google and OpenStreetMap search, place categories and a search-this-area control. Swipe through results on the map. Add shortcuts and lists. Browse reviews, photos, hours and venue details. Explore Street View with a map and supported buildings floor by floor.",
@@ -55,12 +55,12 @@ internal fun ForkChanges(close: () -> Unit) {
             "Kamera sledující polohu, náhled dalších odboček, řazení do pruhů, kruháče, název silnice a provoz na trase. Nastavitelná lišta se semafory, přejezdy, kamerami a hlášeními Waze. Hledání a přidání zastávek podél trasy, přeskočení zastávky a hledání parkoviště u cíle.",
         ),
         kt("Walking, cycling and outdoors", "Chůze, kolo a výlety") to kt(
-            "Walking guidance with a configurable side panel and compass, separate trail and path layers, water taps and other OpenStreetMap categories, elevation and surface details, straight-line distance with a two-finger hold.",
-            "Pěší navigace s nastavitelným bočním panelem a kompasem, samostatné vrstvy stezek a cest, pítka a další kategorie OpenStreetMap, výška a typ povrchu, měření vzdušné vzdálenosti podržením dvou prstů.",
+            "Mapy.cz-inspired KČT colored hiking trails and magenta dashed cycling routes, quick non-AI trail & loop planner by target km and nearby peaks/viewpoints, Wikimedia Commons photos for peaks and shelters, elevation and surface profiles, and two-finger distance measurement.",
+            "Turistické trasy KČT a cyklotrasy inspirované Mapy.cz, rychlý plánovač okruhů podle kilometrů a okolních kopců či vyhlídek, fotky vrcholů a přístřešků z Wikimedia Commons, výškový profil i typ povrchu a měření vzdálenosti dvěma prsty.",
         ),
         kt("Public transport", "Veřejná doprava") to kt(
-            "Color-coded trips and transfers, nearby departures, trip previews on the map, and guidance through walking, boarding, riding and transfers. Delays, platforms, entrances, disruptions, occupancy and live or estimated vehicle positions depend on the feed. Save trips and get departure reminders.",
-            "Barevné spoje a přestupy, odjezdy v okolí, náhledy úseků a navigace pěšky, při nástupu, jízdě a přestupu. Zpoždění, nástupiště, vstupy, výluky, obsazenost a živé nebo odhadované polohy vozů závisí na zdroji dat. Uložení spojů a připomínky odjezdu.",
+            "Color-coded trips and transfers, nearby departures, platform filters, Publit-inspired Wikimedia Commons station/entrance photos, OSM station exits and underpasses, front/middle/back boarding hints, live Czech vehicle positions (Oběhy / PID / Transitous), and departure reminders.",
+            "Barevné spoje a přestupy, odjezdy v okolí, filtrování nástupišť, fotky zastávek a vchodů z Wikimedia Commons (po vzoru Publit), podchody a výtahy z OSM, doporučení nástupu do předního/zadního vozu, živé polohy vozidel (Oběhy / PID / Transitous) a připomínky odjezdu.",
         ),
         kt("Android and Czech", "Android a čeština") to kt(
             "Android shortcuts and route links, picture-in-picture in either orientation, live navigation notifications, selectable driving marker, launcher appearance and Czech interface text, speech and dictation.",
@@ -86,7 +86,9 @@ internal fun ProjectCredits(close: () -> Unit) {
         Triple("Kite Maps · MatteoFX1", kt("Upstream project and app", "Původní projekt a aplikace"), "https://github.com/MatteoFX1/kite-maps"),
         Triple("Vela Maps · PimpinPumpkin", kt("Android foundation, Google web integrations and UK fuel data", "Základ Androidu, webové zdroje Googlu a britská data o palivech"), "https://github.com/PimpinPumpkin/Vela"),
         Triple("Horizon Maps", kt("Map styling and scenery references", "Inspirace pro styl mapy a 3D prvky"), "https://github.com/benbishop028-arch/Horizon-Maps"),
-        Triple("Publit", kt("Transit interface inspiration", "Inspirace pro rozhraní MHD"), "https://github.com/elija-7580/Publit"),
+        Triple("Publit · elija-7580", kt("Transit UI, station photos & exit guidance inspiration", "Inspirace pro MHD rozhraní, fotky zastávek a vchody"), "https://github.com/elija-7580/Publit"),
+        Triple("Wikimedia Commons", kt("Open-licensed station, entrance and outdoor landmark photos (CC0 / CC BY / CC BY-SA)", "Otevřené fotky zastávek, vchodů a vyhlídek (CC0 / CC BY / CC BY-SA)"), "https://commons.wikimedia.org/"),
+        Triple("Golemio / PID & Oběhy", kt("Live Prague & Czech public transport vehicles and timetables", "Živá data pražské a české veřejné dopravy"), "https://api.golemio.cz/"),
         Triple("Ausbloke's Kite fork", kt("Surveillance cameras and diagnostics", "Kamery a diagnostika"), "https://github.com/NotDiscordOfficial/kite-maps"),
         Triple("SABRE Plus", kt("Waze live reports integration", "Integrace živých hlášení Waze"), "https://github.com/nicglazkov/highway-radar-sabre-plus"),
         Triple("Mapbox", kt("Standard, imagery, tiles and Directions", "Standard, snímky, dlaždice a plánování tras"), "https://www.mapbox.com/"),

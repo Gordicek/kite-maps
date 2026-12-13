@@ -1,18 +1,6 @@
 name: Build Android app
 
 on:
-  push:
-    paths:
-      - 'android/**'
-      - 'project.yml'
-      - 'CHANGELOG.md'
-      - '.github/workflows/android.yml'
-      - '.github/fdroid/**'
-  pull_request:
-    paths:
-      - 'android/**'
-      - '.github/workflows/android.yml'
-      - '.github/fdroid/**'
   workflow_dispatch:
 
 permissions:

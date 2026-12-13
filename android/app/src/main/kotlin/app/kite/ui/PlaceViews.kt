@@ -697,6 +697,25 @@ fun PlaceBody(model: AppModel, place: Place) {
                 PlacePhotoStyle.GRID -> PlacePhotoGrid(photos.take(6), place, model, showStreetView = showSv)
                 PlacePhotoStyle.HIDDEN -> Unit
         }
+        val wantsOutdoorPhotos = remember(place.id, photos.size) {
+            AppSettings.stationPhotos && (photos.isEmpty() || OutdoorData.isOutdoorPlace(place))
+        }
+        var commonsPhotos by remember(place.id) { mutableStateOf<List<WikimediaCommons.Photo>>(emptyList()) }
+        LaunchedEffect(place.id, wantsOutdoorPhotos) {
+            if (wantsOutdoorPhotos) {
+                commonsPhotos = optionalData("Wikimedia outdoor photos") {
+                    WikimediaCommons.nearby(place.location, place.name, WikimediaCommons.Profile.OUTDOOR_PLACE, maxPhotos = 6)
+                }.orEmpty()
+            } else {
+                commonsPhotos = emptyList()
+            }
+        }
+        if (commonsPhotos.isNotEmpty() && photoStyle != PlacePhotoStyle.HIDDEN) {
+            WikimediaPhotoStrip(
+                photos = commonsPhotos,
+                title = kt("Wikimedia Commons photos", "Fotky z Wikimedia Commons"),
+            )
+        }
         if (mediaTabs.size > 1) {
             val stretch = mediaTabs.size <= 3
             Row(

@@ -47,6 +47,7 @@ private data class PickerColor(val hue: Float, val saturation: Float, val bright
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MapColorPicker(
     title: String, initial: String, swatches: Map<String, String>, close: () -> Unit,
@@ -56,89 +57,134 @@ internal fun MapColorPicker(
     var typed by remember(initial) { mutableStateOf<String?>(null) }
     val color = Color(value.argb)
     val hex = value.hex
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
     val valid = typed == null || MapPalette.isColor("#" + typed.orEmpty().removePrefix("#"))
     val items = remember(swatches) { swatches.entries.distinctBy { it.value }.take(12) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     fun choose(new: PickerColor) {
         value = new
         typed = null
     }
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = close,
+        sheetState = sheetState,
         containerColor = interfaceSheet,
-        title = { Text(localizeLabel(title), color = primaryText) },
-        text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SaturationBoard(value.hue, value.saturation, value.brightness) { x, y ->
-                    choose(value.copy(saturation = x, brightness = 1f - y))
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    localizeLabel(title),
+                    fontSize = KType.title3,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    color = primaryText,
+                )
+                reset?.let {
+                    TextButton(it) { Text(localizeLabel("Use default")) }
                 }
-                HueRail(value.hue) { hue ->
-                    // A new hue must be visible even if the previous swatch was pure gray or black.
-                    choose(value.copy(hue = hue, saturation = value.saturation.takeIf { it > 0f } ?: 1f,
-                        brightness = value.brightness.takeIf { it > 0f } ?: 1f))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(48.dp).background(color, shape).border(1.dp, secondaryText, shape)
-                        .semantics { contentDescription = kt("Selected color", "Vybraná barva") + " " + hex })
-                    OutlinedTextField(typed ?: hex, { raw ->
+            }
+            SaturationBoard(value.hue, value.saturation, value.brightness) { x, y ->
+                choose(value.copy(saturation = x, brightness = 1f - y))
+            }
+            HueRail(value.hue) { hue ->
+                choose(value.copy(hue = hue, saturation = value.saturation.takeIf { it > 0f } ?: 1f,
+                    brightness = value.brightness.takeIf { it > 0f } ?: 1f))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    Modifier
+                        .size(52.dp)
+                        .background(color, shape)
+                        .border(1.2.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+                        .semantics { contentDescription = kt("Selected color", "Vybraná barva") + " " + hex },
+                )
+                OutlinedTextField(
+                    value = typed ?: hex,
+                    onValueChange = { raw ->
                         val normalized = raw.trim().uppercase(Locale.ROOT)
                         if (normalized.length <= 7) {
                             typed = normalized
                             val code = "#" + normalized.removePrefix("#")
                             if (MapPalette.isColor(code)) value = PickerColor.parse(code)
                         }
-                    }, label = { Text(kt("HEX color", "Barva HEX")) }, singleLine = true,
-                        isError = !valid,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
-                        textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.weight(1f))
-                }
-                val favorites = AppSettings.savedSwatches
+                    },
+                    label = { Text(kt("HEX color", "Barva HEX")) },
+                    singleLine = true,
+                    shape = shape,
+                    isError = !valid,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
+                    textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            val favorites = AppSettings.savedSwatches
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(kt("Swatches", "Vzorník"), fontSize = KType.caption, color = secondaryText)
                 TextButton(enabled = valid, onClick = {
                     AppSettings.savedSwatches = if (hex in favorites) favorites - hex else listOf(hex) + favorites
                 }) {
-                    Text(if (hex in favorites) kt("Remove saved color", "Odebrat uloženou barvu")
-                        else kt("Save color", "Uložit barvu"))
+                    Text(if (hex in favorites) kt("Remove saved", "Odebrat uloženou") else kt("Save color", "Uložit barvu"))
                 }
-                if (favorites.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        for (code in favorites) {
-                            val swatch = Color(android.graphics.Color.parseColor(code))
-                            Box(Modifier.size(44.dp).clip(CircleShape).background(swatch)
-                                .border(1.dp, secondaryText, CircleShape)
-                                .semantics { contentDescription = code }.clickable { choose(PickerColor.parse(code)) },
-                                contentAlignment = Alignment.Center) {
-                                if (hex == code) Icon(Icons.Filled.Check, kt("Selected", "Vybráno"),
-                                    Modifier.size(21.dp), tint = guidanceInk(swatch))
-                            }
-                        }
-                    }
-                    HorizontalDivider(color = secondaryText.copy(alpha = 0.18f))
-                }
-                if (items.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        for ((name, code) in items) {
-                            val swatch = Color(android.graphics.Color.parseColor(code))
-                            val selected = hex.equals(code, ignoreCase = true)
-                            Box(Modifier.size(43.dp).clip(CircleShape).background(swatch)
-                                .border(if (selected) 2.dp else 1.dp, secondaryText, CircleShape)
-                                .semantics { contentDescription = name }.clickable { choose(PickerColor.parse(code)) },
-                                contentAlignment = Alignment.Center) {
-                                if (selected) Icon(Icons.Filled.Check, kt("Selected", "Vybráno"),
-                                    Modifier.size(21.dp), tint = guidanceInk(swatch))
-                            }
-                        }
-                    }
-                }
-                reset?.let { TextButton(it) { Text(localizeLabel("Use default")) } }
             }
-        },
-        confirmButton = { Button({ save(hex) }, enabled = valid) { Text(localizeLabel("Apply")) } },
-        dismissButton = { TextButton(close) { Text(localizeLabel("Cancel")) } },
-    )
+            if (favorites.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (code in favorites) {
+                        val swatch = Color(android.graphics.Color.parseColor(code))
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).background(swatch)
+                                .border(if (hex == code) 2.5.dp else 1.dp, primaryText.copy(alpha = if (hex == code) 1f else 0.35f), CircleShape)
+                                .semantics { contentDescription = code }.clickable { choose(PickerColor.parse(code)) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (hex == code) Icon(Icons.Filled.Check, kt("Selected", "Vybráno"),
+                                Modifier.size(19.dp), tint = guidanceInk(swatch))
+                        }
+                    }
+                }
+                HorizontalDivider(color = secondaryText.copy(alpha = 0.14f))
+            }
+            if (items.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((name, code) in items) {
+                        val swatch = Color(android.graphics.Color.parseColor(code))
+                        val selected = hex.equals(code, ignoreCase = true)
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).background(swatch)
+                                .border(if (selected) 2.5.dp else 1.dp, primaryText.copy(alpha = if (selected) 1f else 0.35f), CircleShape)
+                                .semantics { contentDescription = name }.clickable { choose(PickerColor.parse(code)) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) Icon(Icons.Filled.Check, kt("Selected", "Vybráno"),
+                                Modifier.size(19.dp), tint = guidanceInk(swatch))
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(close, shape = CircleShape, modifier = Modifier.weight(1f).height(48.dp)) {
+                    Text(localizeLabel("Cancel"))
+                }
+                Button({ save(hex) }, enabled = valid, shape = CircleShape, modifier = Modifier.weight(1.4f).height(48.dp)) {
+                    Text(localizeLabel("Apply"), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                }
+            }
+        }
+    }
 }
 
 @Composable

@@ -32,6 +32,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -330,6 +332,131 @@ private fun fallbackExpressiveDark(): ColorScheme = darkColorScheme(
     outlineVariant = Color(0xFF49454F),
 )
 
+private fun colorFromHsv(hue: Float, sat: Float, value: Float): Color {
+    val h = ((hue % 360f) + 360f) % 360f
+    return Color(android.graphics.Color.HSVToColor(floatArrayOf(h, sat.coerceIn(0f, 1f), value.coerceIn(0f, 1f))))
+}
+
+internal fun previewSeedTriad(seed: Color, variant: M3PaletteVariant, dark: Boolean): Triple<Color, Color, Color> {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(seed.toArgb(), hsv)
+    val h = hsv[0]
+    val s = hsv[1].coerceAtLeast(0.18f)
+    return when (variant) {
+        M3PaletteVariant.TONAL_SPOT -> Triple(
+            colorFromHsv(h, (s * 0.72f).coerceIn(0.32f, 0.78f), if (dark) 0.84f else 0.56f),
+            colorFromHsv(h + 10f, (s * 0.34f).coerceIn(0.14f, 0.36f), if (dark) 0.78f else 0.48f),
+            colorFromHsv(h + 52f, (s * 0.62f).coerceIn(0.28f, 0.72f), if (dark) 0.86f else 0.54f),
+        )
+        M3PaletteVariant.NEUTRAL -> Triple(
+            colorFromHsv(h, (s * 0.28f).coerceIn(0.08f, 0.26f), if (dark) 0.82f else 0.46f),
+            colorFromHsv(h + 8f, (s * 0.18f).coerceIn(0.06f, 0.18f), if (dark) 0.76f else 0.44f),
+            colorFromHsv(h + 36f, (s * 0.24f).coerceIn(0.08f, 0.24f), if (dark) 0.80f else 0.48f),
+        )
+        M3PaletteVariant.VIBRANT -> Triple(
+            colorFromHsv(h, s.coerceIn(0.70f, 0.96f), if (dark) 0.90f else 0.58f),
+            colorFromHsv(h + 18f, (s * 0.68f).coerceIn(0.45f, 0.82f), if (dark) 0.84f else 0.50f),
+            colorFromHsv(h + 68f, (s * 0.84f).coerceIn(0.55f, 0.92f), if (dark) 0.92f else 0.56f),
+        )
+        M3PaletteVariant.EXPRESSIVE -> Triple(
+            colorFromHsv(h, (s * 0.82f).coerceIn(0.42f, 0.88f), if (dark) 0.86f else 0.56f),
+            colorFromHsv(h - 24f, (s * 0.42f).coerceIn(0.18f, 0.44f), if (dark) 0.78f else 0.46f),
+            colorFromHsv(h + 115f, (s * 0.86f).coerceIn(0.52f, 0.92f), if (dark) 0.94f else 0.62f),
+        )
+        M3PaletteVariant.MONOCHROME -> Triple(
+            if (dark) Color(0xFFE4E4E7) else Color(0xFF27272A),
+            if (dark) Color(0xFFA1A1AA) else Color(0xFF52525B),
+            if (dark) Color(0xFFD4D4D8) else Color(0xFF3F3F46),
+        )
+    }
+}
+
+internal fun buildM3ExpressiveScheme(
+    seed: Color?,
+    systemScheme: ColorScheme,
+    variant: M3PaletteVariant,
+    surfaceShadingPercent: Int,
+    dark: Boolean,
+    amoled: Boolean,
+): ColorScheme {
+    val baseSeed = seed ?: systemScheme.primary
+    val (pRaw, sRaw, tRaw) = previewSeedTriad(baseSeed, variant, dark)
+    val shade = (surfaceShadingPercent.coerceIn(0, 100) / 100f) * when (variant) {
+        M3PaletteVariant.MONOCHROME -> 0f
+        M3PaletteVariant.NEUTRAL -> 0.55f
+        M3PaletteVariant.VIBRANT -> 1.15f
+        M3PaletteVariant.EXPRESSIVE -> 1.10f
+        M3PaletteVariant.TONAL_SPOT -> 1.0f
+    }
+    val tintTarget = if (variant == M3PaletteVariant.MONOCHROME) (if (dark) Color(0xFF27272A) else Color(0xFFE4E4E7)) else pRaw
+    fun shaded(neutral: Color, weight: Float): Color {
+        val alpha = (shade * weight).coerceIn(0f, if (dark) 0.34f else 0.24f)
+        return lerp(neutral, tintTarget, alpha)
+    }
+    val lowest = if (amoled) Color.Black else shaded(if (dark) Color(0xFF0C0D10) else Color(0xFFFFFFFF), 0.16f)
+    val ground = if (amoled) Color.Black else shaded(if (dark) Color(0xFF111317) else Color(0xFFF6F7F9), 0.22f)
+    val low = if (amoled) Color(0xFF07080A) else shaded(if (dark) Color(0xFF16191F) else Color(0xFFF1F3F6), 0.25f)
+    val base = if (amoled) Color(0xFF0B0C0F) else shaded(if (dark) Color(0xFF1B1F26) else Color(0xFFECEEF2), 0.28f)
+    val high = if (amoled) Color(0xFF121418) else shaded(if (dark) Color(0xFF222730) else Color(0xFFE5E8EE), 0.31f)
+    val highest = if (amoled) Color(0xFF1A1D22) else shaded(if (dark) Color(0xFF2B313C) else Color(0xFFDDE1E8), 0.34f)
+
+    val onSurface = (if (dark) Color(0xFFF1F3F7) else Color(0xFF171A21)).withContrast(base, if (dark) Color.White else Color.Black)
+    val onSurfaceVariant = (if (dark) lerp(Color(0xFFB3BAC6), tintTarget, (shade * 0.18f).coerceIn(0f, 0.18f))
+    else lerp(Color(0xFF525A68), tintTarget, (shade * 0.18f).coerceIn(0f, 0.18f))).withContrast(base, if (dark) Color(0xFFD4DAE4) else Color(0xFF333B48))
+    val outline = lerp(if (dark) Color(0xFF7B8392) else Color(0xFF747C8B), tintTarget, (shade * 0.22f).coerceIn(0f, 0.22f))
+    val outlineVariant = lerp(if (dark) Color(0xFF3A414E) else Color(0xFFCAD0DC), tintTarget, (shade * 0.26f).coerceIn(0f, 0.26f))
+
+    val primary = pRaw.withContrast(base, if (dark) Color.White else Color.Black)
+    val onPrimary = if (primary.luminance() > 0.26f) Color(0xFF121316) else Color.White
+    val primaryContainer = lerp(base, primary, if (dark) (if (amoled) 0.32f else 0.36f) else 0.20f)
+    val onPrimaryContainer = (if (dark) lerp(primary, Color.White, 0.72f) else lerp(primary, Color.Black, 0.62f))
+        .withContrast(primaryContainer, if (dark) Color.White else Color.Black)
+
+    val secondary = sRaw.withContrast(base, if (dark) Color(0xFFE5E7EB) else Color(0xFF1F2937))
+    val onSecondary = if (secondary.luminance() > 0.26f) Color(0xFF121316) else Color.White
+    val secondaryContainer = lerp(base, secondary, if (dark) 0.28f else 0.18f)
+    val onSecondaryContainer = (if (dark) lerp(secondary, Color.White, 0.74f) else lerp(secondary, Color.Black, 0.58f))
+        .withContrast(secondaryContainer, if (dark) Color.White else Color.Black)
+
+    val tertiary = tRaw.withContrast(base, if (dark) Color(0xFFFDE68A) else Color(0xFF3B2F0B))
+    val onTertiary = if (tertiary.luminance() > 0.28f) Color(0xFF1B1606) else Color.White
+    val tertiaryContainer = lerp(base, tertiary, if (dark) 0.28f else 0.22f)
+    val onTertiaryContainer = (if (dark) lerp(tertiary, Color.White, 0.72f) else lerp(tertiary, Color.Black, 0.58f))
+        .withContrast(tertiaryContainer, if (dark) Color.White else Color.Black)
+
+    return systemScheme.copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = secondary,
+        onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        tertiary = tertiary,
+        onTertiary = onTertiary,
+        tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = onTertiaryContainer,
+        background = ground,
+        onBackground = onSurface,
+        surface = ground,
+        onSurface = onSurface,
+        surfaceVariant = high,
+        onSurfaceVariant = onSurfaceVariant,
+        surfaceDim = lowest,
+        surfaceBright = highest,
+        surfaceContainerLowest = lowest,
+        surfaceContainerLow = low,
+        surfaceContainer = base,
+        surfaceContainerHigh = high,
+        surfaceContainerHighest = highest,
+        outline = outline,
+        outlineVariant = outlineVariant,
+        inversePrimary = if (dark) lerp(primary, Color.Black, 0.34f) else lerp(primary, Color.White, 0.34f),
+        surfaceTint = primary,
+    )
+}
+
 private fun ColorScheme.withCustomAccent(
     accent: Color,
     onAccent: Color,
@@ -402,10 +529,9 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
     // AMOLED black: the toggle or the "Pure black" theme turns every card black too. A chosen
     // black night panel is NOT amoled: panelTones keeps nested surfaces lifted for it.
     val amoled = dark && (AppSettings.amoledDark || AppSettings.theme == ThemeMode.BLACK)
-    val neutralKite = activePalette == InterfacePalette.EXPRESSIVE && !AppSettings.fullMaterialColors
     val panelOverride = when {
         amoled -> Color.Black
-        dark -> parse(AppSettings.mapUiNightPanel) ?: Color.Black.takeIf { neutralKite }
+        dark -> parse(AppSettings.mapUiNightPanel)
         else -> parse(AppSettings.mapUiDayPanel)
     }
     val chrome = MapChrome(parse(AppSettings.mapUiAccent), panelOverride)
@@ -420,20 +546,30 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
         if (android.os.Build.VERSION.SDK_INT >= 31) systemSchemes.first.mapArtwork(false) to systemSchemes.second.mapArtwork(true)
         else null
     }
+    val m3Variant = AppSettings.m3PaletteVariant
+    val m3Shading = AppSettings.surfaceShadingPercent
     val selected = if (activePalette == InterfacePalette.EXPRESSIVE) {
-        if (dark) systemSchemes.second else systemSchemes.first
+        val sys = if (dark) systemSchemes.second else systemSchemes.first
+        remember(chrome.accent, sys, m3Variant, m3Shading, dark, amoled) {
+            buildM3ExpressiveScheme(chrome.accent, sys, m3Variant, m3Shading, dark, amoled)
+        }
     } else null
     val panel = chrome.panel(dark)
-    val tones = remember(panel, chrome.panel, dark, amoled) { chrome.panel?.let { panelTones(panel, dark, amoled) } }
+    val tones = remember(panel, chrome.panel, dark, amoled, activePalette) {
+        if (activePalette == InterfacePalette.EXPRESSIVE && amoled) null
+        else chrome.panel?.let { panelTones(panel, dark, amoled) }
+    }
     val ground = tones?.ground ?: selected?.background ?: Vela.ground(dark)
-    val accent = if (chrome.accent != null) chrome.primary(dark) else selected?.primary ?: Vela.accent(dark)
+    val accent = if (activePalette == InterfacePalette.EXPRESSIVE && selected != null) selected.primary
+    else if (chrome.accent != null) chrome.primary(dark) else selected?.primary ?: Vela.accent(dark)
     val onAccent = when {
+        activePalette == InterfacePalette.EXPRESSIVE && selected != null -> selected.onPrimary
         chrome.accent == null && selected != null -> selected.onPrimary
         chrome.accent == null -> Vela.onAccent(dark)
         accent.luminance() > 0.179f -> Color(0xFF0A1926)
         else -> Color.White
     }
-    val rawScheme = selected?.copy(primary = accent, onPrimary = onAccent, background = ground) ?: if (dark) darkColorScheme(
+    val rawScheme = selected ?: if (dark) darkColorScheme(
         primary = accent, onPrimary = onAccent, background = ground,
         surface = Vela.sheet(true), onSurface = Vela.primary(true), onBackground = Vela.primary(true),
         surfaceVariant = Vela.chip(true), onSurfaceVariant = Vela.muted(true),
@@ -444,9 +580,8 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
         surfaceVariant = Vela.chip(false), onSurfaceVariant = Vela.muted(false),
         secondaryContainer = Vela.tonal(false), onSecondaryContainer = Vela.onTonal(false),
     )
-    // When the user chooses a custom accent color, derive ALL tonal accent roles (primaryContainer,
-    // secondaryContainer, tertiary, inversePrimary, etc.) from it so no wallpaper/default hues leak.
-    val baseScheme = if (chrome.accent != null) {
+    // When the user chooses a custom accent color in Classic mode, derive tonal accent roles cleanly.
+    val baseScheme = if (chrome.accent != null && activePalette != InterfacePalette.EXPRESSIVE) {
         rawScheme.withCustomAccent(accent, onAccent, dark, tones?.surface ?: panel, amoled)
     } else rawScheme
     val scheme = if (tones == null) baseScheme else baseScheme.copy(
@@ -520,7 +655,13 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
             extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
         ) else Shapes()
     }
-    CompositionLocalProvider(LocalDark provides dark, LocalBaseDark provides baseDark, LocalMapBadgeColors provides mapBadges,
+    val baseDensity = LocalDensity.current
+    val uiScale = if (activePalette == InterfacePalette.EXPRESSIVE) AppSettings.uiScalePercent.coerceIn(85, 115) / 100f else 1f
+    val scaledDensity = remember(baseDensity, uiScale) {
+        if (uiScale == 1f) baseDensity else Density(density = baseDensity.density * uiScale, fontScale = baseDensity.fontScale)
+    }
+    CompositionLocalProvider(LocalDensity provides scaledDensity,
+        LocalDark provides dark, LocalBaseDark provides baseDark, LocalMapBadgeColors provides mapBadges,
         LocalMapChrome provides chrome, LocalInterfacePalette provides activePalette,
         LocalInterfaceScheme provides displayScheme.takeIf { selected != null || animatedTones != null || chrome.accent != null },
         LocalPanelTones provides animatedTones, LocalAppFont provides activeFont,

@@ -52,6 +52,12 @@ object BackupManager {
             "mapPoiDensity" to s.mapPoiDensity.name,
             "placePhotoStyle" to s.placePhotoStyle.name,
             "interfacePalette" to s.interfacePalette.name,
+            "m3PaletteVariant" to s.m3PaletteVariant.name,
+            "surfaceShadingPercent" to s.surfaceShadingPercent,
+            "uiScalePercent" to s.uiScalePercent,
+            "gradientBackground" to s.gradientBackground,
+            "progressiveBlur" to s.progressiveBlur,
+            "stationPhotos" to s.stationPhotos,
             "theme" to s.theme.name,
             "amoledDark" to s.amoledDark,
             "language" to s.language.tag,
@@ -139,6 +145,14 @@ object BackupManager {
             PlacePhotoStyle.entries.firstOrNull { it.name == name }?.let { s.placePhotoStyle = it }
         }
         (root["interfacePalette"] as? String)?.let { name -> s.interfacePalette = InterfacePalette.fromPreference(name) }
+        (root["m3PaletteVariant"] as? String)?.let { name ->
+            M3PaletteVariant.entries.firstOrNull { it.name == name }?.let { s.m3PaletteVariant = it }
+        }
+        (root["surfaceShadingPercent"] as? Number)?.let { s.surfaceShadingPercent = it.toInt().coerceIn(0, 100) }
+        (root["uiScalePercent"] as? Number)?.let { s.uiScalePercent = it.toInt().coerceIn(85, 115) }
+        (root["gradientBackground"] as? Boolean)?.let { s.gradientBackground = it }
+        (root["progressiveBlur"] as? Boolean)?.let { s.progressiveBlur = it }
+        (root["stationPhotos"] as? Boolean)?.let { s.stationPhotos = it }
         ((root["theme"] ?: root["themeMode"]) as? String)?.let { name ->
             ThemeMode.entries.firstOrNull { it.name == name }?.let { s.theme = it }
         }

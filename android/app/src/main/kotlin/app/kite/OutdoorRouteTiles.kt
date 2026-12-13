@@ -17,7 +17,7 @@ internal object OutdoorRouteTiles {
     private const val RADIUS = 6378137.0
     const val MIN_ZOOM = 11.0
     const val LABEL_ZOOM = 14.3
-    const val WIDTH = """["interpolate",["linear"],["zoom"],10.5,0.85,12,1.8,16,3.8,20,5.6]"""
+    const val WIDTH = """["interpolate",["linear"],["zoom"],10.5,1.3,12,2.4,15,4.2,18,6.2]"""
 
     enum class Mode(val host: String, val prefix: String) {
         HIKING("hiking", OpenMapStyle.HIKING),
@@ -98,16 +98,18 @@ internal object OutdoorRouteTiles {
                 if (points.size < 2) null else Feature.fromGeometry(LineString.fromLngLats(points)).apply {
                     if (color != null) addStringProperty("trailColor", color)
                     if (ref != null) addStringProperty("label", ref)
+                    (properties["name"] as? String)?.takeIf(String::isNotBlank)?.let { addStringProperty("name", it) }
                 }
             }
         }
     }
 
     fun paint(mode: Mode, dark: Boolean): String {
-        if (mode == Mode.CYCLING) return if (dark) """["literal","#71D9E7"]""" else """["literal","#006C86"]"""
-        val palette = if (dark) listOf("#FF827B", "#8BBEFF", "#83D88F", "#F8D56E", "#FFAF70", "#D5ADFA", "#D4DBE1", "#F4F5ED", "#DAB096")
-        else listOf("#B82F30", "#235EB4", "#237846", "#986400", "#AD4D13", "#7837A2", "#39434A", "#677784", "#855C43")
+        // Mapy.cz-inspired signature magenta cycling routes & vivid KČT hiking trail colors.
+        if (mode == Mode.CYCLING) return if (dark) """["literal","#F472B6"]""" else """["literal","#D81B60"]"""
+        val palette = if (dark) listOf("#FF6B6B", "#60A5FA", "#4ADE80", "#FACC15", "#FB923C", "#C084FC", "#CBD5E1", "#F8FAFC", "#D6A88C")
+        else listOf("#C62828", "#1565C0", "#2E7D32", "#EAB308", "#D97706", "#7E22CE", "#334155", "#64748B", "#7C4D33")
         val branches = colors.zip(palette).joinToString(",") { (name, value) -> "\"$name\",\"$value\"" }
-        return """["match",["get","trailColor"],$branches,"${if (dark) "#9ADD9D" else "#39774C"}"]"""
+        return """["match",["get","trailColor"],$branches,"${if (dark) "#4ADE80" else "#2E7D32"}"]"""
     }
 }

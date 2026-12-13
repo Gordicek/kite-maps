@@ -272,8 +272,13 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
                     }
                 }
             }
-            Box(Modifier.statusBarsPadding().padding(top = 6.dp + cardHeight + 14.dp).padding(horizontal = 16.dp).fillMaxWidth(),
-                contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier.statusBarsPadding().padding(top = 6.dp + cardHeight + 10.dp).padding(horizontal = 16.dp).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (AppSettings.rainRadar && model.detent != SheetDetent.FULL && model.profileRoute == null) {
+                    RadarCaption(Modifier, overview = model::showRadarOverview)
+                }
                 if (!compactEndpoints && !fullRoadSheet) AvoidRoadCard(model, d)
             }
         }
@@ -797,40 +802,180 @@ private fun PlannerMenu(icon: ImageVector, label: String, items: @Composable Col
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RouteOptionsButton(model: AppModel) {
     val s = AppSettings
-    PlannerMenu(Icons.Filled.Tune, kt("Route options", "Možnosti trasy")) {
+    val expressive = isM3Expressive()
+    if (!expressive) {
+        PlannerMenu(Icons.Filled.Tune, kt("Route options", "Možnosti trasy")) {
             DropdownMenuItem(text = { Text(localizeLabel("Avoid tolls")) }, trailingIcon = { Checkbox(s.avoidTolls, null) },
                 onClick = { s.avoidTolls = !s.avoidTolls; model.reloadRoutes() })
             DropdownMenuItem(text = { Text(kt(if (Fmt.yards) "Avoid motorways" else "Avoid highways", "Vyhnout se dálnicím")) },
                 trailingIcon = { Checkbox(s.avoidHighways, null) },
                 onClick = { s.avoidHighways = !s.avoidHighways; model.reloadRoutes() })
+        }
+        return
+    }
+    var open by remember { mutableStateOf(false) }
+    val activeCount = (if (s.avoidTolls) 1 else 0) + (if (s.avoidHighways) 1 else 0)
+    Surface(
+        onClick = { open = true },
+        shape = CircleShape,
+        color = if (activeCount > 0) MaterialTheme.colorScheme.primaryContainer else interfaceSurface,
+        border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                Icons.Filled.Tune,
+                kt("Route options", "Možnosti trasy"),
+                tint = if (activeCount > 0) MaterialTheme.colorScheme.onPrimaryContainer else primaryText,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+    }
+    if (open) {
+        ModalBottomSheet(
+            onDismissRequest = { open = false },
+            containerColor = interfaceSheet,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(kt("Route options", "Možnosti trasy"), fontSize = KType.title3, fontWeight = FontWeight.Bold, color = primaryText)
+                Surface(
+                    onClick = { s.avoidTolls = !s.avoidTolls; model.reloadRoutes() },
+                    shape = RoundedCornerShape(20.dp),
+                    color = interfaceSurface,
+                    border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        M3IconBadge(Icons.Filled.Toll, 0xD97706, size = 38.dp, iconSize = 19.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(localizeLabel("Avoid tolls"), fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = primaryText)
+                            Text(kt("Skip toll roads and vignette sections", "Vyhne se placeným úsekům a mýtu"), fontSize = 12.sp, color = secondaryText)
+                        }
+                        M3ExpressiveSwitch(s.avoidTolls) { s.avoidTolls = it; model.reloadRoutes() }
+                    }
+                }
+                Surface(
+                    onClick = { s.avoidHighways = !s.avoidHighways; model.reloadRoutes() },
+                    shape = RoundedCornerShape(20.dp),
+                    color = interfaceSurface,
+                    border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        M3IconBadge(Icons.Filled.DirectionsCar, 0x2563EB, size = 38.dp, iconSize = 19.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(kt(if (Fmt.yards) "Avoid motorways" else "Avoid highways", "Vyhnout se dálnicím"), fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = primaryText)
+                            Text(kt("Prefer regional and scenic roads", "Upřednostní okresní a klidnější silnice"), fontSize = 12.sp, color = secondaryText)
+                        }
+                        M3ExpressiveSwitch(s.avoidHighways) { s.avoidHighways = it; model.reloadRoutes() }
+                    }
+                }
+            }
+        }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlannerEngineButton(model: AppModel, plan: DirectionsState) {
     val chosen = plan.engineOverride ?: AppSettings.routeEngine(plan.mode)
-    PlannerMenu(Icons.Filled.Route, kt("Routing engine", "Routovací engine")) { close ->
-        for (engine in RouteEngine.entries) {
-            val reason = when {
-                engine == RouteEngine.GOOGLE && AppSettings.noGoogle -> kt("Google is disabled", "Google je vypnutý")
-                engine == RouteEngine.MAPBOX && AppSettings.activeMapboxToken == null ->
-                    kt("Mapbox token required", "Je potřeba token Mapboxu")
-                else -> null
+    val expressive = isM3Expressive()
+    if (!expressive) {
+        PlannerMenu(Icons.Filled.Route, kt("Routing engine", "Routovací engine")) { close ->
+            for (engine in RouteEngine.entries) {
+                val reason = when {
+                    engine == RouteEngine.GOOGLE && AppSettings.noGoogle -> kt("Google is disabled", "Google je vypnutý")
+                    engine == RouteEngine.MAPBOX && AppSettings.activeMapboxToken == null ->
+                        kt("Mapbox token required", "Je potřeba token Mapboxu")
+                    else -> null
+                }
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(if (engine == RouteEngine.AUTO) kt("Automatic", "Automaticky") else engine.label)
+                            if (reason != null) Text(reason, fontSize = KType.caption, color = secondaryText)
+                        }
+                    },
+                    trailingIcon = if (chosen == engine) ({ Icon(Icons.Filled.Check, null, tint = interfaceAccentText) }) else null,
+                    enabled = reason == null,
+                    onClick = { close(); model.selectPlannerEngine(engine) },
+                )
             }
-            DropdownMenuItem(
-                text = {
-                    Column {
-                        Text(if (engine == RouteEngine.AUTO) kt("Automatic", "Automaticky") else engine.label)
-                        if (reason != null) Text(reason, fontSize = KType.caption, color = secondaryText)
-                    }
-                },
-                trailingIcon = if (chosen == engine) ({ Icon(Icons.Filled.Check, null, tint = interfaceAccentText) }) else null,
-                enabled = reason == null,
-                onClick = { close(); model.selectPlannerEngine(engine) },
+        }
+        return
+    }
+    var open by remember { mutableStateOf(false) }
+    Surface(
+        onClick = { open = true },
+        shape = CircleShape,
+        color = if (plan.engineOverride != null) MaterialTheme.colorScheme.primaryContainer else interfaceSurface,
+        border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                Icons.Filled.Route,
+                kt("Routing engine", "Routovací engine"),
+                tint = if (plan.engineOverride != null) MaterialTheme.colorScheme.onPrimaryContainer else primaryText,
+                modifier = Modifier.size(19.dp),
             )
+        }
+    }
+    if (open) {
+        ModalBottomSheet(
+            onDismissRequest = { open = false },
+            containerColor = interfaceSheet,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(kt("Routing engine", "Routovací engine"), fontSize = KType.title3, fontWeight = FontWeight.Bold, color = primaryText, modifier = Modifier.padding(bottom = 4.dp))
+                for (engine in RouteEngine.entries) {
+                    val reason = when {
+                        engine == RouteEngine.GOOGLE && AppSettings.noGoogle -> kt("Google is disabled", "Google je vypnutý")
+                        engine == RouteEngine.MAPBOX && AppSettings.activeMapboxToken == null ->
+                            kt("Mapbox token required", "Je potřeba token Mapboxu")
+                        else -> null
+                    }
+                    val selected = chosen == engine
+                    Surface(
+                        onClick = {
+                            if (reason == null) {
+                                open = false
+                                model.selectPlannerEngine(engine)
+                            }
+                        },
+                        enabled = reason == null,
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f) else interfaceSurface,
+                        border = BorderStroke(if (selected) 1.5.dp else 0.85.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            M3IconBadge(Icons.Filled.Route, if (selected) 0x2563EB else 0x526780, size = 36.dp, iconSize = 18.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (engine == RouteEngine.AUTO) kt("Automatic", "Automaticky") else engine.label,
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else primaryText,
+                                )
+                                if (reason != null) {
+                                    Text(reason, fontSize = KType.caption, color = secondaryText)
+                                }
+                            }
+                            if (selected) {
+                                Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

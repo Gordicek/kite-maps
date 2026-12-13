@@ -35,7 +35,8 @@ internal fun RadarControls(showToggle: Boolean = true) {
         if (showToggle) Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.WaterDrop, null, tint = interfaceAccentText)
             Text(kt("Rain radar", "Srážkový radar"), Modifier.weight(1f).padding(start = 10.dp), color = primaryText)
-            Switch(s.rainRadar, { s.rainRadar = it })
+            if (isM3Expressive()) M3ExpressiveSwitch(s.rainRadar) { s.rainRadar = it }
+            else Switch(s.rainRadar, { s.rainRadar = it })
         }
         if (!s.rainRadar) return@Column
         RadarPlayback()
@@ -69,8 +70,9 @@ private fun RadarPlayback() {
             Text(shown?.let { Fmt.time(Date(it.timestamp)) }.orEmpty(), fontWeight = FontWeight.SemiBold, color = primaryText)
             Text(when {
                 shown?.forecast == true -> kt("Forecast · CHMI", "Předpověď · ČHMÚ")
+                shown?.chmiImage == true -> kt("Live · CHMI", "Živě · ČHMÚ")
                 RadarState.unavailable -> kt("Last available", "Poslední dostupný snímek")
-                else -> kt("Observed · RainViewer", "Měření · RainViewer")
+                else -> kt("Live · RainViewer", "Živě · RainViewer")
             }, fontSize = KType.caption2, color = if (shown?.forecast == true) interfaceAccentText else secondaryText)
         }
         TextButton({
@@ -110,36 +112,32 @@ private val snowColors = listOf(Color(0xFF9FDFFF), Color(0xFF5898FF), Color(0xFF
 
 @Composable
 private fun RadarLegend() {
-    if ((RadarState.displayed ?: RadarState.current)?.forecast == true) {
-        val palette = listOf(Color(0xFF380070), Color(0xFF0000FC), Color(0xFF00C800), Color(0xFFFFFF00), Color(0xFFFF0000))
-        Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(kt("Weak", "Slabé"), fontSize = KType.caption2, color = secondaryText)
-            palette.forEach { Box(Modifier.weight(1f).height(8.dp).background(it, CircleShape)) }
-            Text(kt("Strong", "Silné"), fontSize = KType.caption2, color = secondaryText)
-        }
-        return
-    }
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(kt("Weak", "Slabé"), color = secondaryText, fontSize = KType.caption2)
-            Text(kt("Strong", "Silné"), color = secondaryText, fontSize = KType.caption2)
-        }
-        for ((label, palette) in listOf(kt("Rain", "Déšť") to rainColors, kt("Snow", "Sníh") to snowColors)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(label, Modifier.width(44.dp), color = primaryText, fontSize = KType.caption)
-                for (color in palette) Box(Modifier.weight(1f).height(8.dp).background(color, CircleShape))
-            }
-        }
+    val unifiedPalette = listOf(
+        Color(0xFF7DD3FC),
+        Color(0xFF38BDF8),
+        Color(0xFF22C55E),
+        Color(0xFFFACC15),
+        Color(0xFFFB923C),
+        Color(0xFFEF4444),
+        Color(0xFFD946EF),
+    )
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(kt("Light", "Slabé"), fontSize = KType.caption2, color = secondaryText)
+        unifiedPalette.forEach { Box(Modifier.weight(1f).height(8.dp).background(it, CircleShape)) }
+        Text(kt("Heavy", "Silné"), fontSize = KType.caption2, color = secondaryText)
     }
 }
 
 @Composable
 private fun RadarAttribution() {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val forecast = (RadarState.displayed ?: RadarState.current)?.forecast == true
-    TextButton({ context.open(if (forecast) "https://opendata.chmi.cz/meteorology/weather/radar/" else "https://www.rainviewer.com/") }) {
-        Text(if (forecast) ChmiNowcast.attribution else "RainViewer", fontSize = KType.caption)
+    val chmi = (RadarState.displayed ?: RadarState.current)?.chmiImage == true
+    TextButton({ context.open(if (chmi) "https://opendata.chmi.cz/meteorology/weather/radar/" else "https://www.rainviewer.com/") }) {
+        Text(if (chmi) ChmiNowcast.attribution else "RainViewer", fontSize = KType.caption)
     }
 }
 
@@ -153,7 +151,8 @@ internal fun RadarCaption(modifier: Modifier, overview: (() -> Unit)? = null) {
     val frame = RadarState.displayed ?: RadarState.current
     val time = frame?.let { Fmt.time(Date(it.timestamp)) }
     val title = when {
-        frame?.forecast == true -> kt("CHMI forecast", "Předpověď ČHMÚ") + " · $time"
+        frame?.forecast == true -> kt("Forecast", "Předpověď") + " · $time"
+        frame?.chmiImage == true -> kt("ČHMÚ", "ČHMÚ") + " · $time"
         RadarState.unavailable && time == null -> kt("Radar unavailable", "Radar nedostupný")
         RadarState.unavailable -> kt("Last frame", "Poslední snímek") + " · $time"
         time != null -> kt("Radar", "Radar") + " · $time"

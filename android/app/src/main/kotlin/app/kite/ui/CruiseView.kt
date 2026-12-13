@@ -42,6 +42,9 @@ fun CruiseOverlay(model: AppModel, cruise: Cruise, showMapbox: Boolean) {
                 (cam.limitKmh ?: cruise.limitKmh)?.let { cruise.speedMps * 3.6 > it + 3 } == true)
             if (cam != null && cameraFirst) CameraCard(cam, cruise.speedMps * 3.6, cruise.limitKmh)
             else if (w != null) WazeCard(w, cruise::dismissWaze)
+            if (AppSettings.rainRadar) {
+                RadarCaption(Modifier, overview = model::showRadarOverview)
+            }
         }
         Spacer(Modifier.weight(1f))
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.Bottom) {

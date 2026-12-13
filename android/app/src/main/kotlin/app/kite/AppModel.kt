@@ -303,7 +303,10 @@ class AppModel {
     var offlineSettingsRequested by mutableStateOf(false)
     var preserveSettingsSubscreen by mutableStateOf(false)
     internal val settingsAccordions = mutableMapOf<String, app.kite.ui.M3AccordionController>()
+    internal val savedAccordion = app.kite.ui.M3AccordionController(initialExpandAll = true, persist = true)
+    internal val layersAccordion = app.kite.ui.M3AccordionController(initialExpandAll = true, persist = true)
     val settingsScroll = mutableMapOf<String, Int>()
+    val savedScrollPositions = mutableMapOf<String, Pair<Int, Int>>()
 
     fun resetSettingsRoot() {
         settingsScreenName = "MENU"
@@ -4987,7 +4990,7 @@ class AppModel {
         navigatingStep = turn
         val preview = CameraPosition.Builder(current).target(turn.location.ml()).zoom(16.8)
             .tilt(if (settings.driveLook == MapLook.TILTED) 24.0 else 0.0).build()
-        MapCam.animate(m, preview, padding = intArrayOf(0, 100, 0, 45), ms = if (settings.reducedMotion) 0 else 360, native = nativeCamera)
+        MapCam.animate(m, preview, padding = intArrayOf(0, 100, 0, 45), ms = if (settings.reducedMotion) 0 else 210, native = nativeCamera)
     }
 
     /** Smoothly flies camera to inspect a planned intermediate stop during active navigation. */

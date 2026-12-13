@@ -3,77 +3,86 @@
 
 # Kite Driving
 
-An experimental Android fork of Kite Maps for driving, walking, cycling, public transport and exploring places.
+Fast, open-source Material 3 maps for Android — built for everyday driving, live public transport, unified weather radar, and weekend hikes.
 
-[Download the Android APK](https://github.com/Gordicek/kite-maps/releases) · [What's changed](docs/ANDROID-CHANGES.md) · [Report a bug](https://github.com/Gordicek/kite-maps/issues) · [Credits and data sources](#credits-and-data-sources)
+[Download APK (v1.16.0)](https://github.com/Gordicek/kite-maps/releases/latest) · [What's Changed](docs/ANDROID-CHANGES.md) · [Report an Issue](https://github.com/Gordicek/kite-maps/issues) · [Credits & Shoutouts](#credits-and-shoutouts)
 </div>
 
-## About me
+---
 
-I'm **Gordicek**, and I don't have a programming background. I used **ChatGPT 6.2 Sol** to make the changes for this fork. I wanted one map app that could handle my everyday drives, a public transport connection, a walk through a new city and the occasional hike without making me switch apps.
+## About Kite Driving
 
-This is a hobby project built on [MatteoFX1's Kite Maps](https://github.com/MatteoFX1/kite-maps), which itself builds on [PimpinPumpkin's Vela Maps](https://github.com/PimpinPumpkin/Vela). There are still plenty of bugs. I especially appreciate reports that include the Android version, route mode, routing engine and what happened. **Settings → About → Share diagnostics** creates a report that you can review before sharing.
+Hi, I'm **Gordicek**. Kite Driving started because I wanted one fast, clean Android map app that handles daily driving, Czech & European public transport, live precipitation radar, and weekend hikes — without ads, tracking, or jumping between four different apps.
 
-> Jsem Gordicek, programování nerozumím a ke změnám jsem použil ChatGPT 6.2 Sol. Chtěl jsem jednu mapovou aplikaci na auto, chůzi, MHD, kolo i výlety. Je to můj hobby fork Kite Maps a pořád má dost chyb.
+It builds directly on [MatteoFX1's Kite Maps](https://github.com/MatteoFX1/kite-maps) and [PimpinPumpkin's Vela Maps](https://github.com/PimpinPumpkin/Vela), with transit inspiration from [elija-7580's Publit](https://github.com/elija-7580/Publit) and outdoor map inspiration from Mapy.cz. It's a community project tested every day on the road and shared freely under GPL-3.0.
+
+> Ahoj, jsem Gordicek. Kite Driving vzniklo jednoduše proto, že jsem chtěl jednu rychlou mapovou aplikaci na Android, která zvládne jízdu autem, české MHD, srážkový radar i výlety do přírody — bez reklam a sledování. Staví na otevřené práci Kite Maps, Vela Maps a Publit.
+
+---
+
+## What Kite Driving Adds Over Kite Maps & Vela Maps
+
+| Area | What's inside Kite Driving 1.16.0 |
+| --- | --- |
+| **Material 3 Expressive UI** | Full Android 17 / Material 3 Expressive design system with **Palette Studio** (5 palette variants: Tonal Spot, Neutral, Vibrant, Expressive, Monochrome; dynamic wallpaper or custom seed colors; live surface shading & UI scale sliders; gradient background; progressive blur; dedicated font picker; persistent collapsible accordions across Settings, Saved & Layers). |
+| **Dual Map Engine** | Instant-boot **Mapbox Standard 3D** (with 3D buildings, trees, street lamps, Flyover tours & zero black startup flash) alongside **MapLibre / OpenFreeMap**, plus Google HD, ČÚZK Ortofoto & Esri satellite imagery and offline map regions. |
+| **Driving & Navigation** | Smooth 60/120 Hz guidance, Material 3 road bloom & floating road-name callouts on upcoming turns (MapLibre & Mapbox), quick step scrubber pill, configurable **Road Ahead** event strip (speed cameras, traffic lights, rail crossings, live Waze reports), live CZ/AT/UK fuel prices, and Picture-in-Picture. |
+| **Unified Weather Radar** | Seamless **ČHMÚ observed + COTREC forecast** radar in Central Europe using one unified meteorological color ramp (no jarring provider switch when scrubbing into the future!), automatic global RainViewer fallback outside Central Europe, and a dynamic HUD that adapts to active navigation & route cards. |
+| **Live Public Transport** | Color-coded itineraries, platform filter pills, **Publit-inspired Wikimedia Commons station & entrance photos** (strictly open-licensed with attribution), OSM station exits/underpasses/lifts, front/middle/back boarding car hints, and live Czech vehicles via **Oběhy / PID / Transitous**. |
+| **Outdoor, Hiking & Cycling** | Mapy.cz-inspired white-cased **KČT hiking trails** (red, blue, green, yellow) and **magenta dashed cycling routes**, Wikimedia Commons photos on peaks/viewpoints/shelters, elevation & surface profiles, and a **zero-AI Quick Trail Planner** (pick target km + nearby peaks/viewpoints for instant Valhalla trail loops). |
+| **360° Street View & Places** | Interactive 360° Street View with Vela-style frosted ground discs & double-chevron arrows, smooth search cluster animations, Google & OSM search, indoor floor plans, and M3 bottom sheets for Saved lists & color picking. |
+
+---
 
 ## Install on Android
 
-1. Download the ARM64 APK from the [GitHub releases](https://github.com/Gordicek/kite-maps/releases). The app installs as **Kite Driving** with package ID `app.kite.driving`.
-2. On first launch, connect Mapbox with a **public** access token beginning with `pk.`. You can get one from your [Mapbox account](https://account.mapbox.com/access-tokens/). This enables the recommended Mapbox Standard map and traffic-aware car routing. OpenFreeMap is available without a token.
-3. Choose whether to use optional Google data and Waze reports. You can change these choices later. Mapbox is under **Settings → Map & layers → Map provider**. All three routing-engine settings are under **Settings → Route engines**.
+1. Download **`Kite-Driving-1.16.0-arm64.apk`** from the [Latest Release](https://github.com/Gordicek/kite-maps/releases/latest). Package ID: `app.kite.driving`.
+2. On first launch, you can optionally paste a public **Mapbox** token (`pk.…`) from your [Mapbox account](https://account.mapbox.com/access-tokens/) for Mapbox Standard 3D & traffic-aware routing, or use **OpenFreeMap / MapLibre** right away with no token required.
+3. Choose whether to enable optional Google place details and Waze reports (you can toggle **Use Kite without Google** anytime in **Settings → Privacy & providers**).
 
-Updates of this fork signed with the same certificate install over earlier Kite Driving builds. See [the full Android changelog](docs/ANDROID-CHANGES.md) for what differs from the original Kite. For the original releases and the iPhone app, see [upstream Kite Maps](https://github.com/MatteoFX1/kite-maps).
+Updates signed with the same release certificate install cleanly over previous Kite Driving builds without losing your saved places or settings.
 
-## Features at a glance (v1.0.0)
+---
 
-| Map and places | Routes and navigation |
+## Privacy & Data
+
+- Saved places, lists, shortcuts, and settings stay locally on your device (with optional JSON backup/restore).
+- **Use Kite without Google** disables Google search/places/Street View and Waze completely while keeping OpenStreetMap, Valhalla/OSRM, Transitous, ČHMÚ radar, and Wikimedia Commons working.
+- See **Settings → About → Credits and data sources** for the complete list of active services.
+
+---
+
+## Credits and Shoutouts
+
+Huge thank you to every open-source project, developer, and open data provider that made Kite Driving possible:
+
+| Project / Provider | Shoutout |
 | --- | --- |
-| Mapbox Standard 3D, **3D Flyover tours**, OpenFreeMap, satellite (Google HD, ČÚZK Ortofoto, Esri) and offline maps | Driving, cycling, walking and color-coded public transport |
-| **Visual Layers sheet** (Street View, Traffic, Transit, Hiking, Cycling, 3D, Rain Radar, Alerts) + Detailed mode | Route-engine choice, Horizon 3D perspective lanes, 6 vehicle markers and smooth 60/120Hz route trimming |
-| Calibrated dark & day themes, **6 app fonts**, Material 3 wallpaper colors, **4 icon packs** (Minimal Crisp default, Kite Pin, M3 Tonal, Kite Modern) | Configurable Road Ahead event strip (6 styles), Waze road reports, speed/live cameras and nearby parking |
-| Google & OpenStreetMap places, **live CZ/AT/UK fuel prices & restaurant pricing**, indoor floors, smooth Street View morph & split place cards | Transit departures, transfers & Czech rail notices, route weather, elevation profiles and **free-drag Map Controls Editor** |
-| Full Czech & English interface, voice guidance, Material 3 voice cards and dictation | Picture-in-picture, Android shortcuts, live trip notifications, backup/restore and route link imports |
+| [**Kite Maps** · MatteoFX1](https://github.com/MatteoFX1/kite-maps) | Upstream app, architecture, and the foundation Kite Driving builds upon |
+| [**Vela Maps** · PimpinPumpkin](https://github.com/PimpinPumpkin/Vela) | Android map/navigation foundation, cluster design, 360° UX inspiration, and UK fuel feeds |
+| [**Publit** · elija-7580](https://github.com/elija-7580/Publit) | Inspiration for transit station photos (Wikimedia Commons), exits, platform grouping & boarding hints |
+| [**Horizon Maps**](https://github.com/benbishop028-arch/Horizon-Maps) | 3D map scenery and lane guidance references |
+| [**Ausbloke's Kite fork**](https://github.com/NotDiscordOfficial/kite-maps) & [**SABRE Plus**](https://github.com/nicglazkov/highway-radar-sabre-plus) | Surveillance cameras, diagnostics, and Waze live reports integration |
+| [**MapLibre Native**](https://maplibre.org/) & [**Mapbox**](https://www.mapbox.com/) | Open vector map renderer and optional Mapbox Standard 3D scenery ([Mapbox logo license](licenses/Mapbox-GL-JS.txt)) |
+| [**OpenStreetMap**](https://www.openstreetmap.org/copyright), [**OpenFreeMap**](https://openfreemap.org/), [**Overpass**](https://wiki.openstreetmap.org/wiki/Overpass_API), [**Nominatim**](https://nominatim.openstreetmap.org/) | Roads, POIs, trails, peaks, station exits, indoor floors, and boundaries |
+| [**Valhalla**](https://valhalla.github.io/valhalla/), [**OSRM**](https://project-osrm.org/) & [**FOSSGIS**](https://routing.openstreetmap.de/) | Open driving, cycling, and hiking/trail routing |
+| [**ČHMÚ Open Data (CC BY 4.0)**](https://opendata.chmi.cz/) & [**RainViewer**](https://www.rainviewer.com/) | Unified Czech observed + forecast weather radar and global precipitation fallback |
+| [**Wikimedia Commons**](https://commons.wikimedia.org/) | Open-licensed (CC0 / CC BY / CC BY-SA) station, entrance, and outdoor landmark photos |
+| [**Transitous**](https://transitous.org/), [**Golemio / PID**](https://api.golemio.cz/), **Oběhy**, [**ČD**](https://www.cd.cz/), [**RegioJet**](https://www.regiojet.cz/), [**Leo Express**](https://www.leoexpress.com/) | Public transport itineraries, live vehicles, departures, and Czech rail notices |
+| [**Waymarked Trails**](https://waymarkedtrails.org/), [**ČÚZK Ortofoto**](https://geoportal.cuzk.cz/), [**Open-Meteo**](https://open-meteo.com/), [**Esri**](https://www.arcgis.com/) | Hiking/cycling trail tiles, Czech orthophoto imagery, route weather, and hillshade |
+| [**kdetankovat.cz**](https://www.kdetankovat.cz/), [**Tank ONO**](https://www.tank-ono.cz/), [**Globus**](https://www.globus.cz/), [**ČeskýBenzín**](https://www.ceskybenzin.cz/), [**E-Control**](https://www.spritpreisrechner.at/) | Live Czech & Austrian fuel prices |
+| [**Google Maps / Street View**](https://maps.google.com/) & [**Waze**](https://www.waze.com/live-map) | Optional place details, traffic, panoramas, and road alerts |
+| [**Nunito Font**](https://fonts.google.com/specimen/Nunito), [**Material Icons**](https://github.com/google/material-design-icons), [**Lucide**](https://lucide.dev/), [**OSM Carto**](https://github.com/openstreetmap-carto/openstreetmap-carto) | Typography and open-source map/UI iconography |
 
-Data coverage varies by provider. Transit delays, platforms, indoor floor plans, photos and fuel prices depend on the place or transit feed. Vehicle positions based on schedules or route segments can be estimates. A downloaded map area is for browsing cached maps. Online lookups and route calculation still need a connection.
+---
 
-## Data and privacy
+## Build Locally
 
-- The Mapbox map requests tiles for the viewed area. Mapbox routing receives route coordinates when selected. The public token is stored in the app settings. [Mapbox terms](https://www.mapbox.com/legal/tos/)
-- Optional Google features use public web endpoints for searches, nearby places, traffic, directions and place media. **Use Kite without Google** disables those features and Waze. The separate Mapbox preference remains available.
-- Transitous, the open routing and search services, and optional roads, weather and camera feeds receive queries for their respective features. Saved places and local settings are stored on the device.
-- See **Settings → About → Credits and data sources** for the providers in the app.
+With JDK 17 and the Android SDK installed:
 
-## Credits and data sources
+```bash
+cd android
+./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
+```
 
-Big thanks to the people and projects that made this possible.
-
-| Project or provider | Used for |
-| --- | --- |
-| [Kite Maps](https://github.com/MatteoFX1/kite-maps), [Vela Maps](https://github.com/PimpinPumpkin/Vela) | The upstream app, Android map and navigation code, public Google integrations and the UK fuel feed |
-| [Horizon Maps](https://github.com/benbishop028-arch/Horizon-Maps), [Publit](https://github.com/elija-7580/Publit) | Map and scenery references, and inspiration for the public transport experience |
-| [Ausbloke's Kite fork](https://github.com/NotDiscordOfficial/kite-maps), [SABRE Plus](https://github.com/nicglazkov/highway-radar-sabre-plus) | Surveillance cameras, saved-place matching, GPS warnings and diagnostics, and Waze integration |
-| [Mapbox](https://www.mapbox.com/), [MapLibre Native](https://maplibre.org/) | Mapbox Standard, map imagery and Directions, and the open map renderer. [Mapbox logo license](licenses/Mapbox-GL-JS.txt) |
-| [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [OpenFreeMap](https://openfreemap.org/), [OpenMapTiles](https://openmaptiles.org/), [Nominatim](https://nominatim.openstreetmap.org/) | Open vector maps, roads, points of interest, indoor map data and city/region boundaries |
-| [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API), [Photon](https://photon.komoot.io/), [Postcodes.io](https://postcodes.io/) | OpenStreetMap queries, address lookup and UK postcodes |
-| [FOSSGIS routing](https://routing.openstreetmap.de/), [OSRM](https://project-osrm.org/), [Valhalla](https://valhalla.github.io/valhalla/) | Routing, map matching and route details |
-| [Google Maps](https://maps.google.com/), [Google Street View](https://www.google.com/streetview/), [Waze](https://www.waze.com/live-map) | Optional place data, search, restaurant pricing, traffic, directions, panoramas and road reports |
-| [RainViewer](https://www.rainviewer.com/), [ČHMÚ / CHMI Open Data (CC BY 4.0)](https://opendata.chmi.cz/) | Global precipitation radar tiles and Czech weather radar nowcast |
-| [ČÚZK Ortofoto](https://geoportal.cuzk.cz/), [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9), [Esri World Hillshade](https://services.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer), [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) | Czech orthophoto imagery, fallback satellite imagery, hillshade and terrain elevation |
-| [Transitous](https://transitous.org/), its feed contributors, [České dráhy](https://www.cd.cz/), [RegioJet](https://www.regiojet.cz/), [Leo Express](https://www.leoexpress.com/), [MBTA V3 API](https://api-v3.mbta.com/) | Itineraries, departure boards, real-time transit, Czech rail notices and supported vehicle data |
-| [kdetankovat.cz](https://www.kdetankovat.cz/), [Tank ONO](https://www.tank-ono.cz/), [Globus](https://www.globus.cz/), [ČeskýBenzín](https://www.ceskybenzin.cz/), [E-Control Austria](https://www.spritpreisrechner.at/) | Czech and Austrian live station fuel prices |
-| [Waymarked Trails](https://waymarkedtrails.org/), [Open-Meteo](https://open-meteo.com/) | Walking and cycling overlays, and route weather |
-| [OpenHighways](https://openhighways.uk/), [Transport for London](https://api.tfl.gov.uk/), [Windy Webcams](https://www.windy.com/webcams), [DeFlock](https://deflock.me/) | Road cameras, scenic webcams and surveillance data |
-| [Highway Radar](https://highwayradar.com/), [adsb.lol](https://adsb.lol/), [airplanes.live](https://airplanes.live/) | Optional heatmap and aircraft alerts |
-| [OpenStreetMap Carto (CC0)](https://github.com/openstreetmap-carto/openstreetmap-carto/tree/master/symbols), [Lucide](https://lucide.dev/), [Google Material Icons](https://github.com/google/material-design-icons), [Nunito Font (SIL OFL)](https://fonts.google.com/specimen/Nunito) | Map symbols, UI icons and variable rounded typeface. [Bundled asset licenses](android/app/src/main/assets/map-icons/) |
-| [Android](https://developer.android.com/), [Kotlin](https://kotlinlang.org/), [Jetpack Compose](https://developer.android.com/compose), [Coil](https://coil-kt.github.io/coil/), [OkHttp](https://square.github.io/okhttp/), [Gson](https://github.com/google/gson) | App platform, Material 3, images, HTTP and JSON |
-
-The source code is available under [GPL-3.0](LICENSE). Individual dependencies, data providers and bundled assets have their own terms. This fork is an independent community project.
-
-## Build locally
-
-With the Android SDK and Java installed:
-
-    cd android
-    ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
-
-The app requests its own public Mapbox token at runtime. Personal tokens and signing keys belong outside the repository.
+Licensed under [GPL-3.0](LICENSE).

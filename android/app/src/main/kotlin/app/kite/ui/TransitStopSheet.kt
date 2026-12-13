@@ -1,11 +1,14 @@
 package app.kite.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -14,11 +17,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -55,11 +63,27 @@ internal fun TransitStopSheet(
     var grouped by rememberSaveable(place.id) { mutableStateOf(place.id.startsWith("transit-station:")) }
     var byHour by rememberSaveable(place.id) { mutableStateOf(false) }
     var mode by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
+    var platformFilter by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
     var limit by rememberSaveable(place.id) { mutableIntStateOf(8) }
     var retry by remember { mutableIntStateOf(0) }
     var answered by remember(place.id, day, minute, arrivals, preference, grouped, retry) { mutableStateOf(false) }
     var stale by remember(place.id, day, minute, arrivals, preference, grouped, retry) { mutableStateOf(false) }
     var board by remember(place.id, day, minute, arrivals, preference, grouped, retry) { mutableStateOf<Transitous.Board?>(null) }
+    var stationPhotos by remember(place.id) { mutableStateOf<List<WikimediaCommons.Photo>>(emptyList()) }
+    var stationExits by remember(place.id) { mutableStateOf<List<StationExits.ExitPoint>>(emptyList()) }
+
+    LaunchedEffect(place.id, AppSettings.stationPhotos) {
+        if (AppSettings.stationPhotos) {
+            stationPhotos = optionalData("Wikimedia stop photos") {
+                WikimediaCommons.nearby(place.location, place.name, WikimediaCommons.Profile.TRANSIT_STOP, maxPhotos = 6)
+            }.orEmpty()
+        } else {
+            stationPhotos = emptyList()
+        }
+        stationExits = optionalData("OSM station exits") {
+            StationExits.near(place.location, radiusMeters = 240)
+        }.orEmpty()
+    }
 
     val at = remember(day, minute, zone) { day?.let {
         LocalDate.parse(it).atTime(minute / 60, minute % 60).atZone(zone).toInstant().toEpochMilli()
@@ -116,6 +140,7 @@ internal fun TransitStopSheet(
         .filter { day == null || Instant.ofEpochMilli(it.time).atZone(zone).toLocalDate().toString() == day }
         .sortedBy { it.time }
     val shown = rows.filter { (mode == null || it.vehicle.name == mode) &&
+        (platformFilter == null || it.platform == platformFilter) &&
         (lineFilter == null || it.line == lineFilter) && (direction == null || it.headsign == direction) }
     val cursor = if (hasPaged) nextCursor else board?.nextCursor
     fun pageMore() {
@@ -204,9 +229,30 @@ internal fun TransitStopSheet(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (!peek && stationPhotos.isNotEmpty() && tab != 1) {
+                item("station-photos") {
+                    WikimediaPhotoStrip(
+                        photos = stationPhotos,
+                        title = kt("Station & entrances · Wikimedia", "Zastávka a vchody · Wikimedia"),
+                    )
+                }
+            }
             if (!peek && tab == 0) item {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Segmented(listOf(false, true), arrivals, { if (it) kt("Arrivals", "Příjezdy") else kt("Departures", "Odjezdy") }) { arrivals = it }
+                    val platforms = remember(rows) { rows.mapNotNull { it.platform?.takeIf(String::isNotBlank) }.distinct().sorted() }
+                    if (platforms.size > 1) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(platformFilter == null, { platformFilter = null }, { Text(kt("All platforms", "Všechna nástupiště")) })
+                            platforms.forEach { pf ->
+                                FilterChip(
+                                    selected = platformFilter == pf,
+                                    onClick = { platformFilter = if (platformFilter == pf) null else pf },
+                                    label = { Text(kt("Platform $pf", "Nástupiště $pf")) },
+                                )
+                            }
+                        }
+                    }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton({
                             val date = selectedDay ?: LocalDate.now(zone)
@@ -306,6 +352,49 @@ internal fun TransitStopSheet(
                     board?.departures?.mapNotNull { it.platform }?.distinct()?.takeIf { it.isNotEmpty() }?.let {
                         Text(kt("Platforms", "Nástupiště") + " · " + it.joinToString(), color = secondaryText)
                     }
+                    if (stationExits.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            kt("Entrances, underpasses & lifts", "Vchody, podchody a výtahy"),
+                            color = primaryText,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = KType.subheadline,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            stationExits.forEach { exit ->
+                                Surface(
+                                    onClick = { model.showStationEntrance(exit.location) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = interfaceSurface,
+                                    border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        val ic = when (exit.kind) {
+                                            StationExits.Kind.ELEVATOR -> Icons.Filled.Elevator
+                                            StationExits.Kind.UNDERPASS -> Icons.Filled.Subway
+                                            else -> Icons.Filled.MeetingRoom
+                                        }
+                                        M3IconBadge(ic, if (exit.wheelchair) 0x16A34A else 0x2563EB, size = 34.dp, iconSize = 18.dp)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(exit.name, color = primaryText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            val subtitle = buildList {
+                                                add("${exit.distanceMeters} m")
+                                                if (exit.elevator) add(kt("Elevator", "Výtah"))
+                                                if (exit.wheelchair) add(kt("Step-free", "Bezbariérový"))
+                                            }.joinToString(" · ")
+                                            Text(subtitle, color = secondaryText, fontSize = 12.sp)
+                                        }
+                                        Icon(Icons.Filled.MyLocation, kt("Show on map", "Ukázat na mapě"), tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             board?.let { current ->
@@ -361,4 +450,109 @@ internal fun transitModeName(vehicle: TransitLeg.Vehicle): String = when (vehicl
     TransitLeg.Vehicle.FERRY -> kt("Ferry", "Přívoz")
     TransitLeg.Vehicle.WALK -> kt("Walk", "Chůze")
     TransitLeg.Vehicle.OTHER -> kt("Other", "Ostatní")
+}
+
+/**
+ * Reusable Publit-style Wikimedia Commons photo carousel with fullscreen preview & mandatory license attribution.
+ * Used on both Transit stops (entrances, platforms, underpasses) and Outdoor landmarks (peaks, shelters, towers).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun WikimediaPhotoStrip(
+    photos: List<WikimediaCommons.Photo>,
+    title: String,
+    modifier: Modifier = Modifier,
+) {
+    if (photos.isEmpty()) return
+    val context = LocalContext.current
+    var expanded by remember { mutableStateOf<WikimediaCommons.Photo?>(null) }
+
+    Column(modifier.fillMaxWidth().padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            title,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = secondaryText,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            photos.forEach { photo ->
+                Box(
+                    Modifier
+                        .size(width = 168.dp, height = 112.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .clickable { expanded = photo },
+                ) {
+                    AsyncImage(
+                        model = photo.thumbUrl,
+                        contentDescription = photo.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.56f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            photo.title,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    expanded?.let { photo ->
+        ModalBottomSheet(
+            onDismissRequest = { expanded = null },
+            containerColor = interfaceSheet,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp).padding(bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AsyncImage(
+                    model = photo.fullUrl,
+                    contentDescription = photo.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 200.dp, max = 320.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                )
+                Text(photo.title, fontSize = KType.callout, fontWeight = FontWeight.Bold, color = primaryText)
+                Text(
+                    "${photo.author} · ${photo.license}",
+                    fontSize = KType.caption,
+                    color = secondaryText,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = { expanded = null },
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f),
+                    ) { Text(kt("Close", "Zavřít")) }
+                    Button(
+                        onClick = { context.open(photo.pageUrl) },
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1.3f),
+                    ) { Text(kt("Wikimedia Commons", "Wikimedia Commons")) }
+                }
+            }
+        }
+    }
 }

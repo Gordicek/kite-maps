@@ -59,7 +59,7 @@ internal class RadarLayers(private val scope: CoroutineScope) {
                 throw e
             }
             timeout = scope.launch {
-                delay(if (frame.forecast) 100 else 1_850)
+                delay(if (frame.chmiImage) 100 else 1_850)
                 loaded(layer.id)
             }
         }

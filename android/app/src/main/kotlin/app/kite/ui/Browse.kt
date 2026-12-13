@@ -850,6 +850,45 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
             ) {
                 RadarCaption(Modifier.padding(start = 16.dp, end = 68.dp), overview = model::showRadarOverview)
             }
+            var showOutdoorPlanner by remember { mutableStateOf(false) }
+            if (showOutdoorPlanner) {
+                QuickOutdoorPlannerSheet(model = model, close = { showOutdoorPlanner = false })
+            }
+            AnimatedVisibility(
+                visible = idle && (s.hikingTrails || s.bikeTrails) && !showCategories && !searchOpen,
+                enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(170)) + expandVertically(tween(180)),
+                exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(tween(140)),
+            ) {
+                val bikeOnly = s.bikeTrails && !s.hikingTrails
+                Surface(
+                    onClick = { showOutdoorPlanner = true },
+                    shape = CircleShape,
+                    color = interfaceSurface,
+                    border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.padding(start = 16.dp),
+                ) {
+                    Row(
+                        Modifier.padding(start = 8.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        M3IconBadge(
+                            icon = if (bikeOnly) Icons.Filled.PedalBike else Icons.Filled.Hiking,
+                            colorHex = if (bikeOnly) 0xD81B60 else 0x2E7D32,
+                            size = 28.dp,
+                            iconSize = 16.dp,
+                        )
+                        Text(
+                            if (bikeOnly) kt("Plan bike ride", "Naplánovat výlet na kole")
+                            else kt("Quick trail planner", "Plánovač výletu"),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = primaryText,
+                        )
+                    }
+                }
+            }
             AnimatedContent(
                 targetState = model.notice,
                 transitionSpec = {

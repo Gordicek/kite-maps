@@ -147,6 +147,83 @@ object OutdoorData {
         return (reviewed + open.filterNot { p -> reviewed.any { same(it, p) } } + rest).distinctBy { it.id }
     }
 
+    fun isOutdoorPlace(place: Place): Boolean {
+        val hay = Place.fold("${place.category.orEmpty()} ${place.name}")
+        return listOf(
+            "peak", "vrchol", "hora", "kopec", "viewpoint", "vyhlid", "rozhledn", "tower",
+            "shelter", "pristresek", "bench", "lavick", "spring", "pramen", "studank",
+            "hut", "chata", "castle", "hrad", "zricenin", "ruin", "waterfall", "vodopad",
+            "guidepost", "rozcestnik", "picnic", "drinking water", "pitko", "camp", "trail",
+        ).any { hay.contains(it) }
+    }
+
+    /**
+     * Fetches nearby outdoor highlights (peaks with elevation, viewpoints, observation towers,
+     * shelters/huts, springs, guideposts) for the Mapy.cz-style Outdoor & Quick Trail Planner.
+     */
+    suspend fun outdoorLandmarks(at: LatLng, radiusMeters: Double = 7_500.0): List<Place> = withContext(Dispatchers.IO) {
+        val box = bounds(at, radiusMeters.coerceIn(1_000.0, 22_000.0))
+        val b = String.format(java.util.Locale.US, "%.5f,%.5f,%.5f,%.5f", box.s, box.w, box.n, box.e)
+        val query = """[out:json][timeout:9];(
+            node["natural"="peak"]["name"]($b);
+            nwr["tourism"="viewpoint"]($b);
+            nwr["man_made"="tower"]["tower:type"="observation"]($b);
+            nwr["amenity"="shelter"]($b);
+            nwr["tourism"~"^(alpine_hut|wilderness_hut)$"]($b);
+            node["natural"="spring"]["name"]($b);
+            node["information"="guidepost"]["name"]($b);
+        );out center 120;"""
+        val content = Overpass.queryLocal(query) ?: return@withContext emptyList()
+        val elements = Json.obj(content)?.get("elements").asMaps().orEmpty()
+        elements.mapNotNull { row ->
+            val tags = row["tags"].asMap().orEmpty()
+            if (tags["access"] in setOf("private", "no")) return@mapNotNull null
+            val coord = point(row["center"].asMap() ?: row) ?: return@mapNotNull null
+            val dist = coord.distanceTo(at)
+            if (dist > radiusMeters) return@mapNotNull null
+            val id = row["id"].long() ?: return@mapNotNull null
+            val ele = (tags["ele"] as? String)?.trim()?.takeIf { it.isNotBlank() }
+            val cat = when {
+                tags["natural"] == "peak" -> if (ele != null) "Peak · ${ele} m" else "Peak"
+                tags["tower:type"] == "observation" -> if (ele != null) "Observation tower · ${ele} m" else "Observation tower"
+                tags["tourism"] == "viewpoint" -> if (ele != null) "Viewpoint · ${ele} m" else "Viewpoint"
+                tags["tourism"] in listOf("alpine_hut", "wilderness_hut") -> "Mountain hut"
+                tags["amenity"] == "shelter" -> "Shelter"
+                tags["natural"] == "spring" -> "Spring"
+                tags["information"] == "guidepost" -> "Trail guidepost"
+                else -> "Outdoor"
+            }
+            val rawName = (tags["name:cs"] as? String)?.takeIf { PlaceContentLanguage.czech && it.isNotBlank() }
+                ?: (tags["name"] as? String)?.takeIf(String::isNotBlank)
+                ?: cat
+            val fullName = if (tags["natural"] == "peak" && ele != null && !rawName.contains(ele)) "$rawName ($ele m)" else rawName
+            Place(
+                id = "osm:${(row["type"] as? String)?.firstOrNull()?.uppercaseChar() ?: 'N'}$id",
+                name = fullName,
+                location = coord,
+                source = "osm",
+                category = cat,
+                distanceMeters = dist,
+                wikidataId = tags["wikidata"] as? String,
+                wikipediaTag = tags["wikipedia"] as? String,
+            )
+        }.distinctBy { it.id }.sortedWith(
+            compareBy<Place>(
+                {
+                    when {
+                        it.category?.startsWith("Peak") == true -> 0
+                        it.category?.startsWith("Observation") == true -> 1
+                        it.category?.startsWith("Viewpoint") == true -> 2
+                        it.category == "Mountain hut" -> 3
+                        it.category == "Shelter" -> 4
+                        else -> 5
+                    }
+                },
+                { it.distanceMeters ?: Double.MAX_VALUE },
+            )
+        ).take(40)
+    }
+
     private fun point(row: Map<String, Any?>): LatLng? {
         val lat = row["lat"].num() ?: return null
         val lon = row["lon"].num() ?: return null

@@ -81,6 +81,12 @@ fun TransitNavigationOverlay(model: AppModel, journey: TransitGuidance, showMapb
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding()) {
         val full = maxHeight
         if (showMapbox) MapboxAttribution(Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 112.dp))
+        if (!showTrip && AppSettings.rainRadar) {
+            RadarCaption(
+                Modifier.align(Alignment.TopStart).padding(start = 16.dp, end = 68.dp, top = 10.dp),
+                overview = null,
+            )
+        }
         if (!showTrip) Column(Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth().glass(RoundedCornerShape(25.dp), solid = true)
             .padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             val label = when (phase) {

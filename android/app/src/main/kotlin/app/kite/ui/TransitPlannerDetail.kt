@@ -327,9 +327,9 @@ internal fun TransitPlannerDetail(model: AppModel, original: TransitTrip, sectio
                             }
                         }
                     }
-                    PlannerLegRow(leg, live[leg.tripId], null, false) { openSection(index, leg) }
+                    PlannerLegRow(leg, trip.legs.getOrNull(index + 1), live[leg.tripId], null, false) { openSection(index, leg) }
                 } else {
-                    PlannerLegRow(leg, live[leg.tripId], prevColor, prevDashed) { openSection(index, leg) }
+                    PlannerLegRow(leg, trip.legs.getOrNull(index + 1), live[leg.tripId], prevColor, prevDashed) { openSection(index, leg) }
                 }
             }
             item {
@@ -381,6 +381,7 @@ internal fun TransitPlannerDetail(model: AppModel, original: TransitTrip, sectio
 @Composable
 private fun PlannerLegRow(
     leg: TransitLeg,
+    nextLeg: TransitLeg?,
     live: TransitLive?,
     inColor: Color?,
     inDashed: Boolean,
@@ -453,6 +454,12 @@ private fun PlannerLegRow(
                                 in 2..4 -> kt("${leg.stops} stops", "${leg.stops} zastávky")
                                 else -> kt("${leg.stops} stops", "${leg.stops} zastávek")
                             })
+                            val nextPoint = leg.path.lastOrNull()?.let { endPt ->
+                                nextLeg?.path?.firstOrNull()?.takeIf { it.distanceTo(endPt) > 12.0 }
+                            }
+                            StationExits.boardingAdvice(leg, nextPoint)?.let { advice ->
+                                add(kt(advice.boarding.en, advice.boarding.cs))
+                            }
                         }.joinToString(" · ")
                         Text(stopSummary, Modifier.padding(start = 54.dp), color = secondaryText, fontSize = KType.caption, fontWeight = FontWeight.Medium)
                         CompactEndpoint(leg.toName, exit?.arrival ?: leg.arrive, exit?.platform,

@@ -324,12 +324,14 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
                 DisposableEffect(renderer) { onDispose { renderer.dispose() } }
             }
 
-            // 3D perspective ground chevrons projected directly onto the road for every neighbor link.
+            // Vela-style 3D perspective frosted ground discs & floating double-chevron arrows for every neighbor link.
             val chevronAlpha by androidx.compose.animation.core.animateFloatAsState(
                 if (renderer.ready && !changing) 1f else 0f,
-                androidx.compose.animation.core.tween(160),
+                androidx.compose.animation.core.tween(180),
                 label = "svChevrons",
             )
+            val accentCol = interfaceAccent
+            val accentContainerCol = MaterialTheme.colorScheme.primaryContainer
             if (chevronAlpha > 0.01f && viewport.width > 0 && viewport.height > 0) {
                 ComposeCanvas(Modifier.fillMaxSize().graphicsLayer { alpha = chevronAlpha }) {
                     // Read reactive heading/pitch/fov so arrows stay 100% locked to the 360° image.
@@ -341,37 +343,76 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
 
                     for (link in pano.links) {
                         val b = link.bearing
-                        // Project 5 ground points forming a Google-style flat 3D road chevron lying on y = -2.45m.
-                        val tip = projectGround(b, 9.6, w, h) ?: continue
-                        val leftOuter = projectGround((b - 13.0 + 360) % 360, 7.2, w, h) ?: continue
-                        val rightOuter = projectGround((b + 13.0) % 360, 7.2, w, h) ?: continue
-                        val leftInner = projectGround((b - 11.5 + 360) % 360, 6.2, w, h) ?: continue
-                        val rightInner = projectGround((b + 11.5) % 360, 6.2, w, h) ?: continue
-                        val innerTip = projectGround(b, 8.1, w, h) ?: continue
+                        val center = projectGround(b, 8.2, w, h) ?: continue
+                        val tip = projectGround(b, 9.7, w, h) ?: continue
+                        val back = projectGround(b, 6.7, w, h) ?: continue
+                        val left = projectGround((b - 11.5 + 360) % 360, 8.2, w, h) ?: continue
+                        val right = projectGround((b + 11.5) % 360, 8.2, w, h) ?: continue
 
-                        // Skip chevrons that project above the top bar or completely off-screen.
-                        if (tip.y < h * 0.22f || tip.y > h * 0.98f || tip.x < -60f || tip.x > w + 60f) continue
+                        // Skip markers projecting above the top bar or off-screen.
+                        if (center.y < h * 0.24f || center.y > h * 0.96f || center.x < -64f || center.x > w + 64f) continue
 
-                        val chevron = Path().apply {
-                            moveTo(tip.x, tip.y)
-                            lineTo(rightOuter.x, rightOuter.y)
-                            lineTo(rightInner.x, rightInner.y)
-                            lineTo(innerTip.x, innerTip.y)
-                            lineTo(leftInner.x, leftInner.y)
-                            lineTo(leftOuter.x, leftOuter.y)
-                            close()
-                        }
-                        // Soft ground shadow for contrast on bright concrete/asphalt.
-                        drawPath(
-                            path = chevron,
-                            color = Color.Black.copy(alpha = 0.42f),
-                            style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        // Perspective-foreshortened frosted ground disc (Vela Maps style)
+                        val rx = (hypot((right.x - left.x).toDouble(), (right.y - left.y).toDouble()).toFloat() * 0.56f)
+                            .coerceIn(22.dp.toPx(), 54.dp.toPx())
+                        val ry = (hypot((tip.x - back.x).toDouble(), (tip.y - back.y).toDouble()).toFloat() * 0.54f)
+                            .coerceIn(rx * 0.34f, rx * 0.72f)
+                        val discTopLeft = Offset(center.x - rx, center.y - ry)
+                        val discSize = Size(rx * 2f, ry * 2f)
+
+                        // Soft ambient drop shadow beneath the floating disc
+                        drawOval(
+                            color = Color.Black.copy(alpha = 0.34f),
+                            topLeft = Offset(discTopLeft.x, discTopLeft.y + 4.dp.toPx()),
+                            size = discSize,
                         )
-                        drawPath(path = chevron, color = Color.White.copy(alpha = 0.92f))
+                        // Frosted translucent surface fill
+                        drawOval(
+                            brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                                0f to Color.White.copy(alpha = 0.88f),
+                                0.72f to accentContainerCol.copy(alpha = 0.78f),
+                                1f to accentCol.copy(alpha = 0.42f),
+                                center = center,
+                                radius = rx.coerceAtLeast(1f),
+                            ),
+                            topLeft = discTopLeft,
+                            size = discSize,
+                        )
+                        // Crisp glowing M3 accent rim
+                        drawOval(
+                            color = Color.White.copy(alpha = 0.92f),
+                            topLeft = discTopLeft,
+                            size = discSize,
+                            style = Stroke(width = 2.dp.toPx()),
+                        )
+
+                        // Forward-pointing crisp double chevron projected onto the ground plane
+                        val fwdTip = projectGround(b, 9.15, w, h) ?: tip
+                        val fwdL = projectGround((b - 6.8 + 360) % 360, 8.05, w, h) ?: left
+                        val fwdR = projectGround((b + 6.8) % 360, 8.05, w, h) ?: right
+                        val rearTip = projectGround(b, 8.35, w, h) ?: center
+                        val rearL = projectGround((b - 5.8 + 360) % 360, 7.35, w, h) ?: left
+                        val rearR = projectGround((b + 5.8) % 360, 7.35, w, h) ?: right
+
+                        val primaryChevron = Path().apply {
+                            moveTo(fwdL.x, fwdL.y)
+                            lineTo(fwdTip.x, fwdTip.y)
+                            lineTo(fwdR.x, fwdR.y)
+                        }
+                        val trailingChevron = Path().apply {
+                            moveTo(rearL.x, rearL.y)
+                            lineTo(rearTip.x, rearTip.y)
+                            lineTo(rearR.x, rearR.y)
+                        }
                         drawPath(
-                            path = chevron,
-                            color = Color(0xFF1A73E8).copy(alpha = 0.55f),
-                            style = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round),
+                            path = trailingChevron,
+                            color = accentCol.copy(alpha = 0.55f),
+                            style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        )
+                        drawPath(
+                            path = primaryChevron,
+                            color = accentCol.copy(alpha = 0.98f),
+                            style = Stroke(width = 3.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                         )
                     }
 
@@ -382,7 +423,7 @@ fun StreetViewScreen(model: AppModel, req: StreetViewRequest, mapHeight: android
                         val rx = (18.dp.toPx() + 26.dp.toPx() * t)
                         val ry = rx * 0.42f
                         drawOval(
-                            color = Color.White.copy(alpha = (1f - t) * 0.85f),
+                            color = accentCol.copy(alpha = (1f - t) * 0.90f),
                             topLeft = Offset(rip.x - rx, rip.y - ry),
                             size = Size(rx * 2f, ry * 2f),
                             style = Stroke(width = 3.dp.toPx()),

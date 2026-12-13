@@ -2,8 +2,11 @@
 
 package app.kite.ui
 
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 
 import kotlinx.coroutines.async
 
@@ -349,6 +352,87 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                                 model.recenterNav()
                             }
                         }, onSteps = { if (onTransitTrip != null) onTransitTrip() else showSteps = true })
+                    // Material 3 Quick Step Scrubber Pill when inspecting upcoming turns
+                    val previewed = model.navigatingStep
+                    if (turnPreview && previewed != null && isM3Expressive()) {
+                        val allTurns = remember(nav.route.id) {
+                            nav.route.maneuvers.filter { !it.silent && it.type != ManeuverType.DEPART }
+                        }
+                        val idx = allTurns.indexOf(previewed)
+                        if (idx >= 0) {
+                            val haptic = LocalHapticFeedback.current
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            if (idx > 0) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val prev = allTurns[idx - 1]
+                                                requestedTurn = prev
+                                                model.previewNavTurn(prev)
+                                            }
+                                        },
+                                        enabled = idx > 0,
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, kt("Previous step", "Předchozí krok"), modifier = Modifier.size(20.dp))
+                                    }
+                                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            "${idx + 1} / ${allTurns.size} · ${previewed.road?.takeIf { it.isNotBlank() } ?: SpokenText.forScreen(previewed.instruction)}",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = primaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (idx < allTurns.lastIndex) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val next = allTurns[idx + 1]
+                                                requestedTurn = next
+                                                model.previewNavTurn(next)
+                                            }
+                                        },
+                                        enabled = idx < allTurns.lastIndex,
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, kt("Next step", "Další krok"), modifier = Modifier.size(20.dp))
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            requestedTurn = null
+                                            turnPreview = false
+                                            model.recenterNav()
+                                        },
+                                    ) {
+                                        Text(
+                                            kt("Resume", "Pokračovat"),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 // One warning at a time; the others wait in the pill under it.
                 when (mainAlert) {

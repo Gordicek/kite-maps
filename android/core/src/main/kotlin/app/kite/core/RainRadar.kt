@@ -11,6 +11,7 @@ object RainRadar {
 
     data class Frame(val timestamp: Long, val path: String, val forecastRun: Long? = null) {
         val forecast get() = forecastRun != null
+        val chmiImage get() = forecast || path.startsWith("chmi:")
         val template: String get() = "$tiles$path/$TILE_SIZE/{z}/{x}/{y}/2/1_1.png"
     }
 

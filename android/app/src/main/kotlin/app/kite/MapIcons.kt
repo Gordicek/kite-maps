@@ -746,6 +746,54 @@ object MapIcons {
         })
     }
 
+    /** Crisp Material 3 Expressive floating road-name pill for upcoming navigation turns (2x supersampled). */
+    fun nextRoadCallout(label: String, dark: Boolean, accentArgb: Int): Bitmap {
+        val text = label.trim().take(28)
+        val scale = 2f
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (dark) Color.WHITE else 0xFF0F172A.toInt()
+            textSize = 13.5f * scale
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val textW = textPaint.measureText(text)
+        val padH = 14f * scale
+        val w = (textW + padH * 2f).coerceIn(58f * scale, 220f * scale)
+        val h = 30f * scale
+        val shadowPad = 5f * scale
+        val bw = (w + shadowPad * 2f).toInt().coerceAtLeast(1)
+        val bh = (h + shadowPad * 2f).toInt().coerceAtLeast(1)
+        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp)
+        val rect = RectF(shadowPad, shadowPad, shadowPad + w, shadowPad + h)
+        val radius = h / 2f
+
+        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(if (dark) 120 else 64, 0, 0, 0)
+            maskFilter = android.graphics.BlurMaskFilter(3.5f * scale, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
+        cv.drawRoundRect(RectF(rect.left, rect.top + 1.5f * scale, rect.right, rect.bottom + 1.5f * scale), radius, radius, shadow)
+
+        val fillColor = if (dark) {
+            androidx.core.graphics.ColorUtils.blendARGB(0xFF1A1E26.toInt(), accentArgb, 0.24f)
+        } else {
+            androidx.core.graphics.ColorUtils.blendARGB(0xFFFFFFFF.toInt(), accentArgb, 0.10f)
+        }
+        cv.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor })
+
+        val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f * scale
+            color = accentArgb
+        }
+        cv.drawRoundRect(rect, radius, radius, rimPaint)
+
+        val fm = textPaint.fontMetrics
+        val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
+        cv.drawText(text, rect.centerX(), baseline, textPaint)
+        return bmp
+    }
+
     /** The head of the turn arrow drawn on the road in 6 sleek styles, pointing up. */
     fun turnHead(style: RouteArrowStyle = RouteArrowStyle.OUTLINED, accentHex: String? = null) = image(64f, 60f) { cv ->
         val edgeColor = Color.parseColor(style.resolvedEdge(accentHex))
@@ -1059,7 +1107,7 @@ object MapIcons {
         DriveMarker.MATERIAL3 -> material3Puck(dark, accentArgb)
         DriveMarker.SPORT_GT -> sportGtPuck(tilted)
         DriveMarker.SUV_EV -> suvEvPuck(tilted)
-        DriveMarker.ALFA_147, DriveMarker.VAN -> {
+        DriveMarker.VAN -> {
             val artwork = marker.top ?: return puck(dark)
             vehicleArt.getOrPut(artwork) {
                 val sprite = BitmapFactory.decodeResource(KiteApp.app.resources, artwork)

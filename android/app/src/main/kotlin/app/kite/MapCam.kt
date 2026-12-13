@@ -19,12 +19,13 @@ object MapCam {
     }
 
     internal fun placeDuration(distanceMeters: Double, zoomDelta: Double): Int =
-        if (distanceMeters >= 1_500.0) {
-            (860 + 95 * ln(1 + distanceMeters / 2_500.0) + 30 * abs(zoomDelta))
-                .roundToInt().coerceIn(860, 1280)
-        } else {
-            (420 + 45 * ln(1 + distanceMeters.coerceAtLeast(0.0) / 350) + 32 * abs(zoomDelta))
-                .roundToInt().coerceIn(420, 680)
+        when {
+            distanceMeters >= 12_000.0 -> (760 + 65 * ln(1 + distanceMeters / 8_000.0) + 22 * abs(zoomDelta))
+                .roundToInt().coerceIn(760, 1020)
+            distanceMeters >= 1_500.0 -> (540 + 55 * ln(1 + distanceMeters / 2_000.0) + 24 * abs(zoomDelta))
+                .roundToInt().coerceIn(540, 840)
+            else -> (360 + 38 * ln(1 + distanceMeters.coerceAtLeast(0.0) / 350.0) + 24 * abs(zoomDelta))
+                .roundToInt().coerceIn(360, 560)
         }
 
     private fun density() = KiteApp.app.resources.displayMetrics.density
@@ -44,9 +45,9 @@ object MapCam {
         val from = m.cameraPosition.target?.kite()
         val to = p.target?.kite()
         val distMeters = if (from != null && to != null) from.distanceTo(to) else Double.MAX_VALUE
-        // Use easeCamera for sheet/padding nudges and local hops so MapLibre doesn't run a hyperbolic
+        // Use easeCamera for sheet/padding nudges and city-range hops so MapLibre doesn't run a hyperbolic
         // flyTo zoom-out/zoom-in curve that thrashes vector tiles while a Compose card is sliding open.
-        if (padding != null || keepPadding || distMeters < 2_500.0) {
+        if (padding != null || keepPadding || distMeters < 8_000.0) {
             m.easeCamera(CameraUpdateFactory.newCameraPosition(p), ms)
         } else {
             m.animateCamera(CameraUpdateFactory.newCameraPosition(p), ms)

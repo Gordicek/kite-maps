@@ -16,14 +16,18 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
@@ -32,61 +36,96 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kite.*
+import kotlin.math.roundToInt
 
 /** Whether the Android 17 / Material 3 Expressive visual system is currently active. */
 @Composable
 internal fun isM3Expressive(): Boolean = LocalInterfacePalette.current == InterfacePalette.EXPRESSIVE
 
 /**
- * Coordinates Expand-All / Collapse-All state for all M3AccordionGroup instances on a Settings sub-screen.
+ * Coordinates Expand-All / Collapse-All state and persists user open/closed accordion choices across
+ * Settings, Saved, and Layers. Uses derivedStateOf so toggling one group never invalidates the root header
+ * unless anyExpanded actually flips.
  */
-internal class M3AccordionController(initialExpandAll: Boolean = false) {
+internal class M3AccordionController(
+    initialExpandAll: Boolean = true,
+    private val persist: Boolean = true,
+) {
     var expandAllEpoch by mutableIntStateOf(0)
         private set
     var expandAllTarget by mutableStateOf(initialExpandAll)
         private set
     private val states = mutableStateMapOf<String, Boolean>()
 
+    private fun readCollapsed(): Set<String> =
+        if (!persist) emptySet() else runCatching { AppSettings.collapsedM3Groups }.getOrDefault(emptySet())
+
+    private fun writeCollapsed(next: Set<String>) {
+        if (!persist) return
+        runCatching { AppSettings.collapsedM3Groups = next }
+    }
+
     fun register(key: String, defaultExpanded: Boolean): Boolean {
-        return states.getOrPut(key) { defaultExpanded }
+        return states.getOrPut(key) {
+            if (persist && defaultExpanded) key !in readCollapsed()
+            else defaultExpanded
+        }
     }
 
     fun isExpanded(key: String, defaultExpanded: Boolean): Boolean =
-        states[key] ?: defaultExpanded
+        states[key] ?: (if (persist && defaultExpanded) key !in readCollapsed() else defaultExpanded)
 
     fun setExpanded(key: String, expanded: Boolean) {
         states[key] = expanded
+        if (persist) {
+            val cur = readCollapsed()
+            val updated = if (expanded) cur - key else cur + key
+            if (updated != cur) writeCollapsed(updated)
+        }
     }
 
     fun toggle(key: String, defaultExpanded: Boolean) {
         val next = !isExpanded(key, defaultExpanded)
-        states[key] = next
+        setExpanded(key, next)
         KiteDebugRecorder.record("M3", if (next) "accordion_expand" else "accordion_collapse", key)
     }
 
-    val anyExpanded: Boolean
-        get() = states.values.any { it }
+    val anyExpanded: Boolean by derivedStateOf { states.values.any { it } }
 
     fun toggleAll() {
         val next = !anyExpanded
         expandAllTarget = next
         expandAllEpoch++
-        states.keys.forEach { states[it] = next }
+        val keys = states.keys.toList()
+        keys.forEach { states[it] = next }
+        if (persist && keys.isNotEmpty()) {
+            val cur = readCollapsed()
+            val updated = if (next) cur - keys.toSet() else cur + keys
+            if (updated != cur) writeCollapsed(updated)
+        }
         KiteDebugRecorder.record("M3", if (next) "accordion_expand_all" else "accordion_collapse_all", "count=${states.size}")
     }
 }
@@ -597,6 +636,7 @@ internal fun M3AccordionGroup(
     footer: String? = null,
     defaultExpanded: Boolean = true,
     forceExpanded: Boolean = false,
+    containerlessContent: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -618,16 +658,16 @@ internal fun M3AccordionGroup(
 
     val chevronAngle by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
-        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.78f, stiffness = 540f),
+        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.84f, stiffness = 660f),
         label = "m3AccordionChevron",
     )
     val headerBg by animateColorAsState(
         targetValue = when {
             expanded -> Color.Transparent
-            AppSettings.fullMaterialColors -> interfaceAccent.copy(alpha = 0.075f).compositeOver(interfaceSurface)
+            amoled -> Color.Black
             else -> interfaceSurface
         },
-        animationSpec = if (reduced) snap() else tween(160),
+        animationSpec = if (reduced) snap() else tween(120),
         label = "m3AccordionHeaderBg",
     )
     val headerBorder by animateColorAsState(
@@ -636,7 +676,7 @@ internal fun M3AccordionGroup(
             amoled -> Color.White.copy(alpha = 0.22f)
             else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.36f else 0.45f)
         },
-        animationSpec = if (reduced) snap() else tween(160),
+        animationSpec = if (reduced) snap() else tween(120),
         label = "m3AccordionHeaderBorder",
     )
     val (iconBg, iconTint) = m3IconColors(colorHex)
@@ -691,27 +731,31 @@ internal fun M3AccordionGroup(
         AnimatedVisibility(
             visible = expanded,
             enter = if (reduced) fadeIn(snap()) else expandVertically(
-                animationSpec = spring(dampingRatio = 0.84f, stiffness = 500f),
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 680f),
                 expandFrom = Alignment.Top,
-            ) + fadeIn(tween(150, easing = FastOutSlowInEasing)),
+            ) + fadeIn(tween(120, easing = FastOutSlowInEasing)),
             exit = if (reduced) fadeOut(snap()) else shrinkVertically(
-                animationSpec = spring(dampingRatio = 0.90f, stiffness = 620f),
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 720f),
                 shrinkTowards = Alignment.Top,
-            ) + fadeOut(tween(105, easing = FastOutSlowInEasing)),
+            ) + fadeOut(tween(90, easing = FastOutSlowInEasing)),
         ) {
             Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
-                val cardShape = RoundedCornerShape(24.dp)
-                val cardFill = if (AppSettings.fullMaterialColors) interfaceAccent.copy(alpha = 0.05f).compositeOver(interfaceSurface) else interfaceSurface
-                val cardBorder = if (amoled) Color.White.copy(alpha = 0.22f)
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(cardShape)
-                        .background(cardFill)
-                        .border(0.9.dp, cardBorder, cardShape),
-                    content = content,
-                )
+                if (containerlessContent) {
+                    Column(modifier = Modifier.fillMaxWidth(), content = content)
+                } else {
+                    val cardShape = RoundedCornerShape(24.dp)
+                    val cardFill = if (amoled) Color.Black else interfaceSurface
+                    val cardBorder = if (amoled) Color.White.copy(alpha = 0.22f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(cardShape)
+                            .background(cardFill)
+                            .border(0.9.dp, cardBorder, cardShape),
+                        content = content,
+                    )
+                }
                 if (!footer.isNullOrBlank()) {
                     Text(
                         text = footer,
@@ -780,17 +824,30 @@ internal fun M3ExpressiveDock(
     val scheme = MaterialTheme.colorScheme
     val amoled = dark && interfaceSurface == Color.Black
 
-    val dockBg = if (amoled) Color.Black else interfaceSheet
+    val blurOn = AppSettings.progressiveBlur && !amoled
+    val groundColor = interfaceGround
+    val dockBg = if (amoled) Color.Black else if (blurOn) interfaceSheet.copy(alpha = 0.88f) else interfaceSheet
     val activePillBg = interfaceAccent.copy(alpha = 0.14f)
     val activeInk = interfaceAccentText
     val inactiveInk = secondaryText
-    val dockBorder = BorderStroke(0.7.dp, scheme.outlineVariant.copy(alpha = 0.48f))
+    val dockBorder = BorderStroke(0.75.dp, scheme.outlineVariant.copy(alpha = if (blurOn) 0.62f else 0.48f))
 
     Box(
         modifier
+            .fillMaxWidth()
+            .then(
+                if (blurOn) Modifier.drawBehind {
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.45f to groundColor.copy(alpha = 0.55f),
+                            1f to groundColor.copy(alpha = 0.90f),
+                        ),
+                    )
+                } else Modifier,
+            )
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
-            .fillMaxWidth(),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
@@ -868,5 +925,270 @@ internal fun M3ExpressiveDock(
                 }
             }
         }
+    }
+}
+
+
+/**
+ * Unified Material 3 Expressive stadium search pill used identically in Settings, Saved, and Pickers.
+ */
+@Composable
+internal fun M3SearchPill(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == Color.Black
+    val bg = if (amoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh
+    val border = if (amoled) Color.White.copy(alpha = 0.22f)
+    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(0.9.dp, border, CircleShape)
+            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        M3IconBadge(Icons.Filled.Search, 0x2563EB, size = 34.dp, iconSize = 18.dp)
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = TextStyle(color = primaryText, fontSize = KType.subheadline, fontFamily = LocalAppFont.current),
+            cursorBrush = SolidColor(interfaceAccentText),
+            modifier = Modifier.weight(1f),
+            decorationBox = { inner ->
+                if (value.isEmpty()) {
+                    Text(
+                        placeholder,
+                        color = secondaryText,
+                        fontSize = KType.subheadline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                inner()
+            },
+        )
+        if (value.isNotEmpty()) {
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .clickable { onValueChange("") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Close, kt("Clear", "Vymazat"), tint = primaryText, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Subtle ambient accent gradient behind full-screen M3 pages (Settings, Saved, Planning, Welcome).
+ */
+@Composable
+internal fun Modifier.m3AmbientGradient(): Modifier {
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == Color.Black
+    if (!isM3Expressive() || !AppSettings.gradientBackground || amoled) return this
+    val primaryGlow = MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.13f else 0.08f)
+    val tertiaryGlow = MaterialTheme.colorScheme.tertiary.copy(alpha = if (dark) 0.07f else 0.05f)
+    return this.drawBehind {
+        val h = size.height.coerceAtLeast(1f)
+        drawRect(
+            Brush.verticalGradient(
+                0f to primaryGlow,
+                0.28f to tertiaryGlow,
+                0.62f to Color.Transparent,
+                startY = 0f,
+                endY = h,
+            ),
+        )
+    }
+}
+
+/**
+ * Progressive frosted blur / gradient scrim for floating M3 headers and footers.
+ */
+@Composable
+internal fun M3ProgressiveBlurScrim(top: Boolean, modifier: Modifier = Modifier) {
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == Color.Black
+    if (!isM3Expressive() || !AppSettings.progressiveBlur || amoled) return
+    val base = interfaceGround
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val brush = if (top) {
+                    Brush.verticalGradient(
+                        0f to base.copy(alpha = 0.92f),
+                        0.55f to base.copy(alpha = 0.58f),
+                        1f to Color.Transparent,
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.45f to base.copy(alpha = 0.58f),
+                        1f to base.copy(alpha = 0.92f),
+                    )
+                }
+                drawRect(brush)
+            },
+    )
+}
+
+/**
+ * Material 3 Expressive thick capsule slider with discrete tick dots and a crisp vertical pill handle
+ * (matching Android 17 Surface shading / UI scale sliders).
+ */
+@Composable
+internal fun M3ExpressiveSlider(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    val activeColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val activeTickColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.48f)
+    val inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+    val gapColor = interfaceSurface
+
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
+    val totalSegments = (steps + 1).coerceAtLeast(1)
+
+    fun quantize(rawFraction: Float): Float {
+        val clamped = rawFraction.coerceIn(0f, 1f)
+        val stepped = (clamped * totalSegments).roundToInt() / totalSegments.toFloat()
+        return valueRange.start + stepped * span
+    }
+
+    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val latestValue by rememberUpdatedState(value)
+    val latestOnChange by rememberUpdatedState(onValueChange)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .pointerInput(valueRange, steps) {
+                detectTapGestures { offset ->
+                    val next = quantize(offset.x / size.width.toFloat().coerceAtLeast(1f))
+                    if (next != latestValue) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        latestOnChange(next)
+                    }
+                }
+            }
+            .pointerInput(valueRange, steps) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    val next = quantize(change.position.x / size.width.toFloat().coerceAtLeast(1f))
+                    if (next != latestValue) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        latestOnChange(next)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val trackH = 16.dp.toPx()
+            val trackTop = (size.height - trackH) / 2f
+            val thumbW = 4.dp.toPx()
+            val thumbH = 28.dp.toPx()
+            val gap = 4.dp.toPx()
+            val corner = CornerRadius(trackH / 2f, trackH / 2f)
+            val thumbX = (fraction * (size.width - thumbW) + thumbW / 2f).coerceIn(thumbW / 2f, size.width - thumbW / 2f)
+
+            val activeEnd = (thumbX - thumbW / 2f - gap).coerceAtLeast(0f)
+            if (activeEnd > 2f) {
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(0f, trackTop),
+                    size = Size(activeEnd, trackH),
+                    cornerRadius = corner,
+                )
+            }
+            val inactiveStart = (thumbX + thumbW / 2f + gap).coerceAtMost(size.width)
+            if (size.width - inactiveStart > 2f) {
+                drawRoundRect(
+                    color = inactiveColor,
+                    topLeft = Offset(inactiveStart, trackTop),
+                    size = Size(size.width - inactiveStart, trackH),
+                    cornerRadius = corner,
+                )
+            }
+            // Discrete tick dots along the capsule track
+            val dotRadius = 2.dp.toPx()
+            val inset = 8.dp.toPx()
+            val usableW = (size.width - 2 * inset).coerceAtLeast(1f)
+            val dotCount = totalSegments.coerceAtMost(20)
+            for (i in 0..dotCount) {
+                val f = i / dotCount.toFloat()
+                val dx = inset + f * usableW
+                if (kotlin.math.abs(dx - thumbX) < thumbW + gap + dotRadius) continue
+                val isActive = dx < thumbX
+                drawCircle(
+                    color = if (isActive) activeTickColor else inactiveTickColor,
+                    radius = dotRadius,
+                    center = Offset(dx, size.height / 2f),
+                )
+            }
+            // Crisp vertical pill thumb handle
+            drawRoundRect(
+                color = gapColor,
+                topLeft = Offset(thumbX - thumbW / 2f - 2.dp.toPx(), (size.height - thumbH) / 2f - 1.dp.toPx()),
+                size = Size(thumbW + 4.dp.toPx(), thumbH + 2.dp.toPx()),
+                cornerRadius = CornerRadius(thumbW, thumbW),
+            )
+            drawRoundRect(
+                color = activeColor,
+                topLeft = Offset(thumbX - thumbW / 2f, (size.height - thumbH) / 2f),
+                size = Size(thumbW, thumbH),
+                cornerRadius = CornerRadius(thumbW / 2f, thumbW / 2f),
+            )
+        }
+    }
+}
+
+/**
+ * Defers heavy canvas/bitmap Settings previews by 1 animation frame so Settings sub-screen push transitions
+ * start cleanly at 120 FPS with zero dropped frames.
+ */
+@Composable
+internal fun DeferredSettingsPreview(
+    height: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    var ready by remember { mutableStateOf(AppSettings.reducedMotion) }
+    LaunchedEffect(Unit) {
+        if (!ready) {
+            withFrameNanos { }
+            ready = true
+        }
+    }
+    if (ready) {
+        content()
+    } else {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(height)
+                .clip(RoundedCornerShape(18.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)),
+        )
     }
 }

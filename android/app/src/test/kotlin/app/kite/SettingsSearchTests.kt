@@ -69,7 +69,7 @@ class SettingsSearchTests {
     }
 
     @Test fun release0919DesignOptionsAreAvailable() {
-        assertEquals(6, DriveMarker.entries.size)
+        assertEquals(5, DriveMarker.entries.size)
         assertTrue(DriveMarker.MATERIAL3 in DriveMarker.entries)
         assertTrue(DriveMarker.SPORT_GT in DriveMarker.entries)
         assertTrue(DriveMarker.SUV_EV in DriveMarker.entries)
@@ -116,6 +116,14 @@ class SettingsSearchTests {
         assertEquals(6, AppSettings.effectiveDrivingAheadCityKm(6))
         assertEquals(30, AppSettings.effectiveDrivingAheadHighwayKm(30))
         assertEquals(30_000.0, AppSettings.effectiveDrivingAheadFetchMeters(6, 30), 0.1)
+    }
+
+    @Test fun m3PaletteVariantsAndFontsSubpageAreWired() {
+        assertEquals(5, M3PaletteVariant.entries.size)
+        assertTrue(searchSettings("surface shading").any { it.screen == SettingsScreen.APPEARANCE })
+        assertTrue(searchSettings("ui scale").any { it.screen == SettingsScreen.APPEARANCE })
+        assertTrue(searchSettings("font").any { it.screen == SettingsScreen.FONTS })
+        assertTrue(searchSettings("station photos").any { it.screen == SettingsScreen.TRANSIT })
     }
 
     @Test fun interfacePalettesSupportClassicGlossyAndExpressive() {

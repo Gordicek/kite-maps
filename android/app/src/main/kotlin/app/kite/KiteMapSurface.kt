@@ -78,8 +78,12 @@ class KiteMapSurface(
         val look = requestedLook ?: return@Runnable
         if (destroyed || standard != null) return@Runnable
         try {
+            val landBg = runCatching { android.graphics.Color.parseColor(look.palette[MapColor.LAND]) }
+                .getOrDefault(if (look.dark) 0xFF141820.toInt() else 0xFFF2F3F5.toInt())
+            setBackgroundColor(landBg)
             scenery.setLook(look)
             standard = scenery.attach(context, token, targetFps).also { map ->
+                map.setBackgroundColor(landBg)
                 map.visibility = INVISIBLE
                 addView(map, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             }
@@ -146,8 +150,8 @@ class KiteMapSurface(
             removeCallbacks(startStandard)
             removeStandard()
             activeToken = token
-            // Let the fallback attach and initialize model.map before the Standard renderer attaches.
-            if (token != null) postDelayed(startStandard, 120)
+            // Start Standard renderer on the next UI frame so MapLibre initializes without a 120ms blank delay.
+            if (token != null) post(startStandard)
         }
         standardReady = ready
         applyRenderer()

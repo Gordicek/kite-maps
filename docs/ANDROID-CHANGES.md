@@ -1,6 +1,19 @@
 # What changed in Kite Driving for Android
 
-Kite Driving started from Kite Maps 0.7.16 and incorporated the relevant Android changes from 0.7.17. This list describes features added or substantially reworked in the Android fork. Existing Kite and Vela features are credited in the [README](../README.md#credits-and-data-sources).
+## v1.16.0 — Official Public Release
+
+- **Material 3 Expressive Appearance Engine:** Full Palette Studio with 5 palette variants (`Tonal spot`, `Neutral`, `Vibrant`, `Expressive`, `Monochrome`), dynamic wallpaper or tri-color seed swatches + custom color picker, live `Preview · Material You` cards & 6-step surface ramp, `Surface shading` and `UI scale` sliders, `Gradient background`, `Progressive blur`, dedicated `Fonts` sub-page, and unified `M3SearchPill` across Settings & Saved.
+- **Settings, Saved & Layers Polish & Speed:** Persistent accordion open/close state across Settings, Saved & Layers; remembered scroll position per Saved folder; occluded map render guards; unified Quick Places (`Home`/`Work`/Shortcuts) surface styling; M3 `ModalBottomSheet`s for Saved `+` menu, list editor, icon editor, and `MapColorPicker` (with custom hex folder pins on the map).
+- **MapLibre & Mapbox Parity & Smoothness:** Deterministic MapLibre clicked-POI icon & label hiding (matching Mapbox); restored smooth search cluster split/merge animations on both MapLibre & Mapbox; smoother city-range zoom-to-place camera ease; eliminated Mapbox cold-boot black screen & `SurfaceView` swap blink; Vela-style 3D frosted ground discs & double-chevron arrows in 360° Street View.
+- **M3 Navigation Road Bloom & Quick Steps:** Soft glowing road bloom and 2x supersampled Material 3 floating road-name callout pills on upcoming turns in **both MapLibre and Mapbox**, faster 210 ms step preview, and a floating M3 Quick Step Scrubber Pill.
+- **Unified ČHMÚ Weather Radar & Dynamic HUD:** Single seamless ČHMÚ provider for both observed (past) and COTREC forecast (future) precipitation in Central Europe with one unified meteorological color ramp (zero provider switch), RainViewer fallback outside Central Europe, and dynamic radar HUD placement below active route/navigation/cruise cards.
+- **Publit-Inspired Public Transport:** Wikimedia Commons geotagged station & entrance photo carousel (strict CC0/PD/CC-BY/CC-BY-SA license filter + attribution), OSM station exits/underpasses/lifts, platform filter pills, front/middle/back boarding car hints, fixed M3 icon badges in live vehicle/stop tap sheets, and M3 bottom sheets for route options & routing engine selection.
+- **Mapy.cz-Inspired Outdoor & Quick Trail Planner:** White-cased KČT hiking trails & magenta dashed cycling routes, Wikimedia Commons photos on outdoor landmarks (peaks, viewpoints, towers, shelters), and a deterministic zero-AI Quick Trail Planner by target km and nearby peaks/viewpoints.
+- **Clean Public Release:** Removed personal test vehicle presets (`Alfa 147`), defaulted diagnostics capture off, redesigned Welcome screen in M3 Expressive, and rewrote About & README with full credits.
+
+---
+
+Kite Driving started from Kite Maps 0.7.16 and incorporated the relevant Android changes from 0.7.17. This list describes features added or substantially reworked in the Android fork. Existing Kite and Vela features are credited in the [README](../README.md#credits-and-shoutouts).
 
 ## Basemap, terrain and appearance
 

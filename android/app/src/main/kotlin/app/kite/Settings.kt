@@ -201,10 +201,19 @@ enum class RouteArrowStyle(val label: String, val sprite: String, val fill: Stri
 enum class DriveMarker(val label: String, val sprite: String, val top: Int? = null, val tilted: Int? = null) {
     ARROW("Arrow", "puck"),
     MATERIAL3("Material 3", "puck-m3"),
-    ALFA_147("Alfa 147", "puck-alfa", R.drawable.drive_alfa_147, R.drawable.drive_alfa_147_tilt),
     VAN("Van", "puck-van", R.drawable.drive_van, R.drawable.drive_van_tilt),
     SPORT_GT("Sport GT", "puck-gt"),
     SUV_EV("SUV", "puck-suv"),
+}
+
+enum class M3PaletteVariant(val en: String, val cs: String) {
+    TONAL_SPOT("Tonal spot", "Tónová"),
+    NEUTRAL("Neutral", "Neutrální"),
+    VIBRANT("Vibrant", "Živá"),
+    EXPRESSIVE("Expressive", "Výrazná"),
+    MONOCHROME("Monochrome", "Monochromatická");
+
+    val label: String get() = kt(en, cs)
 }
 
 enum class NavigationPlaceSource(val label: String) {
@@ -407,7 +416,11 @@ object AppSettings {
         RoadStripPosition.entries.firstOrNull { it.name == p.getString("roadStripPosition", null) } ?: RoadStripPosition.BOTTOM
     }, { e, v -> e.putString("roadStripPosition", v.name) })
     var driveMarker by Pref("driveMarker", { p ->
-        DriveMarker.entries.firstOrNull { it.name == p.getString("driveMarker", null) } ?: DriveMarker.ARROW
+        val raw = p.getString("driveMarker", null)
+        DriveMarker.entries.firstOrNull { it.name == raw }
+            ?: if (raw == "ALFA_147" && interfacePalette == InterfacePalette.EXPRESSIVE) DriveMarker.MATERIAL3
+            else if (interfacePalette == InterfacePalette.EXPRESSIVE && raw != null) DriveMarker.MATERIAL3
+            else DriveMarker.ARROW
     }, { e, v -> e.putString("driveMarker", v.name) })
     var swapNavigationSides by bool("swapMapSides")
     var categoryMenu by bool("categoryMenu")
@@ -459,7 +472,7 @@ object AppSettings {
     var advancedLayersSheet by bool("advancedLayersSheet", false)
     var layersGridView by bool("layersGridViewDefault", true)
     var showPlanningTab by bool("showPlanningTab", false)
-    var debugCaptureEnabled by bool("debugCaptureEnabled", true)
+    var debugCaptureEnabled by bool("debugCaptureEnabled", false)
     var expandSettingsGroups by bool("expandSettingsGroups", true)
     var showQuickDebug by bool("showQuickDebug", false)
     var matchGuidanceControls by bool("matchGuidanceControls", false)
@@ -523,6 +536,17 @@ object AppSettings {
     var mapUiAccent by mapColor("mapUiAccent")
     var mapUiDayPanel by mapColor("mapUiDayPanel")
     var mapUiNightPanel by mapColor("mapUiNightPanel")
+    var m3PaletteVariant by Pref("m3PaletteVariant",
+        { p -> M3PaletteVariant.entries.firstOrNull { it.name == p.getString("m3PaletteVariant", null) } ?: M3PaletteVariant.TONAL_SPOT },
+        { e, v -> e.putString("m3PaletteVariant", v.name) })
+    var surfaceShadingPercent by int("surfaceShadingPercent", 24)
+    var uiScalePercent by int("uiScalePercent", 100)
+    var gradientBackground by bool("gradientBackground", true)
+    var progressiveBlur by bool("progressiveBlur", true)
+    var stationPhotos by bool("stationPhotos", true)
+    var collapsedM3Groups by Pref<Set<String>>("collapsedM3Groups",
+        { p -> p.getStringSet("collapsedM3Groups", emptySet())?.toSet().orEmpty() },
+        { e, v -> e.putStringSet("collapsedM3Groups", v) })
     var standardMap by bool("standardMap", true)
     private fun palette(key: String) = Pref(key,
         { MapPalette.decode(it.getString(key, null)) },
@@ -580,6 +604,11 @@ object AppSettings {
         theme = ThemeMode.DARK
         amoledDark = false
         fullMaterialColors = false
+        m3PaletteVariant = M3PaletteVariant.TONAL_SPOT
+        surfaceShadingPercent = 24
+        uiScalePercent = 100
+        gradientBackground = true
+        progressiveBlur = true
         appFont = AppFont.ROUNDED
         settingsIconColors = SettingsIconColors.AUTOMATIC
         mapControlIconPack = MapControlIconPack.CLASSIC

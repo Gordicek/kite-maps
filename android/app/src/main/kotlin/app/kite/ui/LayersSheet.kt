@@ -47,6 +47,8 @@ import app.kite.*
 import app.kite.core.Waze
 import app.kite.core.WazeAlert
 
+private val persistentLayersAccordion = M3AccordionController(initialExpandAll = true, persist = true)
+
 @Composable
 fun LayersSheet(
     sections: androidx.compose.foundation.lazy.LazyListState,
@@ -101,7 +103,7 @@ fun LayersSheet(
         }
     }
     val expressive = isM3Expressive()
-    val layersAccordion = remember { M3AccordionController(initialExpandAll = true) }
+    val layersAccordion = persistentLayersAccordion
     CompositionLocalProvider(LocalM3AccordionController provides layersAccordion) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height = maxHeight

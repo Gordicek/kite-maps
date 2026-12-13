@@ -42,6 +42,7 @@ internal enum class SettingsScreen(val en: String, val cs: String) {
     CAMERAS("Cameras & road strip", "Radary, kamery a lišta"),
     ROAD_AHEAD("Road ahead strip", "Lišta před vámi"),
     APPEARANCE("App appearance", "Vzhled aplikace"),
+    FONTS("Font in use", "Použité písmo"),
     PLACES("Search & my places", "Vyhledávání a moje místa"),
     PLACE_CARD_STUDIO("Place card studio", "Editor karty místa"),
     PRE_ROUTE_STUDIO("Pre-route card studio", "Studio karty před trasou"),
@@ -188,6 +189,7 @@ private fun menuEntryFor(screen: SettingsScreen): MenuEntry = menuByScreen[scree
     SettingsScreen.PRE_ROUTE_STUDIO -> MenuEntry(screen, screen.en, screen.cs, "Pre-route card styles, metrics & live preview", "Styly karty před trasou, údaje a živý náhled", Icons.Filled.ViewAgenda, 0x16A34A)
     SettingsScreen.INTEGRATIONS -> MenuEntry(screen, screen.en, screen.cs, "Google Maps links and Quick Search Launcher", "Odkazy Google Map a Quick Search Launcher", Icons.Filled.Link, 0x2563EB)
     SettingsScreen.DIAGNOSTICS -> MenuEntry(screen, screen.en, screen.cs, "Diagnostics & service checks", "Diagnostika a kontrola služeb", Icons.Filled.BugReport, 0x64748B)
+    SettingsScreen.FONTS -> MenuEntry(screen, screen.en, screen.cs, "Choose app typography", "Výběr písma aplikace", Icons.Filled.FontDownload, 0x0F766E)
     SettingsScreen.DRIVING -> menuByScreen.getValue(SettingsScreen.NAVIGATION)
     else -> MenuEntry(screen, screen.en, screen.cs, screen.en, screen.cs, Icons.Filled.Settings, 0x526780)
 }
@@ -213,7 +215,13 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.MENU, "Simple mode", "Jednoduchý režim", "simple advanced pokročilý režim rozhraní nastavení"),
     SettingMatch(SettingsScreen.ASSISTANT, "AI assistant", "AI asistent", "umělá inteligence Gemini OpenRouter Ollama API klíč smart search hlas"),
     SettingMatch(SettingsScreen.CONTENT, "Horizon Peaks", "Vrcholy na obzoru", "kopce hory obzor horizon peaks turistika hiking", "Horizon Peaks"),
-    SettingMatch(SettingsScreen.APPEARANCE, "App font", "Písmo aplikace", "font písmo typografie nunito serif mono sans", "App font"),
+    SettingMatch(SettingsScreen.FONTS, "App font", "Písmo aplikace", "font písmo typografie nunito serif mono sans", "App font"),
+    SettingMatch(SettingsScreen.APPEARANCE, "Palette", "Barevná paleta", "tonal spot neutral vibrant expressive monochrome barvy material you", "Palette"),
+    SettingMatch(SettingsScreen.APPEARANCE, "Surface shading", "Tónování ploch", "surface shading odstín plochy karty tmavost", "Surface shading"),
+    SettingMatch(SettingsScreen.APPEARANCE, "UI scale", "Měřítko rozhraní", "scale velikost rozhraní zoom text", "UI scale"),
+    SettingMatch(SettingsScreen.APPEARANCE, "Gradient background", "Barevný přechod pozadí", "gradient pozadí akcent", "Gradient background"),
+    SettingMatch(SettingsScreen.APPEARANCE, "Progressive blur", "Progresivní rozostření", "blur frosted glass sklo rozostření", "Progressive blur"),
+    SettingMatch(SettingsScreen.TRANSIT, "Station photos", "Fotky zastávek", "wikimedia commons foto stanice podchod vstup publit", "Station photos"),
     SettingMatch(SettingsScreen.MAP, "Detailed layers sheet", "Podrobný panel vrstev", "vrstvy layers jednoduchý složitý náhled", "Detailed layers sheet"),
     SettingMatch(SettingsScreen.CAMERAS, "Show speed cameras during guidance", "Radary při navigaci", "radar radary speedcam kamery měření"),
     SettingMatch(SettingsScreen.CAMERAS, "Speed cameras only while navigating", "Radary jen při navigaci", "radar navigace waze skrýt"),
@@ -246,7 +254,7 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.NAVIGATION, "Places while navigating", "Místa během navigace", "poi značky"),
     SettingMatch(SettingsScreen.GUIDANCE_STYLE, "Guidance & arrow style", "Vzhled navigační karty a šipek", "náhled instrukce karta výrazná kompaktní vela pruhy šipka", "Guidance card style"),
     SettingMatch(SettingsScreen.GUIDANCE_STYLE, "Arrow style", "Styl navigační šipky", "arrow styl odbočka chevron trasa", "Arrow style"),
-    SettingMatch(SettingsScreen.GUIDANCE_STYLE, "Vehicle marker", "Ikona vozidla", "auto šipka dodávka alfa marker"),
+    SettingMatch(SettingsScreen.GUIDANCE_STYLE, "Vehicle marker", "Ikona vozidla", "auto šipka dodávka suv marker"),
     SettingMatch(SettingsScreen.MAP, "Show FPS", "Zobrazovat FPS", "plynulost frametime lag zasekává snímky"),
     SettingMatch(SettingsScreen.MAP, "Map frame rate", "Snímková frekvence mapy", "fps hz 120 90 60 plynulost baterie refresh rate", "Map frame rate"),
     SettingMatch(SettingsScreen.MAP, "Efficient rendering", "Úsporné vykreslování", "výkon performance lag lehké sekání"),
@@ -392,47 +400,44 @@ internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
     val simple = AppSettings.simpleMode
     val expressive = isM3Expressive()
     val matches = remember(query, simple) { searchSettings(query, simple) }
-    val dark = LocalDark.current
-    val searchBg = if (expressive) {
-        if (dark && interfaceSurface == Color.Black) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh
-    } else interfaceSurface
-    val searchBorder = if (expressive) {
-        if (dark && interfaceSurface == Color.Black) Color.White.copy(alpha = 0.22f)
-        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.40f else 0.55f)
-    } else Color.Transparent
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(searchBg)
-            .then(
-                if (expressive) Modifier.border(0.9.dp, searchBorder, androidx.compose.foundation.shape.CircleShape)
-                else Modifier
-            ),
-    ) {
-        TextField(
+    if (expressive) {
+        M3SearchPill(
             value = query,
             onValueChange = { query = it },
-            singleLine = true,
-            shape = androidx.compose.foundation.shape.CircleShape,
-            placeholder = { Text(kt("Search settings", "Hledat v nastavení"), color = secondaryText, fontSize = KType.subheadline) },
-            leadingIcon = { Icon(Icons.Filled.Search, null, tint = secondaryText) },
-            trailingIcon = if (query.isNotEmpty()) ({ IconButton({ query = "" }) {
-                Icon(Icons.Filled.Close, kt("Clear search", "Vymazat hledání"), tint = secondaryText)
-            } }) else null,
-            textStyle = androidx.compose.ui.text.TextStyle(fontSize = KType.subheadline),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                disabledIndicatorColor = Color.Transparent,
-                focusedTextColor = primaryText,
-                unfocusedTextColor = primaryText,
-                cursorColor = interfaceAccentText,
-            ),
-            modifier = Modifier.fillMaxWidth(),
+            placeholder = kt("Search settings", "Hledat v nastavení"),
         )
+    } else {
+        val searchBg = interfaceSurface
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(searchBg),
+        ) {
+            TextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                shape = androidx.compose.foundation.shape.CircleShape,
+                placeholder = { Text(kt("Search settings", "Hledat v nastavení"), color = secondaryText, fontSize = KType.subheadline) },
+                leadingIcon = { Icon(Icons.Filled.Search, null, tint = secondaryText) },
+                trailingIcon = if (query.isNotEmpty()) ({ IconButton({ query = "" }) {
+                    Icon(Icons.Filled.Close, kt("Clear search", "Vymazat hledání"), tint = secondaryText)
+                } }) else null,
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = KType.subheadline),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                    focusedTextColor = primaryText,
+                    unfocusedTextColor = primaryText,
+                    cursorColor = interfaceAccentText,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
     if (hasQuery) {
         if (expressive) {

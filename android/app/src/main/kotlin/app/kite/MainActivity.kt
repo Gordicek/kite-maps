@@ -794,6 +794,24 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             onRelease = { it.dispose() },
             update = { it.show(usableStandardToken, standardReady, look, frameRate, cruise, mapOccluded) },
         )
+        // Smooth 220ms startup crossfade veil matching map land color so Mapbox SurfaceView never flashes black on cold boot.
+        var startupVeilTimedOut by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(650L)
+            startupVeilTimedOut = true
+        }
+        val showStartupVeil = usableStandardToken != null && !standardReady && !startupVeilTimedOut
+        val startupVeilColor = remember(chosenMapPalette, dark) {
+            runCatching { Color(android.graphics.Color.parseColor(chosenMapPalette[MapColor.LAND])) }
+                .getOrElse { if (dark) Color(0xFF141820) else Color(0xFFF2F3F5) }
+        }
+        AnimatedVisibility(
+            visible = showStartupVeil,
+            exit = fadeOut(tween(if (reducedMotion) 0 else 220, easing = FastOutSlowInEasing)),
+            modifier = Modifier.align(Alignment.BottomCenter).height(mapPane).fillMaxWidth(),
+        ) {
+            Box(Modifier.fillMaxSize().background(startupVeilColor))
+        }
         val mapShade = animateFloatAsState(
             if (tunnelMap && (satellite || !standardReady && showingMapbox)) 0.48f else 0f,
             tween(if (s.reducedMotion) 0 else 170), label = "Tunnel map shading",
@@ -952,15 +970,8 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             exit = fadeOut(tween(110)),
         ) { DebugCaptureHud(model) }
 
-        AnimatedVisibility(
-            visible = showMapHud && model.mapNavigator == null && s.rainRadar && model.profileRoute == null && model.stopSearch == null &&
-                (model.isGuiding || model.cruise != null || model.directions?.let { model.detent != SheetDetent.FULL } == true),
-            modifier = Modifier.align(Alignment.TopStart)
-                .padding(start = 16.dp, end = 68.dp, top = if (model.isGuiding || model.directions != null) 216.dp else 132.dp),
-            enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.94f),
-            exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(130)) + scaleOut(tween(130), targetScale = 0.94f),
-        ) {
-            RadarCaption(Modifier, overview = (model::showRadarOverview).takeUnless { model.isGuiding })
+        LaunchedEffect(s.rainRadar) {
+            if (s.rainRadar) RadarState.forecastRequested = true
         }
 
         val activeReplay = if (showMapHud) model.routeReplay else null

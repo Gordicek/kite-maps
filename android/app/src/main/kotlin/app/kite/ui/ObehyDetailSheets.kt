@@ -788,26 +788,42 @@ private fun tripTarget(row: ObehyRecord, date: String, label: String) =
 @Composable
 internal fun TransitTapSheet(stop: Place, vehicle: ObehyVehicle, dismiss: () -> Unit,
                              onStop: () -> Unit, onVehicle: () -> Unit) {
+    val expressive = isM3Expressive()
     ModalBottomSheet(onDismissRequest = dismiss, containerColor = interfaceSheet,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp).padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(kt("On the map", "Na mapě"), color = primaryText, fontSize = KType.headline,
-                fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp, bottom = 12.dp))
+                fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
             for (ride in listOf(true, false)) {
-                Surface(onClick = if (ride) onVehicle else onStop, color = interfaceSurface,
-                    shape = if (ride) RoundedCornerShape(24.dp, 24.dp, 6.dp, 6.dp)
-                        else RoundedCornerShape(6.dp, 6.dp, 24.dp, 24.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                val shape = if (expressive) RoundedCornerShape(22.dp)
+                else if (ride) RoundedCornerShape(24.dp, 24.dp, 6.dp, 6.dp)
+                else RoundedCornerShape(6.dp, 6.dp, 24.dp, 24.dp)
+                Surface(
+                    onClick = if (ride) onVehicle else onStop,
+                    color = interfaceSurface,
+                    shape = shape,
+                    border = if (expressive) androidx.compose.foundation.BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)) else null,
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Box(Modifier.size(44.dp).background(interfaceTonal, CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(if (ride) Icons.Filled.DirectionsTransit else Icons.Filled.Place, null, tint = interfaceAccentText)
+                        if (expressive) {
+                            M3IconBadge(
+                                icon = if (ride) Icons.Filled.DirectionsTransit else Icons.Filled.Place,
+                                colorHex = if (ride) 0x7C3AED else 0x2563EB,
+                                size = 44.dp,
+                                iconSize = 22.dp,
+                            )
+                        } else {
+                            Box(Modifier.size(44.dp).background(interfaceTonal, CircleShape), contentAlignment = Alignment.Center) {
+                                Icon(if (ride) Icons.Filled.DirectionsTransit else Icons.Filled.Place, null, tint = interfaceAccentText)
+                            }
                         }
-                        Column(Modifier.weight(1f)) {
-                            val label = if (ride) kt("Vehicle", "Vozidlo") else kt("Stop", "Zastávka")
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val label = if (ride) kt("Live vehicle", "Živé vozidlo") else kt("Stop", "Zastávka")
                             Text(label, fontSize = KType.caption, color = secondaryText)
-                            Text(if (ride) listOfNotNull(vehicle.line, vehicle.headsign).joinToString("  ·  ").ifBlank { vehicle.mode }
-                                else stop.name, color = primaryText, fontWeight = FontWeight.SemiBold)
+                            Text(if (ride) listOfNotNull(vehicle.line, vehicle.headsign).joinToString(" · ").ifBlank { vehicle.mode }
+                                else stop.name, color = primaryText, fontSize = KType.callout, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText)
                     }

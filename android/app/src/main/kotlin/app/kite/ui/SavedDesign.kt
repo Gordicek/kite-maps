@@ -63,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.kite.*
 import app.kite.core.Place
@@ -100,6 +101,7 @@ internal fun SavedGlyphBadge(glyph: SavedGlyph, color: Color, modifier: Modifier
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SavedListEditor(
     existing: PlaceFolder?, place: String? = null, defaultColor: String,
@@ -110,100 +112,256 @@ internal fun SavedListEditor(
     var icon by rememberSaveable(existing?.id) { mutableStateOf(existing?.icon) }
     var showOnMap by rememberSaveable(existing?.id) { mutableStateOf(existing?.showOnMap ?: true) }
     var choosingIcon by rememberSaveable { mutableStateOf(false) }
+    var pickingCustomColor by rememberSaveable { mutableStateOf(false) }
     val swatch = savedColor(color)
     val title = if (existing == null) kt("New list", "Nový seznam") else kt("Edit list", "Upravit seznam")
-    AlertDialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
+
+    ModalBottomSheet(
         onDismissRequest = close,
+        sheetState = sheetState,
         containerColor = interfaceSheet,
-        shape = MaterialTheme.shapes.extraLarge,
-        title = { Text(title, color = primaryText, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Surface(color = interfaceSurface, shape = MaterialTheme.shapes.large) {
-                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        SavedGlyphBadge(SavedGlyph.find(icon) ?: SavedGlyph.FOLDER, swatch)
-                        Column {
-                            Text(name.ifBlank { kt("Your list", "Váš seznam") }, color = primaryText,
-                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(place ?: if (showOnMap) kt("Visible on the map", "Viditelný na mapě")
-                                else kt("Shown only in Saved", "Jen v uložených"), color = secondaryText,
-                                style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(title, fontSize = KType.title3, fontWeight = FontWeight.Bold, color = primaryText)
+            Surface(
+                color = interfaceSurface,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SavedGlyphBadge(SavedGlyph.find(icon) ?: SavedGlyph.FOLDER, swatch)
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            name.ifBlank { kt("Your list", "Váš seznam") },
+                            color = primaryText,
+                            fontSize = KType.callout,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            place ?: if (showOnMap) kt("Visible on the map", "Viditelný na mapě")
+                            else kt("Shown only in Saved", "Jen v uložených"),
+                            color = secondaryText,
+                            fontSize = KType.caption,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = { choosingIcon = true },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(kt("Icon", "Ikona"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                OutlinedTextField(name, { name = it.take(80) }, Modifier.fillMaxWidth(),
-                    singleLine = true, label = { Text(kt("List name", "Název seznamu")) })
-                OutlinedButton({ choosingIcon = true }, Modifier.fillMaxWidth()) {
-                    Text(kt("Choose list icon", "Vybrat ikonu seznamu"))
-                }
-                Text(kt("Pin color", "Barva špendlíků"), color = primaryText, style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PlaceFolder.palette.forEachIndexed { index, hex ->
-                        val label = listOf(kt("Green", "Zelená"), kt("Blue", "Modrá"), kt("Orange", "Oranžová"),
-                            kt("Red", "Červená"), kt("Purple", "Fialová"), kt("Teal", "Tyrkysová"),
-                            kt("Pink", "Růžová"), kt("Slate", "Břidlicová"))[index]
-                        val selected = color.equals(hex, ignoreCase = true)
-                        Box(Modifier.size(42.dp).selectable(selected, role = Role.RadioButton, onClick = { color = hex })
-                            .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                            Surface(color = savedColor(hex), shape = CircleShape, modifier = Modifier.size(30.dp),
-                                border = if (selected) BorderStroke(2.dp, primaryText) else null) {
-                                if (selected) Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = Color.White)
-                                }
+            }
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(80) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                label = { Text(kt("List name", "Název seznamu")) },
+            )
+            Text(kt("Pin color", "Barva špendlíků"), color = secondaryText, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlaceFolder.palette.forEachIndexed { index, hex ->
+                    val label = listOf(kt("Green", "Zelená"), kt("Blue", "Modrá"), kt("Orange", "Oranžová"),
+                        kt("Red", "Červená"), kt("Purple", "Fialová"), kt("Teal", "Tyrkysová"),
+                        kt("Pink", "Růžová"), kt("Slate", "Břidlicová"))[index]
+                    val selected = color.equals(hex, ignoreCase = true)
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .selectable(selected, role = Role.RadioButton, onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                color = hex
+                            })
+                            .semantics { contentDescription = label },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            color = savedColor(hex),
+                            shape = CircleShape,
+                            modifier = Modifier.size(34.dp),
+                            border = if (selected) BorderStroke(2.5.dp, primaryText) else null,
+                        ) {
+                            if (selected) Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = Color.White)
                             }
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Map, null, Modifier.size(20.dp), tint = interfaceAccentText)
-                    Text(kt("Show places on the map", "Zobrazovat místa na mapě"), Modifier.weight(1f), color = primaryText)
-                    Switch(showOnMap, { showOnMap = it })
+                val isCustom = PlaceFolder.palette.none { it.equals(color, ignoreCase = true) }
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            pickingCustomColor = true
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        color = if (isCustom) swatch else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = CircleShape,
+                        modifier = Modifier.size(34.dp),
+                        border = BorderStroke(if (isCustom) 2.5.dp else 1.dp, if (isCustom) primaryText else MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                if (isCustom) Icons.Filled.Edit else Icons.Filled.Add,
+                                kt("Custom color", "Vlastní barva"),
+                                Modifier.size(17.dp),
+                                tint = if (isCustom) Color.White else primaryText,
+                            )
+                        }
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(enabled = name.isNotBlank(), onClick = {
-                save((existing ?: PlaceFolder(name.trim())).copy(
-                    name = name.trim(), colorHex = color,
-                    icon = icon ?: SavedGlyph.FOLDER.name.takeIf { existing == null }, showOnMap = showOnMap))
-            }) { Text(if (existing == null) kt("Create list", "Vytvořit seznam") else localizeLabel("Save")) }
-        },
-        dismissButton = { TextButton(close) { Text(localizeLabel("Cancel")) } },
-    )
+            Surface(
+                color = interfaceSurface,
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { showOnMap = !showOnMap }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    M3IconBadge(Icons.Filled.Map, 0x2563EB, size = 34.dp, iconSize = 18.dp)
+                    Text(kt("Show places on the map", "Zobrazovat místa na mapě"), Modifier.weight(1f), color = primaryText, fontWeight = FontWeight.Medium)
+                    M3ExpressiveSwitch(showOnMap) { showOnMap = it }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = close,
+                    shape = CircleShape,
+                    modifier = Modifier.weight(1f).height(48.dp),
+                ) {
+                    Text(localizeLabel("Cancel"), fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    enabled = name.isNotBlank(),
+                    shape = CircleShape,
+                    modifier = Modifier.weight(1.4f).height(48.dp),
+                    onClick = {
+                        save((existing ?: PlaceFolder(name.trim())).copy(
+                            name = name.trim(), colorHex = color,
+                            icon = icon ?: SavedGlyph.FOLDER.name.takeIf { existing == null }, showOnMap = showOnMap))
+                    },
+                ) {
+                    Text(if (existing == null) kt("Create list", "Vytvořit seznam") else localizeLabel("Save"), fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
     if (choosingIcon) SavedGlyphPicker(icon ?: SavedGlyph.FOLDER.name, swatch, { choosingIcon = false }) {
         icon = it.name
         choosingIcon = false
     }
+    if (pickingCustomColor) {
+        MapColorPicker(
+            title = kt("List pin color", "Barva špendlíků seznamu"),
+            initial = color.takeIf(MapPalette::isColor) ?: defaultColor,
+            swatches = PlaceFolder.palette.mapIndexed { i, h -> "Color ${i + 1}" to h }.toMap(),
+            close = { pickingCustomColor = false },
+            save = { hex ->
+                color = hex
+                pickingCustomColor = false
+            },
+        )
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SavedPlaceIconEditor(name: String, current: String?, fallback: SavedGlyph, color: Color,
                                   close: () -> Unit, save: (String?) -> Unit) {
     var icon by rememberSaveable(current) { mutableStateOf(current) }
     var choosingIcon by rememberSaveable { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = close, containerColor = interfaceSheet, shape = MaterialTheme.shapes.extraLarge,
-        title = { Text(kt("Place icon", "Ikona místa"), color = primaryText, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = close,
+        sheetState = sheetState,
+        containerColor = interfaceSheet,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(kt("Place icon", "Ikona místa"), fontSize = KType.title3, fontWeight = FontWeight.Bold, color = primaryText)
+            Surface(
+                color = interfaceSurface,
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     SavedGlyphBadge(SavedGlyph.find(icon) ?: fallback, color)
                     Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, color = primaryText,
-                        style = MaterialTheme.typography.titleMedium)
-                }
-                FilterChip(icon == null, { icon = null }, { Text(kt("Use default icon", "Použít výchozí ikonu")) })
-                OutlinedButton({ choosingIcon = true }, Modifier.fillMaxWidth()) {
-                    Text(kt("Choose icon", "Vybrat ikonu"))
+                        fontSize = KType.callout, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 }
             }
-        },
-        confirmButton = { Button({ save(icon) }) { Text(localizeLabel("Save")) } },
-        dismissButton = { TextButton(close) { Text(localizeLabel("Cancel")) } },
-    )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                FilterChip(
+                    selected = icon == null,
+                    onClick = { icon = null },
+                    label = { Text(kt("Default icon", "Výchozí ikona")) },
+                    shape = CircleShape,
+                )
+                FilledTonalButton(
+                    onClick = { choosingIcon = true },
+                    shape = CircleShape,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(kt("Choose icon", "Vybrat ikonu"), fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(close, shape = CircleShape, modifier = Modifier.weight(1f).height(46.dp)) {
+                    Text(localizeLabel("Cancel"))
+                }
+                Button({ save(icon) }, shape = CircleShape, modifier = Modifier.weight(1.3f).height(46.dp)) {
+                    Text(localizeLabel("Save"), fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
     if (choosingIcon) SavedGlyphPicker(icon, color, { choosingIcon = false }) {
         icon = it.name
         choosingIcon = false
@@ -468,7 +626,7 @@ internal fun SavedShortcutsBento(
                                         else -> null
                                     }
                                     val tileShape = RoundedCornerShape(if (expressive) 22.dp else 18.dp)
-                                    val tileBg = if (expressive && amoled) Color.Black else if (expressive) interfaceSheet else interfaceSurface
+                                    val tileBg = if (expressive && amoled) Color.Black else interfaceSurface
                                     val (scIcon, scHex) = remember(sc.name, sc.category) { m3PlaceVisual(sc.category ?: sc.name, Icons.Filled.Place, 0x0F766E) }
                                     if (rowCount == 1) {
                                         Surface(
@@ -695,9 +853,9 @@ private fun RowScope.BentoAnchorTile(
     val shape = RoundedCornerShape(if (expressive) 22.dp else 18.dp)
     Box(Modifier.weight(1f)) {
         Surface(
-            color = if (expressive && amoled) Color.Black else if (expressive) interfaceSheet else interfaceSurface,
+            color = if (expressive && amoled) Color.Black else interfaceSurface,
             shape = shape,
-            border = if (expressive) BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)) else null,
+            border = if (expressive) BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.52f)) else null,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 104.dp)

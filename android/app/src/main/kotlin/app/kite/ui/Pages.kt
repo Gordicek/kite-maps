@@ -37,6 +37,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlin.math.roundToInt
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -246,11 +248,26 @@ fun SavedPage(model: AppModel) {
     fun distance(p: Place) = model.userLatLng?.let { Fmt.distance(it.distanceTo(p.location)) }
     val expressive = isM3Expressive()
     val amoled = dark && interfaceSurface == Color.Black
-    val savedAccordion = remember { M3AccordionController(initialExpandAll = true) }
+    val savedAccordion = model.savedAccordion
+    val scrollKey = folderId ?: "__root__"
+    val initialScroll = model.savedScrollPositions[scrollKey] ?: (0 to 0)
+    val listState = key(scrollKey) {
+        rememberLazyListState(
+            initialFirstVisibleItemIndex = initialScroll.first,
+            initialFirstVisibleItemScrollOffset = initialScroll.second,
+        )
+    }
+    DisposableEffect(scrollKey, listState) {
+        onDispose {
+            model.savedScrollPositions[scrollKey] =
+                listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }
+    }
 
     CompositionLocalProvider(LocalM3AccordionController provides savedAccordion) {
-    Box(Modifier.fillMaxSize().background(interfaceGround)) {
+    Box(Modifier.fillMaxSize().background(interfaceGround).m3AmbientGradient()) {
         LazyColumn(Modifier.fillMaxSize().statusBarsPadding(),
+            state = listState,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 140.dp)) {
             item("saved-header") {
                 Row(
@@ -329,32 +346,87 @@ fun SavedPage(model: AppModel) {
                                     Icon(Icons.Filled.Add, kt("Add", "Přidat"), tint = interfaceAccentText, modifier = Modifier.size(22.dp))
                                 }
                             }
-                            DropdownMenu(addMenuOpen, { addMenuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text(kt("Add place", "Přidat místo")) },
-                                    leadingIcon = { Icon(Icons.Filled.BookmarkAdd, null) },
-                                    onClick = { addMenuOpen = false; model.picking = PickKind.SAVED },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(kt("Add shortcut", "Přidat zkratku")) },
-                                    leadingIcon = { Icon(Icons.Filled.AddLocationAlt, null) },
-                                    onClick = { addMenuOpen = false; model.picking = PickKind.SHORTCUT },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(localizeLabel("New list")) },
-                                    leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) },
-                                    onClick = { addMenuOpen = false; editingFolder = true },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(kt("Import GPX route", "Import trasy GPX")) },
-                                    leadingIcon = { Icon(Icons.Filled.Route, null) },
-                                    onClick = { addMenuOpen = false; importGpxTrackLauncher.launch(arrayOf("*/*")) },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(kt("Import places (GPX/KML)", "Importovat místa (GPX/KML)")) },
-                                    leadingIcon = { Icon(Icons.Filled.FileUpload, null) },
-                                    onClick = { addMenuOpen = false; importGpxKmlLauncher.launch(arrayOf("*/*")) },
-                                )
+                            if (addMenuOpen && !expressive) {
+                                DropdownMenu(addMenuOpen, { addMenuOpen = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(kt("Add place", "Přidat místo")) },
+                                        leadingIcon = { Icon(Icons.Filled.BookmarkAdd, null) },
+                                        onClick = { addMenuOpen = false; model.picking = PickKind.SAVED },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(kt("Add shortcut", "Přidat zkratku")) },
+                                        leadingIcon = { Icon(Icons.Filled.AddLocationAlt, null) },
+                                        onClick = { addMenuOpen = false; model.picking = PickKind.SHORTCUT },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(localizeLabel("New list")) },
+                                        leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) },
+                                        onClick = { addMenuOpen = false; editingFolder = true },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(kt("Import GPX route", "Import trasy GPX")) },
+                                        leadingIcon = { Icon(Icons.Filled.Route, null) },
+                                        onClick = { addMenuOpen = false; importGpxTrackLauncher.launch(arrayOf("*/*")) },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(kt("Import places (GPX/KML)", "Importovat místa (GPX/KML)")) },
+                                        leadingIcon = { Icon(Icons.Filled.FileUpload, null) },
+                                        onClick = { addMenuOpen = false; importGpxKmlLauncher.launch(arrayOf("*/*")) },
+                                    )
+                                }
+                            }
+                        }
+                        if (addMenuOpen && expressive) {
+                            ModalBottomSheet(
+                                onDismissRequest = { addMenuOpen = false },
+                                containerColor = interfaceSheet,
+                                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                            ) {
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding()
+                                        .padding(horizontal = 20.dp)
+                                        .padding(bottom = 22.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        kt("Add to Saved", "Přidat do uložených"),
+                                        fontSize = KType.title3,
+                                        fontWeight = FontWeight.Bold,
+                                        color = primaryText,
+                                        modifier = Modifier.padding(bottom = 4.dp),
+                                    )
+                                    val addItems = listOf(
+                                        Triple(kt("Add place", "Přidat místo"), Icons.Filled.BookmarkAdd to 0x2563EBL) { model.picking = PickKind.SAVED },
+                                        Triple(kt("Add shortcut", "Přidat zkratku"), Icons.Filled.AddLocationAlt to 0x16A34AL) { model.picking = PickKind.SHORTCUT },
+                                        Triple(localizeLabel("New list"), Icons.Filled.CreateNewFolder to 0x8B5CF6L) { editingFolder = true },
+                                        Triple(kt("Import GPX route", "Import trasy GPX"), Icons.Filled.Route to 0x0F766EL) { importGpxTrackLauncher.launch(arrayOf("*/*")) },
+                                        Triple(kt("Import places (GPX/KML)", "Importovat místa (GPX/KML)"), Icons.Filled.FileUpload to 0xD97706L) { importGpxKmlLauncher.launch(arrayOf("*/*")) },
+                                    )
+                                    addItems.forEach { (label, visual, action) ->
+                                        val (ic, hex) = visual
+                                        Surface(
+                                            onClick = {
+                                                addMenuOpen = false
+                                                action()
+                                            },
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = interfaceSurface,
+                                            border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
+                                        ) {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                M3IconBadge(ic, hex, size = 38.dp, iconSize = 19.dp)
+                                                Text(label, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = primaryText, modifier = Modifier.weight(1f))
+                                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -363,51 +435,53 @@ fun SavedPage(model: AppModel) {
             if (folder == null) {
                 if (showSavedSearchBar) {
                     item("saved-search") {
-                        val searchBg = if (expressive && amoled) Color.Black else if (expressive) interfaceSheet else interfaceSurface
-                        val searchBorder = if (expressive) Modifier.border(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f), CircleShape) else Modifier
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp)
-                                .clip(CircleShape)
-                                .background(searchBg)
-                                .then(searchBorder)
-                                .padding(horizontal = if (expressive) 10.dp else 16.dp, vertical = if (expressive) 8.dp else 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (expressive) {
-                                M3IconBadge(Icons.Filled.Search, 0x2563EB, size = 34.dp, iconSize = 17.dp)
-                            } else {
-                                Icon(Icons.Filled.Search, null, tint = secondaryText, modifier = Modifier.size(20.dp))
-                            }
-                            androidx.compose.foundation.text.BasicTextField(
+                        if (expressive) {
+                            M3SearchPill(
                                 value = searchText,
                                 onValueChange = { searchText = it },
-                                singleLine = true,
-                                textStyle = androidx.compose.ui.text.TextStyle(color = primaryText, fontSize = KType.subheadline),
-                                cursorBrush = androidx.compose.ui.graphics.SolidColor(interfaceAccent),
-                                modifier = Modifier.weight(1f),
-                                decorationBox = { inner ->
-                                    if (searchText.isEmpty()) {
-                                        Text(
-                                            kt("Search places, shortcuts, lists…", "Hledat místa, zkratky, seznamy…"),
-                                            color = secondaryText,
-                                            fontSize = KType.subheadline,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    inner()
-                                },
+                                placeholder = kt("Search places, shortcuts, lists…", "Hledat místa, zkratky, seznamy…"),
+                                modifier = Modifier.padding(bottom = 12.dp),
                             )
-                            if (searchText.isNotEmpty()) {
-                                Icon(
-                                    Icons.Filled.Close,
-                                    kt("Clear", "Vymazat"),
-                                    tint = secondaryText,
-                                    modifier = Modifier.padding(end = 6.dp).size(20.dp).tap { searchText = "" },
+                        } else {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp)
+                                    .clip(CircleShape)
+                                    .background(interfaceSurface)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(Icons.Filled.Search, null, tint = secondaryText, modifier = Modifier.size(20.dp))
+                                androidx.compose.foundation.text.BasicTextField(
+                                    value = searchText,
+                                    onValueChange = { searchText = it },
+                                    singleLine = true,
+                                    textStyle = androidx.compose.ui.text.TextStyle(color = primaryText, fontSize = KType.subheadline),
+                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(interfaceAccent),
+                                    modifier = Modifier.weight(1f),
+                                    decorationBox = { inner ->
+                                        if (searchText.isEmpty()) {
+                                            Text(
+                                                kt("Search places, shortcuts, lists…", "Hledat místa, zkratky, seznamy…"),
+                                                color = secondaryText,
+                                                fontSize = KType.subheadline,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        inner()
+                                    },
                                 )
+                                if (searchText.isNotEmpty()) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        kt("Clear", "Vymazat"),
+                                        tint = secondaryText,
+                                        modifier = Modifier.padding(end = 6.dp).size(20.dp).tap { searchText = "" },
+                                    )
+                                }
                             }
                         }
                     }
@@ -421,21 +495,20 @@ fun SavedPage(model: AppModel) {
                                 icon = Icons.Filled.Bolt,
                                 colorHex = 0x2563EB,
                                 defaultExpanded = true,
+                                containerlessContent = true,
                                 modifier = Modifier.padding(bottom = 10.dp),
                             ) {
-                                Box(Modifier.padding(12.dp)) {
-                                    SavedShortcutsBento(
-                                        model = model,
-                                        home = s.home,
-                                        work = s.work,
-                                        shortcuts = s.placeShortcuts,
-                                        onGo = ::go,
-                                        onShow = ::show,
-                                        onDistance = ::distance,
-                                        onReorder = { reordered -> s.placeShortcuts = reordered },
-                                        onAddShortcut = { model.picking = PickKind.SHORTCUT },
-                                    )
-                                }
+                                SavedShortcutsBento(
+                                    model = model,
+                                    home = s.home,
+                                    work = s.work,
+                                    shortcuts = s.placeShortcuts,
+                                    onGo = ::go,
+                                    onShow = ::show,
+                                    onDistance = ::distance,
+                                    onReorder = { reordered -> s.placeShortcuts = reordered },
+                                    onAddShortcut = { model.picking = PickKind.SHORTCUT },
+                                )
                             }
                         } else {
                             SavedShortcutsBento(
@@ -1186,7 +1259,11 @@ internal fun popSettingsScreen(
     if (current == SettingsScreen.MENU) return SettingsScreen.MENU to emptyList()
     val cleaned = trail.dropLastWhile { it == current.name }
     val prev = cleaned.lastOrNull()?.let { name -> SettingsScreen.entries.firstOrNull { it.name == name } }
-        ?: if (current == SettingsScreen.DIAGNOSTICS) SettingsScreen.ABOUT else SettingsScreen.MENU
+        ?: when (current) {
+            SettingsScreen.DIAGNOSTICS -> SettingsScreen.ABOUT
+            SettingsScreen.FONTS -> SettingsScreen.APPEARANCE
+            else -> SettingsScreen.MENU
+        }
     val nextTrail = if (prev == SettingsScreen.MENU) emptyList() else cleaned.dropLast(1)
     return prev to nextTrail
 }
@@ -1299,31 +1376,32 @@ fun SettingsPage(model: AppModel) {
     val reduced = AppSettings.reducedMotion
     val expressive = isM3Expressive()
     val ctx = LocalContext.current
-    Box(Modifier.fillMaxSize().background(interfaceGround)) {
+    Box(Modifier.fillMaxSize().background(interfaceGround).m3AmbientGradient()) {
         pageTransition.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = {
-            // Both pages travel the same distance at the same time. Seeking this transition
-            // keeps their edges flush even when the system back gesture is cancelled.
             val direction = if (targetState.depth < initialState.depth) -1 else 1
-            val slide = tween<IntOffset>(if (expressive) 200 else 240, easing = androidx.compose.animation.core.LinearEasing)
+            val easing = if (expressive) CubicBezierEasing(0.18f, 0.96f, 0.28f, 1f) else androidx.compose.animation.core.LinearEasing
+            val slide = tween<IntOffset>(if (expressive) 180 else 240, easing = easing)
             if (reduced) EnterTransition.None togetherWith ExitTransition.None
-            else (slideInHorizontally(slide) { direction * it } togetherWith
-                slideOutHorizontally(slide) { -direction * it }).using(null)
+            else (slideInHorizontally(slide) { direction * it } + fadeIn(tween(if (expressive) 140 else 180)) togetherWith
+                slideOutHorizontally(slide) { -direction * it } + fadeOut(tween(if (expressive) 110 else 150))).using(null)
         }) { page ->
             val sc = page.screen
             val singleGroupScreen = sc in setOf(
                 SettingsScreen.BACKUP,
                 SettingsScreen.LANGUAGE,
+                SettingsScreen.FONTS,
                 SettingsScreen.PLACE_CARD_STUDIO,
                 SettingsScreen.DIAGNOSTICS,
             )
             val expandGroups = AppSettings.expandSettingsGroups
             val accordionController = model.settingsAccordions.getOrPut("${sc.name}:$expandGroups") {
-                M3AccordionController(initialExpandAll = singleGroupScreen || expandGroups)
+                M3AccordionController(initialExpandAll = singleGroupScreen || expandGroups, persist = true)
             }
             Column(
                 Modifier
                     .fillMaxSize()
                     .background(interfaceGround)
+                    .m3AmbientGradient()
                     .statusBarsPadding(),
             ) {
                 if (sc == SettingsScreen.MENU) {
@@ -1491,7 +1569,7 @@ fun SettingsPage(model: AppModel) {
                                 SettingsScreen.ROAD_AHEAD -> RoadAheadPageSettings()
                                 SettingsScreen.APPEARANCE -> {
                                     if (AppSettings.simpleMode) {
-                                        SimpleAppearanceSettings()
+                                        SimpleAppearanceSettings(openFonts = { open(SettingsScreen.FONTS) })
                                     } else {
                                         AppearanceSettings(
                                             openGuidanceStyle = { open(SettingsScreen.GUIDANCE_STYLE) },
@@ -1499,9 +1577,11 @@ fun SettingsPage(model: AppModel) {
                                             openRoadAhead = { open(SettingsScreen.ROAD_AHEAD) },
                                             openControls = { openControls(MapControlMode.BROWSE) },
                                             openRouteCard = { open(SettingsScreen.PRE_ROUTE_STUDIO) },
+                                            openFonts = { open(SettingsScreen.FONTS) },
                                         )
                                     }
                                 }
+                                SettingsScreen.FONTS -> FontSettingsPage()
                                 SettingsScreen.PLACES -> PlacesSettings(
                                     model = model,
                                     openStudio = { open(SettingsScreen.PLACE_CARD_STUDIO) },
@@ -1630,6 +1710,9 @@ fun SettingsGroup(header: String? = null, footer: String? = null, searchAnchor: 
 @Composable
 fun SettingLabel(title: String, icon: ImageVector?, color: Long, modifier: Modifier = Modifier, detail: String? = null) {
     val expressive = isM3Expressive()
+    val cs = czechUi
+    val localizedTitle = remember(title, cs) { localizeLabel(title) }
+    val localizedDetail = remember(detail, cs) { detail?.let(::localizeLabel) }
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (icon != null) {
             if (expressive) {
@@ -1645,8 +1728,8 @@ fun SettingLabel(title: String, icon: ImageVector?, color: Long, modifier: Modif
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(localizeLabel(title), fontSize = KType.callout, fontWeight = FontWeight.Medium, color = primaryText)
-            detail?.let { Text(localizeLabel(it), color = secondaryText, fontSize = KType.footnote) }
+            Text(localizedTitle, fontSize = KType.callout, fontWeight = FontWeight.Medium, color = primaryText)
+            localizedDetail?.let { Text(it, color = secondaryText, fontSize = KType.footnote) }
         }
     }
 }
@@ -1912,6 +1995,14 @@ private fun TransitSettings() {
             settings.transitExitAlerts,
             detail = kt("Reminds you shortly before you need to get off.", "Upozorní s předstihem před cílovou nebo přestupní zastávkou."),
         ) { settings.transitExitAlerts = it }
+        RowDivider()
+        ToggleRow(
+            kt("Station photos", "Fotky zastávek"),
+            Icons.Filled.PhotoCamera,
+            0x2563EB,
+            settings.stationPhotos,
+            detail = kt("Show Wikimedia Commons photos of stops, platforms and entrances.", "Zobrazí fotky zastávek, nástupišť a podchodů z Wikimedia Commons."),
+        ) { settings.stationPhotos = it }
         RowDivider()
         ToggleRow(
             kt("Learn my walking pace", "Učit se moje tempo chůze"),
@@ -2223,47 +2314,767 @@ private fun RoutePlanningSettings(openProviders: () -> Unit, openPreRouteStudio:
 }
 
 @Composable
+private fun M3AppearanceCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == Color.Black
+    val shape = RoundedCornerShape(24.dp)
+    val fill = if (amoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow
+    val border = if (amoled) Color.White.copy(alpha = 0.22f)
+    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.40f else 0.52f)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(fill)
+            .border(0.9.dp, border, shape),
+        content = content,
+    )
+}
+
+@Composable
+private fun M3AppearanceCardStack(openFonts: () -> Unit) {
+    val s = AppSettings
+    val dark = LocalDark.current
+    val haptic = LocalHapticFeedback.current
+    var pickingCustomAccent by remember { mutableStateOf(false) }
+
+    val seedPresets = remember {
+        listOf(
+            "#3B82F6" to "Cobalt",
+            "#22C55E" to "Emerald",
+            "#F97316" to "Sunset",
+            "#84CC16" to "Moss",
+            "#EAB308" to "Amber",
+            "#06B6D4" to "Ocean",
+            "#EC4899" to "Rose",
+            "#8B5CF6" to "Violet",
+        )
+    }
+
+    if (pickingCustomAccent) {
+        val currentHex = s.mapUiAccent?.takeIf { MapPalette.isColor(it) } ?: "#3B82F6"
+        MapColorPicker(
+            title = kt("Custom accent color", "Vlastní akcentní barva"),
+            initial = currentHex,
+            swatches = seedPresets.associate { (hex, name) -> name to hex },
+            close = { pickingCustomAccent = false },
+            reset = {
+                s.mapUiAccent = null
+                pickingCustomAccent = false
+            },
+            save = { hex ->
+                s.mapUiAccent = hex
+                s.fullMaterialColors = true
+                pickingCustomAccent = false
+            },
+        )
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // 1. Theme mode segmented pill + Pure black toggle + Interface design switcher
+        M3AppearanceCard(Modifier.settingsTarget(stringResource(R.string.app_theme))) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val effectiveTheme = when (s.theme) {
+                    ThemeMode.LIGHT -> ThemeMode.LIGHT
+                    ThemeMode.DARK, ThemeMode.BLACK -> ThemeMode.DARK
+                    else -> ThemeMode.SYSTEM
+                }
+                M3SegmentedPill(
+                    options = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK),
+                    selected = effectiveTheme,
+                    label = { mode ->
+                        when (mode) {
+                            ThemeMode.SYSTEM -> kt("System", "Systém")
+                            ThemeMode.LIGHT -> kt("Light", "Světlý")
+                            else -> kt("Dark", "Tmavý")
+                        }
+                    },
+                    onSelect = { picked ->
+                        s.theme = picked
+                        KiteDebugRecorder.record("M3", "theme_mode", picked.name)
+                    },
+                )
+                HorizontalDivider(color = secondaryText.copy(alpha = 0.12f))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val next = !(s.amoledDark || s.theme == ThemeMode.BLACK)
+                            s.amoledDark = next
+                            if (!next && s.theme == ThemeMode.BLACK) s.theme = ThemeMode.DARK
+                        }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        kt("Use pure black dark theme", "Čistě černý tmavý motiv"),
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = primaryText,
+                        modifier = Modifier.weight(1f),
+                    )
+                    M3ExpressiveSwitch(
+                        checked = s.amoledDark || s.theme == ThemeMode.BLACK,
+                        onCheckedChange = { next ->
+                            s.amoledDark = next
+                            if (!next && s.theme == ThemeMode.BLACK) s.theme = ThemeMode.DARK
+                        },
+                    )
+                }
+                HorizontalDivider(color = secondaryText.copy(alpha = 0.12f))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        kt("Interface style", "Styl rozhraní"),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = secondaryText,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    val classicActive = s.interfacePalette == InterfacePalette.KITE
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        listOf(
+                            InterfacePalette.EXPRESSIVE to "Material 3",
+                            InterfacePalette.KITE to "Kite Classic",
+                        ).forEach { (style, label) ->
+                            val selected = if (style == InterfacePalette.KITE) classicActive else !classicActive
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        s.setOverallAppearance(style)
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else secondaryText,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Palette card: Variant chips + Dynamic/Seed tri-color circles + Preview · Material You
+        M3AppearanceCard(Modifier.settingsTarget("Palette")) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(
+                    kt("Palette", "Paleta"),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = secondaryText,
+                )
+
+                // Palette style chips (Tonal spot, Neutral, Vibrant, Expressive, Monochrome)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    M3PaletteVariant.entries.forEach { variant ->
+                        val selected = s.m3PaletteVariant == variant
+                        val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                        else Color.Transparent
+                        val borderCol = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(bg)
+                                .border(1.dp, borderCol, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    s.m3PaletteVariant = variant
+                                    KiteDebugRecorder.record("M3", "palette_variant", variant.name)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                variant.label,
+                                fontSize = 13.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else secondaryText,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+
+                // Circular tri-color seed swatches + Dynamic wallpaper + Custom picker
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // Dynamic wallpaper swatch
+                    val dynamicSelected = s.mapUiAccent == null
+                    Box(
+                        Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = if (dynamicSelected) 2.5.dp else 1.2.dp,
+                                color = if (dynamicSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                shape = CircleShape,
+                            )
+                            .padding(4.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                s.mapUiAccent = null
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Palette,
+                            contentDescription = kt("Dynamic wallpaper", "Dynamické barvy tapety"),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+
+                    // Curated tri-color seed circles
+                    seedPresets.forEach { (hex, _) ->
+                        val seedColor = remember(hex) { Color(android.graphics.Color.parseColor(hex)) }
+                        val (topCol, leftCol, rightCol) = remember(hex, s.m3PaletteVariant, dark) {
+                            previewSeedTriad(seedColor, s.m3PaletteVariant, dark)
+                        }
+                        val isSelected = s.mapUiAccent != null &&
+                            s.mapUiAccent.equals(hex, ignoreCase = true)
+                        Box(
+                            Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .border(
+                                    width = if (isSelected) 2.5.dp else 1.2.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    shape = CircleShape,
+                                )
+                                .padding(4.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    s.mapUiAccent = hex
+                                    s.fullMaterialColors = true
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                                drawArc(
+                                    color = topCol,
+                                    startAngle = 180f,
+                                    sweepAngle = 180f,
+                                    useCenter = true,
+                                )
+                                drawArc(
+                                    color = leftCol,
+                                    startAngle = 90f,
+                                    sweepAngle = 90f,
+                                    useCenter = true,
+                                )
+                                drawArc(
+                                    color = rightCol,
+                                    startAngle = 0f,
+                                    sweepAngle = 90f,
+                                    useCenter = true,
+                                )
+                            }
+                            if (isSelected) {
+                                Box(
+                                    Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // + Custom swatch
+                    val customOther = s.mapUiAccent != null &&
+                        seedPresets.none { it.first.equals(s.mapUiAccent, ignoreCase = true) }
+                    Box(
+                        Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = if (customOther) 2.5.dp else 1.2.dp,
+                                color = if (customOther) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                shape = CircleShape,
+                            )
+                            .padding(4.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                pickingCustomAccent = true
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = kt("Custom color", "Vlastní barva"),
+                            tint = primaryText,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+
+                // Preview · Material You
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        kt("Preview · Material You", "Náhled · Material You"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = secondaryText,
+                    )
+                    val cs = MaterialTheme.colorScheme
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            Triple("primary", cs.primary, cs.onPrimary),
+                            Triple("secondary", cs.secondary, cs.onSecondary),
+                            Triple("tertiary", cs.tertiary, cs.onTertiary),
+                        ).forEach { (label, bg, fg) ->
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(bg)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(label, fontSize = 11.5.sp, color = fg.copy(alpha = 0.82f), maxLines = 1)
+                                Text("Aa", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = fg)
+                            }
+                        }
+                    }
+
+                    // 6-step surface ramp (lowest · surface · low · base · high · highest)
+                    val rampShape = RoundedCornerShape(14.dp)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(rampShape)
+                            .border(0.8.dp, cs.outlineVariant.copy(alpha = 0.45f), rampShape),
+                    ) {
+                        listOf(
+                            "lowest" to cs.surfaceContainerLowest,
+                            "surface" to cs.surface,
+                            "low" to cs.surfaceContainerLow,
+                            "base" to cs.surfaceContainer,
+                            "high" to cs.surfaceContainerHigh,
+                            "highest" to cs.surfaceContainerHighest,
+                        ).forEach { (name, col) ->
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .background(col)
+                                    .padding(vertical = 10.dp, horizontal = 2.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    name,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = cs.onSurface.copy(alpha = 0.84f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Clip,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Surface shading slider card
+        M3AppearanceCard(Modifier.settingsTarget("Surface shading")) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        kt("Surface shading", "Tónování ploch"),
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = primaryText,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${s.surfaceShadingPercent}%",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = interfaceAccentText,
+                    )
+                }
+                M3ExpressiveSlider(
+                    value = s.surfaceShadingPercent.toFloat(),
+                    valueRange = 0f..100f,
+                    steps = 19,
+                    onValueChange = { s.surfaceShadingPercent = it.roundToInt() },
+                )
+            }
+        }
+
+        // 4. UI scale slider card
+        M3AppearanceCard(Modifier.settingsTarget("UI scale")) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        kt("UI scale", "Měřítko rozhraní"),
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = primaryText,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${s.uiScalePercent}%",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = interfaceAccentText,
+                    )
+                }
+                M3ExpressiveSlider(
+                    value = s.uiScalePercent.toFloat(),
+                    valueRange = 85f..115f,
+                    steps = 5,
+                    onValueChange = { s.uiScalePercent = it.roundToInt() },
+                )
+            }
+        }
+
+        // 5. Gradient background toggle card
+        M3AppearanceCard(Modifier.settingsTarget("Gradient background")) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        s.gradientBackground = !s.gradientBackground
+                    }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        kt("Gradient background", "Jemný barevný přechod pozadí"),
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = primaryText,
+                    )
+                    Text(
+                        kt("Show a subtle accent gradient behind the app", "Zobrazí jemný akcentní přechod na pozadí aplikace"),
+                        fontSize = 12.5.sp,
+                        color = secondaryText,
+                    )
+                }
+                M3ExpressiveSwitch(
+                    checked = s.gradientBackground,
+                    onCheckedChange = { s.gradientBackground = it },
+                )
+            }
+        }
+
+        // 6. Progressive blur toggle card
+        M3AppearanceCard(Modifier.settingsTarget("Progressive blur")) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        s.progressiveBlur = !s.progressiveBlur
+                    }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Icon(
+                    Icons.Filled.BlurOn,
+                    contentDescription = null,
+                    tint = primaryText,
+                    modifier = Modifier.size(22.dp),
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        kt("Progressive blur", "Progresivní rozmazání"),
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = primaryText,
+                    )
+                    Text(
+                        kt("Frosted glass blur effect at places", "Jemný efekt mléčného skla u lišt a okrajů"),
+                        fontSize = 12.5.sp,
+                        color = secondaryText,
+                    )
+                }
+                M3ExpressiveSwitch(
+                    checked = s.progressiveBlur,
+                    onCheckedChange = { s.progressiveBlur = it },
+                )
+            }
+        }
+
+        // 7. Font in use navigation card -> dedicated Fonts sub-page
+        M3AppearanceCard(Modifier.settingsTarget("Font in use")) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        openFonts()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "A",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        fontFamily = fontFamilyFor(s.appFont),
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        kt("Font in use", "Použité písmo"),
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = primaryText,
+                    )
+                    Text(
+                        s.appFont.displayName,
+                        fontSize = 12.5.sp,
+                        color = secondaryText,
+                    )
+                }
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = secondaryText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+
+        // Reset appearance button
+        Row(
+            Modifier.fillMaxWidth().padding(top = 2.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = { s.resetAppearance() }) {
+                Text(
+                    kt("Reset appearance", "Obnovit výchozí vzhled"),
+                    fontSize = 13.5.sp,
+                    color = interfaceAccentText,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FontSettingsPage() {
+    val s = AppSettings
+    val haptic = LocalHapticFeedback.current
+    Column(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            kt(
+                "Pick the typeface used across maps, navigation cards and settings.",
+                "Vyber písmo pro mapu, navigační karty i celé nastavení.",
+            ),
+            fontSize = 13.5.sp,
+            color = secondaryText,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+        AppFont.entries.forEach { font ->
+            val selected = s.appFont == font
+            val family = remember(font) { fontFamilyFor(font) }
+            val shape = RoundedCornerShape(22.dp)
+            val fill = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            else MaterialTheme.colorScheme.surfaceContainerLow
+            val borderCol = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(fill)
+                    .border(if (selected) 1.5.dp else 0.9.dp, borderCol, shape)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        s.appFont = font
+                        KiteDebugRecorder.record("M3", "font_select", font.name)
+                    }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "Aa",
+                        fontFamily = family,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else primaryText,
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        font.displayName,
+                        fontFamily = family,
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else primaryText,
+                    )
+                    Text(
+                        kt("Prague · 42 km · 14:25 · Turn right", "Praha · 42 km · 14:25 · Odbočte vpravo"),
+                        fontFamily = family,
+                        fontSize = 13.sp,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f) else secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (selected) {
+                    Icon(
+                        Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AppearanceSettings(
     openGuidanceStyle: () -> Unit = {},
     openPlaceCardStudio: () -> Unit = {},
     openRoadAhead: () -> Unit = {},
     openControls: () -> Unit = {},
     openRouteCard: () -> Unit = {},
+    openFonts: () -> Unit = {},
 ) {
     val s = AppSettings
     val context = LocalContext.current
     var showPipStudio by rememberSaveable { mutableStateOf(false) }
     if (showPipStudio) PipStudio { showPipStudio = false }
-    SettingsGroup(
-        header = stringResource(R.string.appearance),
-        footer = kt(
-            "Choose dark mode, UI style, typography and colors. Custom accent colors apply across the entire app.",
-            "Zvol si tmavý režim, styl rozhraní, písmo a barvy. Vlastní akcentní barva se projeví v celé aplikaci.",
-        ),
-    ) {
-        Column(Modifier.fillMaxWidth().settingsTarget(stringResource(R.string.app_theme)).padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingLabel(stringResource(R.string.app_theme), Icons.Filled.Contrast, 0x334155)
-            SettingChoiceCards(
-                options = listOf(
-                    ChoiceOption(ThemeMode.SYSTEM, kt("System", "Podle systému"), Icons.Filled.SettingsBrightness),
-                    ChoiceOption(ThemeMode.LIGHT, kt("Light", "Světlý"), Icons.Filled.LightMode),
-                    ChoiceOption(ThemeMode.DARK, kt("Dark", "Tmavý"), Icons.Filled.DarkMode),
-                    ChoiceOption(ThemeMode.BLACK, kt("Pure black", "Čistě černý"), Icons.Filled.Contrast),
-                    ChoiceOption(ThemeMode.SUN, kt("Sun", "Slunce"), Icons.Filled.WbTwilight),
-                ),
-                selected = s.theme,
-                onSelect = { s.theme = it },
+    if (isM3Expressive()) {
+        M3AppearanceCardStack(openFonts = openFonts)
+    } else {
+        SettingsGroup(
+            header = stringResource(R.string.appearance),
+            footer = kt(
+                "Choose dark mode, UI style, typography and colors. Custom accent colors apply across the entire app.",
+                "Zvol si tmavý režim, styl rozhraní, písmo a barvy. Vlastní akcentní barva se projeví v celé aplikaci.",
+            ),
+        ) {
+            Column(Modifier.fillMaxWidth().settingsTarget(stringResource(R.string.app_theme)).padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingLabel(stringResource(R.string.app_theme), Icons.Filled.Contrast, 0x334155)
+                SettingChoiceCards(
+                    options = listOf(
+                        ChoiceOption(ThemeMode.SYSTEM, kt("System", "Podle systému"), Icons.Filled.SettingsBrightness),
+                        ChoiceOption(ThemeMode.LIGHT, kt("Light", "Světlý"), Icons.Filled.LightMode),
+                        ChoiceOption(ThemeMode.DARK, kt("Dark", "Tmavý"), Icons.Filled.DarkMode),
+                        ChoiceOption(ThemeMode.BLACK, kt("Pure black", "Čistě černý"), Icons.Filled.Contrast),
+                        ChoiceOption(ThemeMode.SUN, kt("Sun", "Slunce"), Icons.Filled.WbTwilight),
+                    ),
+                    selected = s.theme,
+                    onSelect = { s.theme = it },
+                )
+            }
+            RowDivider()
+            ToggleRow("AMOLED black", Icons.Filled.DarkMode, 0x26313A, s.amoledDark,
+                detail = kt("Pure black surfaces in dark mode.", "Čistě černé plochy v tmavém režimu.")) { s.amoledDark = it }
+            RowDivider()
+            MapSettingLink(
+                kt("Font in use", "Použité písmo"),
+                Icons.Filled.FontDownload,
+                0x0F766E,
+                detail = s.appFont.displayName,
+                open = openFonts,
             )
+            RowDivider()
+            MapInterfaceColors()
+            ResetSettingsButton(kt("Reset appearance", "Obnovit výchozí vzhled")) { s.resetAppearance() }
         }
-        RowDivider()
-        ToggleRow("AMOLED black", Icons.Filled.DarkMode, 0x26313A, s.amoledDark,
-            detail = kt("Pure black surfaces in dark mode.", "Čistě černé plochy v tmavém režimu.")) { s.amoledDark = it }
-        RowDivider()
-        AppFontPicker()
-        RowDivider()
-        MapInterfaceColors()
-        ResetSettingsButton(kt("Reset appearance", "Obnovit výchozí vzhled")) { s.resetAppearance() }
     }
     SettingsGroup(
         header = kt("Settings", "Nastavení"),
@@ -2617,13 +3428,15 @@ private fun MapIconDesignSettings() {
                 onSelect = { s.markerTheme = it },
             )
         }
-        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).height(96.dp).clip(RoundedCornerShape(16.dp))) {
-            RenderedMapPreview(mapPalette(LocalDark.current), LocalDark.current, Modifier.fillMaxSize())
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                MapPinPreview(MapIcons.Sample.GOOGLE, s.mapPoiScalePercent)
-                MapPinPreview(MapIcons.Sample.OSM, s.mapPoiScalePercent)
-                MapPinPreview(MapIcons.Sample.SEARCH, s.resultIconPercent)
-                MapPinPreview(MapIcons.Sample.WAZE, s.wazeMapPercent)
+        DeferredSettingsPreview(96.dp, Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).height(96.dp).clip(RoundedCornerShape(16.dp))) {
+                RenderedMapPreview(mapPalette(LocalDark.current), LocalDark.current, Modifier.fillMaxSize())
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    MapPinPreview(MapIcons.Sample.GOOGLE, s.mapPoiScalePercent)
+                    MapPinPreview(MapIcons.Sample.OSM, s.mapPoiScalePercent)
+                    MapPinPreview(MapIcons.Sample.SEARCH, s.resultIconPercent)
+                    MapPinPreview(MapIcons.Sample.WAZE, s.wazeMapPercent)
+                }
             }
         }
     }
@@ -3486,7 +4299,9 @@ private fun DrivingCameraAndParkingGroups() {
                 selected = s.mapZoom,
                 onSelect = { s.mapZoom = it },
             )
-            DrivingZoomPreview(s.mapZoom, Modifier.fillMaxWidth().height(94.dp))
+            DeferredSettingsPreview(94.dp) {
+                DrivingZoomPreview(s.mapZoom, Modifier.fillMaxWidth().height(94.dp))
+            }
         }
         RowDivider()
         ToggleRow("Closer view at motorway exits", Icons.Filled.AltRoute, 0x0F766E, s.junctionCloseup,
@@ -5163,62 +5978,73 @@ private fun PrivacySettings() {
 }
 
 @Composable
-private fun SimpleAppearanceSettings() {
+private fun SimpleAppearanceSettings(openFonts: () -> Unit = {}) {
     val s = AppSettings
-    SettingsGroup(header = kt("App theme", "Barevný režim aplikace")) {
-        Column(Modifier.fillMaxWidth().padding(14.dp).settingsTarget("App theme"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SettingChoiceCards(
-                options = listOf(
-                    ChoiceOption(ThemeMode.SYSTEM, kt("System", "Systém"), Icons.Filled.SettingsBrightness),
-                    ChoiceOption(ThemeMode.LIGHT, kt("Light", "Světlý"), Icons.Filled.LightMode),
-                    ChoiceOption(ThemeMode.DARK, kt("Dark", "Tmavý"), Icons.Filled.DarkMode),
-                    ChoiceOption(ThemeMode.BLACK, kt("Pure black", "Čistě černý"), Icons.Filled.Contrast),
-                ),
-                selected = s.theme,
-                onSelect = { s.theme = it },
-            )
+    if (isM3Expressive()) {
+        M3AppearanceCardStack(openFonts = openFonts)
+        SettingsGroup(header = kt("Map lighting", "Režim mapy")) {
+            Column(Modifier.fillMaxWidth().padding(14.dp).settingsTarget("Map lighting"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingChoiceCards(
+                    options = listOf(
+                        ChoiceOption(MapStyleMode.SYSTEM, kt("Follow app", "Podle aplikace"), Icons.Filled.SettingsBrightness),
+                        ChoiceOption(MapStyleMode.LIGHT, kt("Day", "Denní"), Icons.Filled.LightMode),
+                        ChoiceOption(MapStyleMode.DARK, kt("Night", "Noční"), Icons.Filled.DarkMode),
+                        ChoiceOption(MapStyleMode.SUN, kt("Sun", "Slunce"), Icons.Filled.WbTwilight),
+                    ),
+                    selected = s.mapStyleMode,
+                    onSelect = { s.mapStyleMode = it },
+                )
+            }
         }
-        if (isM3Expressive()) {
+    } else {
+        SettingsGroup(header = kt("App theme", "Barevný režim aplikace")) {
+            Column(Modifier.fillMaxWidth().padding(14.dp).settingsTarget("App theme"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingChoiceCards(
+                    options = listOf(
+                        ChoiceOption(ThemeMode.SYSTEM, kt("System", "Systém"), Icons.Filled.SettingsBrightness),
+                        ChoiceOption(ThemeMode.LIGHT, kt("Light", "Světlý"), Icons.Filled.LightMode),
+                        ChoiceOption(ThemeMode.DARK, kt("Dark", "Tmavý"), Icons.Filled.DarkMode),
+                        ChoiceOption(ThemeMode.BLACK, kt("Pure black", "Čistě černý"), Icons.Filled.Contrast),
+                    ),
+                    selected = s.theme,
+                    onSelect = { s.theme = it },
+                )
+            }
             RowDivider()
-            ToggleRow(kt("Expand settings groups", "Rozbalovat skupiny nastavení"),
-                Icons.Filled.UnfoldMore, 0x2563EB, s.expandSettingsGroups) { s.expandSettingsGroups = it }
+            ToggleRow("AMOLED black", Icons.Filled.DarkMode, 0x26313A, s.amoledDark) { s.amoledDark = it }
+            RowDivider()
+            Column(Modifier.fillMaxWidth().padding(14.dp).settingsTarget("Map lighting"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(kt("Map lighting", "Režim mapy"), fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = primaryText)
+                SettingChoiceCards(
+                    options = listOf(
+                        ChoiceOption(MapStyleMode.SYSTEM, kt("Follow app", "Podle aplikace"), Icons.Filled.SettingsBrightness),
+                        ChoiceOption(MapStyleMode.LIGHT, kt("Day", "Denní"), Icons.Filled.LightMode),
+                        ChoiceOption(MapStyleMode.DARK, kt("Night", "Noční"), Icons.Filled.DarkMode),
+                        ChoiceOption(MapStyleMode.SUN, kt("Sun", "Slunce"), Icons.Filled.WbTwilight),
+                    ),
+                    selected = s.mapStyleMode,
+                    onSelect = { s.mapStyleMode = it },
+                )
+            }
         }
-        RowDivider()
-        ToggleRow("AMOLED black", Icons.Filled.DarkMode, 0x26313A, s.amoledDark) { s.amoledDark = it }
-        RowDivider()
-        Column(Modifier.fillMaxWidth().padding(14.dp).settingsTarget("Map lighting"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(kt("Map lighting", "Režim mapy"), fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = primaryText)
-            SettingChoiceCards(
-                options = listOf(
-                    ChoiceOption(MapStyleMode.SYSTEM, kt("Follow app", "Podle aplikace"), Icons.Filled.SettingsBrightness),
-                    ChoiceOption(MapStyleMode.LIGHT, kt("Day", "Denní"), Icons.Filled.LightMode),
-                    ChoiceOption(MapStyleMode.DARK, kt("Night", "Noční"), Icons.Filled.DarkMode),
-                    ChoiceOption(MapStyleMode.SUN, kt("Sun", "Slunce"), Icons.Filled.WbTwilight),
-                ),
-                selected = s.mapStyleMode,
-                onSelect = { s.mapStyleMode = it },
+        SettingsGroup(header = kt("Style & typography", "Styl a písmo")) {
+            PickRow(
+                kt("Overall appearance", "Celkový vzhled"),
+                Icons.Filled.Palette,
+                0x2B5B7A,
+                s.interfacePalette,
+                InterfacePalette.available,
+                { it.displayName },
+            ) { s.setOverallAppearance(it) }
+            RowDivider()
+            MapSettingLink(
+                kt("Font in use", "Použité písmo"),
+                Icons.Filled.TextFields,
+                0x2B5B7A,
+                detail = s.appFont.displayName,
+                open = openFonts,
             )
         }
-    }
-    SettingsGroup(header = kt("Style & typography", "Styl a písmo")) {
-        PickRow(
-            kt("Overall appearance", "Celkový vzhled"),
-            Icons.Filled.Palette,
-            0x2B5B7A,
-            s.interfacePalette,
-            InterfacePalette.available,
-            { it.displayName },
-        ) { s.setOverallAppearance(it) }
-        FullMaterialColorsRow()
-        RowDivider()
-        PickRow(
-            kt("App font", "Písmo aplikace"),
-            Icons.Filled.TextFields,
-            0x2B5B7A,
-            s.appFont,
-            AppFont.entries,
-            { it.displayName },
-        ) { s.appFont = it }
     }
     SettingsGroup(header = kt("Settings", "Nastavení")) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

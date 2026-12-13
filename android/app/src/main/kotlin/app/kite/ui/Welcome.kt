@@ -46,7 +46,7 @@ private fun IntroPage(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     androidx.activity.compose.BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().background(interfaceGround).pointerInput(Unit) { }.systemBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(interfaceGround).m3AmbientGradient().pointerInput(Unit) { }.systemBarsPadding().imePadding()) {
         if (stepIndex != null) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp),
@@ -57,33 +57,33 @@ private fun IntroPage(
                     val active = i <= stepIndex
                     Box(
                         Modifier
-                            .weight(1f)
-                            .height(5.dp)
+                            .weight(if (i == stepIndex) 1.4f else 1f)
+                            .height(6.dp)
                             .clip(CircleShape)
-                            .background(if (active) interfaceAccent else secondaryText.copy(alpha = 0.22f)),
+                            .background(if (active) interfaceAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                     )
                 }
             }
         }
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             content()
             Spacer(Modifier.height(8.dp))
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(
                 onClick = onButton,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
-                shape = RoundedCornerShape(18.dp),
+                shape = CircleShape,
                 enabled = enabled,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Vela.teal,
-                    contentColor = Color.White,
+                    containerColor = interfaceAccent,
+                    contentColor = interfaceOnAccent,
                 ),
             ) {
-                Text(button, fontSize = KType.headline, fontWeight = FontWeight.SemiBold)
+                Text(button, fontSize = KType.headline, fontWeight = FontWeight.Bold)
             }
             if (secondaryButton != null) {
                 TextButton(
@@ -99,18 +99,19 @@ private fun IntroPage(
 
 @Composable
 private fun IntroOption(title: String, detail: String, icon: ImageVector, picked: Boolean, tap: () -> Unit) {
+    val shape = RoundedCornerShape(24.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (picked) interfaceAccent.copy(alpha = 0.10f) else interfaceSurface)
-            .border(if (picked) 2.dp else 1.dp, if (picked) interfaceAccent else secondaryText.copy(alpha = 0.24f), RoundedCornerShape(18.dp))
+            .clip(shape)
+            .background(if (picked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f) else interfaceSurface)
+            .border(if (picked) 1.6.dp else 0.9.dp, if (picked) interfaceAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), shape)
             .tap(tap)
-            .padding(15.dp),
+            .padding(16.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(icon, null, tint = if (picked) interfaceAccent else secondaryText, modifier = Modifier.size(26.dp))
+        M3IconBadge(icon, if (picked) 0x2563EB else 0x526780, size = 40.dp, iconSize = 20.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, fontSize = KType.headline, fontWeight = FontWeight.SemiBold, color = primaryText)
             Text(detail, fontSize = KType.subheadline, color = secondaryText)
@@ -121,21 +122,22 @@ private fun IntroOption(title: String, detail: String, icon: ImageVector, picked
 
 @Composable
 private fun FeatureShowcaseCard(icon: ImageVector, title: String, detail: String, tint: Color) {
+    val shape = RoundedCornerShape(22.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(shape)
             .background(interfaceSurface)
-            .border(1.dp, secondaryText.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+            .border(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), shape)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(13.dp),
     ) {
         Box(
-            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(tint.copy(alpha = 0.16f)),
+            Modifier.size(44.dp).clip(CircleShape).background(tint.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(24.dp))
+            Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = primaryText)
@@ -174,37 +176,32 @@ fun WelcomeScreen() {
                 enabled = value.isBlank() || valid,
                 stepIndex = 0,
             ) {
-                // Hero header card with Phase 1 deeper Kite blue gradient
+                // Material 3 Expressive Hero header card
+                val heroShape = RoundedCornerShape(28.dp)
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    kiteBlue,
-                                    if (dark) Color(0xFF1A3A52) else Color(0xFF39769E),
-                                ),
-                            ),
-                        )
+                        .clip(heroShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), heroShape)
                         .padding(18.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Box(
                             Modifier
                                 .size(60.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .border(1.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
+                                .clip(RoundedCornerShape(18.dp))
+                                .border(1.5.dp, MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f), RoundedCornerShape(18.dp)),
                         ) {
                             Image(painterResource(R.drawable.ic_launcher_bg), null, Modifier.fillMaxSize())
                             Image(painterResource(R.drawable.ic_launcher_fg), null, Modifier.fillMaxSize())
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Kite Maps", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                            Text("Kite Driving", fontSize = 27.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
                             Text(
-                                kt("3D navigation, live transit & smart places", "3D navigace, živé MHD a chytrá místa"),
+                                kt("Material 3 maps, live transit, radar & outdoor trails", "Material 3 mapy, živé MHD, radar i turistické trasy"),
                                 fontSize = KType.subheadline,
-                                color = Color.White.copy(alpha = 0.86f),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
                                 fontWeight = FontWeight.Medium,
                             )
                         }

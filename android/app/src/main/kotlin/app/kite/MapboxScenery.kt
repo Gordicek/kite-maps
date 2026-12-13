@@ -234,7 +234,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             radarLayers.update(frame, AppSettings.radarOpacity / 100.0, object : RadarLayers.Renderer {
                 override val style = active
                 override fun add(id: String, frame: RainRadar.Frame, opacity: Double) {
-                    if (frame.forecast) {
+                    if (frame.chmiImage) {
                         val image = RadarState.forecastImage(frame) ?: return
                         val source = ImageSource.Builder(id)
                             .coordinates(ChmiNowcast.corners.map { listOf(it.lng, it.lat) }).build()
@@ -1567,16 +1567,17 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             styleSetup = model.scope.launch {
                 try {
                     streetSprites.clear()
+                    val landBg = runCatching { android.graphics.Color.parseColor(look.palette[MapColor.LAND]) }
+                        .getOrDefault(if (look.dark) 0xFF141820.toInt() else 0xFFF2F3F5.toInt())
+                    v.setBackgroundColor(landBg)
                     if (!look.satellite && (look.driving || look.guiding)) ensureBasemapDetails(loaded)
                     addOverlays(loaded)
-                    delay(16)
                     if (destroying || failed || view !== v || request != styleRequest) return@launch
                     addPlaces(loaded)
                     addSelectionAndStreetView(loaded)
                     applyOutdoorLayers(loaded)
                     if (look.traffic) ensureTrafficLayer(loaded)
                     if (!look.satellite && look.lamps) ensureLamps(loaded)
-                    delay(16)
                     if (destroying || failed || view !== v || request != styleRequest) return@launch
                     applyLook(loaded)
                     applyPinSizes(loaded)
@@ -1594,6 +1595,21 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     overlayData.forEach { (id, json) -> loaded.getSourceAs<GeoJsonSource>(id)?.data(json) }
                     positionData.forEach { (id, json) -> loaded.getSourceAs<GeoJsonSource>(id)?.data(json) }
                     val alreadyVisible = ready
+                    if (!alreadyVisible) {
+                        // Wait for Mapbox to render at least one non-black frame before swapping the SurfaceView in.
+                        val firstFrame = kotlinx.coroutines.CompletableDeferred<Unit>()
+                        val frameSub = runCatching {
+                            v.mapboxMap.subscribeRenderFrameFinished {
+                                if (!firstFrame.isCompleted) firstFrame.complete(Unit)
+                            }
+                        }.getOrNull()
+                        try {
+                            kotlinx.coroutines.withTimeoutOrNull(360L) { firstFrame.await() }
+                        } finally {
+                            frameSub?.cancel()
+                        }
+                        if (destroying || failed || view !== v || request != styleRequest) return@launch
+                    }
                     ready = true
                     if (alreadyVisible) kite.refreshScenery()
                     refreshLamps()
@@ -1966,11 +1982,24 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         st.addLayer(SymbolLayer("$vehicles-label", vehicles).slot("top")
             .iconImage(Expression.get("icon")).iconAllowOverlap(true).iconIgnorePlacement(true)
             .iconEmissiveStrength(1.0))
+        st.addLayer(line("kite-next-road-bloom-glow", "vela-next-road-bloom", Color.CYAN, 18.0).slot("top")
+            .minZoom(KiteMap.TURN_ARROW_MIN_ZOOM)
+            .lineColor(Expression.fromRaw("""["coalesce",["get","color"],"#3B82F6"]"""))
+            .lineOpacity(0.28).lineBlur(6.0).lineEmissiveStrength(1.0))
+        st.addLayer(line("kite-next-road-bloom", "vela-next-road-bloom", Color.CYAN, 7.5).slot("top")
+            .minZoom(KiteMap.TURN_ARROW_MIN_ZOOM)
+            .lineColor(Expression.fromRaw("""["coalesce",["get","color"],"#3B82F6"]"""))
+            .lineOpacity(0.76).lineEmissiveStrength(1.0))
         st.addLayer(line("kite-turn-outline", "vela-turn-arrow", Color.BLACK, 15.0).slot("top").minZoom(KiteMap.TURN_ARROW_MIN_ZOOM)
             .lineColor(Expression.fromRaw(KiteMap.ARROW_EDGE))
             .lineWidth(Expression.fromRaw("""["+",${KiteMap.ARROW_WIDTH},4]""")))
         st.addLayer(line("kite-turn-arrow", "vela-turn-arrow", Color.WHITE, 10.0).slot("top").minZoom(KiteMap.TURN_ARROW_MIN_ZOOM)
             .lineColor(Expression.fromRaw(KiteMap.ARROW_FILL)).lineWidth(Expression.fromRaw(KiteMap.ARROW_WIDTH)))
+        st.addLayer(SymbolLayer("kite-vela-next-road", "vela-next-road").slot("top")
+            .minZoom(KiteMap.TURN_ARROW_MIN_ZOOM)
+            .iconImage(Expression.get("icon"))
+            .iconAllowOverlap(true).iconIgnorePlacement(true)
+            .iconEmissiveStrength(1.0))
         st.addLayer(CircleLayer("kite-search-hit", "vela-results").slot("top").circleRadius(14.0)
             .circleColor("#164B9F").circleOpacity(0.12).circleEmissiveStrength(1.0)
             .circlePitchAlignment(CirclePitchAlignment.VIEWPORT).circlePitchScale(CirclePitchScale.VIEWPORT))
@@ -2373,7 +2402,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         private val viewportSources = setOf("vela-rail", KiteMap.TRANSIT_STOPS, KiteMap.TRANSIT_NETWORK,
             "vela-waze", "vela-waze-group", "vela-livecams", "vela-cameras", "vela-waze-heat", "vela-live-traffic")
         private val overlaySources = setOf(CROSS_STREETS, LOCATION, NavGlide.PUCK, "vela-route", "vela-route-alt", "kite-city-boundary", "kite-path-section",
-            "vela-route-traffic", "vela-live-traffic", "vela-turn-arrow", "vela-turn-head", "vela-transit", "vela-route-bubbles", "vela-results", "vela-selected",
+            "vela-route-traffic", "vela-live-traffic", "vela-turn-arrow", "vela-turn-head", "vela-next-road", "vela-next-road-bloom", "vela-transit", "vela-route-bubbles", "vela-results", "vela-selected",
             "vela-road-name", "vela-mine", "vela-waze", "vela-waze-group", "vela-cameras", "vela-livecams", "vela-signals", "vela-waze-heat", "kite-google-places", "kite-measure", "vela-rail", KiteMap.TRANSIT_STOPS, KiteMap.TRANSIT_NETWORK, KiteMap.RIDE_STOPS, KiteMap.TRANSIT_VEHICLES, KiteMap.LIVE_TRANSIT_VEHICLES, KiteMap.SELECTED_TRANSIT_STOP,
             KiteMap.OBEHY_LINE_SHAPE, KiteMap.STREET_VIEW, KiteMap.PROFILE_PROBE, KiteMap.INDOOR, StopSearch.PINS, KiteMap.STOP_SELECTED, KiteMap.SEARCH_SELECTED)
     }
