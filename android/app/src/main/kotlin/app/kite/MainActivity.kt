@@ -82,6 +82,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -135,6 +136,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        KiteDebugRecorder.installCrashHandler(this)
+        KiteDebugRecorder.record("APP", "activity_create", "v${BuildConfig.VERSION_NAME}")
         enableEdgeToEdge()
         app.kite.core.PlaceContentLanguage.czech = czechUi
         Connectivity.start(applicationContext)
@@ -160,6 +163,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        KiteDebugRecorder.attachWindow(window)
         DriveService.surface(visible = true, pip = isInPictureInPictureMode)
     }
 
@@ -178,6 +182,7 @@ class MainActivity : ComponentActivity() {
     /** Out of sight and not driving: GPS off to save the battery (back on at onResume). */
     override fun onStop() {
         super.onStop()
+        KiteDebugRecorder.detachWindow()
         DriveService.surface(visible = false, pip = isInPictureInPictureMode)
         LocationService.visible = false
         LocationService.stop()
@@ -419,6 +424,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         kiteMap.refreshGooglePlaces()
     }
     LaunchedEffect(model.transitFocused, s.googleMapPlaces, s.openMapPlaces, s.openPlaceGroups, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups, s.navFuelSameSideOnly, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, s.transitLines, s.liveTransitVehicles, s.transitVisibleModes, s.czechTransitSource, s.streetViewCoverage, s.streetViewHideIcons, s.transitHideIcons, model.streetView != null, model.hideMapPois, s.noGoogle, model.tab, model.mapNavigator != null, model.transitGuidance != null, model.directions != null, model.cruise != null, model.searching, model.results.isEmpty()) {
+        if (model.tab != AppTab.MAP) return@LaunchedEffect
         kiteMap.refreshGooglePlaces()
         scenery.applyOutdoorLayers()
         scenery.showTransit(!model.transitFocused && (s.transitLines || s.liveTransitVehicles) && model.nav == null && model.transitGuidance == null)
@@ -533,6 +539,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         }
     }
     LaunchedEffect(model.transitFocused, model.liveTransitVehicles, model.transitStopInfo, model.activeObehyLineShape, model.activeObehyStops, model.activeObehyColor, AppSettings.transitVisibleModes, model.tab) {
+        if (model.tab != AppTab.MAP) return@LaunchedEffect
         kiteMap.renderTransitOverlays()
         kiteMap.render()
     }
@@ -645,7 +652,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                 s.welcomed, s.noGoogle, s.surveillanceCameras, s.wazeOn, s.wazeKinds, s.wazeMaxAge,
                 s.mapLiveCameras, s.liveCams, s.liveRoadCams, s.liveWebcams, LiveCamStore.version, model.cruise, s.driveMarker, s.routeArrowStyle, s.stopPinBadgeStyle, s.navFuelSameSideOnly, model.routeReports,
                 s.aheadSignals, s.aheadStops, s.aheadGiveWay, s.aheadRail, s.aheadCrossings, s.roadWarningSigns, s.aheadWaze, s.aheadCameras, s.aheadTraffic, s.roadWazeKinds, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups)
-        }.collect { kiteMap.render() }
+        }.conflate().collect { kiteMap.render() }
     }
     LaunchedEffect(kiteMap, model) {
         snapshotFlow { model.selected?.id }.collect { kiteMap.renderSelected() }
@@ -723,23 +730,6 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             model.glide.compactViewport = inPip
             model.glide.useMapMarker = useMapMarker
         }
-        val frameRate = s.mapFrameRate
-        val cruise = model.cruise != null
-        AndroidView(
-            modifier = Modifier.align(Alignment.BottomCenter).height(mapPane).fillMaxWidth(),
-            factory = { c -> KiteMapSurface(c, lifecycle, kiteMap, scenery, model) },
-            onReset = null,
-            onRelease = { it.dispose() },
-            update = { it.show(usableStandardToken, standardReady, look, frameRate, cruise) },
-        )
-        val mapShade = animateFloatAsState(
-            if (tunnelMap && (satellite || !standardReady && showingMapbox)) 0.48f else 0f,
-            tween(if (s.reducedMotion) 0 else 170), label = "Tunnel map shading",
-        )
-        Box(Modifier.align(Alignment.BottomCenter).height(mapPane).fillMaxWidth().drawBehind {
-            if (mapShade.value > 0f) drawRect(Color(0xFF080F1D), alpha = mapShade.value)
-        })
-
         val nav = model.nav
         val reducedMotion = s.reducedMotion
         val stage: ScreenStage = when {
@@ -765,6 +755,29 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                 AppTab.SETTINGS -> ScreenStage.Settings
             }
         }
+        LaunchedEffect(stage.key) {
+            KiteDebugRecorder.record("UI", "stage_changed", "${stage.key} · palette=${s.interfacePalette.name}")
+        }
+        val mapOccluded = stage.isOpaquePage && !inPip
+        LaunchedEffect(mapOccluded) {
+            kiteMap.setOccluded(mapOccluded)
+        }
+        val frameRate = s.mapFrameRate
+        val cruise = model.cruise != null
+        AndroidView(
+            modifier = Modifier.align(Alignment.BottomCenter).height(mapPane).fillMaxWidth(),
+            factory = { c -> KiteMapSurface(c, lifecycle, kiteMap, scenery, model) },
+            onReset = null,
+            onRelease = { it.dispose() },
+            update = { it.show(usableStandardToken, standardReady, look, frameRate, cruise, mapOccluded) },
+        )
+        val mapShade = animateFloatAsState(
+            if (tunnelMap && (satellite || !standardReady && showingMapbox)) 0.48f else 0f,
+            tween(if (s.reducedMotion) 0 else 170), label = "Tunnel map shading",
+        )
+        Box(Modifier.align(Alignment.BottomCenter).height(mapPane).fillMaxWidth().drawBehind {
+            if (mapShade.value > 0f) drawRect(Color(0xFF080F1D), alpha = mapShade.value)
+        })
         androidx.activity.compose.BackHandler(enabled = stage is ScreenStage.Saved || stage is ScreenStage.Planning || stage is ScreenStage.Settings) {
             if (stage is ScreenStage.Settings) {
                 model.reloadRoutes()
@@ -794,40 +807,45 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                 contentKey = { it.key },
                 transitionSpec = {
                     val instant = reducedMotion || initialState is ScreenStage.Pip || targetState is ScreenStage.Pip
-                    val silky = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                    val expressive = s.interfacePalette == InterfacePalette.EXPRESSIVE
+                    val silky = if (expressive) CubicBezierEasing(0.18f, 0.96f, 0.28f, 1f) else CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
                     if (instant) {
                         (EnterTransition.None togetherWith ExitTransition.None).using(sizeTransform = null)
                     } else if (initialState.isDockTab && targetState.isDockTab) {
                         when {
                             initialState.isOpaquePage && targetState.isOpaquePage -> {
                                 val forward = targetState.tabOrder >= initialState.tabOrder
-                                val enter = fadeIn(tween(220, easing = silky)) +
-                                    slideInHorizontally(tween(240, easing = silky)) {
-                                        if (forward) it / 14 else -it / 14
-                                    }
-                                val exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                                    slideOutHorizontally(tween(190, easing = silky)) {
-                                        if (forward) -it / 20 else it / 20
+                                val enterMs = if (expressive) 185 else 220
+                                val exitMs = if (expressive) 115 else 150
+                                val enter = fadeIn(tween(enterMs, easing = silky)) +
+                                    slideInHorizontally(tween(enterMs + 15, easing = silky)) {
+                                        if (forward) it / 16 else -it / 16
+                                    } + (if (expressive) scaleIn(tween(enterMs, easing = silky), initialScale = 0.985f) else EnterTransition.None)
+                                val exit = fadeOut(tween(exitMs, easing = FastOutSlowInEasing)) +
+                                    slideOutHorizontally(tween(exitMs + 25, easing = silky)) {
+                                        if (forward) -it / 22 else it / 22
                                     }
                                 (enter togetherWith exit).using(sizeTransform = null)
                             }
                             targetState.isOpaquePage -> {
-                                val enter = fadeIn(tween(210, easing = silky)) +
-                                    slideInVertically(tween(230, easing = silky)) { it / 18 }
-                                val exit = fadeOut(tween(140, easing = FastOutSlowInEasing))
+                                val enterMs = if (expressive) 180 else 210
+                                val enter = fadeIn(tween(enterMs, easing = silky)) +
+                                    slideInVertically(tween(enterMs + 15, easing = silky)) { it / 20 } +
+                                    (if (expressive) scaleIn(tween(enterMs, easing = silky), initialScale = 0.98f) else EnterTransition.None)
+                                val exit = fadeOut(tween(if (expressive) 110 else 140, easing = FastOutSlowInEasing))
                                 (enter togetherWith exit).using(sizeTransform = null)
                             }
                             else -> {
-                                val enter = fadeIn(tween(210, easing = silky))
-                                val exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
-                                    slideOutVertically(tween(190, easing = silky)) { it / 18 }
+                                val enter = fadeIn(tween(if (expressive) 170 else 210, easing = silky))
+                                val exit = fadeOut(tween(if (expressive) 125 else 160, easing = FastOutSlowInEasing)) +
+                                    slideOutVertically(tween(if (expressive) 150 else 190, easing = silky)) { it / 20 }
                                 (enter togetherWith exit).using(sizeTransform = null)
                             }
                         }
                     } else {
-                        val enter = fadeIn(tween(210, easing = FastOutSlowInEasing)) +
-                            slideInVertically(tween(210, easing = FastOutSlowInEasing)) { it / 28 }
-                        val exit = fadeOut(tween(140, easing = FastOutSlowInEasing))
+                        val enter = fadeIn(tween(if (expressive) 175 else 210, easing = FastOutSlowInEasing)) +
+                            slideInVertically(tween(if (expressive) 175 else 210, easing = FastOutSlowInEasing)) { it / 28 }
+                        val exit = fadeOut(tween(if (expressive) 115 else 140, easing = FastOutSlowInEasing))
                         (enter togetherWith exit).using(sizeTransform = null)
                     }
                 },
@@ -903,6 +921,13 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(120)),
         ) { MapSmoothnessMeter(lifecycle, Modifier) }
+
+        AnimatedVisibility(
+            visible = !inPip && s.debugHudOverlay,
+            modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 12.dp, top = 62.dp),
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(110)),
+        ) { DebugCaptureHud(model) }
 
         AnimatedVisibility(
             visible = showMapHud && model.mapNavigator == null && s.rainRadar && model.profileRoute == null && model.stopSearch == null &&

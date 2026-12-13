@@ -58,7 +58,20 @@ android {
         buildConfig = true
     }
     packaging {
-        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        jniLibs {
+            // Compress native Mapbox/MapLibre .so libraries inside the APK (saves ~22.7 MB on APK size
+            // with zero feature loss; PackageManager extracts them at install time).
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/LICENSE*"
+            excludes += "/META-INF/NOTICE*"
+            excludes += "/META-INF/DEPENDENCIES"
+            excludes += "/META-INF/*.version"
+            excludes += "DebugProbesKt.bin"
+            excludes += "kotlin/**/*.kotlin_builtins"
+        }
     }
     // F-Droid and reproducible builds: no Google dependency-info blob in the APK.
     dependenciesInfo {

@@ -284,6 +284,10 @@ fun KiteDock(model: AppModel, modifier: Modifier = Modifier) {
             add(Triple(AppTab.SETTINGS, Icons.Filled.Settings, kt("Settings", "Nastavení")))
         }
     }
+    if (isM3Expressive()) {
+        M3ExpressiveDock(model = model, tabs = tabs, modifier = modifier)
+        return
+    }
     val activeIndex = tabs.indexOfFirst { it.first == model.tab }.coerceAtLeast(0)
     Box(
         modifier

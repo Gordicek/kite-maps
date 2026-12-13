@@ -3,6 +3,7 @@
 package app.kite.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -298,7 +299,9 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.TRAFFIC, "Police planes and helicopters", "Policejní letadla a vrtulníky", "vrtulník letadlo adsb"),
     SettingMatch(SettingsScreen.APPEARANCE, "App theme", "Barevný režim aplikace", "světlý tmavý dark light systém slunce", "App theme"),
     SettingMatch(SettingsScreen.APPEARANCE, "Reduced motion", "Omezit animace", "animace přechody otevírání zavírání motion", "Reduced motion"),
-    SettingMatch(SettingsScreen.APPEARANCE, "Settings icon colors", "Barvy ikon nastavení", "barevné monochromatické ikony akcent"),
+    SettingMatch(SettingsScreen.APPEARANCE, "Settings icon colors", "Barvy ikon nastavení", "barevné ikonky colorful monochromatické ikony akcent"),
+    SettingMatch(SettingsScreen.DIAGNOSTICS, "Record debug trace & frame metrics", "Zaznamenávat události a plynulost snímků", "debug log trace fps jank testování záznamník diagnostika", "Diagnostics"),
+    SettingMatch(SettingsScreen.DIAGNOSTICS, "Floating quick-capture pill", "Plovoucí tlačítko rychlého zachycení", "debug hud overlay bug zachytit zip", "Diagnostics"),
     SettingMatch(SettingsScreen.APPEARANCE, "Map button icon colors", "Barvy ikon na mapě", "mapové ikony tlačítka barevné akcent monochromatické ink inkoust air vzdušný"),
     SettingMatch(SettingsScreen.APPEARANCE, "Show Planning tab", "Zobrazit záložku Plánování", "plánování spodní lišta dock skrýt vypnout tab"),
     SettingMatch(SettingsScreen.APPEARANCE, "AMOLED black", "AMOLED černá", "oled černý tmavý true black dark"),
@@ -385,12 +388,25 @@ internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
     }
     val hasQuery = remember(query) { settingsWords(query).isNotEmpty() }
     val simple = AppSettings.simpleMode
+    val expressive = isM3Expressive()
     val matches = remember(query, simple) { searchSettings(query, simple) }
+    val dark = LocalDark.current
+    val searchBg = if (expressive) {
+        if (dark && interfaceSurface == Color.Black) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh
+    } else interfaceSurface
+    val searchBorder = if (expressive) {
+        if (dark && interfaceSurface == Color.Black) Color.White.copy(alpha = 0.22f)
+        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.40f else 0.55f)
+    } else Color.Transparent
     Box(
         Modifier
             .fillMaxWidth()
             .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(interfaceSurface),
+            .background(searchBg)
+            .then(
+                if (expressive) Modifier.border(0.9.dp, searchBorder, androidx.compose.foundation.shape.CircleShape)
+                else Modifier
+            ),
     ) {
         TextField(
             value = query,
@@ -417,16 +433,73 @@ internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
         )
     }
     if (hasQuery) {
-        SettingsGroup(kt("Search results", "Výsledky hledání")) {
-            if (matches.isEmpty()) Text(kt("No settings found", "Žádná odpovídající nastavení"), Modifier.padding(16.dp),
-                color = secondaryText)
-            matches.forEachIndexed { index, result ->
-                val item = menuEntryFor(result.screen)
-                if (index > 0) HorizontalDivider(Modifier.padding(start = 66.dp), color = secondaryText.copy(alpha = 0.10f))
-                SettingsMenuRow(item, result.label, result.screen.title) { visit(result.screen, result.target.ifBlank { null }) }
+        if (expressive) {
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (matches.isEmpty()) {
+                    Text(kt("No settings found", "Žádná odpovídající nastavení"), Modifier.padding(16.dp), color = secondaryText)
+                } else {
+                    matches.forEach { result ->
+                        val item = menuEntryFor(result.screen)
+                        M3CategoryPillCard(
+                            title = result.label,
+                            subtitle = result.screen.title,
+                            icon = item.icon,
+                            colorHex = item.fallback,
+                        ) { visit(result.screen, result.target.ifBlank { null }) }
+                    }
+                }
+            }
+        } else {
+            SettingsGroup(kt("Search results", "Výsledky hledání")) {
+                if (matches.isEmpty()) Text(kt("No settings found", "Žádná odpovídající nastavení"), Modifier.padding(16.dp),
+                    color = secondaryText)
+                matches.forEachIndexed { index, result ->
+                    val item = menuEntryFor(result.screen)
+                    if (index > 0) HorizontalDivider(Modifier.padding(start = 66.dp), color = secondaryText.copy(alpha = 0.10f))
+                    SettingsMenuRow(item, result.label, result.screen.title) { visit(result.screen, result.target.ifBlank { null }) }
+                }
             }
         }
         return
+    }
+    if (expressive) {
+        M3SettingsHub(simple = simple, visit = ::visit)
+        return
+    }
+    // Quick 1-tap switch into the new Android 17 / Material 3 Expressive experience from Classic/Glossy
+    SettingsGroup {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .tap {
+                    AppSettings.setOverallAppearance(InterfacePalette.EXPRESSIVE)
+                    KiteDebugRecorder.record("M3", "switched_to_expressive_from_banner")
+                }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(androidx.compose.foundation.shape.CircleShape).background(interfaceAccent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.AutoAwesome, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    kt("Try Material 3 Expressive (Android 17)", "Vyzkoušet Material 3 Expressive (Android 17)"),
+                    fontSize = KType.subheadline,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryText,
+                )
+                Text(
+                    kt("Snappy accordion settings, expanding bottom dock & colorful icons", "Rychlé otevírací sekce, plovoucí spodní lišta a barevné ikonky"),
+                    fontSize = KType.caption,
+                    color = secondaryText,
+                )
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = interfaceAccentText)
+        }
     }
     SettingsGroup {
         Column(
@@ -533,5 +606,119 @@ private fun SettingsMenuRow(item: MenuEntry, title: String, subtitle: String, op
             Text(subtitle, fontSize = KType.footnote, color = secondaryText)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText)
+    }
+}
+
+@Composable
+private fun M3SettingsHub(
+    simple: Boolean,
+    visit: (SettingsScreen, String?) -> Unit,
+) {
+    val s = AppSettings
+    Column(
+        Modifier.fillMaxWidth().padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        M3SegmentedPill(
+            options = listOf(true, false),
+            selected = simple,
+            label = { isSimple -> if (isSimple) kt("Simple", "Jednoduché") else kt("Advanced", "Pokročilé") },
+            onSelect = {
+                s.simpleMode = it
+                KiteDebugRecorder.record("M3", "settings_mode_switch", if (it) "simple" else "advanced")
+            },
+        )
+
+        val primaryEntries: List<MenuEntry> = if (simple) {
+            simpleMenu
+        } else {
+            listOf(
+                SettingsScreen.APPEARANCE,
+                SettingsScreen.MAP,
+                SettingsScreen.CONTENT,
+                SettingsScreen.NAVIGATION,
+                SettingsScreen.TRANSIT,
+                SettingsScreen.TRAFFIC,
+                SettingsScreen.PLACES,
+                SettingsScreen.OFFLINE,
+                SettingsScreen.ASSISTANT,
+                SettingsScreen.LANGUAGE,
+                SettingsScreen.BACKUP,
+                SettingsScreen.PRIVACY,
+                SettingsScreen.ABOUT,
+            ).map(::menuEntryFor)
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            primaryEntries.forEach { entry ->
+                M3CategoryPillCard(
+                    title = entry.label,
+                    subtitle = entry.detail,
+                    icon = entry.icon,
+                    colorHex = entry.fallback,
+                    onClick = {
+                        KiteDebugRecorder.record("M3", "open_category", entry.screen.name)
+                        visit(entry.screen, null)
+                    },
+                )
+            }
+            if (!simple) {
+                M3CategoryPillCard(
+                    title = kt("Test diagnostics & capture", "Testovací diagnostika a záznamník"),
+                    subtitle = kt("Frame metrics, UI/M3 trace, logcat & 1-tap ZIP", "Plynulost snímků, záznam UI/M3, logcat a 1-klik ZIP"),
+                    icon = Icons.Filled.BugReport,
+                    colorHex = 0x7C3AED,
+                    badge = "DEBUG",
+                    onClick = {
+                        KiteDebugRecorder.record("M3", "open_category", "DIAGNOSTICS")
+                        visit(SettingsScreen.DIAGNOSTICS, null)
+                    },
+                )
+            }
+        }
+
+        // Quick-access collapsible section right on the root screen (like Device pairing / Backup in the reference video)
+        M3AccordionGroup(
+            key = "hub-quick-controls",
+            title = kt("Quick controls", "Rychlé předvolby"),
+            icon = Icons.Filled.Tune,
+            colorHex = 0x0EA5E9,
+            defaultExpanded = true,
+        ) {
+            ToggleRow(
+                kt("Colorful settings icons", "Barevné ikonky nastavení"),
+                Icons.Filled.ColorLens,
+                0xEC4899,
+                s.settingsIconColors == SettingsIconColors.COLORFUL,
+                detail = kt("Vibrant color badges on every category and row", "Výrazné barevné odznaky u každé kategorie i položky"),
+            ) { colorful ->
+                s.settingsIconColors = if (colorful) SettingsIconColors.COLORFUL else SettingsIconColors.AUTOMATIC
+                KiteDebugRecorder.record("M3", "colorful_icons_toggle", colorful.toString())
+            }
+            RowDivider()
+            ToggleRow(
+                kt("AMOLED black", "AMOLED černá"),
+                Icons.Filled.DarkMode,
+                0x334155,
+                s.amoledDark,
+                detail = kt("Pure black cards and backgrounds in dark mode", "Čistě černé karty a pozadí v tmavém režimu"),
+            ) { s.amoledDark = it }
+            RowDivider()
+            ToggleRow(
+                kt("Reduced motion", "Omezit animace"),
+                Icons.Filled.Animation,
+                0x6366F1,
+                s.reducedMotion,
+                detail = kt("Instant transitions without spring animations", "Okamžité přechody bez pružných animací"),
+            ) { s.reducedMotion = it }
+            RowDivider()
+            ToggleRow(
+                kt("Floating debug capture pill", "Plovoucí debug štítek"),
+                Icons.Filled.BugReport,
+                0x7C3AED,
+                s.debugHudOverlay,
+                detail = kt("1-tap bug & frame-time capture from any screen", "1-klik zachycení chyby a snímků z libovolné obrazovky"),
+            ) { s.debugHudOverlay = it }
+        }
     }
 }

@@ -457,6 +457,8 @@ object AppSettings {
     var advancedLayersSheet by bool("advancedLayersSheet", false)
     var layersGridView by bool("layersGridViewDefault", true)
     var showPlanningTab by bool("showPlanningTab", false)
+    var debugCaptureEnabled by bool("debugCaptureEnabled", true)
+    var debugHudOverlay by bool("debugHudOverlay", false)
     var mapControlIconStyle: MapControlIconStyle by Pref("mapControlIconStyle", { p ->
         MapControlIconStyle.entries.firstOrNull { it.name == p.getString("mapControlIconStyle", null) } ?: MapControlIconStyle.AUTO
     }, { e, v -> e.putString("mapControlIconStyle", v.name) })

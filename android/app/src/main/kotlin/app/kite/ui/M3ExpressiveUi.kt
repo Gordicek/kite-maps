@@ -1,0 +1,655 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package app.kite.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.kite.*
+
+/** Whether the Android 17 / Material 3 Expressive visual system is currently active. */
+@Composable
+internal fun isM3Expressive(): Boolean = LocalInterfacePalette.current == InterfacePalette.EXPRESSIVE
+
+/**
+ * Coordinates Expand-All / Collapse-All state for all M3AccordionGroup instances on a Settings sub-screen.
+ */
+internal class M3AccordionController(initialExpandAll: Boolean = false) {
+    var expandAllEpoch by mutableIntStateOf(0)
+        private set
+    var expandAllTarget by mutableStateOf(initialExpandAll)
+        private set
+    private val states = mutableStateMapOf<String, Boolean>()
+
+    fun register(key: String, defaultExpanded: Boolean): Boolean {
+        return states.getOrPut(key) { defaultExpanded }
+    }
+
+    fun isExpanded(key: String, defaultExpanded: Boolean): Boolean =
+        states[key] ?: defaultExpanded
+
+    fun setExpanded(key: String, expanded: Boolean) {
+        states[key] = expanded
+    }
+
+    fun toggle(key: String, defaultExpanded: Boolean) {
+        val next = !isExpanded(key, defaultExpanded)
+        states[key] = next
+        KiteDebugRecorder.record("M3", if (next) "accordion_expand" else "accordion_collapse", key)
+    }
+
+    val anyExpanded: Boolean
+        get() = states.values.any { it }
+
+    fun toggleAll() {
+        val next = !anyExpanded
+        expandAllTarget = next
+        expandAllEpoch++
+        states.keys.forEach { states[it] = next }
+        KiteDebugRecorder.record("M3", if (next) "accordion_expand_all" else "accordion_collapse_all", "count=${states.size}")
+    }
+}
+
+internal val LocalM3AccordionController = staticCompositionLocalOf<M3AccordionController?> { null }
+
+/**
+ * Resolves circular icon badge colors (container fill + icon tint) for Material 3 Expressive pills and rows.
+ * Supports Colorful Icons (`SettingsIconColors.COLORFUL`), M3 Tonal (`AUTOMATIC`), Accent (`ACCENT`), and Monochrome.
+ */
+@Composable
+internal fun m3IconColors(fallbackHex: Long): Pair<Color, Color> {
+    val dark = LocalDark.current
+    val scheme = MaterialTheme.colorScheme
+    val mode = AppSettings.settingsIconColors
+    return when (mode) {
+        SettingsIconColors.COLORFUL -> {
+            val base = Color(0xFF000000 or fallbackHex)
+            val container = if (dark) base.copy(alpha = 0.24f) else base.copy(alpha = 0.15f)
+            val tint = if (dark) Color(
+                red = (base.red * 0.65f + 0.35f).coerceIn(0f, 1f),
+                green = (base.green * 0.65f + 0.35f).coerceIn(0f, 1f),
+                blue = (base.blue * 0.65f + 0.35f).coerceIn(0f, 1f),
+                alpha = 1f,
+            ) else base
+            container to tint
+        }
+        SettingsIconColors.ACCENT -> {
+            scheme.primaryContainer to scheme.onPrimaryContainer
+        }
+        SettingsIconColors.MONOCHROME -> {
+            scheme.surfaceContainerHighest to scheme.onSurface
+        }
+        SettingsIconColors.AUTOMATIC -> {
+            scheme.secondaryContainer to scheme.onSecondaryContainer
+        }
+    }
+}
+
+/**
+ * Material 3 Expressive circular tonal action button (used in top bar: Back, Search, Colorful Icons, Expand/Collapse, Debug).
+ */
+@Composable
+internal fun M3TopCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val reduced = AppSettings.reducedMotion
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reduced) 0.90f else 1f,
+        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.72f, stiffness = 700f),
+        label = "m3TopBtnScale",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = if (reduced) snap() else tween(140),
+        label = "m3TopBtnBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        animationSpec = if (reduced) snap() else tween(140),
+        label = "m3TopBtnFg",
+    )
+    val border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (LocalDark.current) 0.45f else 0.55f)
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(CircleShape)
+            .background(bg)
+            .border(0.8.dp, border, CircleShape)
+            .clickable(interactionSource = interaction, indication = ripple(bounded = true)) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = fg, modifier = Modifier.size(19.dp))
+    }
+}
+
+/**
+ * Material 3 Expressive sliding segmented pill bar (matching the Archive | Trash and Reveal | Execute pills).
+ */
+@Composable
+internal fun <T> M3SegmentedPill(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    modifier: Modifier = Modifier,
+    onSelect: (T) -> Unit,
+) {
+    if (options.isEmpty()) return
+    val reduced = AppSettings.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val activeIdx = options.indexOf(selected).coerceAtLeast(0)
+    val dark = LocalDark.current
+    val trackColor = if (dark && interfaceSurface == Color.Black) Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerHigh
+    val indicatorColor = MaterialTheme.colorScheme.secondaryContainer
+    val activeInk = MaterialTheme.colorScheme.onSecondaryContainer
+    val inactiveInk = MaterialTheme.colorScheme.onSurfaceVariant
+    val border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.40f else 0.55f)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .border(0.9.dp, border, CircleShape)
+            .padding(4.dp),
+    ) {
+        val slotW = maxWidth / options.size
+        val offsetX by animateDpAsState(
+            targetValue = slotW * activeIdx,
+            animationSpec = if (reduced) snap() else spring(dampingRatio = 0.80f, stiffness = 540f),
+            label = "m3SegIndicator",
+        )
+        Box(
+            Modifier
+                .offset(x = offsetX)
+                .width(slotW)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(indicatorColor),
+        )
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            options.forEach { opt ->
+                val isSelected = opt == selected
+                val ink by animateColorAsState(
+                    targetValue = if (isSelected) activeInk else inactiveInk,
+                    animationSpec = if (reduced) snap() else tween(140),
+                    label = "m3SegText",
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .clickable {
+                            if (!isSelected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(opt)
+                            }
+                        }
+                        .semantics { this.selected = isSelected }
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label(opt),
+                        color = ink,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-width Expressive Stadium Pill Category Card for Level-1 Settings Hub (matching Appearance / Defaults / Notifications pills).
+ */
+@Composable
+internal fun M3CategoryPillCard(
+    title: String,
+    subtitle: String?,
+    icon: ImageVector,
+    colorHex: Long,
+    modifier: Modifier = Modifier,
+    badge: String? = null,
+    onClick: () -> Unit,
+) {
+    val dark = LocalDark.current
+    val reduced = AppSettings.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reduced) 0.978f else 1f,
+        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.76f, stiffness = 620f),
+        label = "m3PillScale",
+    )
+    val amoled = dark && interfaceSurface == Color.Black
+    val container = if (amoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh
+    val border = if (amoled) Color.White.copy(alpha = 0.22f)
+    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.36f else 0.45f)
+    val (iconBg, iconTint) = m3IconColors(colorHex)
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(28.dp))
+            .background(container)
+            .border(0.9.dp, border, RoundedCornerShape(28.dp))
+            .clickable(interactionSource = interaction, indication = ripple(bounded = true)) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(iconBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = iconTint, modifier = Modifier.size(21.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    title,
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!badge.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            badge,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+            }
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    color = secondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (amoled) 0.35f else 0.75f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                null,
+                tint = secondaryText,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Signature Material 3 Expressive Collapsible Accordion Section:
+ * - Collapsed: full-width stadium pill with circular icon badge and right chevron `>`
+ * - Expanded: morphs smoothly into an open header with rotated downward chevron `⌄` and
+ *   snappily reveals the rounded M3 card group below it!
+ */
+@Composable
+internal fun M3AccordionGroup(
+    key: String,
+    title: String,
+    icon: ImageVector,
+    colorHex: Long,
+    footer: String? = null,
+    defaultExpanded: Boolean = true,
+    forceExpanded: Boolean = false,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val controller = LocalM3AccordionController.current
+    val reduced = AppSettings.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == Color.Black
+
+    var localExpanded by remember(key) {
+        mutableStateOf(controller?.register(key, defaultExpanded) ?: defaultExpanded)
+    }
+    LaunchedEffect(controller?.expandAllEpoch) {
+        if (controller != null && controller.expandAllEpoch > 0) {
+            localExpanded = controller.expandAllTarget
+        }
+    }
+    LaunchedEffect(forceExpanded) {
+        if (forceExpanded) {
+            localExpanded = true
+            controller?.setExpanded(key, true)
+        }
+    }
+    val expanded = controller?.isExpanded(key, localExpanded) ?: localExpanded
+
+    val chevronAngle by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.78f, stiffness = 540f),
+        label = "m3AccordionChevron",
+    )
+    val headerBg by animateColorAsState(
+        targetValue = when {
+            expanded -> Color.Transparent
+            amoled -> Color.Black
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = if (reduced) snap() else tween(160),
+        label = "m3AccordionHeaderBg",
+    )
+    val headerBorder by animateColorAsState(
+        targetValue = when {
+            expanded -> Color.Transparent
+            amoled -> Color.White.copy(alpha = 0.22f)
+            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.36f else 0.45f)
+        },
+        animationSpec = if (reduced) snap() else tween(160),
+        label = "m3AccordionHeaderBorder",
+    )
+    val (iconBg, iconTint) = m3IconColors(colorHex)
+
+    Column(modifier = modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp))
+                .background(headerBg)
+                .border(if (expanded) 0.dp else 0.9.dp, headerBorder, RoundedCornerShape(28.dp))
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (controller != null) {
+                        controller.toggle(key, defaultExpanded)
+                        localExpanded = controller.isExpanded(key, defaultExpanded)
+                    } else {
+                        localExpanded = !localExpanded
+                        KiteDebugRecorder.record("M3", if (localExpanded) "accordion_expand" else "accordion_collapse", key)
+                    }
+                }
+                .padding(horizontal = if (expanded) 8.dp else 14.dp, vertical = if (expanded) 10.dp else 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (expanded) 34.dp else 38.dp)
+                    .clip(CircleShape)
+                    .background(iconBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, null, tint = iconTint, modifier = Modifier.size(if (expanded) 18.dp else 20.dp))
+            }
+            Text(
+                text = title,
+                fontSize = if (expanded) 15.5.sp else 16.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = primaryText,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = secondaryText,
+                modifier = Modifier.size(20.dp).rotate(chevronAngle),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = if (reduced) fadeIn(snap()) else expandVertically(
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 500f),
+                expandFrom = Alignment.Top,
+            ) + fadeIn(tween(150, easing = FastOutSlowInEasing)),
+            exit = if (reduced) fadeOut(snap()) else shrinkVertically(
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 620f),
+                shrinkTowards = Alignment.Top,
+            ) + fadeOut(tween(105, easing = FastOutSlowInEasing)),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
+                val cardShape = RoundedCornerShape(24.dp)
+                val cardFill = if (amoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow
+                val cardBorder = if (amoled) Color.White.copy(alpha = 0.22f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(cardShape)
+                        .background(cardFill)
+                        .border(0.9.dp, cardBorder, cardShape),
+                    content = content,
+                )
+                if (!footer.isNullOrBlank()) {
+                    Text(
+                        text = footer,
+                        fontSize = KType.caption,
+                        lineHeight = 17.sp,
+                        color = secondaryText,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 7.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Material 3 Expressive Switch with checkmark inside the checked thumb (matching the video).
+ */
+@Composable
+internal fun M3ExpressiveSwitch(
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    Switch(
+        checked = checked,
+        enabled = enabled,
+        onCheckedChange = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onCheckedChange(it)
+        },
+        thumbContent = if (checked) {
+            {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                )
+            }
+        } else null,
+        colors = SwitchDefaults.colors(
+            checkedTrackColor = MaterialTheme.colorScheme.primary,
+            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+            checkedIconColor = MaterialTheme.colorScheme.primary,
+            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+            uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+        ),
+    )
+}
+
+/**
+ * Material 3 Expressive floating bottom dock matching the video:
+ * Outer high-contrast dynamic primary stadium pill; active tab smoothly expands into a
+ * contrasting inner stadium pill with icon + bold label, while inactive tabs stay crisp icon-only buttons!
+ */
+@Composable
+internal fun M3ExpressiveDock(
+    model: AppModel,
+    tabs: List<Triple<AppTab, ImageVector, String>>,
+    modifier: Modifier = Modifier,
+) {
+    val reduced = AppSettings.reducedMotion
+    val dark = LocalDark.current
+    val haptic = LocalHapticFeedback.current
+    val scheme = MaterialTheme.colorScheme
+    val amoled = dark && interfaceSurface == Color.Black
+
+    val dockBg = if (amoled) Color(0xFF141414) else scheme.primary
+    val activePillBg = if (amoled) scheme.primary else scheme.onPrimary
+    val activeInk = if (amoled) scheme.onPrimary else scheme.primary
+    val inactiveInk = if (amoled) Color.White.copy(alpha = 0.78f) else scheme.onPrimary.copy(alpha = 0.85f)
+    val dockBorder = if (amoled) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.55f))
+    else BorderStroke(0.5.dp, scheme.onPrimary.copy(alpha = 0.14f))
+
+    Box(
+        modifier
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = dockBg,
+            border = dockBorder,
+            shadowElevation = 12.dp,
+            tonalElevation = 6.dp,
+        ) {
+            Row(
+                modifier = Modifier
+                    .height(60.dp)
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .animateContentSize(
+                        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.78f, stiffness = 560f),
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for ((tab, icon, title) in tabs) {
+                    val on = model.tab == tab
+                    val itemBg by animateColorAsState(
+                        targetValue = if (on) activePillBg else Color.Transparent,
+                        animationSpec = if (reduced) snap() else tween(160, easing = FastOutSlowInEasing),
+                        label = "m3DockItemBg",
+                    )
+                    val itemInk by animateColorAsState(
+                        targetValue = if (on) activeInk else inactiveInk,
+                        animationSpec = if (reduced) snap() else tween(150, easing = FastOutSlowInEasing),
+                        label = "m3DockItemInk",
+                    )
+                    Row(
+                        modifier = Modifier
+                            .height(48.dp)
+                            .widthIn(min = 48.dp)
+                            .clip(CircleShape)
+                            .background(itemBg)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (tab != model.tab && model.tab == AppTab.SETTINGS) {
+                                    model.reloadRoutes()
+                                    model.preserveSettingsSubscreen = tab == AppTab.MAP && model.settingsScreenName !in listOf("MENU", "OFFLINE")
+                                    if (!model.preserveSettingsSubscreen) model.resetSettingsRoot()
+                                } else if (tab == AppTab.SETTINGS && !model.offlineSettingsRequested &&
+                                    (model.tab == AppTab.SETTINGS || !model.preserveSettingsSubscreen)) {
+                                    model.resetSettingsRoot()
+                                }
+                                model.placesMenuExpanded = false
+                                model.browseSearchOpen = false
+                                if (model.tab != tab) {
+                                    KiteDebugRecorder.record("M3", "dock_tab_tap", "${model.tab.name} -> ${tab.name}")
+                                }
+                                model.tab = tab
+                            }
+                            .padding(horizontal = if (on) 16.dp else 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    ) {
+                        Icon(icon, contentDescription = title, tint = itemInk, modifier = Modifier.size(22.dp))
+                        if (on) {
+                            Text(
+                                text = title,
+                                color = itemInk,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -63,19 +63,38 @@ internal fun OfflineMapsPage(model: AppModel) {
     fun size(bytes: Long) = android.text.format.Formatter.formatShortFileSize(context, bytes)
 
     val dark = LocalDark.current
-    val cardShape = RoundedCornerShape(22.dp)
+    val expressive = isM3Expressive()
+    var offlineTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Downloaded, 1 = Regions (M3 Expressive)
+    val cardShape = RoundedCornerShape(if (expressive) 24.dp else 22.dp)
     val cardBorder = BorderStroke(
         1.dp,
         if (dark && AppSettings.amoledDark) MaterialTheme.colorScheme.outlineVariant
+        else if (expressive) MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f)
         else if (dark) Color.White.copy(alpha = 0.10f)
         else secondaryText.copy(alpha = 0.14f),
     )
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 122.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item("viewport") {
+        if (expressive) {
+            item("m3-offline-tabs") {
+                M3SegmentedPill(
+                    options = listOf(0, 1),
+                    selected = offlineTab,
+                    label = { idx ->
+                        if (idx == 0) kt("Downloaded (${areas.size})", "Stažené (${areas.size})")
+                        else kt("Download regions", "Stáhnout regiony")
+                    },
+                    onSelect = {
+                        offlineTab = it
+                        KiteDebugRecorder.record("M3", "offline_tab_switch", if (it == 0) "downloaded" else "catalogue")
+                    },
+                )
+            }
+        }
+        if (!expressive || offlineTab == 0) item("viewport") {
             Surface(color = interfaceSurface, shape = cardShape, border = cardBorder) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -124,7 +143,7 @@ internal fun OfflineMapsPage(model: AppModel) {
                 }
             }
         }
-        if (RouteOfflineStore.enabled || RouteOfflineStore.packs.isNotEmpty()) item("route-maps") {
+        if ((!expressive || offlineTab == 0) && (RouteOfflineStore.enabled || RouteOfflineStore.packs.isNotEmpty())) item("route-maps") {
             Surface(color = interfaceSurface, shape = cardShape, border = cardBorder) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -168,7 +187,7 @@ internal fun OfflineMapsPage(model: AppModel) {
                 }
             }
         }
-        item("storage") {
+        if (!expressive || offlineTab == 0) item("storage") {
             Row(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -194,7 +213,7 @@ internal fun OfflineMapsPage(model: AppModel) {
                 )
             }
         }
-        OfflineMaps.pendingName?.let { name ->
+        if (!expressive || offlineTab == 0) OfflineMaps.pendingName?.let { name ->
             item("pending") {
                 Surface(color = interfaceSurface, shape = cardShape, border = cardBorder) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -204,7 +223,7 @@ internal fun OfflineMapsPage(model: AppModel) {
                 }
             }
         }
-        items(areas, key = { "saved:${it.id}" }) { area ->
+        if (!expressive || offlineTab == 0) items(areas, key = { "saved:${it.id}" }) { area ->
             val status = when {
                 area.complete -> kt("Ready offline", "Dostupná offline")
                 area.active && !Connectivity.online -> kt("Waiting for connection", "Čeká na připojení")
@@ -315,7 +334,7 @@ internal fun OfflineMapsPage(model: AppModel) {
             }
         }
         OfflineMaps.message?.let { message -> item("message") { Text(message, color = MaterialTheme.colorScheme.error) } }
-        item("catalogue") {
+        if (!expressive || offlineTab == 1) item("catalogue") {
             Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(kt("Countries and regions", "Státy a kraje"), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
                 OutlinedTextField(
@@ -336,7 +355,7 @@ internal fun OfflineMapsPage(model: AppModel) {
                 )
             }
         }
-        items(parts, key = { "catalogue:${it.region.id}" }) { row ->
+        if (!expressive || offlineTab == 1) items(parts, key = { "catalogue:${it.region.id}" }) { row ->
             val region = row.region
             val saved = areas.firstOrNull { it.regionId == region.id || it.regionId == null && it.name == region.name }
             val expanded = region.id in opened
@@ -394,7 +413,7 @@ internal fun OfflineMapsPage(model: AppModel) {
                 }
             }
         }
-        if (parts.isEmpty()) item("no-match") { Text(kt("No regions found", "Žádné odpovídající oblasti"), color = secondaryText) }
+        if ((!expressive || offlineTab == 1) && parts.isEmpty()) item("no-match") { Text(kt("No regions found", "Žádné odpovídající oblasti"), color = secondaryText) }
     }
     selected?.let { region ->
         AlertDialog(onDismissRequest = { selected = null },

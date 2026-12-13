@@ -2873,13 +2873,38 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     }
 
     private var renderPosted = false
+    private var mapOccluded = false
+    private var deferredRenderWhileOccluded = false
+
+    fun setOccluded(occluded: Boolean) {
+        if (mapOccluded == occluded) return
+        mapOccluded = occluded
+        if (!occluded && deferredRenderWhileOccluded) {
+            deferredRenderWhileOccluded = false
+            render()
+        }
+    }
+
     fun render() {
+        if (mapOccluded) {
+            deferredRenderWhileOccluded = true
+            return
+        }
         val target = view ?: return
         if (renderPosted) return
         renderPosted = true
         target.postOnAnimation {
             renderPosted = false
-            if (target === view) renderNow()
+            if (target === view && !mapOccluded) {
+                val t0 = android.os.SystemClock.elapsedRealtime()
+                renderNow()
+                val elapsed = android.os.SystemClock.elapsedRealtime() - t0
+                if (elapsed >= 24L) {
+                    KiteDebugRecorder.record("PERF", "map_render_slow", "classic=${!standardVisible}", elapsed)
+                }
+            } else if (mapOccluded) {
+                deferredRenderWhileOccluded = true
+            }
         }
     }
 

@@ -377,7 +377,8 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
     val chrome = MapChrome(parse(AppSettings.mapUiAccent), panelOverride)
     val context = LocalContext.current
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    val systemSchemes = remember(context, configuration) {
+    val uiNightMask = configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+    val systemSchemes = remember(context, uiNightMask) {
         if (android.os.Build.VERSION.SDK_INT >= 31) dynamicLightColorScheme(context) to dynamicDarkColorScheme(context)
         else fallbackExpressiveLight() to fallbackExpressiveDark()
     }
@@ -447,7 +448,9 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
         onSurface = scheme.onSurface.withContrast(animatedTones.sheet, Vela.primary(dark)),
         onSurfaceVariant = scheme.onSurfaceVariant.withContrast(animatedTones.surface, Vela.primary(dark)),
     ) else scheme
-    val mapBadges = MapIcons.BadgeColors(defaultTones.sheet.toArgb(), scheme.onSurface.toArgb(), accent.toArgb(), onAccent.toArgb())
+    val mapBadges = remember(defaultTones.sheet, scheme.onSurface, accent, onAccent) {
+        MapIcons.BadgeColors(defaultTones.sheet.toArgb(), scheme.onSurface.toArgb(), accent.toArgb(), onAccent.toArgb())
+    }
     val activeFont = remember(AppSettings.appFont) { fontFamilyFor(AppSettings.appFont) }
     val type = remember(activeFont) {
         val base = Typography()

@@ -37,6 +37,7 @@ class KiteMapSurface(
     private var activityStarted = false
     private var classicRunning = false
     private var cruiseNeedsClassic = false
+    private var mapOccluded = false
 
     private fun updateClassicRendering() {
         val running = activityStarted && (!useStandard || cruiseNeedsClassic)
@@ -57,13 +58,14 @@ class KiteMapSurface(
         return kotlin.math.round(rate).toInt().coerceIn(60, 120)
     }
 
-    private fun applyFrameRate(mode: MapFrameRate) {
+    private fun applyFrameRate(mode: MapFrameRate, force: Boolean = false) {
         val next = resolveTargetFps(mode)
-        if (next == targetFps && lastFrameRate == mode) return
+        if (!force && next == targetFps && lastFrameRate == mode) return
         targetFps = next
         lastFrameRate = mode
-        classic.setMaximumFps(if (useStandard) 1 else targetFps)
-        scenery.setMaximumFps(targetFps)
+        val activeFps = if (mapOccluded) 1 else targetFps
+        classic.setMaximumFps(if (useStandard) 1 else activeFps)
+        scenery.setMaximumFps(activeFps)
     }
 
     override fun onAttachedToWindow() {
@@ -123,11 +125,23 @@ class KiteMapSurface(
         lifecycle.addObserver(observer)
     }
 
-    fun show(token: String?, ready: Boolean, look: MapboxScenery.Look, frameRate: MapFrameRate, cruise: Boolean) {
+    fun show(
+        token: String?,
+        ready: Boolean,
+        look: MapboxScenery.Look,
+        frameRate: MapFrameRate,
+        cruise: Boolean,
+        occluded: Boolean = false,
+    ) {
         if (destroyed) return
         requestedLook = look
         cruiseNeedsClassic = cruise
-        applyFrameRate(frameRate)
+        val occlusionChanged = mapOccluded != occluded
+        mapOccluded = occluded
+        applyFrameRate(frameRate, force = occlusionChanged)
+        if (occlusionChanged) {
+            KiteDebugRecorder.record("PERF", if (occluded) "map_throttled_occluded" else "map_resumed_visible", "fps=${if (occluded) 1 else targetFps}")
+        }
         if (token != activeToken) {
             removeCallbacks(startStandard)
             removeStandard()
@@ -148,13 +162,16 @@ class KiteMapSurface(
         val showStandard = standardReady && standard != null
         if (useStandard == showStandard) return
         if (showStandard) model.map?.cameraPosition?.let(scenery::syncFromKite)
-        classic.setMaximumFps(if (showStandard) 1 else targetFps)
+        val activeFps = if (mapOccluded) 1 else targetFps
+        classic.setMaximumFps(if (showStandard) 1 else activeFps)
+        scenery.setMaximumFps(activeFps)
         classic.visibility = if (showStandard) GONE else VISIBLE
         useStandard = showStandard
         updateClassicRendering()
         standard?.visibility = if (showStandard) VISIBLE else INVISIBLE
         kite.rendererShown(showStandard)
         kite.refreshScenery()
+        KiteDebugRecorder.record("MAP", "renderer_switched", if (showStandard) "mapbox_standard" else "maplibre")
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

@@ -253,11 +253,15 @@ fun SavedPage(model: AppModel) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (folder != null) {
-                        Box(
-                            Modifier.size(40.dp).clip(CircleShape).background(interfaceSurface).tap { folderId = null },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to Saved", tint = primaryText, modifier = Modifier.size(20.dp))
+                        if (isM3Expressive()) {
+                            M3TopCircleButton(Icons.AutoMirrored.Filled.ArrowBack, "Back to Saved") { folderId = null }
+                        } else {
+                            Box(
+                                Modifier.size(40.dp).clip(CircleShape).background(interfaceSurface).tap { folderId = null },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to Saved", tint = primaryText, modifier = Modifier.size(20.dp))
+                            }
                         }
                     }
                     Text(
@@ -281,12 +285,16 @@ fun SavedPage(model: AppModel) {
                         IconButton({ removingFolder = true }) { Icon(Icons.Filled.Delete, localizeLabel("Delete list")) }
                     } else {
                         Box {
-                            Box(
-                                Modifier.size(40.dp).clip(CircleShape).background(interfaceSurface)
-                                    .tap { addMenuOpen = true },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Filled.Add, kt("Add", "Přidat"), tint = interfaceAccentText, modifier = Modifier.size(22.dp))
+                            if (isM3Expressive()) {
+                                M3TopCircleButton(Icons.Filled.Add, kt("Add", "Přidat"), active = addMenuOpen) { addMenuOpen = true }
+                            } else {
+                                Box(
+                                    Modifier.size(40.dp).clip(CircleShape).background(interfaceSurface)
+                                        .tap { addMenuOpen = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.Add, kt("Add", "Přidat"), tint = interfaceAccentText, modifier = Modifier.size(22.dp))
+                                }
                             }
                             DropdownMenu(addMenuOpen, { addMenuOpen = false }) {
                                 DropdownMenuItem(
@@ -425,28 +433,41 @@ fun SavedPage(model: AppModel) {
                             kt("Lists", "Seznamy"),
                             kt("Routes", "Trasy"),
                         )
-                        Row(
-                            Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            pills.forEachIndexed { idx, label ->
-                                val isSel = savedFilter == idx
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .clip(CircleShape)
-                                        .background(if (isSel) interfaceAccent else interfaceSurface)
-                                        .tap { savedFilter = idx }
-                                        .padding(vertical = 9.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        label,
-                                        fontSize = KType.footnote,
-                                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (isSel) interfaceOnAccent else secondaryText,
-                                        maxLines = 1,
-                                    )
+                        if (isM3Expressive()) {
+                            M3SegmentedPill(
+                                options = listOf(0, 1, 2, 3),
+                                selected = savedFilter,
+                                label = { pills[it] },
+                                modifier = Modifier.padding(bottom = 14.dp),
+                                onSelect = {
+                                    savedFilter = it
+                                    KiteDebugRecorder.record("M3", "saved_filter_switch", pills[it])
+                                },
+                            )
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                pills.forEachIndexed { idx, label ->
+                                    val isSel = savedFilter == idx
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(if (isSel) interfaceAccent else interfaceSurface)
+                                            .tap { savedFilter = idx }
+                                            .padding(vertical = 9.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            label,
+                                            fontSize = KType.footnote,
+                                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isSel) interfaceOnAccent else secondaryText,
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -966,17 +987,26 @@ fun SettingsPage(model: AppModel) {
 
     val scrollMemory = rememberSaveableStateHolder()
     val reduced = AppSettings.reducedMotion
+    val expressive = isM3Expressive()
+    val ctx = LocalContext.current
     Box(Modifier.fillMaxSize().background(interfaceGround)) {
         pageTransition.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = {
             // Both pages travel the same distance at the same time. Seeking this transition
             // keeps their edges flush even when the system back gesture is cancelled.
             val direction = if (targetState.depth < initialState.depth) -1 else 1
-            val slide = tween<IntOffset>(240, easing = androidx.compose.animation.core.LinearEasing)
+            val slide = tween<IntOffset>(if (expressive) 200 else 240, easing = androidx.compose.animation.core.LinearEasing)
             if (reduced) EnterTransition.None togetherWith ExitTransition.None
             else (slideInHorizontally(slide) { direction * it } togetherWith
                 slideOutHorizontally(slide) { -direction * it }).using(null)
         }) { page ->
             val sc = page.screen
+            val singleGroupScreen = sc in setOf(
+                SettingsScreen.BACKUP,
+                SettingsScreen.LANGUAGE,
+                SettingsScreen.PLACE_CARD_STUDIO,
+                SettingsScreen.DIAGNOSTICS,
+            )
+            val accordionController = remember(sc) { M3AccordionController(initialExpandAll = singleGroupScreen) }
             Column(
                 Modifier
                     .fillMaxSize()
@@ -985,36 +1015,91 @@ fun SettingsPage(model: AppModel) {
             ) {
                 if (sc == SettingsScreen.MENU) {
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 10.dp),
+                        Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             stringResource(R.string.settings_title),
                             fontSize = KType.title,
                             fontWeight = FontWeight.Bold,
                             color = primaryText,
+                            modifier = Modifier.weight(1f),
                         )
+                        if (expressive) {
+                            val colorfulOn = AppSettings.settingsIconColors == SettingsIconColors.COLORFUL
+                            M3TopCircleButton(
+                                icon = Icons.Filled.ColorLens,
+                                contentDescription = kt("Toggle colorful icons", "Přepnout barevné ikonky"),
+                                active = colorfulOn,
+                            ) {
+                                AppSettings.settingsIconColors =
+                                    if (colorfulOn) SettingsIconColors.AUTOMATIC else SettingsIconColors.COLORFUL
+                                KiteDebugRecorder.record("M3", "topbar_colorful_toggle", (!colorfulOn).toString())
+                            }
+                            M3TopCircleButton(
+                                icon = Icons.Filled.BugReport,
+                                contentDescription = kt("Quick debug capture", "Rychlé debug zachycení"),
+                            ) {
+                                scope.launch {
+                                    val ok = quickCaptureAndShareDebug(ctx, model)
+                                    if (!ok) {
+                                        android.widget.Toast.makeText(
+                                            ctx,
+                                            kt("Could not build debug ZIP", "Nepodařilo se vytvořit debug ZIP"),
+                                            android.widget.Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                            }
+                        }
                     }
                 } else {
                     Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp)) {
-                        Box(
-                            Modifier
-                                .align(Alignment.CenterStart)
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(interfaceSurface)
-                                .tap {
-                                    if (sc.name == model.settingsScreenName) {
-                                        back()
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"), tint = primaryText, modifier = Modifier.size(20.dp))
+                        if (expressive) {
+                            Box(Modifier.align(Alignment.CenterStart)) {
+                                M3TopCircleButton(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back")) {
+                                    if (sc.name == model.settingsScreenName) back()
+                                }
+                            }
+                        } else {
+                            Box(
+                                Modifier
+                                    .align(Alignment.CenterStart)
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(interfaceSurface)
+                                    .tap {
+                                        if (sc.name == model.settingsScreenName) {
+                                            back()
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"), tint = primaryText, modifier = Modifier.size(20.dp))
+                            }
                         }
                         Text(sc.title, fontSize = KType.headline, fontWeight = FontWeight.Bold,
                             color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.align(Alignment.Center).padding(horizontal = 54.dp))
+                            modifier = Modifier.align(Alignment.Center).padding(horizontal = if (expressive) 92.dp else 54.dp))
+                        if (expressive && sc != SettingsScreen.OFFLINE && sc != SettingsScreen.PRE_ROUTE_STUDIO) {
+                            Row(
+                                Modifier.align(Alignment.CenterEnd),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                M3TopCircleButton(
+                                    icon = if (accordionController.anyExpanded) Icons.Filled.UnfoldLess else Icons.Filled.UnfoldMore,
+                                    contentDescription = if (accordionController.anyExpanded) kt("Collapse all", "Sbalit vše") else kt("Expand all", "Rozbalit vše"),
+                                ) { accordionController.toggleAll() }
+                                M3TopCircleButton(
+                                    icon = Icons.Filled.BugReport,
+                                    contentDescription = kt("Quick debug capture", "Rychlé debug zachycení"),
+                                ) {
+                                    scope.launch { quickCaptureAndShareDebug(ctx, model) }
+                                }
+                            }
+                        }
                     }
                 }
                 scrollMemory.SaveableStateProvider(sc.name) {
@@ -1024,9 +1109,12 @@ fun SettingsPage(model: AppModel) {
                     }
                     if (sc == SettingsScreen.OFFLINE) OfflineMapsPage(model)
                     else if (sc == SettingsScreen.PRE_ROUTE_STUDIO) PreRouteCardStudioSettings()
-                    else Column(Modifier.fillMaxSize().verticalScroll(pageScroll).padding(horizontal = 16.dp).padding(bottom = 120.dp),
+                    else Column(Modifier.fillMaxSize().verticalScroll(pageScroll).padding(horizontal = 16.dp).padding(bottom = 128.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CompositionLocalProvider(LocalSettingTarget provides target.takeIf { sc == screen }) {
+                        CompositionLocalProvider(
+                            LocalSettingTarget provides target.takeIf { sc == screen },
+                            LocalM3AccordionController provides if (expressive) accordionController else null,
+                        ) {
                             when (sc) {
                                 SettingsScreen.MENU -> SettingsMenu(::open)
                                 SettingsScreen.MAP -> {
@@ -1144,9 +1232,65 @@ fun SettingsPage(model: AppModel) {
     }
 }
 
-/** A clean native grouped container of settings rows. */
+private fun m3GroupVisual(header: String): Pair<ImageVector, Long> {
+    val h = Place.fold(header)
+    return when {
+        h.contains("studio") || h.contains("design") -> Icons.Filled.AutoAwesome to 0xEC4899
+        h.contains("appear") || h.contains("vzhled") || h.contains("theme") || h.contains("motiv") || h.contains("style") || h.contains("styl") -> Icons.Filled.Palette to 0xEC4899
+        h.contains("launcher") || h.contains("ploch") -> Icons.Filled.Apps to 0x8B5CF6
+        h.contains("perform") || h.contains("vykon") || h.contains("fps") -> Icons.Filled.Speed to 0x2563EB
+        h.contains("terrain") || h.contains("teren") || h.contains("3d") -> Icons.Filled.Terrain to 0x16A34A
+        h.contains("satell") || h.contains("osm") -> Icons.Filled.SatelliteAlt to 0x0F766E
+        h.contains("camera") || h.contains("kamer") || h.contains("perspekt") -> Icons.Filled.PhotoCamera to 0xDC2626
+        h.contains("warn") || h.contains("upozorn") || h.contains("alert") || h.contains("vystrah") || h.contains("znack") -> Icons.Filled.WarningAmber to 0xD97706
+        h.contains("road ahead") || h.contains("lista") || h.contains("pred vami") -> Icons.Filled.ViewStream to 0xAD362C
+        h.contains("waze") -> Icons.Filled.NotificationsActive to 0x0EA5E9
+        h.contains("traffic") || h.contains("doprav") || h.contains("weather") || h.contains("pocasi") -> Icons.Filled.Traffic to 0xDC2626
+        h.contains("air") || h.contains("vzdu") -> Icons.Filled.Flight to 0x1D4ED8
+        h.contains("voice") || h.contains("hlas") -> Icons.AutoMirrored.Filled.VolumeUp to 0x16A34A
+        h.contains("park") -> Icons.Filled.LocalParking to 0x2563EB
+        h.contains("fuel") || h.contains("benzin") || h.contains("stop") -> Icons.Filled.LocalGasStation to 0xEA580C
+        h.contains("vehicle") || h.contains("vozidl") || h.contains("vignette") || h.contains("znamk") -> Icons.Filled.DirectionsCar to 0x0F766E
+        h.contains("route") || h.contains("tras") || h.contains("plan") -> Icons.Filled.Route to 0x117575
+        h.contains("transit") || h.contains("mhd") || h.contains("verej") -> Icons.Filled.DirectionsTransit to 0x7251A1
+        h.contains("walk") || h.contains("chuz") || h.contains("pesi") -> Icons.AutoMirrored.Filled.DirectionsWalk to 0x126782
+        h.contains("outdoor") || h.contains("turist") || h.contains("layer") || h.contains("vrstv") -> Icons.Filled.Layers to 0x16A34A
+        h.contains("icon") || h.contains("ikon") -> Icons.Filled.ColorLens to 0x6D4EB0
+        h.contains("search") || h.contains("vyhled") || h.contains("place") || h.contains("mist") -> Icons.Filled.Place to 0x2563EB
+        h.contains("link") || h.contains("odkaz") || h.contains("launcher") -> Icons.Filled.Link to 0x2563EB
+        h.contains("lang") || h.contains("jazyk") -> Icons.Filled.Translate to 0x0F766E
+        h.contains("backup") || h.contains("zaloh") -> Icons.Filled.Backup to 0x7C3AED
+        h.contains("privac") || h.contains("soukrom") -> Icons.Filled.Lock to 0x475569
+        h.contains("provider") || h.contains("poskytov") || h.contains("map") -> Icons.Filled.Map to 0x2563EB
+        h.contains("diag") || h.contains("record") || h.contains("zaznam") || h.contains("event") || h.contains("udalost") -> Icons.Filled.BugReport to 0x7C3AED
+        h.contains("ai") || h.contains("assist") -> Icons.Filled.AutoAwesome to 0x9333EA
+        else -> Icons.Filled.Tune to 0x526780
+    }
+}
+
+/** A clean native grouped container of settings rows (or an Expressive collapsible accordion in Material 3 mode). */
 @Composable
 fun SettingsGroup(header: String? = null, footer: String? = null, searchAnchor: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val expressive = isM3Expressive()
+    val controller = LocalM3AccordionController.current
+    if (expressive && header != null && controller != null) {
+        val localizedHeader = localizeLabel(header)
+        val (icon, colorHex) = remember(header) { m3GroupVisual(header) }
+        val hasTarget = LocalSettingTarget.current != null
+        val defaultOpen = controller.expandAllTarget
+        M3AccordionGroup(
+            key = "grp:${searchAnchor ?: header}",
+            title = localizedHeader,
+            icon = icon,
+            colorHex = colorHex,
+            footer = footer?.let(::localizeLabel),
+            defaultExpanded = defaultOpen,
+            forceExpanded = hasTarget,
+            modifier = if (searchAnchor != null) Modifier.settingsTarget(searchAnchor) else Modifier,
+            content = content,
+        )
+        return
+    }
     Column((if (searchAnchor != null) Modifier.settingsTarget(searchAnchor) else Modifier).padding(top = 12.dp)) {
         if (header != null) Text(
             localizeLabel(header),
@@ -1155,8 +1299,16 @@ fun SettingsGroup(header: String? = null, footer: String? = null, searchAnchor: 
             color = interfaceAccentText,
             modifier = Modifier.padding(start = 16.dp, bottom = 7.dp),
         )
-        val shape = RoundedCornerShape(18.dp)
-        Column(Modifier.fillMaxWidth().clip(shape).background(interfaceSurface)) { content() }
+        val shape = RoundedCornerShape(if (expressive) 24.dp else 18.dp)
+        val dark = LocalDark.current
+        val amoled = dark && interfaceSurface == Color.Black
+        val containerFill = if (expressive && !amoled) MaterialTheme.colorScheme.surfaceContainerLow else interfaceSurface
+        val borderMod = if (expressive) Modifier.border(
+            0.9.dp,
+            if (amoled) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f),
+            shape,
+        ) else Modifier
+        Column(Modifier.fillMaxWidth().clip(shape).background(containerFill).then(borderMod)) { content() }
         if (footer != null) Text(localizeLabel(footer), fontSize = KType.caption, color = secondaryText, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp))
     }
 }
@@ -1164,11 +1316,19 @@ fun SettingsGroup(header: String? = null, footer: String? = null, searchAnchor: 
 /** A settings row's name with a small coloured icon in front. */
 @Composable
 fun SettingLabel(title: String, icon: ImageVector?, color: Long, modifier: Modifier = Modifier, detail: String? = null) {
+    val expressive = isM3Expressive()
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (icon != null) {
-            val fill = settingsIconPlate(color)
-            Box(Modifier.size(32.dp).background(fill, RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = guidanceInk(fill), modifier = Modifier.size(19.dp))
+            if (expressive) {
+                val (bg, tint) = m3IconColors(color)
+                Box(Modifier.size(36.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = tint, modifier = Modifier.size(19.dp))
+                }
+            } else {
+                val fill = settingsIconPlate(color)
+                Box(Modifier.size(32.dp).background(fill, RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = guidanceInk(fill), modifier = Modifier.size(19.dp))
+                }
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1192,23 +1352,47 @@ private fun ActionRow(title: String, icon: ImageVector, color: Long, detail: Str
 
 @Composable
 fun ToggleRow(title: String, icon: ImageVector?, color: Long, on: Boolean, enabled: Boolean = true, leading: (@Composable () -> Unit)? = null, detail: String? = null, set: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).settingsTarget(title).clickable(enabled = enabled) { set(!on) }.padding(horizontal = 14.dp, vertical = 6.dp),
+    val expressive = isM3Expressive()
+    Row(Modifier.fillMaxWidth().heightIn(min = if (expressive) 56.dp else 52.dp).settingsTarget(title).clickable(enabled = enabled) { set(!on) }.padding(horizontal = 14.dp, vertical = if (expressive) 8.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (leading != null) { leading(); Spacer(Modifier.width(10.dp)); Text(localizeLabel(title), fontSize = KType.body, color = primaryText, modifier = Modifier.weight(1f)) }
         else SettingLabel(title, icon, color, Modifier.weight(1f), detail)
-        Switch(on, { if (enabled) set(it) }, enabled = enabled,
-            colors = SwitchDefaults.colors(checkedTrackColor = interfaceAccent, checkedThumbColor = interfaceOnAccent))
+        if (expressive) {
+            M3ExpressiveSwitch(checked = on, enabled = enabled) { if (enabled) set(it) }
+        } else {
+            Switch(on, { if (enabled) set(it) }, enabled = enabled,
+                colors = SwitchDefaults.colors(checkedTrackColor = interfaceAccent, checkedThumbColor = interfaceOnAccent))
+        }
     }
 }
 
 @Composable
 fun <T> PickRow(title: String, icon: ImageVector?, color: Long, value: T, options: List<T>, label: (T) -> String, set: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    val expressive = isM3Expressive()
     Box {
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).settingsTarget(title).tap { open = true }.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = if (expressive) 56.dp else 52.dp).settingsTarget(title).tap { open = true }.padding(horizontal = 14.dp, vertical = if (expressive) 8.dp else 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingLabel(title, icon, color, Modifier.weight(1f))
-            Text(localizeLabel(label(value)), fontSize = KType.body, color = secondaryText)
-            Icon(Icons.Filled.UnfoldMore, null, tint = secondaryText, modifier = Modifier.size(18.dp))
+            if (expressive) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                ) {
+                    Text(
+                        localizeLabel(label(value)),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                    )
+                }
+            } else {
+                Text(localizeLabel(label(value)), fontSize = KType.body, color = secondaryText)
+                Icon(Icons.Filled.UnfoldMore, null, tint = secondaryText, modifier = Modifier.size(18.dp))
+            }
         }
         DropdownMenu(open, { open = false }, Modifier.align(Alignment.CenterEnd)) {
             options.forEach { o ->
@@ -1232,7 +1416,16 @@ internal fun ResetSettingsButton(title: String, reset: () -> Unit) {
 }
 
 @Composable
-internal fun RowDivider() = HorizontalDivider(Modifier.padding(start = 55.dp))
+internal fun RowDivider() {
+    if (isM3Expressive()) {
+        HorizontalDivider(
+            Modifier.padding(start = 62.dp, end = 14.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        )
+    } else {
+        HorizontalDivider(Modifier.padding(start = 55.dp))
+    }
+}
 
 @Composable
 private fun CameraSettings() {
@@ -3600,6 +3793,10 @@ internal fun <T> SettingChoiceCards(
 /** Material 3 Expressive segmented pill bar. */
 @Composable
 fun <T> Segmented(options: List<T>, value: T, label: (T) -> String, set: (T) -> Unit) {
+    if (isM3Expressive()) {
+        M3SegmentedPill(options = options, selected = value, label = label, onSelect = set)
+        return
+    }
     Row(
         Modifier
             .fillMaxWidth()
