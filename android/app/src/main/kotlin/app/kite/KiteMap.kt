@@ -167,8 +167,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             """["interpolate",["exponential",1.45],["zoom"],6,6.8,11,10.5,14,13.8,16,17.2,18,22.0,20,28.0]"""
         internal const val CONGESTION_PAINT =
             """["match",["get","level"],1,"#FFAB32",2,"#EF4444",3,"#C51F36","rgba(0,0,0,0)"]"""
-        internal const val NET_EDGE = """["interpolate",["linear"],["zoom"],4,2.0,10,["match",["get","tier"],2,3.4,1,2.5,2.1],14,["match",["get","tier"],2,5.5,1,4.5,3.9],17,["match",["get","tier"],2,6.6,1,5.6,4.7]]"""
-        internal const val NET_CORE = """["interpolate",["linear"],["zoom"],4,1.3,10,["match",["get","tier"],2,2.4,1,1.7,1.25],14,["match",["get","tier"],2,4.0,1,3.0,2.5],17,["match",["get","tier"],2,4.8,1,4.0,3.2]]"""
+        internal const val NET_EDGE = """["interpolate",["linear"],["zoom"],10,["match",["get","tier"],2,4.2,1,3.0,2.3],13.5,["match",["get","tier"],2,6.8,1,5.4,4.4],16.5,["match",["get","tier"],2,8.4,1,6.8,5.6]]"""
+        internal const val NET_CORE = """["interpolate",["linear"],["zoom"],10,["match",["get","tier"],2,2.8,1,1.9,1.4],13.5,["match",["get","tier"],2,4.8,1,3.8,3.0],16.5,["match",["get","tier"],2,6.2,1,5.0,4.0]]"""
+        internal const val NET_CASE_ALPHA = """["interpolate",["linear"],["zoom"],10.0,0.0,10.6,0.92]"""
+        internal const val NET_CORE_ALPHA = """["interpolate",["linear"],["zoom"],10.0,0.0,10.6,["match",["get","tier"],0,0.86,0.98],13.5,0.99]"""
+        private const val MAX_TRANSIT_NET_FEATURES = 750
+        private const val MAX_TRANSIT_SHIELDS = 48
         internal fun transitPaint(dark: Boolean) = """["to-color",["get","color${if (dark) "Night" else ""}"]]"""
         internal const val ARROW_SCALE = """["coalesce",["get","scale"],1]"""
         internal const val ARROW_WIDTH = """["coalesce",["get","width"],10]"""
@@ -1852,26 +1856,63 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
         networkPaintJob = scope.launch {
             val badges = linkedMapOf<String, Pair<String, String>>()
+            val zoomNow = (model.visibleCamera?.invoke() ?: map?.cameraPosition)?.zoom ?: 13.0
             val json = withContext(Dispatchers.Default) {
                 val colors = mutableMapOf<String, String>()
-                val features = lines.mapNotNull { seg ->
+                val corridorSeen = HashSet<Long>(minOf(lines.size, 1024))
+                val shieldCells = HashSet<String>(128)
+                val simplifyTolDeg = if (zoomNow >= 14.0) 0.000025 else 0.000055
+                val filtered = ArrayList<Pair<Int, Transitous.MapLine>>(minOf(lines.size, MAX_TRANSIT_NET_FEATURES))
+                for (seg in lines) {
                     ensureActive()
-                    if (!matchesTransitFilter(seg.mode, filters)) return@mapNotNull null
+                    if (!matchesTransitFilter(seg.mode, filters)) continue
+                    if (seg.points.size < 2) continue
                     val tier = when (TransitLeg.Vehicle.of(seg.mode)) {
                         TransitLeg.Vehicle.TRAIN, TransitLeg.Vehicle.METRO -> 2
                         TransitLeg.Vehicle.TRAM, TransitLeg.Vehicle.FERRY -> 1
                         else -> 0
                     }
+                    // Deduplicate identical-color overlapping hops on the same street corridor (~45m grid).
+                    val a = seg.points.first()
+                    val b = seg.points.last()
+                    val m = seg.points[seg.points.size / 2]
+                    val aLat = (a.lat * 2200).toInt(); val aLng = (a.lng * 2200).toInt()
+                    val bLat = (b.lat * 2200).toInt(); val bLng = (b.lng * 2200).toInt()
+                    val mLat = (m.lat * 2200).toInt(); val mLng = (m.lng * 2200).toInt()
+                    val end1 = (aLat.toLong() shl 20) xor aLng.toLong()
+                    val end2 = (bLat.toLong() shl 20) xor bLng.toLong()
+                    val mid = (mLat.toLong() shl 20) xor mLng.toLong()
+                    val lo = minOf(end1, end2); val hi = maxOf(end1, end2)
+                    val corridorKey = ((lo * 31L + hi) * 31L + mid) * 31L + seg.colorHex.hashCode().toLong()
+                    if (!corridorSeen.add(corridorKey)) continue
+                    filtered.add(tier to seg)
+                }
+                // Keep all Metro/Train (tier 2) and Tram/Ferry (tier 1) first, then cap dense Bus corridors.
+                val capped = if (filtered.size <= MAX_TRANSIT_NET_FEATURES) filtered else {
+                    filtered.sortedByDescending { it.first }.take(MAX_TRANSIT_NET_FEATURES)
+                }
+                // Draw buses at bottom, trams in middle, metro & trains on top.
+                val drawOrder = capped.sortedBy { it.first }
+                val features = drawOrder.map { (tier, seg) ->
+                    ensureActive()
                     val color = colors.getOrPut(seg.colorHex) { TransitColors.strokeHex(seg.colorHex, night) }
                     val props = mutableMapOf<String, Any?>("color" to color, "tier" to tier)
+                    val simplified = simplifyTransitLine(seg.points, simplifyTolDeg)
+                    // Only attach line shields on segments >= 180m and at most 1 per (line, 550m grid cell)
+                    // so MapLibre/Mapbox line-placement collision stays fast during pinch-zoom in Prague.
                     seg.line?.trim()?.takeIf { it.isNotBlank() }?.let { label ->
-                        val id = "kite-net-shield-$label-$color-$night"
-                        if (id in badges || badges.size < 96) {
-                            badges[id] = label to seg.colorHex
-                            props["shield"] = id
+                        val approxLenM = simplified.first().distanceTo(simplified.last())
+                        if (approxLenM >= 180.0 || tier >= 2) {
+                            val midPt = simplified[simplified.size / 2]
+                            val cellKey = "$label:${(midPt.lat * 180).toInt()}:${(midPt.lng * 120).toInt()}"
+                            val id = "kite-net-shield-$label-$color-$night"
+                            if (shieldCells.add(cellKey) && (id in badges || badges.size < MAX_TRANSIT_SHIELDS)) {
+                                badges[id] = label to seg.colorHex
+                                props["shield"] = id
+                            }
                         }
                     }
-                    polyline(seg.points, props)
+                    polyline(simplified, props)
                 }
                 FeatureCollection.fromFeatures(features).toJson()
             }
@@ -1889,6 +1930,52 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             }
             scenery?.updateOverlay(TRANSIT_NETWORK) { json }
         }
+    }
+
+    /** Fast Douglas-Peucker polyline simplifier to cut GeoJSON vertices & tiling time in dense transit cities. */
+    private fun simplifyTransitLine(pts: List<LatLng>, toleranceDeg: Double): List<LatLng> {
+        if (pts.size <= 3) return pts
+        val tolSq = toleranceDeg * toleranceDeg
+        val keep = BooleanArray(pts.size)
+        keep[0] = true
+        keep[pts.lastIndex] = true
+        val stack = IntArray(pts.size * 2)
+        var top = 0
+        stack[top++] = 0
+        stack[top++] = pts.lastIndex
+        while (top >= 2) {
+            val end = stack[--top]
+            val start = stack[--top]
+            val a = pts[start]; val b = pts[end]
+            val dx = b.lng - a.lng; val dy = b.lat - a.lat
+            val lenSq = dx * dx + dy * dy
+            var maxDistSq = 0.0
+            var index = start
+            for (i in start + 1 until end) {
+                val p = pts[i]
+                val distSq = if (lenSq < 1e-18) {
+                    val ex = p.lng - a.lng; val ey = p.lat - a.lat
+                    ex * ex + ey * ey
+                } else {
+                    val t = (((p.lng - a.lng) * dx + (p.lat - a.lat) * dy) / lenSq).coerceIn(0.0, 1.0)
+                    val px = a.lng + t * dx - p.lng
+                    val py = a.lat + t * dy - p.lat
+                    px * px + py * py
+                }
+                if (distSq > maxDistSq) {
+                    maxDistSq = distSq
+                    index = i
+                }
+            }
+            if (maxDistSq > tolSq && index != start && index != end) {
+                keep[index] = true
+                stack[top++] = start; stack[top++] = index
+                stack[top++] = index; stack[top++] = end
+            }
+        }
+        val result = ArrayList<LatLng>(pts.size)
+        for (i in pts.indices) if (keep[i]) result.add(pts[i])
+        return result
     }
 
     fun refreshMarkerTheme() {
@@ -2092,11 +2179,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val netZoomBucket = when {
             camera.zoom >= 14 -> 15
             camera.zoom >= 12 -> 13
-            camera.zoom >= 10 -> 11
-            else -> camera.zoom.toInt().coerceIn(4, 9)
+            else -> 11
         }
-        if (showTransitMap && camera.zoom >= 4 &&
-            (netZoomBucket != networkRequestZoom || due(networkRequest, if (netZoomBucket >= 13) 1_400.0 else 4_500.0))) {
+        // Keep TRANSIT_NETWORK strictly at city/detail zoom (z >= 10). Below z10, OpenMapStyle.RAIL_BASE
+        // renders rock-solid vector rail tracks with zero flicker and zero 400km MOTIS refetches.
+        if (showTransitMap && camera.zoom >= TRANSIT_STOPS_ZOOM &&
+            (netZoomBucket != networkRequestZoom || due(networkRequest, if (netZoomBucket >= 13) 1_600.0 else 4_800.0))) {
             transitNetworkJob?.cancel()
             val request = ViewRequest(center, time)
             networkRequest = request
@@ -2110,13 +2198,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 publishTransit(m.style?.takeIf { styleReady })
             }
             transitNetworkJob = scope.launch {
-                delay(110) // coalesce idle callbacks from a single pinch
+                delay(120) // coalesce idle callbacks from a single pinch
                 val found = try {
                     val radius = when {
                         netZoomBucket >= 14 -> 2_600.0
-                        netZoomBucket >= 12 -> 6_500.0
-                        netZoomBucket >= 10 -> 14_000.0
-                        else -> (30_000.0 * 2.0.pow(9 - netZoomBucket)).coerceAtMost(400_000.0)
+                        netZoomBucket >= 12 -> 6_000.0
+                        else -> 13_000.0
                     }
                     val area = OutdoorData.bounds(center, radius)
                     TransitRouter.mapNetworkLines(area, center, netZoomBucket, source) { local ->
@@ -2444,10 +2531,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     private fun addVelaLayers(style: Style) {
         fun grouped(id: String) = style.groupedSource(id)
-        fun src(id: String, metrics: Boolean = false, maxZoom: Int? = null) {
+        fun src(id: String, metrics: Boolean = false, maxZoom: Int? = null, tolerance: Float? = null, buffer: Int? = null) {
             if (style.getSource(id) == null) {
                 val opts = GeoJsonOptions().withLineMetrics(metrics)
                 if (maxZoom != null) opts.withMaxZoom(maxZoom)
+                if (tolerance != null) opts.withTolerance(tolerance)
+                if (buffer != null) opts.withBuffer(buffer)
                 style.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList()), opts))
             }
         }
@@ -2506,29 +2595,30 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             circleRadius(13f), circleColor(toColor(get("color"))), circleStrokeWidth(2f), circleStrokeColor(Color.WHITE)))
         style.addLayer(SymbolLayer("$TRANSIT_VEHICLES-label", TRANSIT_VEHICLES).withProperties(
             iconImage(get("icon")), iconAllowOverlap(true), iconIgnorePlacement(true)))
-        // CITY (z10-13.5) & DETAIL (z13.5+): clean Publiť-style colored transit network with route line shields.
-        src(TRANSIT_NETWORK, maxZoom = 15)
+        // CITY (z10-13.5) & DETAIL (z13.5+): bold, crisp Publiť-style colored transit network with route line shields.
+        src(TRANSIT_NETWORK, maxZoom = 15, tolerance = 0.85f, buffer = 64)
         val netCase = LineLayer("$TRANSIT_NETWORK-case", TRANSIT_NETWORK).withProperties(
-            lineColor(if (dark) c(0x0B121C, 0.85f) else c(0xFFFFFF, 0.88f)),
+            lineColor(if (dark) c(0x0B121C, 0.88f) else c(0xFFFFFF, 0.90f)),
             lineWidth(raw(NET_EDGE)),
+            lineOpacity(raw(NET_CASE_ALPHA)),
             lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
-        ).also { it.minZoom = 4f }
+        ).also { it.minZoom = TRANSIT_STOPS_ZOOM.toFloat() }
         val netStroke = LineLayer(TRANSIT_NETWORK, TRANSIT_NETWORK).withProperties(
             lineColor(toColor(get("color"))),
             lineWidth(raw(NET_CORE)),
-            lineOpacity(raw("""["interpolate",["linear"],["zoom"],10.0,["match",["get","tier"],0,0.80,0.96],13.5,0.98]""")),
+            lineOpacity(raw(NET_CORE_ALPHA)),
             lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
-        ).also { it.minZoom = 4f }
+        ).also { it.minZoom = TRANSIT_STOPS_ZOOM.toFloat() }
         val netLabels = SymbolLayer("$TRANSIT_NETWORK-labels", TRANSIT_NETWORK)
             .withFilter(has("shield"))
             .withProperties(
                 symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
-                symbolSpacing(220f),
+                symbolSpacing(340f),
                 iconImage(get("shield")),
                 iconRotationAlignment("viewport"),
                 iconAllowOverlap(false),
                 iconIgnorePlacement(false),
-                iconPadding(10f),
+                iconPadding(14f),
             ).also { it.minZoom = TRANSIT_LINE_SHIELD_ZOOM.toFloat() }
         firstSymbolLayer(style)?.let { anchor ->
             style.addLayerBelow(netCase, anchor)

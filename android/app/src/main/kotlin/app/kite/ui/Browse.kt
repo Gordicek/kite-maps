@@ -270,6 +270,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
             hasSheet -> BrowseSheetKind.RESULTS
             else -> BrowseSheetKind.MAP
         }
+        val expressive = isM3Expressive()
         AnimatedContent(
             targetState = BrowseSheetFrame(sheetKind, place, model.detent),
             contentKey = { it.kind },
@@ -277,7 +278,16 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
             contentAlignment = Alignment.BottomCenter,
             transitionSpec = {
                 if (reducedMotion) (EnterTransition.None togetherWith ExitTransition.None).using(sizeTransform = null)
-                else {
+                else if (expressive) {
+                    val changingSheets = initialState.kind != BrowseSheetKind.MAP && targetState.kind != BrowseSheetKind.MAP
+                    val enter = slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 480f)) {
+                        if (changingSheets) it / 12 else it / 3
+                    } + fadeIn(tween(150))
+                    val exit = slideOutVertically(tween(130, easing = FastOutSlowInEasing)) {
+                        if (changingSheets) it / 10 else it * 2 / 3
+                    } + fadeOut(tween(110))
+                    (enter togetherWith exit).using(sizeTransform = null)
+                } else {
                     val changingSheets = initialState.kind != BrowseSheetKind.MAP && targetState.kind != BrowseSheetKind.MAP
                     val enter = slideInVertically(tween(155, easing = androidx.compose.animation.core.LinearOutSlowInEasing)) { if (changingSheets) it / 14 else it / 4 }
                     val exit = slideOutVertically(tween(120, easing = FastOutSlowInEasing)) { if (changingSheets) it / 10 else it * 2 / 3 }
@@ -1095,19 +1105,29 @@ private fun SearchBar(
         model.notice = kt("Voice input is unavailable on this phone.", "Hlasové zadávání není v tomto telefonu dostupné.")
     }
     val dark = LocalDark.current
+    val expressive = isM3Expressive()
     val pillShape = RoundedCornerShape(28.dp)
+    val barBorderColor by animateColorAsState(
+        targetValue = when {
+            editing -> interfaceAccent.copy(alpha = 0.65f)
+            expressive -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.50f else 0.60f)
+            dark -> Color.White.copy(alpha = 0.14f)
+            else -> Color.Black.copy(alpha = 0.08f)
+        },
+        animationSpec = tween(150),
+        label = "searchBarBorder",
+    )
     Surface(
         modifier = Modifier
             .padding(horizontal = 14.dp)
             .fillMaxWidth()
             .height(56.dp)
-            .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)),
+            .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.80f, stiffness = 500f)),
         shape = pillShape,
         color = if (editing) interfaceSurface else interfaceSheet.copy(alpha = 0.96f),
         border = androidx.compose.foundation.BorderStroke(
             width = if (editing) 1.4.dp else 1.dp,
-            color = if (editing) interfaceAccent.copy(alpha = 0.55f)
-            else if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
+            color = barBorderColor,
         ),
         shadowElevation = if (editing) 3.dp else 9.dp,
         tonalElevation = if (editing) 2.dp else 6.dp,
@@ -1119,21 +1139,33 @@ private fun SearchBar(
         ) {
             if (editing || model.results.isNotEmpty() || model.selected != null) {
                 Box(
-                    Modifier.size(42.dp).clip(CircleShape).background(interfaceGround.copy(alpha = 0.65f)).tap(onBack),
+                    Modifier.size(42.dp).clip(CircleShape)
+                        .background(if (expressive) MaterialTheme.colorScheme.secondaryContainer else interfaceGround.copy(alpha = 0.65f))
+                        .tap(onBack),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, localizeLabel("Back"), tint = primaryText, modifier = Modifier.size(22.dp))
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        localizeLabel("Back"),
+                        tint = if (expressive) MaterialTheme.colorScheme.onSecondaryContainer else primaryText,
+                        modifier = Modifier.size(22.dp),
+                    )
                 }
             } else {
                 Box(
                     Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(interfaceAccent.copy(alpha = 0.14f))
+                        .background(if (expressive) MaterialTheme.colorScheme.secondaryContainer else interfaceAccent.copy(alpha = 0.14f))
                         .tap(onOpen),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Filled.Search, voicePrompt, tint = interfaceAccentText, modifier = Modifier.size(21.dp))
+                    Icon(
+                        Icons.Filled.Search,
+                        voicePrompt,
+                        tint = if (expressive) MaterialTheme.colorScheme.onSecondaryContainer else interfaceAccentText,
+                        modifier = Modifier.size(21.dp),
+                    )
                 }
             }
             if (editing) {

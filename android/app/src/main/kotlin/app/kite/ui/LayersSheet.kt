@@ -132,23 +132,37 @@ fun LayersSheet(
                                         selected == LayerPreset.CUSTOM -> kt("Save layers to a preset", "Uložit vrstvy do předvolby")
                                         else -> kt("Edit this preset", "Upravit tuto předvolbu")
                                     }
-                                    Box(
-                                        Modifier.size(34.dp).clip(CircleShape).glossCard(CircleShape)
-                                            .tap {
-                                                when {
-                                                    editing != null -> editing = null
-                                                    selected == LayerPreset.CUSTOM -> saveMenu = true
-                                                    else -> editing = selected
-                                                }
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            if (editing != null) Icons.Filled.Check else Icons.Filled.Edit,
-                                            label,
-                                            tint = interfaceAccentText,
-                                            modifier = Modifier.size(17.dp),
-                                        )
+                                    if (isM3Expressive()) {
+                                        M3TopCircleButton(
+                                            icon = if (editing != null) Icons.Filled.Check else Icons.Filled.Edit,
+                                            contentDescription = label,
+                                            active = editing != null,
+                                        ) {
+                                            when {
+                                                editing != null -> editing = null
+                                                selected == LayerPreset.CUSTOM -> saveMenu = true
+                                                else -> editing = selected
+                                            }
+                                        }
+                                    } else {
+                                        Box(
+                                            Modifier.size(34.dp).clip(CircleShape).glossCard(CircleShape)
+                                                .tap {
+                                                    when {
+                                                        editing != null -> editing = null
+                                                        selected == LayerPreset.CUSTOM -> saveMenu = true
+                                                        else -> editing = selected
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                if (editing != null) Icons.Filled.Check else Icons.Filled.Edit,
+                                                label,
+                                                tint = interfaceAccentText,
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
                                     }
                                     DropdownMenu(saveMenu, { saveMenu = false }) {
                                         for ((preset, icon, title) in presets) {
@@ -164,45 +178,61 @@ fun LayersSheet(
                                     }
                                 }
                             }
-                            Box(
-                                Modifier.size(34.dp).clip(CircleShape).glossCard(CircleShape).tap(close),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Filled.Close, kt("Close layers", "Zavřít vrstvy"), tint = secondaryText, modifier = Modifier.size(18.dp))
+                            if (isM3Expressive()) {
+                                M3TopCircleButton(
+                                    icon = Icons.Filled.Close,
+                                    contentDescription = kt("Close layers", "Zavřít vrstvy"),
+                                    onClick = close,
+                                )
+                            } else {
+                                Box(
+                                    Modifier.size(34.dp).clip(CircleShape).glossCard(CircleShape).tap(close),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.Close, kt("Close layers", "Zavřít vrstvy"), tint = secondaryText, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                         if (!simpleMode) {
-                            // 3-tab glossy segmented bar in Advanced mode
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .glossCard(CircleShape)
-                                    .padding(4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                val tabs = listOf(
-                                    kt("Layers", "Vrstvy"),
-                                    kt("3D & Icons", "3D a ikony"),
-                                    kt("Advanced", "Pokročilé"),
+                            val tabs = listOf(
+                                kt("Layers", "Vrstvy"),
+                                kt("3D & Icons", "3D a ikony"),
+                                kt("Advanced", "Pokročilé"),
+                            )
+                            if (isM3Expressive()) {
+                                M3SegmentedPill(
+                                    options = listOf(0, 1, 2),
+                                    selected = activeTab,
+                                    label = { tabs[it] },
+                                    onSelect = { activeTab = it },
                                 )
-                                tabs.forEachIndexed { idx, label ->
-                                    val isSel = activeTab == idx
-                                    Box(
-                                        Modifier
-                                            .weight(1f)
-                                            .clip(CircleShape)
-                                            .background(if (isSel) interfaceAccent else Color.Transparent)
-                                            .tap { activeTab = idx }
-                                            .padding(vertical = 9.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            label,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSel) interfaceOnAccent else secondaryText,
-                                            maxLines = 1,
-                                        )
+                            } else {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .glossCard(CircleShape)
+                                        .padding(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    tabs.forEachIndexed { idx, label ->
+                                        val isSel = activeTab == idx
+                                        Box(
+                                            Modifier
+                                                .weight(1f)
+                                                .clip(CircleShape)
+                                                .background(if (isSel) interfaceAccent else Color.Transparent)
+                                                .tap { activeTab = idx }
+                                                .padding(vertical = 9.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                label,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isSel) interfaceOnAccent else secondaryText,
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -808,11 +838,19 @@ private fun GlossLayerSwitchRow(
                 maxLines = 1,
             )
         }
-        Switch(
-            checked = checked && available,
-            onCheckedChange = null,
-            enabled = available,
-        )
+        if (isM3Expressive()) {
+            M3ExpressiveSwitch(
+                checked = checked && available,
+                enabled = available,
+                onCheckedChange = onCheckedChange,
+            )
+        } else {
+            Switch(
+                checked = checked && available,
+                onCheckedChange = null,
+                enabled = available,
+            )
+        }
     }
 }
 

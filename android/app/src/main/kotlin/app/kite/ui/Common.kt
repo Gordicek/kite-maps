@@ -110,8 +110,11 @@ fun BottomSheet(
     var dragging by remember { mutableStateOf(false) }
     var dismissing by remember { mutableStateOf(false) }
     val target = height(effectiveDetent) - drag
+    val expressive = isM3Expressive()
+    val reduced = AppSettings.reducedMotion
     val animated = animateFloatAsState(target, when {
-        dragging -> snap()
+        dragging || reduced -> snap()
+        expressive -> spring(dampingRatio = 0.82f, stiffness = 480f)
         detentAnimationMillis != null -> tween(detentAnimationMillis, easing = FastOutSlowInEasing)
         else -> spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 410f)
     }, label = "sheet")
@@ -194,6 +197,11 @@ fun BottomSheet(
     val elevation = if (floating) 5.dp else 0.dp
     val sheet = interfaceSheet
     val isBlackSheet = dark && sheet == Color.Black
+    val borderColor = when {
+        isBlackSheet -> Color.White.copy(alpha = 0.24f)
+        expressive -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.48f else 0.60f)
+        else -> Color.White.copy(alpha = if (dark) 0.14f else 0.5f)
+    }
     val chrome = Modifier
         .graphicsLayer {
             shadowElevation = elevation.toPx()
@@ -201,7 +209,7 @@ fun BottomSheet(
             clip = true
         }
         .background(sheet.copy(alpha = if (opaque || isBlackSheet) 1f else 0.97f))
-        .border(if (isBlackSheet) 1.dp else 0.75.dp, Color.White.copy(alpha = if (isBlackSheet) 0.24f else if (dark) 0.14f else 0.5f), shape)
+        .border(if (isBlackSheet) 1.dp else 0.75.dp, borderColor, shape)
     Column(
         Modifier
             .padding(horizontal = edgePad)
@@ -250,7 +258,17 @@ fun BottomSheet(
                     } else Modifier),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(Modifier.padding(top = 8.dp, bottom = 6.dp).size(36.dp, 4.dp).clip(CircleShape).background(secondaryText.copy(alpha = 0.45f)))
+                val handleWidth by animateDpAsState(
+                    targetValue = if (expressive && dragging) 48.dp else 36.dp,
+                    animationSpec = if (reduced) snap() else spring(dampingRatio = 0.72f, stiffness = 620f),
+                    label = "sheetHandleW",
+                )
+                val handleColor by animateColorAsState(
+                    targetValue = if (expressive && dragging) interfaceAccent else secondaryText.copy(alpha = 0.45f),
+                    animationSpec = if (reduced) snap() else tween(140),
+                    label = "sheetHandleColor",
+                )
+                Box(Modifier.padding(top = 8.dp, bottom = 6.dp).size(handleWidth, 4.dp).clip(CircleShape).background(handleColor))
                 val measureHeader = if (onHeaderHeight == null) Modifier else Modifier
                     .wrapContentHeight(Alignment.Top, unbounded = true)
                     .onSizeChanged { onHeaderHeight(with(density) { it.height.toDp() } + 18.dp) }

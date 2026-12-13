@@ -10,6 +10,7 @@ import app.kite.core.LatLng
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -299,6 +301,49 @@ private fun fallbackExpressiveDark(): ColorScheme = darkColorScheme(
     outlineVariant = Color(0xFF49454F),
 )
 
+private fun ColorScheme.withCustomAccent(
+    accent: Color,
+    onAccent: Color,
+    dark: Boolean,
+    surface: Color,
+    amoled: Boolean,
+): ColorScheme {
+    val containerBase = when {
+        amoled -> Color(0xFF101010)
+        dark && surface == Color.Black -> Color(0xFF141820)
+        dark -> surface
+        else -> Color.White
+    }
+    val primaryContainer = lerp(containerBase, accent, if (dark) (if (amoled) 0.28f else 0.34f) else 0.18f)
+    val onPrimaryContainer = (if (dark) lerp(accent, Color.White, 0.72f) else lerp(accent, Color.Black, 0.60f))
+        .withContrast(primaryContainer, if (dark) Color.White else Color.Black)
+    val secondary = lerp(accent, if (dark) Color(0xFFDDE4F0) else Color(0xFF334155), 0.24f)
+    val secondaryContainer = lerp(containerBase, accent, if (dark) (if (amoled) 0.22f else 0.25f) else 0.14f)
+    val onSecondaryContainer = (if (dark) lerp(accent, Color.White, 0.78f) else lerp(accent, Color.Black, 0.56f))
+        .withContrast(secondaryContainer, if (dark) Color.White else Color.Black)
+    val tertiary = lerp(accent, if (dark) Color(0xFFCBD5E1) else Color(0xFF475569), 0.32f)
+    val tertiaryContainer = lerp(containerBase, tertiary, if (dark) (if (amoled) 0.20f else 0.24f) else 0.14f)
+    val onTertiaryContainer = (if (dark) lerp(tertiary, Color.White, 0.78f) else lerp(tertiary, Color.Black, 0.56f))
+        .withContrast(tertiaryContainer, if (dark) Color.White else Color.Black)
+    val inversePrimary = if (dark) lerp(accent, Color.Black, 0.32f) else lerp(accent, Color.White, 0.32f)
+    return copy(
+        primary = accent,
+        onPrimary = onAccent,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = secondary,
+        onSecondary = onAccent,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        tertiary = tertiary,
+        onTertiary = onAccent,
+        tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = onTertiaryContainer,
+        inversePrimary = inversePrimary,
+        surfaceTint = accent,
+    )
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel: Boolean = false, content: @Composable () -> Unit) {
@@ -359,7 +404,7 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
         accent.luminance() > 0.179f -> Color(0xFF0A1926)
         else -> Color.White
     }
-    val baseScheme = selected?.copy(primary = accent, onPrimary = onAccent, background = ground) ?: if (dark) darkColorScheme(
+    val rawScheme = selected?.copy(primary = accent, onPrimary = onAccent, background = ground) ?: if (dark) darkColorScheme(
         primary = accent, onPrimary = onAccent, background = ground,
         surface = Vela.sheet(true), onSurface = Vela.primary(true), onBackground = Vela.primary(true),
         surfaceVariant = Vela.chip(true), onSurfaceVariant = Vela.muted(true),
@@ -370,6 +415,11 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
         surfaceVariant = Vela.chip(false), onSurfaceVariant = Vela.muted(false),
         secondaryContainer = Vela.tonal(false), onSecondaryContainer = Vela.onTonal(false),
     )
+    // When the user chooses a custom accent color, derive ALL tonal accent roles (primaryContainer,
+    // secondaryContainer, tertiary, inversePrimary, etc.) from it so no wallpaper/default hues leak.
+    val baseScheme = if (chrome.accent != null) {
+        rawScheme.withCustomAccent(accent, onAccent, dark, tones?.surface ?: panel, amoled)
+    } else rawScheme
     val scheme = if (tones == null) baseScheme else baseScheme.copy(
         surface = tones.sheet, surfaceDim = tones.sheet, surfaceBright = tones.surface,
         surfaceContainerLowest = tones.sheet, surfaceContainerLow = tones.ground,
@@ -380,10 +430,10 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
         onSurfaceVariant = baseScheme.onSurfaceVariant.withContrast(tones.chip, Vela.primary(dark)),
         outlineVariant = lerp(tones.chip, Vela.primary(dark), 0.23f),
         surfaceTint = Color.Transparent,
-        secondaryContainer = if (amoled) tones.chip else baseScheme.secondaryContainer,
-        onSecondaryContainer = if (amoled) Color(0xFFF3F3F3) else baseScheme.onSecondaryContainer,
-        primaryContainer = if (amoled) tones.chip else baseScheme.primaryContainer,
-        onPrimaryContainer = if (amoled) Color(0xFFF3F3F3) else baseScheme.onPrimaryContainer,
+        secondaryContainer = if (amoled && chrome.accent == null) tones.chip else baseScheme.secondaryContainer,
+        onSecondaryContainer = if (amoled && chrome.accent == null) Color(0xFFF3F3F3) else baseScheme.onSecondaryContainer,
+        primaryContainer = if (amoled && chrome.accent == null) tones.chip else baseScheme.primaryContainer,
+        onPrimaryContainer = if (amoled && chrome.accent == null) Color(0xFFF3F3F3) else baseScheme.onPrimaryContainer,
     )
     val defaultTones = tones ?: PanelTones(
         selected?.surfaceContainerLow ?: Vela.sheet(dark), ground,
@@ -443,9 +493,9 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
     }
     CompositionLocalProvider(LocalDark provides dark, LocalBaseDark provides baseDark, LocalMapBadgeColors provides mapBadges,
         LocalMapChrome provides chrome, LocalInterfacePalette provides activePalette,
-        LocalInterfaceScheme provides displayScheme.takeIf { selected != null || animatedTones != null },
+        LocalInterfaceScheme provides displayScheme.takeIf { selected != null || animatedTones != null || chrome.accent != null },
         LocalPanelTones provides animatedTones, LocalAppFont provides activeFont,
-        LocalWallpaperPalettes provides wallpaper, LocalSettingsPalette provides selected) {
+        LocalWallpaperPalettes provides wallpaper, LocalSettingsPalette provides displayScheme.takeIf { selected != null }) {
         MaterialExpressiveTheme(colorScheme = displayScheme, shapes = shapes, typography = type, motionScheme = MotionScheme.expressive()) {
             CompositionLocalProvider(
                 LocalContentColor provides displayScheme.onSurface,
@@ -842,8 +892,17 @@ fun MapFab(
         MapControlIcons.iconFor(controlId)
     } else icon
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val expressive = LocalInterfacePalette.current == InterfacePalette.EXPRESSIVE && !AppSettings.reducedMotion
+    val pressScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed && expressive) 0.90f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.65f, stiffness = 700f),
+        label = "mapFabPress",
+    )
     Box(
-        modifier.size(size).mapButtonSurface(shape).clickable(
+        modifier.size(size)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .mapButtonSurface(shape).clickable(
             interactionSource = interactionSource,
             indication = ripple(bounded = true, color = interfaceAccent),
             onClick = onClick,
@@ -858,23 +917,30 @@ fun MapFab(
 @Composable
 fun PillButton(title: String, icon: ImageVector, filled: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val dark = LocalDark.current
-    val chrome = LocalMapChrome.current
-    val customized = chrome?.accent != null || chrome?.panel != null
-    val fill = when {
-        filled -> interfaceAccent
-        customized -> interfaceGround
-        else -> LocalInterfaceScheme.current?.secondaryContainer ?: Vela.tonal(dark)
-    }
+    val expressive = LocalInterfacePalette.current == InterfacePalette.EXPRESSIVE
+    val reduced = AppSettings.reducedMotion
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed && expressive && !reduced) 0.95f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.68f, stiffness = 680f),
+        label = "pillBtnPress",
+    )
+    val fill = if (filled) interfaceAccent
+    else LocalInterfaceScheme.current?.secondaryContainer ?: Vela.tonal(dark)
+    val c = if (filled) interfaceOnAccent
+    else LocalInterfaceScheme.current?.onSecondaryContainer ?: Vela.onTonal(dark)
     Row(
-        modifier.height(52.dp).clip(CircleShape).background(fill)
-            .clickable(onClick = onClick).padding(horizontal = 20.dp),
+        modifier.height(52.dp)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .clip(CircleShape).background(fill)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = if (filled) interfaceOnAccent else interfaceAccent),
+                onClick = onClick,
+            ).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        val c = when {
-            filled -> interfaceOnAccent
-            customized -> interfaceAccentText
-            else -> LocalInterfaceScheme.current?.onSecondaryContainer ?: Vela.onTonal(dark)
-        }
         Icon(icon, null, tint = c, modifier = Modifier.size(20.dp))
         Text(title, color = c, fontWeight = FontWeight.Bold, fontSize = KType.body, maxLines = 1)
     }
@@ -883,10 +949,33 @@ fun PillButton(title: String, icon: ImageVector, filled: Boolean = false, modifi
 @Composable
 fun CircleIconButton(icon: ImageVector, modifier: Modifier = Modifier, description: String? = null, onClick: () -> Unit) {
     val chrome = LocalMapChrome.current
-    val customized = chrome?.accent != null || chrome?.panel != null
-    Box(modifier.size(44.dp).clip(CircleShape)
-        .background(if (customized) interfaceGround else LocalInterfaceScheme.current?.surfaceContainerHighest ?: Vela.chip(LocalDark.current)).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center) {
-        Icon(icon, description, tint = if (customized) interfaceAccentText else primaryText, modifier = Modifier.size(20.dp))
+    val expressive = LocalInterfacePalette.current == InterfacePalette.EXPRESSIVE
+    val reduced = AppSettings.reducedMotion
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed && expressive && !reduced) 0.90f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.68f, stiffness = 700f),
+        label = "circleBtnPress",
+    )
+    val bg = when {
+        chrome?.accent != null && expressive -> MaterialTheme.colorScheme.secondaryContainer
+        chrome?.panel != null -> interfaceChip
+        else -> LocalInterfaceScheme.current?.surfaceContainerHighest ?: Vela.chip(LocalDark.current)
+    }
+    val tint = if (chrome?.accent != null) MaterialTheme.colorScheme.onSecondaryContainer else primaryText
+    Box(
+        modifier.size(44.dp)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = interfaceAccent),
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, tint = tint, modifier = Modifier.size(20.dp))
     }
 }

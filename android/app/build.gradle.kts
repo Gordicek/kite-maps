@@ -70,6 +70,7 @@ android {
             excludes += "/META-INF/DEPENDENCIES"
             excludes += "/META-INF/*.version"
             excludes += "DebugProbesKt.bin"
+            excludes += "kotlin/*.kotlin_builtins"
             excludes += "kotlin/**/*.kotlin_builtins"
         }
     }

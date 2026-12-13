@@ -32,8 +32,8 @@ object OpenMapStyle {
     }
     const val RAIL_BASE = "kite-rail-base"
     const val RAIL_FILTER = """["match",["get","class"],["rail","transit"],true,false]"""
-    const val RAIL_ALPHA = """["interpolate",["linear"],["zoom"],3,0.65,8,0.84,11,0.55,14,0.22,15,0]"""
-    const val RAIL_WIDTH = """["interpolate",["linear"],["zoom"],9,1.3,13,2.4,17,4.4]"""
+    const val RAIL_ALPHA = """["interpolate",["linear"],["zoom"],3,0.78,8,0.92,10.0,0.88,11.2,0]"""
+    const val RAIL_WIDTH = """["interpolate",["linear"],["zoom"],4,1.5,8,2.4,10.5,3.2,14,3.8]"""
     fun railBasePaint(dark: Boolean) = if (dark) {
         """["match",["get","class"],"transit","#51D1C4","#AFA0F8"]"""
     } else {
