@@ -905,7 +905,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
         val activeJob = if (isStops) stopClusterAnimJob else resultClusterAnimJob
         activeJob?.cancel()
-        if (moving.isEmpty() || !animate || AppSettings.reducedMotion) {
+        if (moving.isEmpty() || !animate || AppSettings.reducedMotion || !standardVisible || viewportMoving) {
             origins.clear()
             origins.putAll(nextTargets)
             setShape(style, sourceId, targetFeatures)
@@ -1144,7 +1144,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     val camera = m.cameraPosition
                     refreshResultZoom(camera.zoom)
                     val t = android.os.SystemClock.elapsedRealtime()
-                    if ((model.glide.mapTouched || viewportMoving) && t - lastClassicPrefetchAt >= 260L) {
+                    if ((model.glide.mapTouched || viewportMoving) && zoomGestures?.isActive != true && t - lastClassicPrefetchAt >= 260L) {
                         lastClassicPrefetchAt = t
                         camera.target?.kite()?.let { prefetchViewportPlaces(it, camera.zoom, moving = true) }
                     }
@@ -1380,6 +1380,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (showingMapbox) addMapboxLayers(style)
         addVelaLayers(style)
         refreshRadar(style)
+        layerVisibilityCache.clear()
         styleReady = true
         classicTrailData.clear()
         refreshStreetView()
@@ -2543,7 +2544,13 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         MapIcons.registerMapPlaces(style, AppSettings.satellite)
         val poiDensity = AppSettings.mapPoiDensity
         val landStroke = runCatching { Color.parseColor(mapPalette.previewColor(MapColor.LAND, dark)) }.getOrDefault(if (dark) c(0x171A20) else Color.WHITE)
-        style.addSource(GeoJsonSource("kite-google-places", FeatureCollection.fromFeatures(emptyList()), GeoJsonOptions().withMaxZoom(18)))
+        style.addSource(
+            GeoJsonSource(
+                "kite-google-places",
+                FeatureCollection.fromFeatures(emptyList()),
+                GeoJsonOptions().withMaxZoom(14).withBuffer(64).withTolerance(0.5f),
+            ),
+        )
         val dotsLayer = CircleLayer(GOOGLE_DOTS, "kite-google-places").withProperties(
             circleRadius(raw(ambientDotRadius())),
             circleColor(toColor(get("color"))),
@@ -3050,10 +3057,13 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             props.forEach { (k, v) -> when (v) { is String -> f.addStringProperty(k, v); is Number -> f.addNumberProperty(k, v); is Boolean -> f.addBooleanProperty(k, v) } }
         }
 
+    private val layerVisibilityCache = HashMap<String, Boolean>(32)
+
     private fun visible(style: Style, id: String, on: Boolean) {
+        if (layerVisibilityCache[id] == on) return
         val layer = style.getLayer(id) ?: return
-        val value = if (on) Property.VISIBLE else Property.NONE
-        if (layer.visibility.value != value) layer.setProperties(visibility(value))
+        layerVisibilityCache[id] = on
+        layer.setProperties(visibility(if (on) Property.VISIBLE else Property.NONE))
     }
 
     /** Fast-path update for selection changes so opening a place sheet never rebuilds all map layers. */

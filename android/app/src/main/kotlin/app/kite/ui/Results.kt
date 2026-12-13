@@ -40,16 +40,30 @@ fun ResultsHeader(model: AppModel) {
                     color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${model.visibleResults.size} ${kt("results", "výsledků")}", fontSize = KType.subheadline, color = secondaryText)
             }
-            if (model.detent != SheetDetent.PEEK) {
-                CircleIconButton(Icons.Filled.Map, description = kt("All results on map", "Všechny výsledky na mapě"),
-                    onClick = model::showBrowseResultsOnMap)
+            val expressive = isM3Expressive()
+            if (expressive) {
+                if (model.detent != SheetDetent.PEEK) {
+                    M3TopCircleButton(Icons.Filled.Map, kt("All results on map", "Všechny výsledky na mapě"),
+                        onClick = model::showBrowseResultsOnMap)
+                }
+                val expanded = model.detent == SheetDetent.FULL
+                M3TopCircleButton(if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                    if (expanded) "Show more map" else "Expand results") {
+                    model.detent = if (expanded) SheetDetent.HALF else SheetDetent.FULL
+                }
+                M3TopCircleButton(Icons.Filled.Close, "Close results") { model.clearSearch() }
+            } else {
+                if (model.detent != SheetDetent.PEEK) {
+                    CircleIconButton(Icons.Filled.Map, description = kt("All results on map", "Všechny výsledky na mapě"),
+                        onClick = model::showBrowseResultsOnMap)
+                }
+                val expanded = model.detent == SheetDetent.FULL
+                CircleIconButton(if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                    description = if (expanded) "Show more map" else "Expand results") {
+                    model.detent = if (expanded) SheetDetent.HALF else SheetDetent.FULL
+                }
+                CircleIconButton(Icons.Filled.Close, description = "Close results") { model.clearSearch() }
             }
-            val expanded = model.detent == SheetDetent.FULL
-            CircleIconButton(if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
-                description = if (expanded) "Show more map" else "Expand results") {
-                model.detent = if (expanded) SheetDetent.HALF else SheetDetent.FULL
-            }
-            CircleIconButton(Icons.Filled.Close, description = "Close results") { model.clearSearch() }
         }
         val hasPriceData = model.results.any { it.priceLevel != null || !it.priceText.isNullOrBlank() } || model.enrichingPrices
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -106,14 +120,41 @@ fun ResultsHeader(model: AppModel) {
 
 @Composable
 fun FilterChipLabel(title: String, on: Boolean, menu: Boolean, onClick: () -> Unit) {
-    Row(Modifier.height(44.dp).clip(CircleShape)
-        .background(if (on) interfaceAccent else interfaceGround)
-        .border(BorderStroke(1.dp, if (on) Color.Transparent else secondaryText.copy(alpha = 0.28f)), CircleShape)
-        .tap(onClick).padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        val fg = if (on) interfaceOnAccent else primaryText
+    val expressive = isM3Expressive()
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == Color.Black
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val bg = when {
+        expressive && on -> interfaceAccent.copy(alpha = if (dark) 0.19f else 0.15f)
+        expressive -> if (amoled) Color.Black else interfaceSheet
+        on -> interfaceAccent
+        else -> interfaceGround
+    }
+    val borderColor = when {
+        expressive && on -> interfaceAccent.copy(alpha = 0.40f)
+        expressive -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
+        on -> Color.Transparent
+        else -> secondaryText.copy(alpha = 0.28f)
+    }
+    val fg = when {
+        expressive && on -> interfaceAccentText
+        expressive -> secondaryText
+        on -> interfaceOnAccent
+        else -> primaryText
+    }
+    Row(
+        Modifier.height(if (expressive) 40.dp else 44.dp).clip(CircleShape)
+            .background(bg)
+            .border(BorderStroke(if (expressive && on) 1.dp else 0.85.dp, borderColor), CircleShape)
+            .tap {
+                if (expressive) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                onClick()
+            }.padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         if (on && !menu) Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = fg)
-        Text(title, fontSize = KType.body, fontWeight = FontWeight.SemiBold, color = fg)
+        Text(title, fontSize = if (expressive) 14.sp else KType.body, fontWeight = FontWeight.SemiBold, color = fg)
         if (menu) Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(16.dp), tint = fg)
     }
 }
@@ -147,15 +188,28 @@ fun ResultsList(model: AppModel, modifier: Modifier = Modifier,
 
 @Composable
 fun ResultRow(model: AppModel, place: Place) {
+    val expressive = isM3Expressive()
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == Color.Black
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val fuelPrice = remember(place.id, place.fuelPrice, model.searchFuelQuotes[place.id]) {
         if (!FuelPrices.isStation(place)) null
         else model.searchFuelQuotes[place.id]?.labels?.joinToString(" · ")
             ?: place.fuelPrice.takeUnless { AppSettings.noGoogle }
     }
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(interfaceGround)) {
+    val shape = RoundedCornerShape(if (expressive) 24.dp else 18.dp)
+    Surface(
+        shape = shape,
+        color = if (expressive && amoled) Color.Black else if (expressive) interfaceSurface else interfaceGround,
+        border = if (expressive) BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)) else null,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         PlaceResultSummary(
             place,
-            onOpen = { model.select(place) },
+            onOpen = {
+                if (expressive) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                model.select(place)
+            },
             here = model.userLatLng,
             supporting = {
                 if (!fuelPrice.isNullOrBlank()) {
@@ -183,11 +237,29 @@ fun ResultRow(model: AppModel, place: Place) {
                 }
             },
         ) {
-            FilledIconButton(
-                onClick = { model.selected = place; model.openDirections(place) },
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = interfaceAccent, contentColor = interfaceOnAccent),
-                modifier = Modifier.size(48.dp),
-            ) { Icon(Icons.Filled.Directions, "Directions to ${place.name}") }
+            if (expressive) {
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f))
+                        .border(0.85.dp, interfaceAccent.copy(alpha = 0.36f), CircleShape)
+                        .tap {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            model.selected = place
+                            model.openDirections(place)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Directions, "Directions to ${place.name}", tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                }
+            } else {
+                FilledIconButton(
+                    onClick = { model.selected = place; model.openDirections(place) },
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = interfaceAccent, contentColor = interfaceOnAccent),
+                    modifier = Modifier.size(48.dp),
+                ) { Icon(Icons.Filled.Directions, "Directions to ${place.name}") }
+            }
         }
     }
 }
@@ -203,25 +275,55 @@ internal fun PlaceResultSummary(
     supporting: @Composable ColumnScope.() -> Unit = {},
     action: @Composable () -> Unit,
 ) {
+    val expressive = isM3Expressive()
     val photo = place.photoUrls.firstOrNull { !AppSettings.noGoogle || !isGooglePhoto(it) }
     Row(Modifier.fillMaxWidth().clickable(onClickLabel = openLabel, onClick = onOpen)
-        .padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (photo != null || mapNumber != null) {
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(interfaceSurface), contentAlignment = Alignment.Center) {
-                if (photo != null) AsyncImage(photo, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        .padding(12.dp), horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (photo != null) {
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(if (expressive) 16.dp else 12.dp)).background(interfaceSurface), contentAlignment = Alignment.Center) {
+                AsyncImage(photo, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
                 if (mapNumber != null) {
-                    val position = if (photo != null) Modifier.align(Alignment.BottomStart).padding(3.dp) else Modifier
                     Surface(
-                        modifier = position,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(3.dp),
                         shape = CircleShape,
-                        color = if (mapSelected || photo != null) interfaceAccent else MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = if (mapSelected || photo != null) interfaceOnAccent else MaterialTheme.colorScheme.onSecondaryContainer,
+                        color = interfaceAccent,
+                        contentColor = interfaceOnAccent,
                     ) {
-                        val diameter = if (photo == null) 32.dp else 25.dp
-                        Box(Modifier.defaultMinSize(minWidth = diameter, minHeight = diameter).padding(horizontal = 4.dp),
+                        Box(Modifier.defaultMinSize(minWidth = 24.dp, minHeight = 24.dp).padding(horizontal = 4.dp),
                             contentAlignment = Alignment.Center) {
                             Text(mapNumber.toString(), fontSize = KType.caption, fontWeight = FontWeight.ExtraBold)
                         }
+                    }
+                }
+            }
+        } else if (expressive) {
+            val (catIcon, catHex) = remember(place.category, place.name) { m3PlaceVisual(place.category ?: place.name) }
+            Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+                M3IconBadge(catIcon, catHex, size = 44.dp, iconSize = 21.dp)
+                if (mapNumber != null) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.BottomEnd),
+                        shape = CircleShape,
+                        color = if (mapSelected) interfaceAccent else interfaceSheet,
+                        contentColor = if (mapSelected) interfaceOnAccent else interfaceAccentText,
+                        border = BorderStroke(1.dp, if (mapSelected) interfaceAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    ) {
+                        Box(Modifier.defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).padding(horizontal = 3.dp), contentAlignment = Alignment.Center) {
+                            Text(mapNumber.toString(), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
+            }
+        } else if (mapNumber != null) {
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(interfaceSurface), contentAlignment = Alignment.Center) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (mapSelected) interfaceAccent else MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = if (mapSelected) interfaceOnAccent else MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Box(Modifier.defaultMinSize(minWidth = 32.dp, minHeight = 32.dp).padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center) {
+                        Text(mapNumber.toString(), fontSize = KType.caption, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }

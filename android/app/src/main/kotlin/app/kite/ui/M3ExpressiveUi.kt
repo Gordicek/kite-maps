@@ -26,9 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.UnfoldLess
-import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -184,7 +182,84 @@ internal fun M3TopCircleButton(
 }
 
 /**
- * Material 3 Expressive sliding segmented pill bar (matching the Archive | Trash and Reveal | Execute pills).
+ * Unified Settings-driven circular icon badge (obeys Colorful / Automatic / Accent / Monochrome).
+ */
+@Composable
+internal fun M3IconBadge(
+    icon: ImageVector,
+    colorHex: Long,
+    size: Dp = 38.dp,
+    iconSize: Dp = 19.dp,
+    modifier: Modifier = Modifier,
+) {
+    val (bg, tint) = m3IconColors(colorHex)
+    Box(
+        modifier = modifier.size(size).clip(CircleShape).background(bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(iconSize))
+    }
+}
+
+/**
+ * Resolves a semantic Material icon + color hex for any place category, search query, or transit/layer name.
+ */
+internal fun m3PlaceVisual(
+    raw: String?,
+    fallbackIcon: ImageVector = Icons.Filled.Place,
+    fallbackHex: Long = 0x2563EB,
+): Pair<ImageVector, Long> {
+    val h = app.kite.core.Place.fold(raw.orEmpty())
+    return when {
+        h.contains("restaurant") || h.contains("restaurac") || h.contains("bistro") || h.contains("food") ||
+            h.contains("jidel") || h.contains("pizza") || h.contains("burger") || h.contains("sushi") || h.contains("kebab") ->
+            Icons.Filled.Restaurant to 0xEA580C
+        h.contains("coffee") || h.contains("cafe") || h.contains("kavarn") || h.contains("bakery") || h.contains("pekarn") ->
+            Icons.Filled.LocalCafe to 0xD97706
+        h.contains("gas") || h.contains("petrol") || h.contains("fuel") || h.contains("benzin") || h.contains("cerpaci") ->
+            Icons.Filled.LocalGasStation to 0xF97316
+        h.contains("ev ") || h.contains("charging") || h.contains("nabij") ->
+            Icons.Filled.EvStation to 0x10B981
+        h.contains("supermarket") || h.contains("grocer") || h.contains("potravin") || h.contains("shop") ||
+            h.contains("obchod") || h.contains("mall") ->
+            Icons.Filled.ShoppingCart to 0x16A34A
+        h.contains("pub") || h.contains("bar") || h.contains("pivovar") || h.contains("hospod") ->
+            Icons.Filled.SportsBar to 0xEAB308
+        h.contains("hotel") || h.contains("hostel") || h.contains("lodging") || h.contains("ubytov") ||
+            h.contains("shelter") || h.contains("pristres") ->
+            Icons.Filled.Hotel to 0x8B5CF6
+        h.contains("parking") || h.contains("parkov") || h.contains("car park") ->
+            Icons.Filled.LocalParking to 0x2563EB
+        h.contains("park") ->
+            Icons.Filled.Park to 0x16A34A
+        h.contains("pharmac") || h.contains("chemist") || h.contains("lekarn") || h.contains("hospital") ||
+            h.contains("nemocnic") || h.contains("doctor") ->
+            Icons.Filled.LocalPharmacy to 0xDC2626
+        h.contains("atm") || h.contains("cash") || h.contains("bank") ->
+            Icons.Filled.LocalAtm to 0x0F766E
+        h.contains("water") || h.contains("voda") ->
+            Icons.Filled.WaterDrop to 0x0284C7
+        h.contains("toilet") || h.contains("wc") ->
+            Icons.Filled.Wc to 0x6366F1
+        h.contains("bike") || h.contains("bicycl") || h.contains("kolo") || h.contains("cyklo") ->
+            Icons.Filled.PedalBike to 0x16A34A
+        h.contains("recycl") || h.contains("odpad") ->
+            Icons.Filled.Recycling to 0x10B981
+        h.contains("viewpoint") || h.contains("vyhlidk") || h.contains("peak") || h.contains("vrchol") ||
+            h.contains("hik") || h.contains("turist") ->
+            Icons.Filled.Landscape to 0x059669
+        h.contains("train") || h.contains("rail") || h.contains("vlak") || h.contains("nadrazi") ->
+            Icons.Filled.Train to 0xEA580C
+        h.contains("metro") || h.contains("subway") ->
+            Icons.Filled.Subway to 0x0D9488
+        h.contains("tram") || h.contains("bus") || h.contains("transit") || h.contains("mhd") || h.contains("zastavk") ->
+            Icons.Filled.DirectionsTransit to 0x7C3AED
+        else -> fallbackIcon to fallbackHex
+    }
+}
+
+/**
+ * Material 3 Expressive sliding liquid-blob segmented pill bar (unified dock-pill palette in Dark & Light mode).
  */
 @Composable
 internal fun <T> M3SegmentedPill(
@@ -200,10 +275,9 @@ internal fun <T> M3SegmentedPill(
     val activeIdx = options.indexOf(selected).coerceAtLeast(0)
     val dark = LocalDark.current
     val amoled = dark && interfaceSurface == Color.Black
-    // Unified dock-pill palette: identical in both Dark & Light mode to the Home/Saved/Settings pill.
     val trackColor = if (amoled) Color.Black else interfaceSheet
-    val indicatorColor = interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f)
-    val indicatorBorder = interfaceAccent.copy(alpha = if (dark) 0.34f else 0.28f)
+    val indicatorColor = interfaceAccent.copy(alpha = if (dark) 0.19f else 0.15f)
+    val indicatorBorder = interfaceAccent.copy(alpha = if (dark) 0.38f else 0.30f)
     val activeInk = interfaceAccentText
     val inactiveInk = secondaryText
     val border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
@@ -218,19 +292,28 @@ internal fun <T> M3SegmentedPill(
             .padding(4.dp),
     ) {
         val slotW = maxWidth / options.size
-        val offsetX by animateDpAsState(
-            targetValue = slotW * activeIdx,
-            animationSpec = if (reduced) snap() else spring(dampingRatio = 0.78f, stiffness = 540f),
-            label = "m3SegIndicator",
+        val blobIdx by animateFloatAsState(
+            targetValue = activeIdx.toFloat(),
+            animationSpec = if (reduced) snap() else spring(dampingRatio = 0.66f, stiffness = 460f),
+            label = "m3SegBlobIdx",
         )
+        val flight = if (reduced) 0f else kotlin.math.sin(
+            kotlin.math.min(kotlin.math.abs(blobIdx - activeIdx.toFloat()), 1f) * Math.PI,
+        ).toFloat()
+        val extraW = slotW * (0.28f * flight)
+        val indicatorW = (slotW + extraW).coerceAtMost(maxWidth)
+        val maxOffset = (maxWidth - indicatorW).coerceAtLeast(0.dp)
+        val indicatorX = (slotW * blobIdx - extraW / 2f).coerceIn(0.dp, maxOffset)
+
         Box(
             Modifier
-                .offset(x = offsetX)
-                .width(slotW)
+                .offset(x = indicatorX)
+                .width(indicatorW)
                 .fillMaxHeight()
+                .graphicsLayer { scaleY = 1f - 0.07f * flight }
                 .clip(CircleShape)
                 .background(indicatorColor)
-                .border(0.8.dp, indicatorBorder, CircleShape),
+                .border(0.85.dp, indicatorBorder, CircleShape),
         )
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             options.forEach { opt ->
@@ -239,6 +322,11 @@ internal fun <T> M3SegmentedPill(
                     targetValue = if (isSelected) activeInk else inactiveInk,
                     animationSpec = if (reduced) snap() else tween(140),
                     label = "m3SegText",
+                )
+                val itemScale by animateFloatAsState(
+                    targetValue = if (isSelected) 1.06f else 1f,
+                    animationSpec = if (reduced) snap() else spring(dampingRatio = 0.50f, stiffness = 520f),
+                    label = "m3SegPop",
                 )
                 Box(
                     modifier = Modifier
@@ -262,7 +350,126 @@ internal fun <T> M3SegmentedPill(
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.graphicsLayer { scaleX = itemScale; scaleY = itemScale },
                     )
+                }
+            }
+        }
+    }
+}
+
+internal data class M3BlobItem(
+    val icon: ImageVector,
+    val label: String,
+    val loading: Boolean = false,
+)
+
+/**
+ * Material 3 Expressive sliding liquid-blob mode bar with icon + label/loading (used in Material 3 Pre-Route ModeTabs).
+ */
+@Composable
+internal fun M3BlobModeBar(
+    items: List<M3BlobItem>,
+    selectedIndex: Int,
+    modifier: Modifier = Modifier,
+    height: Dp = 50.dp,
+    onSelect: (Int) -> Unit,
+) {
+    if (items.isEmpty()) return
+    val reduced = AppSettings.reducedMotion
+    val haptic = LocalHapticFeedback.current
+    val activeIdx = selectedIndex.coerceIn(0, items.lastIndex)
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == Color.Black
+    val trackColor = if (amoled) Color.Black else interfaceSheet
+    val indicatorColor = interfaceAccent.copy(alpha = if (dark) 0.19f else 0.15f)
+    val indicatorBorder = interfaceAccent.copy(alpha = if (dark) 0.38f else 0.30f)
+    val activeInk = interfaceAccentText
+    val inactiveInk = secondaryText
+    val border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(CircleShape)
+            .background(trackColor)
+            .border(0.85.dp, border, CircleShape)
+            .padding(4.dp),
+    ) {
+        val slotW = maxWidth / items.size
+        val blobIdx by animateFloatAsState(
+            targetValue = activeIdx.toFloat(),
+            animationSpec = if (reduced) snap() else spring(dampingRatio = 0.66f, stiffness = 460f),
+            label = "m3BlobModeIdx",
+        )
+        val flight = if (reduced) 0f else kotlin.math.sin(
+            kotlin.math.min(kotlin.math.abs(blobIdx - activeIdx.toFloat()), 1f) * Math.PI,
+        ).toFloat()
+        val extraW = slotW * (0.28f * flight)
+        val indicatorW = (slotW + extraW).coerceAtMost(maxWidth)
+        val maxOffset = (maxWidth - indicatorW).coerceAtLeast(0.dp)
+        val indicatorX = (slotW * blobIdx - extraW / 2f).coerceIn(0.dp, maxOffset)
+
+        Box(
+            Modifier
+                .offset(x = indicatorX)
+                .width(indicatorW)
+                .fillMaxHeight()
+                .graphicsLayer { scaleY = 1f - 0.07f * flight }
+                .clip(CircleShape)
+                .background(indicatorColor)
+                .border(0.85.dp, indicatorBorder, CircleShape),
+        )
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            items.forEachIndexed { idx, item ->
+                val isSelected = idx == activeIdx
+                val ink by animateColorAsState(
+                    targetValue = if (isSelected) activeInk else inactiveInk,
+                    animationSpec = if (reduced) snap() else tween(140),
+                    label = "m3BlobModeInk",
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (isSelected) 1.12f else 1f,
+                    animationSpec = if (reduced) snap() else spring(dampingRatio = 0.46f, stiffness = 520f),
+                    label = "m3BlobModeIconPop",
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .clickable {
+                            if (!isSelected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(idx)
+                            }
+                        }
+                        .semantics { this.selected = isSelected }
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        item.icon,
+                        contentDescription = null,
+                        tint = ink,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+                    )
+                    if (item.loading) {
+                        CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp, color = ink)
+                    } else {
+                        Text(
+                            text = item.label,
+                            color = ink,
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

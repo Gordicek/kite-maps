@@ -571,6 +571,7 @@ object AppSettings {
             val mode = if (value == InterfacePalette.EXPRESSIVE) MapColorMode.EXPRESSIVE else MapColorMode.KITE
             setMapColorMode(dark = false, mode)
             setMapColorMode(dark = true, mode)
+            directionsCardStyle = if (value == InterfacePalette.EXPRESSIVE) DirectionsCardStyle.MATERIAL3 else DirectionsCardStyle.CLASSIC
         }
     }
 
@@ -1124,7 +1125,10 @@ object AppSettings {
         { e, v -> e.putString("pipMetricsStyle", v.name) })
     /** Pre-route Directions card overall density/layout. */
     var directionsCardStyle: DirectionsCardStyle by Pref("directionsCardStyle",
-        { p -> DirectionsCardStyle.entries.firstOrNull { it.name == p.getString("directionsCardStyle", null) } ?: DirectionsCardStyle.CLASSIC },
+        { p ->
+            DirectionsCardStyle.entries.firstOrNull { it.name == p.getString("directionsCardStyle", null) }
+                ?: if (interfacePalette == InterfacePalette.EXPRESSIVE) DirectionsCardStyle.MATERIAL3 else DirectionsCardStyle.CLASSIC
+        },
         { e, v -> e.putString("directionsCardStyle", v.name) })
     var directionsCompactHeader: Boolean by bool("directionsCompactHeader", false)
     var directionsShowModeTabs: Boolean by bool("directionsShowModeTabs", true)
@@ -1174,7 +1178,7 @@ object AppSettings {
     var autoSmartEntrance by bool("autoSmartEntrance", false)
 
     fun resetPreRouteCard() {
-        directionsCardStyle = DirectionsCardStyle.CLASSIC
+        directionsCardStyle = if (interfacePalette == InterfacePalette.EXPRESSIVE) DirectionsCardStyle.MATERIAL3 else DirectionsCardStyle.CLASSIC
         directionsCompactHeader = false
         directionsShowModeTabs = true
         directionsShowEtaClock = true
@@ -1427,6 +1431,7 @@ enum class StopPinBadgeStyle { CALLOUT_CARD, COMPACT_PRICE, CLASSIC_PIN }
 enum class PipMetricsStyle { COMPACT_TEXT, SIGN_AND_SPEED, HUD_PILLS }
 enum class AiVoiceEngine { SYSTEM_NEURAL, CLOUD_NEURAL }
 enum class DirectionsCardStyle(val en: String, val cs: String, val subtitleEn: String, val subtitleCs: String) {
+    MATERIAL3("Material 3", "Material 3", "Liquid blob pill & Expressive M3 cards", "Tekutá pilulka a Material 3 karty"),
     CLASSIC("Classic", "Klasický", "Bold ETA & full detail cards", "Výrazný čas a detailní karty"),
     CLEAN_VELA("Vela Clean", "Vela Clean", "Airy floating pills & zero clutter", "Vzdušný minimalistický styl bez šumu"),
     COMPACT_BAR("Compact Express", "Kompaktní", "Single-row header, maximum map view", "Jednořádková hlavička, maximum mapy"),

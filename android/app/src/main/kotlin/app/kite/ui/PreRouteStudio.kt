@@ -346,6 +346,25 @@ private fun MiniCardWireframe(style: DirectionsCardStyle, selected: Boolean) {
             .padding(7.dp),
     ) {
         when (style) {
+            DirectionsCardStyle.MATERIAL3 -> Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.width(46.dp).height(11.dp).clip(CircleShape).background(accent))
+                    Box(Modifier.weight(1f).height(6.dp).clip(CircleShape).background(muted))
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(14.dp)
+                        .clip(CircleShape)
+                        .background(muted.copy(alpha = 0.22f))
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(accent.copy(alpha = 0.35f)))
+                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(Color.Transparent)) }
+                }
+                Box(Modifier.fillMaxWidth().height(9.dp).clip(CircleShape).background(accent.copy(alpha = 0.85f)))
+            }
             DirectionsCardStyle.CLASSIC -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(Modifier.width(52.dp).height(11.dp).clip(RoundedCornerShape(4.dp)).background(accent))
                 Box(Modifier.width(84.dp).height(5.dp).clip(CircleShape).background(muted))
@@ -517,7 +536,7 @@ private fun PreRouteLivePreviewCard(
                         PreviewGoPill(compact = true)
                     }
                 }
-                DirectionsCardStyle.AIR, DirectionsCardStyle.CLEAN_VELA -> {
+                DirectionsCardStyle.MATERIAL3, DirectionsCardStyle.AIR, DirectionsCardStyle.CLEAN_VELA -> {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -558,49 +577,63 @@ private fun PreRouteLivePreviewCard(
             }
 
             if (showModeTabs && style != DirectionsCardStyle.COMPACT_BAR) {
-                val modeShape = when (style) {
-                    DirectionsCardStyle.INK, DirectionsCardStyle.SPLIT_DASHBOARD -> RoundedCornerShape(10.dp)
-                    DirectionsCardStyle.IMMERSIVE_GLASS -> RoundedCornerShape(12.dp)
-                    DirectionsCardStyle.CLASSIC -> RoundedCornerShape(12.dp)
-                    else -> CircleShape
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        Icons.Filled.DirectionsCar to "38m",
-                        Icons.Filled.DirectionsBike to "1h 55m",
-                        Icons.Filled.DirectionsWalk to "9h",
-                        Icons.Filled.DirectionsTransit to "52m",
-                    ).forEachIndexed { i, (icon, label) ->
-                        val active = i == 0
-                        val solidActive = style == DirectionsCardStyle.CLASSIC || style == DirectionsCardStyle.SPLIT_DASHBOARD
-                        val bg = when {
-                            active && solidActive -> interfaceAccent
-                            active -> interfaceAccent.copy(alpha = 0.18f)
-                            style == DirectionsCardStyle.IMMERSIVE_GLASS -> interfaceSurface.copy(alpha = 0.8f)
-                            else -> interfaceSurface
-                        }
-                        val fg = when {
-                            active && solidActive -> interfaceOnAccent
-                            active -> interfaceAccentText
-                            else -> secondaryText
-                        }
-                        Surface(
-                            shape = modeShape,
-                            color = bg,
-                            border = if (style != DirectionsCardStyle.CLASSIC) BorderStroke(
-                                1.dp,
-                                if (active) interfaceAccent else secondaryText.copy(alpha = 0.16f),
-                            ) else null,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Row(
-                                Modifier.padding(vertical = 5.dp, horizontal = 3.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
+                if (style == DirectionsCardStyle.MATERIAL3) {
+                    M3BlobModeBar(
+                        items = listOf(
+                            M3BlobItem(Icons.Filled.DirectionsCar, "38m"),
+                            M3BlobItem(Icons.Filled.DirectionsBike, "1h 55m"),
+                            M3BlobItem(Icons.Filled.DirectionsWalk, "9h"),
+                            M3BlobItem(Icons.Filled.DirectionsTransit, "52m"),
+                        ),
+                        selectedIndex = 0,
+                        height = 36.dp,
+                        onSelect = {},
+                    )
+                } else {
+                    val modeShape = when (style) {
+                        DirectionsCardStyle.INK, DirectionsCardStyle.SPLIT_DASHBOARD -> RoundedCornerShape(10.dp)
+                        DirectionsCardStyle.IMMERSIVE_GLASS -> RoundedCornerShape(12.dp)
+                        DirectionsCardStyle.CLASSIC -> RoundedCornerShape(12.dp)
+                        else -> CircleShape
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            Icons.Filled.DirectionsCar to "38m",
+                            Icons.Filled.DirectionsBike to "1h 55m",
+                            Icons.Filled.DirectionsWalk to "9h",
+                            Icons.Filled.DirectionsTransit to "52m",
+                        ).forEachIndexed { i, (icon, label) ->
+                            val active = i == 0
+                            val solidActive = style == DirectionsCardStyle.CLASSIC || style == DirectionsCardStyle.SPLIT_DASHBOARD
+                            val bg = when {
+                                active && solidActive -> interfaceAccent
+                                active -> interfaceAccent.copy(alpha = 0.18f)
+                                style == DirectionsCardStyle.IMMERSIVE_GLASS -> interfaceSurface.copy(alpha = 0.8f)
+                                else -> interfaceSurface
+                            }
+                            val fg = when {
+                                active && solidActive -> interfaceOnAccent
+                                active -> interfaceAccentText
+                                else -> secondaryText
+                            }
+                            Surface(
+                                shape = modeShape,
+                                color = bg,
+                                border = if (style != DirectionsCardStyle.CLASSIC) BorderStroke(
+                                    1.dp,
+                                    if (active) interfaceAccent else secondaryText.copy(alpha = 0.16f),
+                                ) else null,
+                                modifier = Modifier.weight(1f),
                             ) {
-                                Icon(icon, null, Modifier.size(12.dp), tint = fg)
-                                Spacer(Modifier.width(3.dp))
-                                Text(label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+                                Row(
+                                    Modifier.padding(vertical = 5.dp, horizontal = 3.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(icon, null, Modifier.size(12.dp), tint = fg)
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+                                }
                             }
                         }
                     }

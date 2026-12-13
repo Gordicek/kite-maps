@@ -1307,6 +1307,10 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        val expressive = isM3Expressive()
+        val dark = LocalDark.current
+        val amoled = dark && interfaceSurface == Color.Black
+        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1317,19 +1321,37 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                 for (src in SearchSource.entries) {
                     val active = s.searchSource == src
                     Surface(
-                        onClick = { model.setSearchSource(src) },
+                        onClick = {
+                            if (expressive && !active) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            model.setSearchSource(src)
+                        },
                         shape = CircleShape,
-                        color = if (active) interfaceAccent else interfaceSurface,
+                        color = when {
+                            expressive && active -> interfaceAccent.copy(alpha = if (dark) 0.19f else 0.15f)
+                            expressive -> if (amoled) Color.Black else interfaceSheet
+                            active -> interfaceAccent
+                            else -> interfaceSurface
+                        },
                         border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            if (active) interfaceAccent else secondaryText.copy(alpha = 0.16f),
+                            if (active) 1.dp else 0.85.dp,
+                            when {
+                                expressive && active -> interfaceAccent.copy(alpha = 0.40f)
+                                expressive -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
+                                active -> interfaceAccent
+                                else -> secondaryText.copy(alpha = 0.16f)
+                            },
                         ),
                     ) {
                         Text(
                             src.displayName,
                             fontSize = 13.sp,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            color = if (active) interfaceOnAccent else primaryText,
+                            color = when {
+                                expressive && active -> interfaceAccentText
+                                expressive -> secondaryText
+                                active -> interfaceOnAccent
+                                else -> primaryText
+                            },
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                         )
@@ -1338,6 +1360,7 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
             }
             Surface(
                 onClick = {
+                    if (expressive) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                     val text = clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
                     if (!text.isNullOrBlank()) {
                         done()
@@ -1345,8 +1368,11 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                     } else android.widget.Toast.makeText(ctx, kt("No link in clipboard", "Ve schránce není odkaz"), android.widget.Toast.LENGTH_SHORT).show()
                 },
                 shape = CircleShape,
-                color = interfaceSurface,
-                border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.16f)),
+                color = if (expressive && amoled) Color.Black else if (expressive) interfaceSheet else interfaceSurface,
+                border = androidx.compose.foundation.BorderStroke(
+                    0.85.dp,
+                    if (expressive) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f) else secondaryText.copy(alpha = 0.16f),
+                ),
             ) {
                 Row(
                     Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1431,15 +1457,19 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                     1 -> {
                         if (sug.places.isNotEmpty()) {
                             Surface(
-                                color = interfaceSurface,
-                                shape = RoundedCornerShape(22.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.10f)),
+                                color = if (expressive && amoled) Color.Black else interfaceSurface,
+                                shape = RoundedCornerShape(if (expressive) 24.dp else 22.dp),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    if (expressive) 0.85.dp else 1.dp,
+                                    if (expressive) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f) else secondaryText.copy(alpha = 0.10f),
+                                ),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column {
                                     sug.places.take(6).forEachIndexed { idx, p ->
-                                        if (idx > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = secondaryText.copy(alpha = 0.12f))
-                                        IconRow(Icons.Filled.Place, p.name, p.address, p.distanceMeters?.let { Fmt.distance(it) }, height = 56.dp) {
+                                        if (idx > 0) HorizontalDivider(Modifier.padding(start = if (expressive) 64.dp else 56.dp), color = secondaryText.copy(alpha = 0.12f))
+                                        val (pIcon, pHex) = if (expressive) m3PlaceVisual(p.category ?: p.name) else (Icons.Filled.Place to 0x2563EBL)
+                                        IconRow(pIcon, p.name, p.address, p.distanceMeters?.let { Fmt.distance(it) }, height = 56.dp, iconColorHex = pHex) {
                                             done(); model.openSuggestion(p)
                                         }
                                     }
@@ -1448,15 +1478,18 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                         }
                         if (sug.queries.isNotEmpty()) {
                             Surface(
-                                color = interfaceSurface,
-                                shape = RoundedCornerShape(22.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.10f)),
+                                color = if (expressive && amoled) Color.Black else interfaceSurface,
+                                shape = RoundedCornerShape(if (expressive) 24.dp else 22.dp),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    if (expressive) 0.85.dp else 1.dp,
+                                    if (expressive) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f) else secondaryText.copy(alpha = 0.10f),
+                                ),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column {
                                     sug.queries.take(5).forEachIndexed { idx, q ->
-                                        if (idx > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = secondaryText.copy(alpha = 0.12f))
-                                        IconRow(Icons.Filled.Search, q) { done(); model.search(q) }
+                                        if (idx > 0) HorizontalDivider(Modifier.padding(start = if (expressive) 64.dp else 56.dp), color = secondaryText.copy(alpha = 0.12f))
+                                        IconRow(Icons.Filled.Search, q, iconColorHex = 0x2563EB) { done(); model.search(q) }
                                     }
                                 }
                             }
@@ -1474,16 +1507,19 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                                     modifier = Modifier.clip(CircleShape).tap { s.recents = emptyList(); s.recentPlaces = emptyList() }.padding(horizontal = 8.dp, vertical = 4.dp))
                             }
                             Surface(
-                                color = interfaceSurface,
-                                shape = RoundedCornerShape(22.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.10f)),
+                                color = if (expressive && amoled) Color.Black else interfaceSurface,
+                                shape = RoundedCornerShape(if (expressive) 24.dp else 22.dp),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    if (expressive) 0.85.dp else 1.dp,
+                                    if (expressive) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f) else secondaryText.copy(alpha = 0.10f),
+                                ),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column {
                                     val shown = s.recentPlaces.take(5)
                                     val recentQueries = s.recents.filter { q -> shown.none { it.name == q } }.take(6)
                                     shown.forEachIndexed { idx, p ->
-                                        if (idx > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = secondaryText.copy(alpha = 0.12f))
+                                        if (idx > 0) HorizontalDivider(Modifier.padding(start = if (expressive) 64.dp else 56.dp), color = secondaryText.copy(alpha = 0.12f))
                                         key(p.id) {
                                             var menu by remember(p.id) { mutableStateOf(false) }
                                             val remove = {
@@ -1491,11 +1527,12 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                                                 s.recents = s.recents.filterNot { it == p.name }
                                             }
                                             val save = { if (!s.isSaved(p)) s.savePlace(p, emptySet()) }
+                                            val (rIcon, rHex) = if (expressive) m3PlaceVisual(p.category ?: p.name, Icons.Filled.Schedule, 0x6366F1L) else (Icons.Filled.Schedule to 0x6366F1L)
                                             RecentSwipe(remove, onSave = save.takeUnless { s.isSaved(p) }) {
-                                                Box(Modifier.background(interfaceSurface)) {
-                                                    IconRow(Icons.Filled.Schedule, p.name, p.address ?: p.category,
+                                                Box(Modifier.background(if (expressive && amoled) Color.Black else interfaceSurface)) {
+                                                    IconRow(rIcon, p.name, p.address ?: p.category,
                                                         model.userLatLng?.let { Fmt.distance(it.distanceTo(p.location)) },
-                                                        onLongClick = { menu = true }) { done(); model.openSuggestion(p) }
+                                                        onLongClick = { menu = true }, iconColorHex = rHex) { done(); model.openSuggestion(p) }
                                                     DropdownMenu(menu, { menu = false }) {
                                                         if (!s.isSaved(p)) DropdownMenuItem(text = { Text(localizeLabel("Save place")) },
                                                             leadingIcon = { Icon(Icons.Filled.BookmarkAdd, null) }, onClick = { menu = false; save() })
@@ -1507,13 +1544,13 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                                         }
                                     }
                                     recentQueries.forEachIndexed { idx, q ->
-                                        if (shown.isNotEmpty() || idx > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = secondaryText.copy(alpha = 0.12f))
+                                        if (shown.isNotEmpty() || idx > 0) HorizontalDivider(Modifier.padding(start = if (expressive) 64.dp else 56.dp), color = secondaryText.copy(alpha = 0.12f))
                                         key(q) {
                                             var menu by remember(q) { mutableStateOf(false) }
                                             val remove = { s.recents = s.recents.filter { it != q } }
                                             RecentSwipe(remove) {
-                                                Box(Modifier.background(interfaceSurface)) {
-                                                    IconRow(Icons.Filled.Search, q, onLongClick = { menu = true }) { done(); model.search(q) }
+                                                Box(Modifier.background(if (expressive && amoled) Color.Black else interfaceSurface)) {
+                                                    IconRow(Icons.Filled.Search, q, onLongClick = { menu = true }, iconColorHex = 0x6366F1) { done(); model.search(q) }
                                                     DropdownMenu(menu, { menu = false }) {
                                                         DropdownMenuItem(text = { Text(localizeLabel("Remove from recents")) }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
                                                             onClick = { menu = false; remove() })
@@ -1546,26 +1583,39 @@ internal fun CategoryTileGrid(
     modifier: Modifier = Modifier,
     onSelect: (Category) -> Unit,
 ) {
+    val expressive = isM3Expressive()
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == Color.Black
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         categories.chunked(columns).forEach { rowItems ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 rowItems.forEach { category ->
+                    val catHex = remember(category.query) { m3PlaceVisual(category.query, category.icon).second }
                     Surface(
-                        onClick = { onSelect(category) },
-                        modifier = Modifier.weight(1f).heightIn(min = 76.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        color = interfaceSurface,
+                        onClick = {
+                            if (expressive) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            onSelect(category)
+                        },
+                        modifier = Modifier.weight(1f).heightIn(min = if (expressive) 82.dp else 76.dp),
+                        shape = RoundedCornerShape(if (expressive) 22.dp else 16.dp),
+                        color = if (expressive && amoled) Color.Black else interfaceSurface,
+                        border = if (expressive) BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)) else null,
                     ) {
                         Column(
                             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
                         ) {
-                            Box(
-                                Modifier.size(34.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(category.icon, null, tint = interfaceAccentText, modifier = Modifier.size(19.dp))
+                            if (expressive) {
+                                M3IconBadge(category.icon, catHex, size = 38.dp, iconSize = 19.dp)
+                            } else {
+                                Box(
+                                    Modifier.size(34.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(category.icon, null, tint = interfaceAccentText, modifier = Modifier.size(19.dp))
+                                }
                             }
                             Text(
                                 localizeLabel(category.label),

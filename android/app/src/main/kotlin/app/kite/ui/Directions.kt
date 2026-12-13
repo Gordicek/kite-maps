@@ -752,6 +752,7 @@ private data class PreRouteTokens(
 )
 
 private fun preRouteTokens(style: DirectionsCardStyle = AppSettings.directionsCardStyle): PreRouteTokens = when (style) {
+    DirectionsCardStyle.MATERIAL3 -> PreRouteTokens(24.dp, 28.dp, 54.dp, 0.22f, accentBorder = false, softSelection = true, dense = false)
     DirectionsCardStyle.INK -> PreRouteTokens(10.dp, 10.dp, 52.dp, 0.26f, accentBorder = true, softSelection = false, dense = false)
     DirectionsCardStyle.AIR -> PreRouteTokens(28.dp, 30.dp, 56.dp, 0.18f, accentBorder = true, softSelection = true, dense = false)
     DirectionsCardStyle.CLASSIC -> PreRouteTokens(22.dp, 28.dp, 58.dp, 0f, accentBorder = false, softSelection = false, dense = false)
@@ -1846,72 +1847,36 @@ fun modeIcon(m: TravelMode): ImageVector = when (m) {
 
 @Composable
 fun ModeTabs(model: AppModel, state: DirectionsState) {
-    if (isM3Expressive()) {
-        val dark = LocalDark.current
-        val amoled = dark && interfaceSurface == Color.Black
-        val reduced = AppSettings.reducedMotion
-        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-        val modes = listOf(
-            Triple(modeIcon(TravelMode.DRIVE), !state.transit && state.mode == TravelMode.DRIVE,
-                (TravelMode.DRIVE in state.loading) to state.routes[TravelMode.DRIVE]?.firstOrNull()?.let { Fmt.shortDuration(it.durationSeconds) }) to { model.setMode(TravelMode.DRIVE) },
-            Triple(modeIcon(TravelMode.BIKE), !state.transit && state.mode == TravelMode.BIKE,
-                (TravelMode.BIKE in state.loading) to state.routes[TravelMode.BIKE]?.firstOrNull()?.let { Fmt.shortDuration(it.durationSeconds) }) to { model.setMode(TravelMode.BIKE) },
-            Triple(modeIcon(TravelMode.WALK), !state.transit && state.mode == TravelMode.WALK,
-                (TravelMode.WALK in state.loading) to state.routes[TravelMode.WALK]?.firstOrNull()?.let { Fmt.shortDuration(it.durationSeconds) }) to { model.setMode(TravelMode.WALK) },
-            Triple(Icons.Filled.Tram, state.transit,
-                (state.transit && state.trips == null && !state.waitingForLocation && !state.missingOrigin) to
-                    (state.pickedTrip ?: state.trips?.firstOrNull())?.let { Fmt.shortDuration(it.durationSeconds) }) to { model.showTransit() },
+    if (AppSettings.directionsCardStyle == DirectionsCardStyle.MATERIAL3) {
+        val selectedIndex = if (state.transit) 3 else TravelMode.entries.indexOf(state.mode).coerceAtLeast(0)
+        val items = listOf(
+            M3BlobItem(
+                icon = modeIcon(TravelMode.DRIVE),
+                label = state.routes[TravelMode.DRIVE]?.firstOrNull()?.let { Fmt.shortDuration(it.durationSeconds) } ?: "–",
+                loading = TravelMode.DRIVE in state.loading,
+            ),
+            M3BlobItem(
+                icon = modeIcon(TravelMode.BIKE),
+                label = state.routes[TravelMode.BIKE]?.firstOrNull()?.let { Fmt.shortDuration(it.durationSeconds) } ?: "–",
+                loading = TravelMode.BIKE in state.loading,
+            ),
+            M3BlobItem(
+                icon = modeIcon(TravelMode.WALK),
+                label = state.routes[TravelMode.WALK]?.firstOrNull()?.let { Fmt.shortDuration(it.durationSeconds) } ?: "–",
+                loading = TravelMode.WALK in state.loading,
+            ),
+            M3BlobItem(
+                icon = Icons.Filled.Tram,
+                label = (state.pickedTrip ?: state.trips?.firstOrNull())?.let { Fmt.shortDuration(it.durationSeconds) } ?: "–",
+                loading = state.transit && state.trips == null && !state.waitingForLocation && !state.missingOrigin,
+            ),
         )
-        Surface(
-            shape = CircleShape,
-            color = if (amoled) Color.Black else interfaceSheet,
-            border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                modes.forEach { (spec, onClick) ->
-                    val (icon, on, statePair) = spec
-                    val (loading, time) = statePair
-                    val pillBg by androidx.compose.animation.animateColorAsState(
-                        if (on) interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f) else Color.Transparent,
-                        if (reduced) androidx.compose.animation.core.snap() else tween(150),
-                        label = "m3ModeBg",
-                    )
-                    val pillBorder by androidx.compose.animation.animateColorAsState(
-                        if (on) interfaceAccent.copy(alpha = if (dark) 0.36f else 0.30f) else Color.Transparent,
-                        if (reduced) androidx.compose.animation.core.snap() else tween(150),
-                        label = "m3ModeBdr",
-                    )
-                    val fg by androidx.compose.animation.animateColorAsState(
-                        if (on) interfaceAccentText else secondaryText,
-                        if (reduced) androidx.compose.animation.core.snap() else tween(150),
-                        label = "m3ModeFg",
-                    )
-                    Surface(
-                        onClick = {
-                            if (!on) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                            onClick()
-                        },
-                        shape = CircleShape,
-                        color = pillBg,
-                        border = if (on) BorderStroke(0.85.dp, pillBorder) else null,
-                        modifier = Modifier.weight(1f).height(44.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxSize().padding(horizontal = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
-                            if (loading) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp, color = fg)
-                            else Text(time ?: "–", fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = fg, maxLines = 1)
-                        }
-                    }
-                }
+        M3BlobModeBar(items = items, selectedIndex = selectedIndex, height = 48.dp) { idx ->
+            when (idx) {
+                0 -> model.setMode(TravelMode.DRIVE)
+                1 -> model.setMode(TravelMode.BIKE)
+                2 -> model.setMode(TravelMode.WALK)
+                else -> model.showTransit()
             }
         }
         return
@@ -1934,15 +1899,15 @@ private fun RowScope.ModeTile(icon: ImageVector, on: Boolean, loading: Boolean, 
     val tokens = preRouteTokens(style)
     val motion = tween<Color>(if (AppSettings.reducedMotion) 0 else 180, easing = FastOutSlowInEasing)
     when (style) {
-        DirectionsCardStyle.CLEAN_VELA, DirectionsCardStyle.COMPACT_BAR -> {
+        DirectionsCardStyle.MATERIAL3, DirectionsCardStyle.CLEAN_VELA, DirectionsCardStyle.COMPACT_BAR -> {
             val pillBg by androidx.compose.animation.animateColorAsState(
                 if (on) interfaceAccent.copy(alpha = 0.16f) else interfaceSurface, motion, label = "modePillBg",
             )
             val fg by androidx.compose.animation.animateColorAsState(
-                if (on) interfaceAccentText else secondaryText, motion, label = "modePillFg",
+                if (on) interfaceAccentText else primaryText.copy(alpha = 0.78f), motion, label = "modePillFg",
             )
             val borderCol by androidx.compose.animation.animateColorAsState(
-                if (on) interfaceAccent else secondaryText.copy(alpha = 0.14f), motion, label = "modePillBorder",
+                if (on) interfaceAccent else secondaryText.copy(alpha = 0.24f), motion, label = "modePillBorder",
             )
             Surface(
                 onClick = onClick,
@@ -3718,8 +3683,11 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
             var expandedCardId by rememberSaveable(search.id) { mutableStateOf<String?>(null) }
             val cardHeights = remember(search.id) { mutableStateMapOf<String, Int>() }
             val density = androidx.compose.ui.platform.LocalDensity.current
-            LaunchedEffect(pager, ordered) {
+            val pagerHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+            val pagerExpressive = isM3Expressive()
+            LaunchedEffect(pager, ordered, pagerExpressive) {
                 snapshotFlow { pager.settledPage }.drop(1).collect { page ->
+                    if (pagerExpressive) pagerHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                     ordered.getOrNull(page)?.let { candidate ->
                         if (candidate.place.id != expandedCardId) expandedCardId = null
                         if (candidate.place.id != currentSelection) model.showStopPin(candidate)
@@ -3772,11 +3740,24 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
             ) { page ->
                 val candidate = ordered[page]
                 val isExpanded = expandedCardId == candidate.place.id && pager.currentPage == page
+                val expressiveCard = isM3Expressive()
+                val pageOffset = kotlin.math.abs((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
                 Box(
                     Modifier
                         .padding(bottom = 12.dp)
+                        .graphicsLayer {
+                            if (expressiveCard && !AppSettings.reducedMotion) {
+                                val s = 1f - 0.035f * pageOffset
+                                scaleX = s; scaleY = s
+                                alpha = 1f - 0.14f * pageOffset
+                            }
+                        }
                         .onSizeChanged { cardHeights[candidate.place.id] = it.height },
                 ) {
+                    val dark = LocalDark.current
+                    val amoled = dark && interfaceSurface == Color.Black
+                    val pillBg = if (expressiveCard && amoled) Color.Black else if (expressiveCard) interfaceSheet else interfaceSurface
+                    val pillBdr = if (expressiveCard) BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)) else null
                     StopResultCard(search, candidate, search.results.indexOf(candidate) + 1, isExpanded,
                         toggle = { expandedCardId = if (isExpanded) null else candidate.place.id }, footer = {
                             Row(
@@ -3784,30 +3765,47 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
-                                    Modifier
-                                        .height(40.dp)
-                                        .glossCard(CircleShape)
-                                        .tap(::expandList)
-                                        .padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                Surface(
+                                    onClick = {
+                                        if (expressiveCard) pagerHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                        expandList()
+                                    },
+                                    shape = CircleShape,
+                                    color = pillBg,
+                                    border = pillBdr,
+                                    modifier = Modifier.height(40.dp),
                                 ) {
-                                    Icon(Icons.Filled.ViewList, null, tint = interfaceAccentText, modifier = Modifier.size(17.dp))
-                                    Text(kt("List", "Seznam"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1)
+                                    Row(
+                                        Modifier.padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(Icons.Filled.ViewList, null, tint = interfaceAccentText, modifier = Modifier.size(17.dp))
+                                        Text(kt("List", "Seznam"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1)
+                                    }
                                 }
-                                Box(
-                                    Modifier.size(40.dp).glossCard(CircleShape).tap(model::showStopOverview),
-                                    contentAlignment = Alignment.Center,
+                                Surface(
+                                    onClick = {
+                                        if (expressiveCard) pagerHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                        model.showStopOverview()
+                                    },
+                                    shape = CircleShape,
+                                    color = pillBg,
+                                    border = pillBdr,
+                                    modifier = Modifier.size(40.dp),
                                 ) {
-                                    Icon(Icons.Filled.Map, kt("All results on map", "Všechny výsledky na mapě"), tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.Map, kt("All results on map", "Všechny výsledky na mapě"), tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                                    }
                                 }
                                 if (ordered.size > 1) {
-                                    Box(
-                                        Modifier.glossCard(CircleShape).padding(horizontal = 9.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center,
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = pillBg,
+                                        border = pillBdr,
                                     ) {
-                                        Text("${page + 1}/${ordered.size}", color = secondaryText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("${page + 1}/${ordered.size}", color = secondaryText, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
                                     }
                                 }
                                 Spacer(Modifier.weight(1f))
@@ -3815,23 +3813,28 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                                     Modifier
                                         .height(40.dp)
                                         .clip(CircleShape)
-                                        .background(interfaceAccent)
-                                        .tap { model.acceptStop(candidate) }
+                                        .background(if (expressiveCard) interfaceAccent.copy(alpha = if (dark) 0.22f else 0.16f) else interfaceAccent)
+                                        .then(if (expressiveCard) Modifier.border(1.dp, interfaceAccent.copy(alpha = 0.45f), CircleShape) else Modifier)
+                                        .tap {
+                                            if (expressiveCard) pagerHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                            model.acceptStop(candidate)
+                                        }
                                         .padding(horizontal = 15.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
+                                    val addInk = if (expressiveCard) interfaceAccentText else interfaceOnAccent
                                     Icon(
                                         if (search.parking) Icons.Filled.Navigation else Icons.Filled.Add,
                                         null,
-                                        tint = interfaceOnAccent,
+                                        tint = addInk,
                                         modifier = Modifier.size(17.dp),
                                     )
                                     Text(
                                         if (search.parking) kt("Drive here", "Jet sem") else kt("Add stop", "Přidat"),
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = interfaceOnAccent,
+                                        color = addInk,
                                         maxLines = 1,
                                     )
                                 }
@@ -3860,13 +3863,19 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                 onClick = model::returnFromStopPreview,
                 modifier = Modifier.padding(end = 18.dp, bottom = 8.dp),
             )
+            val expressiveBar = isM3Expressive()
+            val barDark = LocalDark.current
+            val barAmoled = barDark && interfaceSurface == Color.Black
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
-                shape = RoundedCornerShape(24.dp),
-                color = interfaceSheet.copy(alpha = 0.97f),
-                border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.14f)),
+                shape = RoundedCornerShape(if (expressiveBar) 26.dp else 24.dp),
+                color = if (expressiveBar && barAmoled) Color.Black else interfaceSheet.copy(alpha = 0.98f),
+                border = BorderStroke(
+                    if (expressiveBar) 0.85.dp else 1.dp,
+                    if (expressiveBar) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f) else secondaryText.copy(alpha = 0.14f),
+                ),
                 shadowElevation = 8.dp,
-                tonalElevation = 4.dp,
+                tonalElevation = if (expressiveBar) 0.dp else 4.dp,
             ) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp)) {
                     when {

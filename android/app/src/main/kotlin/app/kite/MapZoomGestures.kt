@@ -234,7 +234,7 @@ internal class MapZoomGestures(
 
     private fun pinchStartPx(): Float {
         val dm = view.resources.displayMetrics
-        return PINCH_START_INCH * (dm.xdpi + dm.ydpi) / 2f * if (gestures.rotateGestureDetector.isInProgress) 2f else 1f
+        return PINCH_START_INCH * (dm.xdpi + dm.ydpi) / 2f * if (gestures.rotateGestureDetector.isInProgress) 1.15f else 1f
     }
 
     private fun rebase(s: Float) {
@@ -376,7 +376,7 @@ internal class MapZoomGestures(
         val a = target - z
         if (abs(a) > SETTLED_LEVELS) {
             val move = when {
-                flinging || abs(a) <= SNAP_LEVELS -> a
+                mode == Mode.PINCH || mode == Mode.QUICK || flinging || abs(a) <= SNAP_LEVELS -> a
                 a < 0 -> maxOf(a, -DRAIN_GAIN * a * a)
                 else -> minOf(a, DRAIN_GAIN * a * a)
             }
@@ -421,7 +421,7 @@ internal class MapZoomGestures(
 
     private companion object {
         val LN2 = ln(2.0)
-        const val PINCH_START_INCH = 0.1f
+        const val PINCH_START_INCH = 0.045f
         const val PINCH_SKIP_LOW = 0.999f
         const val PINCH_SKIP_HIGH = 1.001001f
         const val QUICK_LEVELS_PER_HEIGHT = 4.0

@@ -244,7 +244,11 @@ fun SavedPage(model: AppModel) {
     fun go(p: Place) { model.tab = AppTab.MAP; model.openDirections(p) }
     fun show(p: Place) { model.tab = AppTab.MAP; model.openSaved(p) }
     fun distance(p: Place) = model.userLatLng?.let { Fmt.distance(it.distanceTo(p.location)) }
+    val expressive = isM3Expressive()
+    val amoled = dark && interfaceSurface == Color.Black
+    val savedAccordion = remember { M3AccordionController(initialExpandAll = true) }
 
+    CompositionLocalProvider(LocalM3AccordionController provides savedAccordion) {
     Box(Modifier.fillMaxSize().background(interfaceGround)) {
         LazyColumn(Modifier.fillMaxSize().statusBarsPadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 140.dp)) {
@@ -252,10 +256,10 @@ fun SavedPage(model: AppModel) {
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (folder != null) {
-                        if (isM3Expressive()) {
+                        if (expressive) {
                             M3TopCircleButton(Icons.AutoMirrored.Filled.ArrowBack, "Back to Saved") { folderId = null }
                         } else {
                             Box(
@@ -276,18 +280,45 @@ fun SavedPage(model: AppModel) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (folder != null) {
-                        if (places.isNotEmpty()) {
-                            IconButton({
-                                pendingExportGpx = GpxKml.exportGpx(folder.name, places)
-                                val safe = folder.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "kite_places" }
-                                exportGpxLauncher.launch("$safe.gpx")
-                            }) { Icon(Icons.Filled.FileDownload, kt("Export GPX", "Exportovat GPX")) }
+                        if (expressive) {
+                            if (places.isNotEmpty()) {
+                                M3TopCircleButton(Icons.Filled.FileDownload, kt("Export GPX", "Exportovat GPX")) {
+                                    pendingExportGpx = GpxKml.exportGpx(folder.name, places)
+                                    val safe = folder.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "kite_places" }
+                                    exportGpxLauncher.launch("$safe.gpx")
+                                }
+                            }
+                            M3TopCircleButton(Icons.Filled.Edit, kt("Edit list", "Upravit složku")) { editingFolder = true }
+                            M3TopCircleButton(Icons.Filled.Delete, localizeLabel("Delete list")) { removingFolder = true }
+                        } else {
+                            if (places.isNotEmpty()) {
+                                IconButton({
+                                    pendingExportGpx = GpxKml.exportGpx(folder.name, places)
+                                    val safe = folder.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "kite_places" }
+                                    exportGpxLauncher.launch("$safe.gpx")
+                                }) { Icon(Icons.Filled.FileDownload, kt("Export GPX", "Exportovat GPX")) }
+                            }
+                            IconButton({ editingFolder = true }) { Icon(Icons.Filled.Edit, kt("Edit list", "Upravit složku")) }
+                            IconButton({ removingFolder = true }) { Icon(Icons.Filled.Delete, localizeLabel("Delete list")) }
                         }
-                        IconButton({ editingFolder = true }) { Icon(Icons.Filled.Edit, kt("Edit list", "Upravit složku")) }
-                        IconButton({ removingFolder = true }) { Icon(Icons.Filled.Delete, localizeLabel("Delete list")) }
                     } else {
+                        if (expressive) {
+                            M3TopCircleButton(
+                                icon = Icons.Filled.ColorLens,
+                                contentDescription = kt("Colorful icons", "Barevné ikony"),
+                                active = s.settingsIconColors == SettingsIconColors.COLORFUL,
+                            ) {
+                                s.settingsIconColors = if (s.settingsIconColors == SettingsIconColors.COLORFUL) {
+                                    SettingsIconColors.AUTOMATIC
+                                } else SettingsIconColors.COLORFUL
+                            }
+                            M3TopCircleButton(
+                                icon = if (savedAccordion.anyExpanded) Icons.Filled.UnfoldLess else Icons.Filled.UnfoldMore,
+                                contentDescription = if (savedAccordion.anyExpanded) kt("Collapse all", "Sbalit vše") else kt("Expand all", "Rozbalit vše"),
+                            ) { savedAccordion.toggleAll() }
+                        }
                         Box {
-                            if (isM3Expressive()) {
+                            if (expressive) {
                                 M3TopCircleButton(Icons.Filled.Add, kt("Add", "Přidat"), active = addMenuOpen) { addMenuOpen = true }
                             } else {
                                 Box(
@@ -332,17 +363,24 @@ fun SavedPage(model: AppModel) {
             if (folder == null) {
                 if (showSavedSearchBar) {
                     item("saved-search") {
+                        val searchBg = if (expressive && amoled) Color.Black else if (expressive) interfaceSheet else interfaceSurface
+                        val searchBorder = if (expressive) Modifier.border(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f), CircleShape) else Modifier
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 14.dp)
+                                .padding(bottom = 12.dp)
                                 .clip(CircleShape)
-                                .background(interfaceSurface)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .background(searchBg)
+                                .then(searchBorder)
+                                .padding(horizontal = if (expressive) 10.dp else 16.dp, vertical = if (expressive) 8.dp else 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(Icons.Filled.Search, null, tint = secondaryText, modifier = Modifier.size(20.dp))
+                            if (expressive) {
+                                M3IconBadge(Icons.Filled.Search, 0x2563EB, size = 34.dp, iconSize = 17.dp)
+                            } else {
+                                Icon(Icons.Filled.Search, null, tint = secondaryText, modifier = Modifier.size(20.dp))
+                            }
                             androidx.compose.foundation.text.BasicTextField(
                                 value = searchText,
                                 onValueChange = { searchText = it },
@@ -368,7 +406,7 @@ fun SavedPage(model: AppModel) {
                                     Icons.Filled.Close,
                                     kt("Clear", "Vymazat"),
                                     tint = secondaryText,
-                                    modifier = Modifier.size(20.dp).tap { searchText = "" },
+                                    modifier = Modifier.padding(end = 6.dp).size(20.dp).tap { searchText = "" },
                                 )
                             }
                         }
@@ -376,17 +414,42 @@ fun SavedPage(model: AppModel) {
                 }
                 if (foldedQ.isEmpty()) {
                     item("saved-shortcuts-bento") {
-                        SavedShortcutsBento(
-                            model = model,
-                            home = s.home,
-                            work = s.work,
-                            shortcuts = s.placeShortcuts,
-                            onGo = ::go,
-                            onShow = ::show,
-                            onDistance = ::distance,
-                            onReorder = { reordered -> s.placeShortcuts = reordered },
-                            onAddShortcut = { model.picking = PickKind.SHORTCUT },
-                        )
+                        if (expressive) {
+                            M3AccordionGroup(
+                                key = "saved:shortcuts",
+                                title = kt("Quick places", "Zkratky"),
+                                icon = Icons.Filled.Bolt,
+                                colorHex = 0x2563EB,
+                                defaultExpanded = true,
+                                modifier = Modifier.padding(bottom = 10.dp),
+                            ) {
+                                Box(Modifier.padding(12.dp)) {
+                                    SavedShortcutsBento(
+                                        model = model,
+                                        home = s.home,
+                                        work = s.work,
+                                        shortcuts = s.placeShortcuts,
+                                        onGo = ::go,
+                                        onShow = ::show,
+                                        onDistance = ::distance,
+                                        onReorder = { reordered -> s.placeShortcuts = reordered },
+                                        onAddShortcut = { model.picking = PickKind.SHORTCUT },
+                                    )
+                                }
+                            }
+                        } else {
+                            SavedShortcutsBento(
+                                model = model,
+                                home = s.home,
+                                work = s.work,
+                                shortcuts = s.placeShortcuts,
+                                onGo = ::go,
+                                onShow = ::show,
+                                onDistance = ::distance,
+                                onReorder = { reordered -> s.placeShortcuts = reordered },
+                                onAddShortcut = { model.picking = PickKind.SHORTCUT },
+                            )
+                        }
                     }
                 } else if (filteredShortcuts.isNotEmpty()) {
                     item("saved-search-shortcuts-heading") {
@@ -400,9 +463,11 @@ fun SavedPage(model: AppModel) {
                         }
                     }
                     item("saved-search-shortcuts-group") {
-                        Column(Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(RoundedCornerShape(18.dp)).background(interfaceSurface)) {
+                        val scShape = RoundedCornerShape(if (expressive) 24.dp else 18.dp)
+                        val scBorder = if (expressive) Modifier.border(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f), scShape) else Modifier
+                        Column(Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(scShape).background(if (expressive && amoled) Color.Black else interfaceSurface).then(scBorder)) {
                             filteredShortcuts.forEachIndexed { idx, (label, place) ->
-                                if (idx > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = secondaryText.copy(alpha = 0.10f))
+                                if (idx > 0) RowDivider()
                                 val sub = listOfNotNull(label, distance(place), place.address).distinct().joinToString(" · ")
                                 SavedRow(place, SavedGlyph.BOOKMARK, interfaceAccent, sub, null, ::show, ::go)
                             }
@@ -412,17 +477,27 @@ fun SavedPage(model: AppModel) {
                 // Parking belongs to the current journey, outside the collection filters.
                 s.parking?.takeIf { parkingMatches }?.let { car ->
                     item("saved-parking") {
+                        val parkShape = RoundedCornerShape(if (expressive) 24.dp else 18.dp)
+                        val parkBorder = if (expressive) Modifier.border(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f), parkShape) else Modifier
                         Row(
-                            Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(RoundedCornerShape(18.dp))
-                                .background(interfaceSurface),
+                            Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(parkShape)
+                                .background(if (expressive && amoled) Color.Black else interfaceSurface)
+                                .then(parkBorder)
+                                .padding(end = if (expressive) 8.dp else 0.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(Modifier.weight(1f)) {
                                 SavedRow(car.copy(name = kt("Parked car", "Zaparkované auto")), SavedGlyph.PARKING,
                                     interfaceAccent, distance(car), null, ::show, ::go)
                             }
-                            IconButton(onClick = { if (s.parking?.id == car.id) model.clearParking() }) {
-                                Icon(Icons.Filled.DeleteOutline, kt("Clear parking spot", "Smazat polohu auta"), tint = secondaryText)
+                            if (expressive) {
+                                M3TopCircleButton(Icons.Filled.DeleteOutline, kt("Clear parking spot", "Smazat polohu auta")) {
+                                    if (s.parking?.id == car.id) model.clearParking()
+                                }
+                            } else {
+                                IconButton(onClick = { if (s.parking?.id == car.id) model.clearParking() }) {
+                                    Icon(Icons.Filled.DeleteOutline, kt("Clear parking spot", "Smazat polohu auta"), tint = secondaryText)
+                                }
                             }
                         }
                     }
@@ -476,139 +551,260 @@ fun SavedPage(model: AppModel) {
                     }
                 }
                 if ((foldedQ.isEmpty() && (savedFilter == 0 || savedFilter == 2)) || (foldedQ.isNotEmpty() && filteredFolders.isNotEmpty())) {
-                    item("saved-lists") {
-                        Row(
-                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(localizeLabel("Lists"), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
+                    if (expressive) {
+                        item("saved-lists-m3") {
+                            M3AccordionGroup(
+                                key = "saved:lists",
+                                title = if (filteredFolders.isNotEmpty()) "${localizeLabel("Lists")} (${filteredFolders.size})" else localizeLabel("Lists"),
+                                icon = Icons.Filled.Folder,
+                                colorHex = 0x8B5CF6,
+                                defaultExpanded = true,
+                                forceExpanded = foldedQ.isNotEmpty() || savedFilter == 2,
+                                modifier = Modifier.padding(bottom = 10.dp),
+                            ) {
                                 if (filteredFolders.isNotEmpty()) {
-                                    Text(
-                                        filteredFolders.size.toString(),
-                                        fontSize = KType.footnote,
-                                        fontWeight = FontWeight.Medium,
-                                        color = secondaryText,
+                                    ReorderableFolderList(
+                                        folders = filteredFolders,
+                                        reorderEnabled = foldedQ.isEmpty(),
+                                        onOpenFolder = { folderId = it },
+                                        onToggleVisibility = { list ->
+                                            s.placeFolders = s.placeFolders.map {
+                                                if (it.id == list.id) it.copy(showOnMap = !it.showOnMap) else it
+                                            }
+                                        },
+                                        onReorder = { reordered -> s.placeFolders = reordered },
                                     )
+                                    RowDivider()
                                 }
-                                if (foldedQ.isEmpty() && filteredFolders.size > 1) {
-                                    Text(
-                                        kt("Hold & drag", "Podrž a přetáhni"),
-                                        fontSize = KType.caption,
-                                        color = secondaryText,
-                                    )
+                                Row(
+                                    Modifier.fillMaxWidth().tap { editingFolder = true }.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    M3IconBadge(Icons.Filled.CreateNewFolder, 0x8B5CF6, size = 36.dp, iconSize = 18.dp)
+                                    Text(localizeLabel("New list"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
                                 }
-                            }
-                            TextButton({ editingFolder = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
-                                Icon(Icons.Filled.Add, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(localizeLabel("New list"), fontSize = KType.footnote, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
                             }
                         }
-                    }
-                    if (filteredFolders.isNotEmpty()) {
-                        item("folders-group") {
-                            ReorderableFolderList(
-                                folders = filteredFolders,
-                                reorderEnabled = foldedQ.isEmpty(),
-                                onOpenFolder = { folderId = it },
-                                onToggleVisibility = { list ->
-                                    s.placeFolders = s.placeFolders.map {
-                                        if (it.id == list.id) it.copy(showOnMap = !it.showOnMap) else it
+                    } else {
+                        item("saved-lists") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(localizeLabel("Lists"), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
+                                    if (filteredFolders.isNotEmpty()) {
+                                        Text(
+                                            filteredFolders.size.toString(),
+                                            fontSize = KType.footnote,
+                                            fontWeight = FontWeight.Medium,
+                                            color = secondaryText,
+                                        )
                                     }
-                                },
-                                onReorder = { reordered -> s.placeFolders = reordered },
-                            )
+                                    if (foldedQ.isEmpty() && filteredFolders.size > 1) {
+                                        Text(
+                                            kt("Hold & drag", "Podrž a přetáhni"),
+                                            fontSize = KType.caption,
+                                            color = secondaryText,
+                                        )
+                                    }
+                                }
+                                TextButton({ editingFolder = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                                    Icon(Icons.Filled.Add, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(localizeLabel("New list"), fontSize = KType.footnote, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
+                                }
+                            }
+                        }
+                        if (filteredFolders.isNotEmpty()) {
+                            item("folders-group") {
+                                ReorderableFolderList(
+                                    folders = filteredFolders,
+                                    reorderEnabled = foldedQ.isEmpty(),
+                                    onOpenFolder = { folderId = it },
+                                    onToggleVisibility = { list ->
+                                        s.placeFolders = s.placeFolders.map {
+                                            if (it.id == list.id) it.copy(showOnMap = !it.showOnMap) else it
+                                        }
+                                    },
+                                    onReorder = { reordered -> s.placeFolders = reordered },
+                                )
+                            }
                         }
                     }
                 }
                 if ((savedFilter == 0 || savedFilter == 3) && filteredPlans.isNotEmpty()) {
-                    item("saved-routes") {
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(localizeLabel("Saved routes"), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
-                            Text(
-                                filteredPlans.size.toString(),
-                                fontSize = KType.footnote,
-                                fontWeight = FontWeight.Medium,
-                                color = secondaryText,
-                            )
+                    if (expressive) {
+                        item("saved-routes-m3") {
+                            M3AccordionGroup(
+                                key = "saved:routes",
+                                title = "${localizeLabel("Saved routes")} (${filteredPlans.size})",
+                                icon = Icons.Filled.Route,
+                                colorHex = 0x16A34A,
+                                defaultExpanded = true,
+                                forceExpanded = foldedQ.isNotEmpty() || savedFilter == 3,
+                                modifier = Modifier.padding(bottom = 10.dp),
+                            ) {
+                                filteredPlans.forEachIndexed { index, plan ->
+                                    if (index > 0) RowDivider()
+                                    var menuOpen by remember(plan.id) { mutableStateOf(false) }
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.weight(1f)) {
+                                            SavedRouteGlossRow(plan, dark) {
+                                                model.tab = AppTab.MAP
+                                                model.openSavedPlan(plan)
+                                            }
+                                        }
+                                        if (plan.transitDeparture?.let { it > System.currentTimeMillis() } == true) {
+                                            val armed = plan.reminderAt?.let { it > System.currentTimeMillis() } == true
+                                            IconButton(
+                                                onClick = {
+                                                    if (armed || TransitReminders.canNotify(ctx)) TransitReminders.toggleDeparture(ctx, plan)
+                                                    else if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                                        pendingReminder = plan
+                                                        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                                    }
+                                                },
+                                            ) {
+                                                Icon(
+                                                    if (armed) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                                                    if (armed) "Cancel departure reminder" else "Remind me five minutes before leaving",
+                                                    tint = if (armed) interfaceAccentText else secondaryText,
+                                                    modifier = Modifier.size(19.dp),
+                                                )
+                                            }
+                                        }
+                                        Box {
+                                            IconButton(onClick = { menuOpen = true }) {
+                                                Icon(
+                                                    Icons.Filled.MoreVert,
+                                                    kt("Route options", "Možnosti trasy"),
+                                                    tint = secondaryText,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                            DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
+                                                DropdownMenuItem(
+                                                    text = { Text(kt("Export GPX", "Exportovat GPX")) },
+                                                    leadingIcon = { Icon(Icons.Filled.FileDownload, null) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        pendingExportGpx = GpxKml.exportGpx(plan.name, plan.points)
+                                                        val safe = plan.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "kite_route" }
+                                                        exportGpxLauncher.launch("$safe.gpx")
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(kt("Share route", "Sdílet trasu")) },
+                                                    leadingIcon = { Icon(Icons.Filled.Share, null) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        ctx.share(plan.shareText())
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(kt("Delete route", "Smazat trasu")) },
+                                                    leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        removePlan = plan
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    }
-                    item("saved-routes-group") {
-                        Column(Modifier.fillMaxWidth().padding(bottom = 16.dp).clip(RoundedCornerShape(18.dp)).background(interfaceSurface)) {
-                            filteredPlans.forEachIndexed { index, plan ->
-                                if (index > 0) HorizontalDivider(
-                                    Modifier.padding(start = 64.dp),
-                                    color = secondaryText.copy(alpha = 0.12f),
+                    } else {
+                        item("saved-routes") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(localizeLabel("Saved routes"), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
+                                Text(
+                                    filteredPlans.size.toString(),
+                                    fontSize = KType.footnote,
+                                    fontWeight = FontWeight.Medium,
+                                    color = secondaryText,
                                 )
-                                var menuOpen by remember(plan.id) { mutableStateOf(false) }
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.weight(1f)) {
-                                        SavedRouteGlossRow(plan, dark) {
-                                            model.tab = AppTab.MAP
-                                            model.openSavedPlan(plan)
+                            }
+                        }
+                        item("saved-routes-group") {
+                            Column(Modifier.fillMaxWidth().padding(bottom = 16.dp).clip(RoundedCornerShape(18.dp)).background(interfaceSurface)) {
+                                filteredPlans.forEachIndexed { index, plan ->
+                                    if (index > 0) HorizontalDivider(
+                                        Modifier.padding(start = 64.dp),
+                                        color = secondaryText.copy(alpha = 0.12f),
+                                    )
+                                    var menuOpen by remember(plan.id) { mutableStateOf(false) }
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.weight(1f)) {
+                                            SavedRouteGlossRow(plan, dark) {
+                                                model.tab = AppTab.MAP
+                                                model.openSavedPlan(plan)
+                                            }
                                         }
-                                    }
-                                    if (plan.transitDeparture?.let { it > System.currentTimeMillis() } == true) {
-                                        val armed = plan.reminderAt?.let { it > System.currentTimeMillis() } == true
-                                        IconButton(
-                                            onClick = {
-                                                if (armed || TransitReminders.canNotify(ctx)) TransitReminders.toggleDeparture(ctx, plan)
-                                                else if (android.os.Build.VERSION.SDK_INT >= 33) {
-                                                    pendingReminder = plan
-                                                    notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                                                }
-                                            },
-                                        ) {
-                                            Icon(
-                                                if (armed) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
-                                                if (armed) "Cancel departure reminder" else "Remind me five minutes before leaving",
-                                                tint = if (armed) interfaceAccentText else secondaryText,
-                                                modifier = Modifier.size(19.dp),
-                                            )
+                                        if (plan.transitDeparture?.let { it > System.currentTimeMillis() } == true) {
+                                            val armed = plan.reminderAt?.let { it > System.currentTimeMillis() } == true
+                                            IconButton(
+                                                onClick = {
+                                                    if (armed || TransitReminders.canNotify(ctx)) TransitReminders.toggleDeparture(ctx, plan)
+                                                    else if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                                        pendingReminder = plan
+                                                        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                                    }
+                                                },
+                                            ) {
+                                                Icon(
+                                                    if (armed) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                                                    if (armed) "Cancel departure reminder" else "Remind me five minutes before leaving",
+                                                    tint = if (armed) interfaceAccentText else secondaryText,
+                                                    modifier = Modifier.size(19.dp),
+                                                )
+                                            }
                                         }
-                                    }
-                                    Box {
-                                        IconButton(onClick = { menuOpen = true }) {
-                                            Icon(
-                                                Icons.Filled.MoreVert,
-                                                kt("Route options", "Možnosti trasy"),
-                                                tint = secondaryText,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        }
-                                        DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
-                                            DropdownMenuItem(
-                                                text = { Text(kt("Export GPX", "Exportovat GPX")) },
-                                                leadingIcon = { Icon(Icons.Filled.FileDownload, null) },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    pendingExportGpx = GpxKml.exportGpx(plan.name, plan.points)
-                                                    val safe = plan.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "kite_route" }
-                                                    exportGpxLauncher.launch("$safe.gpx")
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(kt("Share route", "Sdílet trasu")) },
-                                                leadingIcon = { Icon(Icons.Filled.Share, null) },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    ctx.share(plan.shareText())
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(kt("Delete route", "Smazat trasu")) },
-                                                leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    removePlan = plan
-                                                },
-                                            )
+                                        Box {
+                                            IconButton(onClick = { menuOpen = true }) {
+                                                Icon(
+                                                    Icons.Filled.MoreVert,
+                                                    kt("Route options", "Možnosti trasy"),
+                                                    tint = secondaryText,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                            DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
+                                                DropdownMenuItem(
+                                                    text = { Text(kt("Export GPX", "Exportovat GPX")) },
+                                                    leadingIcon = { Icon(Icons.Filled.FileDownload, null) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        pendingExportGpx = GpxKml.exportGpx(plan.name, plan.points)
+                                                        val safe = plan.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "kite_route" }
+                                                        exportGpxLauncher.launch("$safe.gpx")
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(kt("Share route", "Sdílet trasu")) },
+                                                    leadingIcon = { Icon(Icons.Filled.Share, null) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        ctx.share(plan.shareText())
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(kt("Delete route", "Smazat trasu")) },
+                                                    leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        removePlan = plan
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -652,53 +848,123 @@ fun SavedPage(model: AppModel) {
                         }
                     } }
                 } else if (filteredPlaces.isNotEmpty()) {
-                    if (folder == null) {
-                        item("saved-places-heading") {
-                            Row(
-                                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                    if (expressive && folder == null) {
+                        item("saved-places-m3") {
+                            M3AccordionGroup(
+                                key = "saved:places",
+                                title = "${kt("Saved places", "Uložená místa")} (${filteredPlaces.size})",
+                                icon = Icons.Filled.Bookmark,
+                                colorHex = 0xF59E0B,
+                                defaultExpanded = true,
+                                forceExpanded = foldedQ.isNotEmpty() || savedFilter == 1,
+                                modifier = Modifier.padding(bottom = 10.dp),
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(kt("Saved places", "Uložená místa"), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
-                                    Text(
-                                        filteredPlaces.size.toString(),
-                                        fontSize = KType.footnote,
-                                        fontWeight = FontWeight.Medium,
-                                        color = secondaryText,
-                                    )
+                                filteredPlaces.forEachIndexed { i, p ->
+                                    if (i > 0) RowDivider()
+                                    val ownerFolder = s.placeFolders.firstOrNull { p.id in it.members }
+                                    val itemColor = ownerFolder?.let { savedColor(it.colorHex) } ?: hex(0xF59E0B)
+                                    val glyph = SavedGlyph.find(p.savedIcon) ?: SavedGlyph.find(ownerFolder?.icon) ?: SavedGlyph.BOOKMARK
+                                    val subline = if (foldedQ.isNotEmpty() && ownerFolder != null) {
+                                        listOfNotNull(ownerFolder.name, distance(p)).joinToString(" · ")
+                                    } else {
+                                        distance(p)
+                                    }
+                                    SavedRow(p, glyph, itemColor, subline, { action ->
+                                        when (action) {
+                                            0 -> { newName = p.name; renaming = p }
+                                            1 -> s.removeSaved(p.id)
+                                            2 -> assigning = p
+                                            3 -> model.nameNewShortcut(p)
+                                            4 -> choosingPlaceIcon = p
+                                        }
+                                    }, ::show, ::go)
                                 }
-                                TextButton({ model.picking = PickKind.SAVED }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
-                                    Icon(Icons.Filled.Add, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(kt("Add place", "Přidat místo"), fontSize = KType.footnote, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
+                                RowDivider()
+                                Row(
+                                    Modifier.fillMaxWidth().tap { model.picking = PickKind.SAVED }.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    M3IconBadge(Icons.Filled.BookmarkAdd, 0xF59E0B, size = 36.dp, iconSize = 18.dp)
+                                    Text(kt("Add place", "Přidat místo"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
                                 }
                             }
                         }
-                    }
-                    itemsIndexed(filteredPlaces, key = { _, place -> "place:${place.id}" }) { i, p ->
-                        val top = if (i == 0) 18.dp else 0.dp
-                        val bottom = if (i == filteredPlaces.lastIndex) 18.dp else 0.dp
-                        val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
-                        Column(Modifier.clip(shape).background(interfaceSurface)) {
-                            if (i > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = secondaryText.copy(alpha = 0.10f))
-                            val ownerFolder = folder ?: s.placeFolders.firstOrNull { p.id in it.members }
-                            val itemColor = ownerFolder?.let { savedColor(it.colorHex) } ?: hex(0xF59E0B)
-                            val glyph = SavedGlyph.find(p.savedIcon) ?: SavedGlyph.find(ownerFolder?.icon) ?: SavedGlyph.BOOKMARK
-                            val subline = if (foldedQ.isNotEmpty() && folder == null && ownerFolder != null) {
-                                listOfNotNull(ownerFolder.name, distance(p)).joinToString(" · ")
-                            } else {
-                                distance(p)
-                            }
-                            SavedRow(p, glyph, itemColor, subline, { action ->
-                                when (action) {
-                                    0 -> { newName = p.name; renaming = p }
-                                    1 -> if (folder == null) s.removeSaved(p.id) else s.toggleFolderMember(folder.id, p.id)
-                                    2 -> assigning = p
-                                    3 -> model.nameNewShortcut(p)
-                                    4 -> choosingPlaceIcon = p
+                    } else if (expressive && folder != null) {
+                        item("saved-folder-places-m3") {
+                            val cardShape = RoundedCornerShape(24.dp)
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(cardShape)
+                                    .background(if (amoled) Color.Black else interfaceSurface)
+                                    .border(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f), cardShape),
+                            ) {
+                                filteredPlaces.forEachIndexed { i, p ->
+                                    if (i > 0) RowDivider()
+                                    val itemColor = savedColor(folder.colorHex)
+                                    val glyph = SavedGlyph.find(p.savedIcon) ?: SavedGlyph.find(folder.icon) ?: SavedGlyph.BOOKMARK
+                                    SavedRow(p, glyph, itemColor, distance(p), { action ->
+                                        when (action) {
+                                            0 -> { newName = p.name; renaming = p }
+                                            1 -> s.toggleFolderMember(folder.id, p.id)
+                                            2 -> assigning = p
+                                            3 -> model.nameNewShortcut(p)
+                                            4 -> choosingPlaceIcon = p
+                                        }
+                                    }, ::show, ::go)
                                 }
-                            }, ::show, ::go)
+                            }
+                        }
+                    } else {
+                        if (folder == null) {
+                            item("saved-places-heading") {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(kt("Saved places", "Uložená místa"), fontSize = KType.headline, fontWeight = FontWeight.Bold, color = primaryText)
+                                        Text(
+                                            filteredPlaces.size.toString(),
+                                            fontSize = KType.footnote,
+                                            fontWeight = FontWeight.Medium,
+                                            color = secondaryText,
+                                        )
+                                    }
+                                    TextButton({ model.picking = PickKind.SAVED }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                                        Icon(Icons.Filled.Add, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(kt("Add place", "Přidat místo"), fontSize = KType.footnote, fontWeight = FontWeight.SemiBold, color = interfaceAccentText)
+                                    }
+                                }
+                            }
+                        }
+                        itemsIndexed(filteredPlaces, key = { _, place -> "place:${place.id}" }) { i, p ->
+                            val top = if (i == 0) 18.dp else 0.dp
+                            val bottom = if (i == filteredPlaces.lastIndex) 18.dp else 0.dp
+                            val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+                            Column(Modifier.clip(shape).background(interfaceSurface)) {
+                                if (i > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = secondaryText.copy(alpha = 0.10f))
+                                val ownerFolder = folder ?: s.placeFolders.firstOrNull { p.id in it.members }
+                                val itemColor = ownerFolder?.let { savedColor(it.colorHex) } ?: hex(0xF59E0B)
+                                val glyph = SavedGlyph.find(p.savedIcon) ?: SavedGlyph.find(ownerFolder?.icon) ?: SavedGlyph.BOOKMARK
+                                val subline = if (foldedQ.isNotEmpty() && folder == null && ownerFolder != null) {
+                                    listOfNotNull(ownerFolder.name, distance(p)).joinToString(" · ")
+                                } else {
+                                    distance(p)
+                                }
+                                SavedRow(p, glyph, itemColor, subline, { action ->
+                                    when (action) {
+                                        0 -> { newName = p.name; renaming = p }
+                                        1 -> if (folder == null) s.removeSaved(p.id) else s.toggleFolderMember(folder.id, p.id)
+                                        2 -> assigning = p
+                                        3 -> model.nameNewShortcut(p)
+                                        4 -> choosingPlaceIcon = p
+                                    }
+                                }, ::show, ::go)
+                            }
                         }
                     }
                     item("saved-help") {
@@ -708,6 +974,7 @@ fun SavedPage(model: AppModel) {
                 }
             }
         }
+    }
     }
     renaming?.let { p ->
         AlertDialog(onDismissRequest = { renaming = null }, title = { Text(localizeLabel("Rename")) },

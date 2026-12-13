@@ -100,6 +100,9 @@ fun LayersSheet(
             add(LayerCard(MapLayer.LAMPS, Icons.Filled.Lightbulb, kt("Street lamps", "Pouliční lampy"), wide = true, available = true))
         }
     }
+    val expressive = isM3Expressive()
+    val layersAccordion = remember { M3AccordionController(initialExpandAll = true) }
+    CompositionLocalProvider(LocalM3AccordionController provides layersAccordion) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height = maxHeight
         val clearTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 5.dp
@@ -180,7 +183,11 @@ fun LayersSheet(
                                     }
                                 }
                             }
-                            if (isM3Expressive()) {
+                            if (expressive) {
+                                M3TopCircleButton(
+                                    icon = if (layersAccordion.anyExpanded) Icons.Filled.UnfoldLess else Icons.Filled.UnfoldMore,
+                                    contentDescription = if (layersAccordion.anyExpanded) kt("Collapse all", "Sbalit vše") else kt("Expand all", "Rozbalit vše"),
+                                ) { layersAccordion.toggleAll() }
                                 M3TopCircleButton(
                                     icon = Icons.Filled.Close,
                                     contentDescription = kt("Close layers", "Zavřít vrstvy"),
@@ -248,45 +255,104 @@ fun LayersSheet(
                         when (effectiveTab) {
                             0 -> {
                                 item("type") {
-                                    LayerSection(kt("Map style", "Styl mapy")) {
-                                        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            BasemapCard("Default", false, !s.satellite, Modifier.weight(1f), simple = true) { s.satellite = false }
-                                            BasemapCard("Satellite", true, s.satellite, Modifier.weight(1f), simple = true) { s.satellite = true }
-                                        }
-                                        if (s.satellite) {
-                                            FlowRow(
-                                                Modifier.fillMaxWidth().padding(top = 6.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                            ) {
-                                                for (src in SatelliteSource.entries) {
-                                                    val chosen = s.satelliteSource == src
-                                                    FilterChip(
-                                                        selected = chosen,
-                                                        onClick = { s.satelliteSource = src },
-                                                        label = { Text(src.displayName, fontSize = 12.sp, maxLines = 1) },
-                                                        colors = FilterChipDefaults.filterChipColors(
-                                                            selectedContainerColor = interfaceTonal,
-                                                            selectedLabelColor = interfaceAccentText,
-                                                            selectedLeadingIconColor = interfaceAccentText,
-                                                        ),
-                                                        border = FilterChipDefaults.filterChipBorder(
-                                                            enabled = true,
-                                                            selected = chosen,
-                                                            selectedBorderColor = interfaceAccent.copy(alpha = 0.8f),
-                                                            selectedBorderWidth = 1.2.dp,
-                                                        ),
-                                                    )
+                                    if (expressive) {
+                                        M3AccordionGroup(
+                                            key = "layers:style",
+                                            title = kt("Map style", "Styl mapy"),
+                                            icon = Icons.Filled.Map,
+                                            colorHex = 0x2563EB,
+                                            defaultExpanded = true,
+                                        ) {
+                                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    BasemapCard("Default", false, !s.satellite, Modifier.weight(1f), simple = true) { s.satellite = false }
+                                                    BasemapCard("Satellite", true, s.satellite, Modifier.weight(1f), simple = true) { s.satellite = true }
                                                 }
+                                                if (s.satellite) {
+                                                    FlowRow(
+                                                        Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                    ) {
+                                                        for (src in SatelliteSource.entries) {
+                                                            val chosen = s.satelliteSource == src
+                                                            FilterChip(
+                                                                selected = chosen,
+                                                                onClick = { s.satelliteSource = src },
+                                                                label = { Text(src.displayName, fontSize = 12.sp, maxLines = 1) },
+                                                                colors = FilterChipDefaults.filterChipColors(
+                                                                    selectedContainerColor = interfaceTonal,
+                                                                    selectedLabelColor = interfaceAccentText,
+                                                                    selectedLeadingIconColor = interfaceAccentText,
+                                                                ),
+                                                                border = FilterChipDefaults.filterChipBorder(
+                                                                    enabled = true,
+                                                                    selected = chosen,
+                                                                    selectedBorderColor = interfaceAccent.copy(alpha = 0.8f),
+                                                                    selectedBorderWidth = 1.2.dp,
+                                                                ),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                GlossPresetGrid(presets, selected, editing) { editing = null }
                                             }
                                         }
-                                        Spacer(Modifier.height(6.dp))
-                                        GlossPresetGrid(presets, selected, editing) { editing = null }
+                                    } else {
+                                        LayerSection(kt("Map style", "Styl mapy")) {
+                                            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                BasemapCard("Default", false, !s.satellite, Modifier.weight(1f), simple = true) { s.satellite = false }
+                                                BasemapCard("Satellite", true, s.satellite, Modifier.weight(1f), simple = true) { s.satellite = true }
+                                            }
+                                            if (s.satellite) {
+                                                FlowRow(
+                                                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    for (src in SatelliteSource.entries) {
+                                                        val chosen = s.satelliteSource == src
+                                                        FilterChip(
+                                                            selected = chosen,
+                                                            onClick = { s.satelliteSource = src },
+                                                            label = { Text(src.displayName, fontSize = 12.sp, maxLines = 1) },
+                                                            colors = FilterChipDefaults.filterChipColors(
+                                                                selectedContainerColor = interfaceTonal,
+                                                                selectedLabelColor = interfaceAccentText,
+                                                                selectedLeadingIconColor = interfaceAccentText,
+                                                            ),
+                                                            border = FilterChipDefaults.filterChipBorder(
+                                                                enabled = true,
+                                                                selected = chosen,
+                                                                selectedBorderColor = interfaceAccent.copy(alpha = 0.8f),
+                                                                selectedBorderWidth = 1.2.dp,
+                                                            ),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            GlossPresetGrid(presets, selected, editing) { editing = null }
+                                        }
                                     }
                                 }
                                 item("lighting") {
-                                    LayerSection(kt("Map lighting", "Režim mapy")) {
-                                        AppearanceOptions(s.mapStyleMode, MapStyleMode.entries, kt("App", "Aplikace")) { s.mapStyleMode = it }
+                                    if (expressive) {
+                                        M3AccordionGroup(
+                                            key = "layers:lighting",
+                                            title = kt("Map lighting", "Režim mapy"),
+                                            icon = Icons.Filled.WbTwilight,
+                                            colorHex = 0xD97706,
+                                            defaultExpanded = true,
+                                        ) {
+                                            Box(Modifier.padding(12.dp)) {
+                                                AppearanceOptions(s.mapStyleMode, MapStyleMode.entries, kt("App", "Aplikace")) { s.mapStyleMode = it }
+                                            }
+                                        }
+                                    } else {
+                                        LayerSection(kt("Map lighting", "Režim mapy")) {
+                                            AppearanceOptions(s.mapStyleMode, MapStyleMode.entries, kt("App", "Aplikace")) { s.mapStyleMode = it }
+                                        }
                                     }
                                 }
                                 item("gloss-layers-list") {
@@ -582,36 +648,88 @@ fun LayersSheet(
                             }
                             1 -> {
                                 item("3d-details") {
-                                    LayerGrid(kt("3D and terrain", "3D a terén"), details, editing)
+                                    if (expressive) {
+                                        M3AccordionGroup(
+                                            key = "layers:3d",
+                                            title = kt("3D and terrain", "3D a terén"),
+                                            icon = Icons.Filled.Terrain,
+                                            colorHex = 0x16A34A,
+                                            defaultExpanded = true,
+                                        ) {
+                                            M3LayerCardList(details, editing)
+                                        }
+                                    } else {
+                                        LayerGrid(kt("3D and terrain", "3D a terén"), details, editing)
+                                    }
                                 }
                                 item("places") {
                                     val placeModes = if (s.noGoogle) listOf(MapPlacesSource.OPENSTREETMAP, MapPlacesSource.OFF) else MapPlacesSource.entries
-                                    LayerSection(kt("Places on the map", "Místa na mapě")) {
-                                        PlacesSourceOptions(s.mapPlacesSource, placeModes) { mode ->
-                                            val showGoogle = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.GOOGLE
-                                            val showOsm = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.OPENSTREETMAP
-                                            LayerPreset.set(MapLayer.GOOGLE_PLACES, showGoogle, editing)
-                                            LayerPreset.set(MapLayer.OSM_PLACES, showOsm, editing)
+                                    if (expressive) {
+                                        M3AccordionGroup(
+                                            key = "layers:places",
+                                            title = kt("Places on the map", "Místa na mapě"),
+                                            icon = Icons.Filled.Place,
+                                            colorHex = 0x2563EB,
+                                            defaultExpanded = true,
+                                        ) {
+                                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                PlacesSourceOptions(s.mapPlacesSource, placeModes) { mode ->
+                                                    val showGoogle = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.GOOGLE
+                                                    val showOsm = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.OPENSTREETMAP
+                                                    LayerPreset.set(MapLayer.GOOGLE_PLACES, showGoogle, editing)
+                                                    LayerPreset.set(MapLayer.OSM_PLACES, showOsm, editing)
+                                                }
+                                                if (s.mapPlacesSource != MapPlacesSource.OFF) {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Text(
+                                                            kt("Place density & zoom threshold", "Hustota a přiblížení míst na mapě"),
+                                                            color = secondaryText,
+                                                            fontSize = KType.caption,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                        )
+                                                        SettingChoiceCards(
+                                                            MapPoiDensity.entries.map {
+                                                                val icon = when (it) {
+                                                                    MapPoiDensity.LESS -> Icons.Filled.FilterAlt
+                                                                    MapPoiDensity.BALANCED -> Icons.Filled.FilterCenterFocus
+                                                                    MapPoiDensity.MORE -> Icons.Filled.SelectAll
+                                                                }
+                                                                ChoiceOption(it, it.displayName, icon)
+                                                            },
+                                                            s.mapPoiDensity,
+                                                        ) { s.mapPoiDensity = it }
+                                                    }
+                                                }
+                                            }
                                         }
-                                        if (s.mapPlacesSource != MapPlacesSource.OFF) {
-                                            Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                Text(
-                                                    kt("Place density & zoom threshold", "Hustota a přiblížení míst na mapě"),
-                                                    color = secondaryText,
-                                                    fontSize = KType.caption,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                )
-                                                SettingChoiceCards(
-                                                    MapPoiDensity.entries.map {
-                                                        val icon = when (it) {
-                                                            MapPoiDensity.LESS -> Icons.Filled.FilterAlt
-                                                            MapPoiDensity.BALANCED -> Icons.Filled.FilterCenterFocus
-                                                            MapPoiDensity.MORE -> Icons.Filled.SelectAll
-                                                        }
-                                                        ChoiceOption(it, it.displayName, icon)
-                                                    },
-                                                    s.mapPoiDensity,
-                                                ) { s.mapPoiDensity = it }
+                                    } else {
+                                        LayerSection(kt("Places on the map", "Místa na mapě")) {
+                                            PlacesSourceOptions(s.mapPlacesSource, placeModes) { mode ->
+                                                val showGoogle = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.GOOGLE
+                                                val showOsm = mode == MapPlacesSource.BOTH || mode == MapPlacesSource.OPENSTREETMAP
+                                                LayerPreset.set(MapLayer.GOOGLE_PLACES, showGoogle, editing)
+                                                LayerPreset.set(MapLayer.OSM_PLACES, showOsm, editing)
+                                            }
+                                            if (s.mapPlacesSource != MapPlacesSource.OFF) {
+                                                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    Text(
+                                                        kt("Place density & zoom threshold", "Hustota a přiblížení míst na mapě"),
+                                                        color = secondaryText,
+                                                        fontSize = KType.caption,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                    SettingChoiceCards(
+                                                        MapPoiDensity.entries.map {
+                                                            val icon = when (it) {
+                                                                MapPoiDensity.LESS -> Icons.Filled.FilterAlt
+                                                                MapPoiDensity.BALANCED -> Icons.Filled.FilterCenterFocus
+                                                                MapPoiDensity.MORE -> Icons.Filled.SelectAll
+                                                            }
+                                                            ChoiceOption(it, it.displayName, icon)
+                                                        },
+                                                        s.mapPoiDensity,
+                                                    ) { s.mapPoiDensity = it }
+                                                }
                                             }
                                         }
                                     }
@@ -619,50 +737,131 @@ fun LayersSheet(
                             }
                             else -> {
                                 item("traffic") {
-                                    LayerGrid(kt("Traffic and cameras", "Doprava a kamery"), traffic, editing) {
-                                        if (liveCount != null && s.wazeOn && (s.wazeOnMap || s.wazeHeatmap)) {
-                                            Text(kt("Waze reports · $liveCount", "Hlášení Waze · $liveCount"),
-                                                color = secondaryText, fontSize = KType.caption)
+                                    if (expressive) {
+                                        M3AccordionGroup(
+                                            key = "layers:adv-traffic",
+                                            title = kt("Traffic and cameras", "Doprava a kamery"),
+                                            icon = Icons.Filled.Traffic,
+                                            colorHex = 0xDC2626,
+                                            footer = if (liveCount != null && s.wazeOn && (s.wazeOnMap || s.wazeHeatmap)) {
+                                                kt("Waze reports · $liveCount", "Hlášení Waze · $liveCount")
+                                            } else null,
+                                            defaultExpanded = true,
+                                        ) {
+                                            M3LayerCardList(traffic, editing)
+                                        }
+                                    } else {
+                                        LayerGrid(kt("Traffic and cameras", "Doprava a kamery"), traffic, editing) {
+                                            if (liveCount != null && s.wazeOn && (s.wazeOnMap || s.wazeHeatmap)) {
+                                                Text(kt("Waze reports · $liveCount", "Hlášení Waze · $liveCount"),
+                                                    color = secondaryText, fontSize = KType.caption)
+                                            }
                                         }
                                     }
                                 }
-                                item("paths") { LayerGrid(kt("Routes and paths", "Trasy a cesty"), paths, editing) }
-                                item("weather") {
-                                    LayerSection(kt("Weather", "Počasí"), (if (s.rainRadar) 1 else 0) + (if (s.routeWeather) 1 else 0), 2) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                            LayerToggle(Modifier.weight(1f), Icons.Filled.WaterDrop, kt("Rain radar", "Srážkový radar"),
-                                                s.rainRadar, true) { LayerPreset.set(MapLayer.RADAR, it, editing) }
-                                            LayerToggle(Modifier.weight(1f), Icons.Filled.Cloud, stringResource(R.string.route_weather),
-                                                s.routeWeather, true) { s.routeWeather = it }
+                                item("paths") {
+                                    if (expressive) {
+                                        M3AccordionGroup(
+                                            key = "layers:adv-paths",
+                                            title = kt("Routes and paths", "Trasy a cesty"),
+                                            icon = Icons.Filled.Hiking,
+                                            colorHex = 0x16A34A,
+                                            defaultExpanded = true,
+                                        ) {
+                                            M3LayerCardList(paths, editing)
                                         }
-                                        AnimatedVisibility(
-                                            visible = s.rainRadar,
-                                            enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                            exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
-                                        ) { RadarControls(showToggle = false) }
+                                    } else {
+                                        LayerGrid(kt("Routes and paths", "Trasy a cesty"), paths, editing)
+                                    }
+                                }
+                                item("weather") {
+                                    if (expressive) {
+                                        M3AccordionGroup(
+                                            key = "layers:adv-weather",
+                                            title = kt("Weather", "Počasí"),
+                                            icon = Icons.Filled.WaterDrop,
+                                            colorHex = 0x0284C7,
+                                            defaultExpanded = true,
+                                        ) {
+                                            M3LayerSwitchRow(
+                                                icon = Icons.Filled.WaterDrop,
+                                                colorHex = 0x0284C7,
+                                                title = kt("Rain radar", "Srážkový radar"),
+                                                checked = s.rainRadar,
+                                                onCheckedChange = { LayerPreset.set(MapLayer.RADAR, it, editing) },
+                                            )
+                                            HorizontalDivider(Modifier.padding(start = 64.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
+                                            M3LayerSwitchRow(
+                                                icon = Icons.Filled.Cloud,
+                                                colorHex = 0x6366F1,
+                                                title = stringResource(R.string.route_weather),
+                                                checked = s.routeWeather,
+                                                onCheckedChange = { s.routeWeather = it },
+                                            )
+                                            AnimatedVisibility(
+                                                visible = s.rainRadar,
+                                                enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                                                exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+                                            ) {
+                                                Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                                    RadarControls(showToggle = false)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        LayerSection(kt("Weather", "Počasí"), (if (s.rainRadar) 1 else 0) + (if (s.routeWeather) 1 else 0), 2) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                                LayerToggle(Modifier.weight(1f), Icons.Filled.WaterDrop, kt("Rain radar", "Srážkový radar"),
+                                                    s.rainRadar, true) { LayerPreset.set(MapLayer.RADAR, it, editing) }
+                                                LayerToggle(Modifier.weight(1f), Icons.Filled.Cloud, stringResource(R.string.route_weather),
+                                                    s.routeWeather, true) { s.routeWeather = it }
+                                            }
+                                            AnimatedVisibility(
+                                                visible = s.rainRadar,
+                                                enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                                                exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+                                            ) { RadarControls(showToggle = false) }
+                                        }
                                     }
                                 }
                                 item("interface") {
-                                    val arrowRotation by animateFloatAsState(if (s.layersAppearanceExpanded) 180f else 0f,
-                                        tween(200, easing = FastOutSlowInEasing), label = "appearanceChevron")
-                                    Column(Modifier.fillMaxWidth().glossCard(RoundedCornerShape(20.dp))) {
-                                        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
-                                            .tap { s.layersAppearanceExpanded = !s.layersAppearanceExpanded }.padding(horizontal = 14.dp),
-                                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                            Icon(Icons.Filled.Palette, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
-                                            Text(kt("App appearance", "Vzhled rozhraní"), Modifier.weight(1f), color = primaryText, fontWeight = FontWeight.Bold)
-                                            Icon(Icons.Filled.ExpandMore, null, tint = secondaryText, modifier = Modifier.rotate(arrowRotation))
-                                        }
-                                        AnimatedVisibility(
-                                            visible = s.layersAppearanceExpanded,
-                                            enter = expandVertically(tween(210, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                            exit = shrinkVertically(tween(170, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+                                    if (expressive) {
+                                        M3AccordionGroup(
+                                            key = "layers:adv-appearance",
+                                            title = kt("App appearance", "Vzhled rozhraní"),
+                                            icon = Icons.Filled.Palette,
+                                            colorHex = 0xEC4899,
+                                            defaultExpanded = s.layersAppearanceExpanded,
                                         ) {
                                             Column {
-                                                Box(Modifier.padding(horizontal = 8.dp)) {
+                                                Box(Modifier.padding(12.dp)) {
                                                     AppearanceOptions(s.theme, ThemeMode.entries, kt("System", "Systém")) { s.theme = it }
                                                 }
                                                 MapInterfaceColors()
+                                            }
+                                        }
+                                    } else {
+                                        val arrowRotation by animateFloatAsState(if (s.layersAppearanceExpanded) 180f else 0f,
+                                            tween(200, easing = FastOutSlowInEasing), label = "appearanceChevron")
+                                        Column(Modifier.fillMaxWidth().glossCard(RoundedCornerShape(20.dp))) {
+                                            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                                                .tap { s.layersAppearanceExpanded = !s.layersAppearanceExpanded }.padding(horizontal = 14.dp),
+                                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                                Icon(Icons.Filled.Palette, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                                                Text(kt("App appearance", "Vzhled rozhraní"), Modifier.weight(1f), color = primaryText, fontWeight = FontWeight.Bold)
+                                                Icon(Icons.Filled.ExpandMore, null, tint = secondaryText, modifier = Modifier.rotate(arrowRotation))
+                                            }
+                                            AnimatedVisibility(
+                                                visible = s.layersAppearanceExpanded,
+                                                enter = expandVertically(tween(210, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                                                exit = shrinkVertically(tween(170, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+                                            ) {
+                                                Column {
+                                                    Box(Modifier.padding(horizontal = 8.dp)) {
+                                                        AppearanceOptions(s.theme, ThemeMode.entries, kt("System", "Systém")) { s.theme = it }
+                                                    }
+                                                    MapInterfaceColors()
+                                                }
                                             }
                                         }
                                     }
@@ -672,6 +871,85 @@ fun LayersSheet(
                     }
                 })
         }
+    }
+    }
+}
+
+private fun layerColorHex(layer: MapLayer): Long = when (layer) {
+    MapLayer.TRAFFIC, MapLayer.SPEED_CAMERAS -> 0xDC2626
+    MapLayer.TRANSIT -> 0x7C3AED
+    MapLayer.POLICE_HEAT, MapLayer.PLATE_CAMERAS, MapLayer.SURVEILLANCE, MapLayer.LIVE_CAMERAS -> 0x2563EB
+    MapLayer.BUILDINGS, MapLayer.TERRAIN_3D -> 0x0F766E
+    MapLayer.RADAR -> 0x0284C7
+    MapLayer.REPORTS -> 0xD97706
+    MapLayer.STREET_VIEW -> 0x0EA5E9
+    MapLayer.HIKING, MapLayer.FOOTPATHS, MapLayer.HILLSHADE, MapLayer.TREES -> 0x16A34A
+    MapLayer.CYCLING, MapLayer.CYCLEWAYS -> 0x059669
+    MapLayer.HORIZON_PEAKS -> 0x6366F1
+    MapLayer.LAMPS -> 0xEAB308
+    else -> 0x2563EB
+}
+
+@Composable
+private fun M3LayerSwitchRow(
+    icon: ImageVector,
+    colorHex: Long,
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    available: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(checked, enabled = available, role = Role.Switch) {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                onCheckedChange(it)
+            }
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        M3IconBadge(icon, colorHex, size = 38.dp, iconSize = 19.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (available) primaryText else secondaryText.copy(alpha = 0.55f),
+                maxLines = 1,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, fontSize = 12.sp, color = secondaryText, maxLines = 1)
+            }
+        }
+        M3ExpressiveSwitch(
+            checked = checked && available,
+            enabled = available,
+            onCheckedChange = onCheckedChange,
+        )
+    }
+}
+
+@Composable
+private fun M3LayerCardList(layers: List<LayerCard>, editing: LayerPreset?) {
+    layers.forEachIndexed { idx, entry ->
+        if (idx > 0) {
+            HorizontalDivider(
+                Modifier.padding(start = 64.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+            )
+        }
+        M3LayerSwitchRow(
+            icon = entry.icon,
+            colorHex = layerColorHex(entry.layer),
+            title = entry.title,
+            checked = entry.active,
+            available = entry.available,
+            onCheckedChange = { entry.change(it, editing) },
+        )
     }
 }
 
@@ -811,6 +1089,18 @@ private fun GlossLayerSwitchRow(
     available: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    if (isM3Expressive()) {
+        M3LayerSwitchRow(
+            icon = icon,
+            colorHex = layerColorHex(layer),
+            title = title,
+            subtitle = subtitle,
+            checked = checked,
+            available = available,
+            onCheckedChange = onCheckedChange,
+        )
+        return
+    }
     val dark = LocalDark.current
     Row(
         Modifier

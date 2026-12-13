@@ -1562,11 +1562,22 @@ class AppModel {
         detent = SheetDetent.HALF
         if (m != null && camera != null) {
             browseFollowing = false
-            MapCam.animate(m, CameraPosition.Builder(camera).target(p.location.ml()).zoom(zoom)
+            val targetCam = CameraPosition.Builder(camera).target(p.location.ml()).zoom(zoom)
                 .tilt(if (tiltPlace) 42.0 else browsePitch)
-                .bearing(if (browseLook == MapLook.NORTH) 0.0 else camera.bearing).build(),
-                padding = intArrayOf(0, 120, 0, (mapHeightDp * 0.49f).toInt()),
-                ms = animationMillis, native = nativeCamera)
+                .bearing(if (browseLook == MapLook.NORTH) 0.0 else camera.bearing).build()
+            val pad = intArrayOf(0, 120, 0, (mapHeightDp * 0.49f).toInt())
+            val mapboxActive = settings.standardMap && settings.activeMapboxToken != null
+            if (!mapboxActive && animationMillis > 0) {
+                // Give Compose 2 frames to launch the card opening animation cleanly before easing MapLibre camera.
+                scope.launch {
+                    delay(32L)
+                    if (selected?.id == p.id && !glide.mapTouched) {
+                        MapCam.animate(m, targetCam, padding = pad, ms = animationMillis, native = nativeCamera)
+                    }
+                }
+            } else {
+                MapCam.animate(m, targetCam, padding = pad, ms = animationMillis, native = nativeCamera)
+            }
         }
         if (m != null && camera != null) scope.launch {
             delay(animationMillis.toLong())

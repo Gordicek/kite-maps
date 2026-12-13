@@ -77,7 +77,8 @@ class SettingsSearchTests {
         assertTrue(RoadStripStyle.VELA in RoadStripStyle.entries)
         assertTrue(PlaceCardStyle.HORIZON in PlaceCardStyle.entries)
         assertTrue(PlaceCardStyle.EDITORIAL in PlaceCardStyle.entries)
-        assertEquals(7, DirectionsCardStyle.entries.size)
+        assertEquals(8, DirectionsCardStyle.entries.size)
+        assertTrue(DirectionsCardStyle.MATERIAL3 in DirectionsCardStyle.entries)
         for (name in listOf("INK", "AIR")) {
             assertEquals(name, PlaceCardStyle.valueOf(name).name)
             assertEquals(name, PlaceActionBarStyle.valueOf(name).name)

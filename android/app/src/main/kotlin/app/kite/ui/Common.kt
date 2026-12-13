@@ -594,25 +594,43 @@ fun CompassButton(heading: () -> Double, enabled: Boolean, size: Dp = 44.dp, onC
 /** Home or Work: one tap for directions, or to set it. */
 @Composable
 fun PlaceTile(model: AppModel, icon: ImageVector, color: Color, title: String, place: Place?, modifier: Modifier = Modifier,
-              unset: () -> Unit, go: () -> Unit = {}, rename: (() -> Unit)? = null, remove: (() -> Unit)? = null, pin: (() -> Unit)? = null) {
+              unset: () -> Unit, go: () -> Unit = {}, rename: (() -> Unit)? = null, remove: (() -> Unit)? = null, pin: (() -> Unit)? = null,
+              colorHex: Long = 0x2563EB) {
     val dark = LocalDark.current
+    val expressive = isM3Expressive()
+    val amoled = dark && interfaceSurface == Color.Black
+    val haptic = LocalHapticFeedback.current
     var menu by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(if (expressive) 24.dp else 22.dp)
     Box(modifier) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 74.dp).glass(RoundedCornerShape(22.dp))
-                .combinedClickable(onClick = { if (place != null) { go(); model.openDirections(place) } else unset() },
-                    onLongClick = { if (place != null) menu = true })
+            Modifier.fillMaxWidth().heightIn(min = if (expressive) 68.dp else 74.dp)
+                .then(
+                    if (expressive) {
+                        Modifier.clip(shape)
+                            .background(if (amoled) Color.Black else interfaceSurface)
+                            .border(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f), shape)
+                    } else Modifier.glass(shape)
+                )
+                .combinedClickable(onClick = {
+                    if (expressive) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (place != null) { go(); model.openDirections(place) } else unset()
+                }, onLongClick = { if (place != null) menu = true })
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(Modifier.size(46.dp).clip(CircleShape).background(if (place == null) Color.Gray else color), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+            if (expressive) {
+                M3IconBadge(icon, colorHex, size = 38.dp, iconSize = 19.dp)
+            } else {
+                Box(Modifier.size(46.dp).clip(CircleShape).background(if (place == null) Color.Gray else color), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                }
             }
             Column(Modifier.weight(1f)) {
-                Text(localizeLabel(title), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1)
+                Text(localizeLabel(title), fontSize = if (expressive) 16.sp else 19.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val d = place?.let { p -> model.userLatLng?.distanceTo(p.location) }
-                Text(d?.let { Fmt.distance(it) } ?: if (place == null) "Tap to set" else place.address ?: "Tap to go",
-                    fontSize = 15.sp, fontWeight = FontWeight.Medium, color = secondaryText, maxLines = 1)
+                Text(d?.let { Fmt.distance(it) } ?: if (place == null) kt("Tap to set", "Klepnutím nastav") else place.address ?: kt("Tap to go", "Klepnutím jeď"),
+                    fontSize = if (expressive) 13.sp else 15.sp, fontWeight = FontWeight.Medium, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         DropdownMenu(menu, { menu = false }) {
@@ -632,9 +650,9 @@ fun Shortcuts(model: AppModel, done: () -> Unit) {
     Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PlaceTile(model, Icons.Filled.Home, Vela.routeBlue, "Home", AppSettings.home, Modifier.weight(1f),
-                unset = { done(); model.picking = PickKind.HOME }, go = done)
+                unset = { done(); model.picking = PickKind.HOME }, go = done, colorHex = 0x2563EB)
             PlaceTile(model, Icons.Filled.Work, Color(0xFF8B5CF6), "Work", AppSettings.work, Modifier.weight(1f),
-                unset = { done(); model.picking = PickKind.WORK }, go = done)
+                unset = { done(); model.picking = PickKind.WORK }, go = done, colorHex = 0x8B5CF6)
         }
         CustomShortcuts(model, done, canAdd = false)
     }
@@ -694,12 +712,29 @@ internal fun ShortcutNameDialog(model: AppModel, place: Place) {
 /** A simple row with an icon and text, for lists in panels. */
 @Composable
 fun IconRow(icon: ImageVector, text: String, sub: String? = null, trailing: String? = null, height: Dp = 52.dp,
-            onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = height).combinedClickable(onClick = onClick, onLongClick = onLongClick)
-        .padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Icon(icon, null, tint = secondaryText, modifier = Modifier.size(22.dp))
+            onLongClick: (() -> Unit)? = null, iconColorHex: Long? = null, onClick: () -> Unit) {
+    val expressive = isM3Expressive()
+    val haptic = LocalHapticFeedback.current
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = if (expressive) 58.dp else height)
+            .combinedClickable(
+                onClick = {
+                    if (expressive) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = if (expressive) 14.dp else 18.dp, vertical = if (expressive) 8.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (expressive) 13.dp else 16.dp),
+    ) {
+        if (expressive) {
+            M3IconBadge(icon, iconColorHex ?: 0x2563EB, size = 38.dp, iconSize = 19.dp)
+        } else {
+            Icon(icon, null, tint = secondaryText, modifier = Modifier.size(22.dp))
+        }
         Column(Modifier.weight(1f)) {
-            Text(localizeLabel(text), color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(localizeLabel(text), fontWeight = if (expressive) FontWeight.SemiBold else FontWeight.Normal, color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (sub != null) Text(sub, fontSize = KType.caption, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) Text(trailing, fontSize = KType.caption, color = secondaryText)

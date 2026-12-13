@@ -37,8 +37,20 @@ object MapCam {
             CameraPosition.Builder(pos).padding(padding[0] * d.toDouble(), padding[1] * d.toDouble(), padding[2] * d.toDouble(), padding[3] * d.toDouble()).build()
         } else if (keepPadding) pos else CameraPosition.Builder(pos).padding(0.0, 0.0, 0.0, 0.0).build()
         if (native?.invoke(p, ms) == true) return
-        if (ms <= 0) m.moveCamera(CameraUpdateFactory.newCameraPosition(p))
-        else m.animateCamera(CameraUpdateFactory.newCameraPosition(p), ms)
+        if (ms <= 0) {
+            m.moveCamera(CameraUpdateFactory.newCameraPosition(p))
+            return
+        }
+        val from = m.cameraPosition.target?.kite()
+        val to = p.target?.kite()
+        val distMeters = if (from != null && to != null) from.distanceTo(to) else Double.MAX_VALUE
+        // Use easeCamera for sheet/padding nudges and local hops so MapLibre doesn't run a hyperbolic
+        // flyTo zoom-out/zoom-in curve that thrashes vector tiles while a Compose card is sliding open.
+        if (padding != null || keepPadding || distMeters < 2_500.0) {
+            m.easeCamera(CameraUpdateFactory.newCameraPosition(p), ms)
+        } else {
+            m.animateCamera(CameraUpdateFactory.newCameraPosition(p), ms)
+        }
     }
 
     internal data class FitTarget(val center: LatLng, val zoom: Double)
