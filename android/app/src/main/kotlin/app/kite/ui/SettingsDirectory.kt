@@ -616,21 +616,10 @@ private fun M3SettingsHub(
     simple: Boolean,
     visit: (SettingsScreen, String?) -> Unit,
 ) {
-    val s = AppSettings
     Column(
         Modifier.fillMaxWidth().padding(top = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        M3SegmentedPill(
-            options = listOf(true, false),
-            selected = simple,
-            label = { isSimple -> if (isSimple) kt("Simple", "Jednoduché") else kt("Advanced", "Pokročilé") },
-            onSelect = {
-                s.simpleMode = it
-                KiteDebugRecorder.record("M3", "settings_mode_switch", if (it) "simple" else "advanced")
-            },
-        )
-
         val main = if (simple) simpleMenu else listOf(
             SettingsScreen.APPEARANCE, SettingsScreen.MAP, SettingsScreen.NAVIGATION,
             SettingsScreen.TRANSIT, SettingsScreen.TRAFFIC, SettingsScreen.OFFLINE, SettingsScreen.LANGUAGE,

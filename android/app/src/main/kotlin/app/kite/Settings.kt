@@ -31,6 +31,10 @@ enum class MarkerTheme(val label: String, val resource: Int? = null, val assetPa
 
 enum class AppFont(val label: String, val labelCs: String, val sample: String) {
     ROUNDED("Nunito Rounded", "Nunito Rounded", "Praha · 12:45 · 2,4 km"),
+    MODERN("Modern Medium", "Moderní Medium", "Praha · 12:45 · 2,4 km"),
+    AIR("Air Light", "Vzdušné Light", "Praha · 12:45 · 2,4 km"),
+    ROUNDED_BOLD("Nunito Bold", "Nunito Výrazné", "Praha · 12:45 · 2,4 km"),
+    CONDENSED_BOLD("Cockpit Bold", "Kokpit Výrazné", "Praha · 12:45 · 2,4 km"),
     SYSTEM("System Sans", "Systémové písmo", "Praha · 12:45 · 2,4 km"),
     CLEAN("Clean Grotesk", "Čisté bezpatkové", "Praha · 12:45 · 2,4 km"),
     COMPACT("Compact Cockpit", "Kompaktní kokpit", "Praha · 12:45 · 2,4 km"),
@@ -243,8 +247,9 @@ enum class InterfacePalette(val label: Int) {
         }
 
     companion object {
+        /** Material 3 Expressive is first & default; Classic Kite sits below it. */
         val available: List<InterfacePalette>
-            get() = entries
+            get() = listOf(EXPRESSIVE, KITE)
 
         fun fromPreference(value: String?): InterfacePalette = when (value) {
             KITE.name -> KITE

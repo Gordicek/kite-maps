@@ -1846,6 +1846,76 @@ fun modeIcon(m: TravelMode): ImageVector = when (m) {
 
 @Composable
 fun ModeTabs(model: AppModel, state: DirectionsState) {
+    if (isM3Expressive()) {
+        val dark = LocalDark.current
+        val amoled = dark && interfaceSurface == Color.Black
+        val reduced = AppSettings.reducedMotion
+        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+        val modes = listOf(
+            Triple(modeIcon(TravelMode.DRIVE), !state.transit && state.mode == TravelMode.DRIVE,
+                (TravelMode.DRIVE in state.loading) to state.routes[TravelMode.DRIVE]?.firstOrNull()?.let { Fmt.shortDuration(it.durationSeconds) }) to { model.setMode(TravelMode.DRIVE) },
+            Triple(modeIcon(TravelMode.BIKE), !state.transit && state.mode == TravelMode.BIKE,
+                (TravelMode.BIKE in state.loading) to state.routes[TravelMode.BIKE]?.firstOrNull()?.let { Fmt.shortDuration(it.durationSeconds) }) to { model.setMode(TravelMode.BIKE) },
+            Triple(modeIcon(TravelMode.WALK), !state.transit && state.mode == TravelMode.WALK,
+                (TravelMode.WALK in state.loading) to state.routes[TravelMode.WALK]?.firstOrNull()?.let { Fmt.shortDuration(it.durationSeconds) }) to { model.setMode(TravelMode.WALK) },
+            Triple(Icons.Filled.Tram, state.transit,
+                (state.transit && state.trips == null && !state.waitingForLocation && !state.missingOrigin) to
+                    (state.pickedTrip ?: state.trips?.firstOrNull())?.let { Fmt.shortDuration(it.durationSeconds) }) to { model.showTransit() },
+        )
+        Surface(
+            shape = CircleShape,
+            color = if (amoled) Color.Black else interfaceSheet,
+            border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                modes.forEach { (spec, onClick) ->
+                    val (icon, on, statePair) = spec
+                    val (loading, time) = statePair
+                    val pillBg by androidx.compose.animation.animateColorAsState(
+                        if (on) interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f) else Color.Transparent,
+                        if (reduced) androidx.compose.animation.core.snap() else tween(150),
+                        label = "m3ModeBg",
+                    )
+                    val pillBorder by androidx.compose.animation.animateColorAsState(
+                        if (on) interfaceAccent.copy(alpha = if (dark) 0.36f else 0.30f) else Color.Transparent,
+                        if (reduced) androidx.compose.animation.core.snap() else tween(150),
+                        label = "m3ModeBdr",
+                    )
+                    val fg by androidx.compose.animation.animateColorAsState(
+                        if (on) interfaceAccentText else secondaryText,
+                        if (reduced) androidx.compose.animation.core.snap() else tween(150),
+                        label = "m3ModeFg",
+                    )
+                    Surface(
+                        onClick = {
+                            if (!on) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            onClick()
+                        },
+                        shape = CircleShape,
+                        color = pillBg,
+                        border = if (on) BorderStroke(0.85.dp, pillBorder) else null,
+                        modifier = Modifier.weight(1f).height(44.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
+                            if (loading) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp, color = fg)
+                            else Text(time ?: "–", fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = fg, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     // Four equal tiles, always all in view, so the right one is easy to hit.
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TravelMode.entries.forEach { m ->
@@ -3348,15 +3418,22 @@ private fun CompactNavStopHeader(
     val isFuel = remember(search.query, search.results) {
         FuelPrices.isFuelRequest(search.query) || search.results.any { FuelPrices.isStation(it.place) }
     }
+    val expressive = isM3Expressive()
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == Color.Black
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)),
+            .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 500f)),
         shape = RoundedCornerShape(24.dp),
-        color = interfaceSheet.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.16f)),
+        color = if (expressive && amoled) Color.Black else interfaceSheet.copy(alpha = if (expressive) 0.98f else 0.96f),
+        border = BorderStroke(
+            if (expressive) 0.85.dp else 1.dp,
+            if (expressive) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f) else secondaryText.copy(alpha = 0.16f),
+        ),
         shadowElevation = 8.dp,
-        tonalElevation = 4.dp,
+        tonalElevation = if (expressive) 0.dp else 4.dp,
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (nav != null) {
@@ -3365,24 +3442,28 @@ private fun CompactNavStopHeader(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .background(interfaceAccent.copy(alpha = 0.12f))
-                        .clickable(onClick = onReturnToNav)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .background(interfaceAccent.copy(alpha = if (expressive) (if (dark) 0.15f else 0.10f) else 0.12f))
+                        .clickable {
+                            if (expressive) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            onReturnToNav()
+                        }
+                        .padding(horizontal = 12.dp, vertical = if (expressive) 10.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val (navBg, navTint) = if (expressive) m3IconColors(0x2563EB) else (interfaceAccent to interfaceOnAccent)
                     Box(
                         Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(interfaceAccent),
+                            .size(if (expressive) 38.dp else 32.dp)
+                            .clip(if (expressive) CircleShape else RoundedCornerShape(10.dp))
+                            .background(navBg),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             next?.let { maneuverIcon(it.type) } ?: Icons.Filled.Navigation,
                             null,
-                            tint = interfaceOnAccent,
-                            modifier = Modifier.size(19.dp),
+                            tint = navTint,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
@@ -3440,15 +3521,18 @@ private fun CompactNavStopHeader(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                    .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val (sIconBg, sIconTint) = if (expressive) {
+                    m3IconColors(if (search.parking) 0x2563EB else if (isFuel) 0xEA580C else 0x0F766E)
+                } else (interfaceSurface to interfaceAccentText)
                 Box(
                     Modifier
-                        .size(30.dp)
+                        .size(if (expressive) 38.dp else 30.dp)
                         .clip(CircleShape)
-                        .background(interfaceSurface),
+                        .background(sIconBg),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -3458,15 +3542,15 @@ private fun CompactNavStopHeader(
                             else -> Icons.Filled.Search
                         },
                         null,
-                        tint = interfaceAccentText,
-                        modifier = Modifier.size(16.dp),
+                        tint = sIconTint,
+                        modifier = Modifier.size(if (expressive) 19.dp else 16.dp),
                     )
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (search.parking) kt("Parking near destination", "Parkování u cíle")
                         else search.query.replaceFirstChar { it.titlecase() },
-                        fontSize = 14.sp,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = primaryText,
                         maxLines = 1,
@@ -3475,7 +3559,7 @@ private fun CompactNavStopHeader(
                     if (!search.loading && search.visibleResults.isNotEmpty()) {
                         Text(
                             kt("${search.visibleResults.size} along route", "${search.visibleResults.size} po trase"),
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             color = secondaryText,
                             maxLines = 1,
                         )
@@ -3483,28 +3567,40 @@ private fun CompactNavStopHeader(
                 }
                 if (!search.parking) {
                     Surface(
-                        onClick = onEditSearch,
+                        onClick = {
+                            if (expressive) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            onEditSearch()
+                        },
                         shape = CircleShape,
-                        color = interfaceSurface,
+                        color = if (expressive) interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f) else interfaceSurface,
+                        border = if (expressive) BorderStroke(0.85.dp, interfaceAccent.copy(alpha = 0.34f)) else null,
                     ) {
                         Text(
                             localizeLabel("Search"),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
                             color = interfaceAccentText,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                         )
                     }
                 }
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(interfaceSurface)
-                        .tap(onClose),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.Close, kt("Close stop search", "Zavřít hledání"), tint = primaryText, modifier = Modifier.size(18.dp))
+                if (expressive) {
+                    M3TopCircleButton(
+                        icon = Icons.Filled.Close,
+                        contentDescription = kt("Close stop search", "Zavřít hledání"),
+                        onClick = onClose,
+                    )
+                } else {
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(interfaceSurface)
+                            .tap(onClose),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Close, kt("Close stop search", "Zavřít hledání"), tint = primaryText, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }

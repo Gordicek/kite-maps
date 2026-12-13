@@ -116,12 +116,14 @@ fun LayersSheet(
                         Row(Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val (hdrBg, hdrTint) = if (isM3Expressive()) m3IconColors(0x2563EB) else (interfaceAccent.copy(alpha = 0.16f) to interfaceAccentText)
                             Box(
-                                Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
-                                    .background(interfaceAccent.copy(alpha = 0.16f)),
+                                Modifier.size(if (isM3Expressive()) 38.dp else 34.dp)
+                                    .clip(if (isM3Expressive()) CircleShape else RoundedCornerShape(10.dp))
+                                    .background(hdrBg),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Filled.Layers, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Filled.Layers, null, tint = hdrTint, modifier = Modifier.size(20.dp))
                             }
                             Text(kt("Map & Layers", "Mapa a vrstvy"), Modifier.weight(1f),
                                 fontSize = KType.title3, fontWeight = FontWeight.ExtraBold, color = primaryText)
@@ -749,6 +751,8 @@ private fun GlossPresetGrid(
     editing: LayerPreset?,
     stopEditing: () -> Unit,
 ) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val expressive = isM3Expressive()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -761,6 +765,7 @@ private fun GlossPresetGrid(
                     Modifier
                         .glossCard(shape, accentBorder = isSel)
                         .tap {
+                            if (expressive) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             stopEditing()
                             LayerPreset.choose(preset)
                         }
@@ -773,7 +778,7 @@ private fun GlossPresetGrid(
                         title,
                         fontSize = 13.sp,
                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSel) primaryText else secondaryText,
+                        color = if (isSel) interfaceAccentText else secondaryText,
                         maxLines = 1,
                     )
                 }

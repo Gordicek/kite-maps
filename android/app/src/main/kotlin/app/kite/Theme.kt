@@ -182,14 +182,43 @@ val Rounded: FontFamily = FontFamily(
     }
 )
 
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private val RoundedBold: FontFamily = FontFamily(
+    listOf(400 to 550, 500 to 650, 600 to 750, 700 to 850, 800 to 900, 900 to 900).map { (w, varW) ->
+        Font(R.font.nunito, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(varW)))
+    }
+)
+
+private val ModernMediumSans: FontFamily by lazy {
+    runCatching {
+        android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)?.let(::FontFamily)
+    }.getOrNull() ?: FontFamily.SansSerif
+}
+
+private val AirLightSans: FontFamily by lazy {
+    runCatching {
+        android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)?.let(::FontFamily)
+    }.getOrNull() ?: FontFamily.SansSerif
+}
+
 private val CompactSans: FontFamily by lazy {
     runCatching {
         android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)?.let(::FontFamily)
     }.getOrNull() ?: FontFamily.SansSerif
 }
 
+private val CompactBoldSans: FontFamily by lazy {
+    runCatching {
+        android.graphics.Typeface.create("sans-serif-condensed-medium", android.graphics.Typeface.NORMAL)?.let(::FontFamily)
+    }.getOrNull() ?: CompactSans
+}
+
 fun fontFamilyFor(font: AppFont): FontFamily = when (font) {
     AppFont.ROUNDED -> Rounded
+    AppFont.MODERN -> ModernMediumSans
+    AppFont.AIR -> AirLightSans
+    AppFont.ROUNDED_BOLD -> RoundedBold
+    AppFont.CONDENSED_BOLD -> CompactBoldSans
     AppFont.SYSTEM -> FontFamily.Default
     AppFont.CLEAN -> FontFamily.SansSerif
     AppFont.COMPACT -> CompactSans
@@ -786,18 +815,20 @@ fun Modifier.glossCard(shape: Shape, accentBorder: Boolean = false): Modifier {
     val amoled = dark && interfaceSurface == Color.Black
     return when (palette) {
         InterfacePalette.EXPRESSIVE -> {
-            val m3Fill = if (amoled) Color.Black
-            else if (accentBorder) MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (dark) 0.36f else 0.48f)
-            else MaterialTheme.colorScheme.surfaceContainerHigh
+            val m3Fill = when {
+                accentBorder -> interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f)
+                amoled -> Color.Black
+                else -> interfaceSurface
+            }
             val m3Border = when {
-                accentBorder -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                accentBorder -> interfaceAccent.copy(alpha = if (dark) 0.42f else 0.36f)
                 amoled -> Color.White.copy(alpha = 0.22f)
-                else -> Color.Transparent
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
             }
             this
                 .clip(shape)
                 .background(m3Fill)
-                .then(if (m3Border != Color.Transparent) Modifier.border(1.dp, m3Border, shape) else Modifier)
+                .border(if (accentBorder) 1.1.dp else 0.85.dp, m3Border, shape)
         }
         InterfacePalette.KITE -> {
             val borderColor = when {

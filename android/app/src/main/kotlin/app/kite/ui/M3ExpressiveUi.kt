@@ -147,17 +147,25 @@ internal fun M3TopCircleButton(
         animationSpec = if (reduced) snap() else spring(dampingRatio = 0.72f, stiffness = 700f),
         label = "m3TopBtnScale",
     )
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == Color.Black
+    val activeFill = interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f)
     val bg by animateColorAsState(
-        targetValue = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        targetValue = if (active) activeFill else if (amoled) Color.Black else interfaceSheet,
         animationSpec = if (reduced) snap() else tween(140),
         label = "m3TopBtnBg",
     )
     val fg by animateColorAsState(
-        targetValue = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        targetValue = if (active) interfaceAccentText else primaryText,
         animationSpec = if (reduced) snap() else tween(140),
         label = "m3TopBtnFg",
     )
-    val border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (LocalDark.current) 0.45f else 0.55f)
+    val border by animateColorAsState(
+        targetValue = if (active) interfaceAccent.copy(alpha = 0.34f)
+        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f),
+        animationSpec = if (reduced) snap() else tween(140),
+        label = "m3TopBtnBorder",
+    )
     Box(
         modifier = Modifier
             .size(40.dp)
@@ -191,11 +199,14 @@ internal fun <T> M3SegmentedPill(
     val haptic = LocalHapticFeedback.current
     val activeIdx = options.indexOf(selected).coerceAtLeast(0)
     val dark = LocalDark.current
-    val trackColor = if (dark && interfaceSurface == Color.Black) Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerHigh
-    val indicatorColor = MaterialTheme.colorScheme.secondaryContainer
-    val activeInk = MaterialTheme.colorScheme.onSecondaryContainer
-    val inactiveInk = MaterialTheme.colorScheme.onSurfaceVariant
-    val border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.40f else 0.55f)
+    val amoled = dark && interfaceSurface == Color.Black
+    // Unified dock-pill palette: identical in both Dark & Light mode to the Home/Saved/Settings pill.
+    val trackColor = if (amoled) Color.Black else interfaceSheet
+    val indicatorColor = interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f)
+    val indicatorBorder = interfaceAccent.copy(alpha = if (dark) 0.34f else 0.28f)
+    val activeInk = interfaceAccentText
+    val inactiveInk = secondaryText
+    val border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
 
     BoxWithConstraints(
         modifier = modifier
@@ -203,13 +214,13 @@ internal fun <T> M3SegmentedPill(
             .height(46.dp)
             .clip(CircleShape)
             .background(trackColor)
-            .border(0.9.dp, border, CircleShape)
+            .border(0.85.dp, border, CircleShape)
             .padding(4.dp),
     ) {
         val slotW = maxWidth / options.size
         val offsetX by animateDpAsState(
             targetValue = slotW * activeIdx,
-            animationSpec = if (reduced) snap() else spring(dampingRatio = 0.80f, stiffness = 540f),
+            animationSpec = if (reduced) snap() else spring(dampingRatio = 0.78f, stiffness = 540f),
             label = "m3SegIndicator",
         )
         Box(
@@ -218,7 +229,8 @@ internal fun <T> M3SegmentedPill(
                 .width(slotW)
                 .fillMaxHeight()
                 .clip(CircleShape)
-                .background(indicatorColor),
+                .background(indicatorColor)
+                .border(0.8.dp, indicatorBorder, CircleShape),
         )
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             options.forEach { opt ->

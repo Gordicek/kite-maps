@@ -1137,17 +1137,21 @@ private fun SearchBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
             if (editing || model.results.isNotEmpty() || model.selected != null) {
                 Box(
                     Modifier.size(42.dp).clip(CircleShape)
-                        .background(if (expressive) MaterialTheme.colorScheme.secondaryContainer else interfaceGround.copy(alpha = 0.65f))
-                        .tap(onBack),
+                        .background(if (expressive) interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f) else interfaceGround.copy(alpha = 0.65f))
+                        .tap {
+                            if (expressive) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            onBack()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         localizeLabel("Back"),
-                        tint = if (expressive) MaterialTheme.colorScheme.onSecondaryContainer else primaryText,
+                        tint = if (expressive) interfaceAccentText else primaryText,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -1156,14 +1160,17 @@ private fun SearchBar(
                     Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(if (expressive) MaterialTheme.colorScheme.secondaryContainer else interfaceAccent.copy(alpha = 0.14f))
-                        .tap(onOpen),
+                        .background(if (expressive) interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f) else interfaceAccent.copy(alpha = 0.14f))
+                        .tap {
+                            if (expressive) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            onOpen()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Filled.Search,
                         voicePrompt,
-                        tint = if (expressive) MaterialTheme.colorScheme.onSecondaryContainer else interfaceAccentText,
+                        tint = interfaceAccentText,
                         modifier = Modifier.size(21.dp),
                     )
                 }

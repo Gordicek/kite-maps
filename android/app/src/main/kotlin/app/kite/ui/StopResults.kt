@@ -72,20 +72,59 @@ internal fun StopResultsPanel(
         floatingAbove = floatingAbove,
         onDismiss = close, dismissOnDragFromExpanded = false,
         header = {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            val expressive = isM3Expressive()
+            val dark = LocalDark.current
+            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 2.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (expressive) {
+                    val (hdrBg, hdrTint) = m3IconColors(if (search.parking) 0x2563EB else if (isFuelSearch) 0xEA580C else 0x0F766E)
+                    Box(Modifier.size(38.dp).background(hdrBg, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (search.parking) Icons.Filled.LocalParking else if (isFuelSearch) Icons.Filled.LocalGasStation else Icons.Filled.Route,
+                            null,
+                            tint = hdrTint,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(if (search.parking) "Parking nearby" else "Stops along the route",
+                    Text(if (search.parking) kt("Parking nearby", "Parkování poblíž") else kt("Stops along the route", "Zastávky po trase"),
                         fontSize = KType.headline, fontWeight = FontWeight.ExtraBold, color = primaryText,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val count = numbered.size
                     val limit = search.maxDetour?.let { " · ≤ +$it min" }.orEmpty()
                     Text(kt("$count results$limit", "Výsledků: $count$limit"), fontSize = KType.caption, color = secondaryText)
                 }
-                IconButton({ setDetent(if (detent == SheetDetent.FULL) SheetDetent.HALF else SheetDetent.FULL) }) {
-                    Icon(if (detent == SheetDetent.FULL) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess, "Resize results")
+                if (expressive) {
+                    M3TopCircleButton(
+                        icon = if (detent == SheetDetent.FULL) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                        contentDescription = "Resize results",
+                    ) { setDetent(if (detent == SheetDetent.FULL) SheetDetent.HALF else SheetDetent.FULL) }
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            overview()
+                        },
+                        shape = CircleShape,
+                        color = interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f),
+                        border = BorderStroke(0.85.dp, interfaceAccent.copy(alpha = 0.36f)),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(Icons.Filled.Map, null, tint = interfaceAccentText, modifier = Modifier.size(16.dp))
+                            Text(localizeLabel("Map"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = interfaceAccentText)
+                        }
+                    }
+                } else {
+                    IconButton({ setDetent(if (detent == SheetDetent.FULL) SheetDetent.HALF else SheetDetent.FULL) }) {
+                        Icon(if (detent == SheetDetent.FULL) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess, "Resize results")
+                    }
+                    TextButton(overview) { Text(localizeLabel("Map")) }
                 }
-                TextButton(overview) { Text(localizeLabel("Map")) }
             }
             if (detent != SheetDetent.PEEK) FlowRow(
                 Modifier.padding(start = 16.dp, end = 16.dp, top = 5.dp, bottom = 8.dp),
@@ -154,17 +193,36 @@ internal fun StopResultCard(
     }
     val ukQuote = search.fuelQuotes[place.id]
     val price = ukQuote?.labels?.firstOrNull() ?: place.fuelPrice.takeUnless { AppSettings.noGoogle }
+    val expressive = isM3Expressive()
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == androidx.compose.ui.graphics.Color.Black
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val cardShape = RoundedCornerShape(if (expressive) 24.dp else 18.dp)
+    val cardColor = when {
+        expressive && amoled -> androidx.compose.ui.graphics.Color.Black
+        expressive -> interfaceSurface
+        showOnMap == null -> interfaceSheet
+        else -> interfaceGround
+    }
+    val cardBorder = when {
+        selected -> BorderStroke(if (expressive) 1.25.dp else 1.dp, interfaceAccent.copy(alpha = if (expressive) 0.65f else 0.6f))
+        expressive -> BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f))
+        else -> null
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)),
-        shape = RoundedCornerShape(18.dp),
-        color = if (showOnMap == null) interfaceSheet else interfaceGround,
-        border = if (selected) BorderStroke(1.dp, interfaceAccentText.copy(alpha = 0.6f)) else null,
+            .animateContentSize(spring(dampingRatio = 0.82f, stiffness = if (expressive) 500f else Spring.StiffnessMediumLow)),
+        shape = cardShape,
+        color = cardColor,
+        border = cardBorder,
     ) {
         Column {
             PlaceResultSummary(
-                place, onOpen = showOnMap ?: toggle, mapNumber = number, mapSelected = selected,
+                place, onOpen = {
+                    if (expressive) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    (showOnMap ?: toggle)()
+                }, mapNumber = number, mapSelected = selected,
                 openLabel = if (showOnMap != null) "Show on map" else if (expanded) "Collapse details" else "Expand details",
                 supporting = {
                     if (distance != null || detour != null || price != null) {
@@ -177,14 +235,23 @@ internal fun StopResultCard(
                     }
                 },
             ) {
-                FilledTonalIconButton(toggle, modifier = Modifier.size(48.dp),
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = if (expanded) interfaceAccent else interfaceSurface,
-                        contentColor = if (expanded) interfaceOnAccent else interfaceAccentText,
-                    ),
-                ) {
-                    Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        if (expanded) "Collapse details for ${place.name}" else "Expand details for ${place.name}")
+                if (expressive) {
+                    M3TopCircleButton(
+                        icon = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (expanded) "Collapse details for ${place.name}" else "Expand details for ${place.name}",
+                        active = expanded,
+                        onClick = toggle,
+                    )
+                } else {
+                    FilledTonalIconButton(toggle, modifier = Modifier.size(48.dp),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = if (expanded) interfaceAccent else interfaceSurface,
+                            contentColor = if (expanded) interfaceOnAccent else interfaceAccentText,
+                        ),
+                    ) {
+                        Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            if (expanded) "Collapse details for ${place.name}" else "Expand details for ${place.name}")
+                    }
                 }
             }
             search.reasons[place.id]?.let { AssistantResultReason(it) }
@@ -216,10 +283,20 @@ internal fun NavigationPlaceCard(model: AppModel, place: Place, modifier: Modifi
 
 @Composable
 private fun StopMetric(icon: ImageVector, label: String) {
-    Row(Modifier.background(interfaceSurface, CircleShape).padding(horizontal = 7.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.size(13.dp), tint = interfaceAccentText)
-        Text(localizeLabel(label), fontSize = KType.caption2, fontWeight = FontWeight.SemiBold, color = primaryText)
+    val expressive = isM3Expressive()
+    Surface(
+        shape = CircleShape,
+        color = if (expressive) interfaceSheet else interfaceSurface,
+        border = if (expressive) BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)) else null,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, null, Modifier.size(13.dp), tint = interfaceAccentText)
+            Text(localizeLabel(label), fontSize = KType.caption2, fontWeight = FontWeight.SemiBold, color = primaryText)
+        }
     }
 }
 

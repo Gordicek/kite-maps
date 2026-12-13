@@ -67,7 +67,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -819,22 +821,63 @@ private fun RowScope.MineTile(model: AppModel, icon: ImageVector, color: Color, 
 @Composable
 private fun SavedRow(p: Place, icon: SavedGlyph, color: Color, distance: String?, edit: ((Int) -> Unit)?, show: (Place) -> Unit, go: (Place) -> Unit) {
     val dark = LocalDark.current
+    val expressive = isM3Expressive()
+    val haptic = LocalHapticFeedback.current
     var menu by remember { mutableStateOf(false) }
     Box {
-        Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(start = 14.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.weight(1f).combinedClickable(onClick = { show(p) }, onLongClick = { if (edit != null) menu = true }),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.size(40.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-                    SavedIcon(icon, 20.dp, Color.White)
+        Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 14.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+            Row(Modifier.weight(1f).combinedClickable(onClick = {
+                if (expressive) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                show(p)
+            }, onLongClick = { if (edit != null) menu = true }),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                val badgeBg = if (expressive) {
+                    when (AppSettings.settingsIconColors) {
+                        SettingsIconColors.COLORFUL -> color.copy(alpha = if (dark) 0.24f else 0.15f)
+                        SettingsIconColors.MONOCHROME -> MaterialTheme.colorScheme.surfaceContainerHighest
+                        else -> interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f)
+                    }
+                } else color
+                val badgeTint = if (expressive) {
+                    when (AppSettings.settingsIconColors) {
+                        SettingsIconColors.COLORFUL -> if (dark) Color(
+                            red = (color.red * 0.65f + 0.35f).coerceIn(0f, 1f),
+                            green = (color.green * 0.65f + 0.35f).coerceIn(0f, 1f),
+                            blue = (color.blue * 0.65f + 0.35f).coerceIn(0f, 1f),
+                            alpha = 1f,
+                        ) else color
+                        SettingsIconColors.MONOCHROME -> primaryText
+                        else -> interfaceAccentText
+                    }
+                } else Color.White
+                Box(Modifier.size(38.dp).clip(CircleShape).background(badgeBg), contentAlignment = Alignment.Center) {
+                    SavedIcon(icon, 19.dp, badgeTint)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(p.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(p.name, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     (distance ?: p.address ?: p.category)?.let { Text(it, fontSize = 13.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
-            Box(Modifier.size(48.dp).clip(CircleShape).background(interfaceAccent).tap { go(p) }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Navigation, "Go to ${p.name}", tint = interfaceOnAccent, modifier = Modifier.size(22.dp))
+            if (expressive) {
+                Box(
+                    Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f))
+                        .border(0.85.dp, interfaceAccent.copy(alpha = 0.36f), CircleShape)
+                        .tap {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            go(p)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Navigation, "Go to ${p.name}", tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                }
+            } else {
+                Box(Modifier.size(48.dp).clip(CircleShape).background(interfaceAccent).tap { go(p) }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Navigation, "Go to ${p.name}", tint = interfaceOnAccent, modifier = Modifier.size(22.dp))
+                }
             }
         }
         if (edit != null) DropdownMenu(menu, { menu = false }) {
@@ -1925,6 +1968,101 @@ private fun AppearanceSettings(
     var showPipStudio by rememberSaveable { mutableStateOf(false) }
     if (showPipStudio) PipStudio { showPipStudio = false }
     SettingsGroup(
+        header = stringResource(R.string.appearance),
+        footer = kt(
+            "Choose dark mode, UI style, typography and colors. Custom accent colors apply across the entire app.",
+            "Zvol si tmavý režim, styl rozhraní, písmo a barvy. Vlastní akcentní barva se projeví v celé aplikaci.",
+        ),
+    ) {
+        Column(Modifier.fillMaxWidth().settingsTarget(stringResource(R.string.app_theme)).padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingLabel(stringResource(R.string.app_theme), Icons.Filled.Contrast, 0x334155)
+            SettingChoiceCards(
+                options = listOf(
+                    ChoiceOption(ThemeMode.SYSTEM, kt("System", "Podle systému"), Icons.Filled.SettingsBrightness),
+                    ChoiceOption(ThemeMode.LIGHT, kt("Light", "Světlý"), Icons.Filled.LightMode),
+                    ChoiceOption(ThemeMode.DARK, kt("Dark", "Tmavý"), Icons.Filled.DarkMode),
+                    ChoiceOption(ThemeMode.BLACK, kt("Pure black", "Čistě černý"), Icons.Filled.Contrast),
+                    ChoiceOption(ThemeMode.SUN, kt("Sun", "Slunce"), Icons.Filled.WbTwilight),
+                ),
+                selected = s.theme,
+                onSelect = { s.theme = it },
+            )
+        }
+        RowDivider()
+        ToggleRow("AMOLED black", Icons.Filled.DarkMode, 0x26313A, s.amoledDark,
+            detail = kt("Pure black surfaces in dark mode.", "Čistě černé plochy v tmavém režimu.")) { s.amoledDark = it }
+        RowDivider()
+        AppFontPicker()
+        RowDivider()
+        MapInterfaceColors()
+        ResetSettingsButton(kt("Reset appearance", "Obnovit výchozí vzhled")) { s.resetAppearance() }
+    }
+    SettingsGroup(
+        header = kt("Settings", "Nastavení"),
+        footer = kt(
+            "Customize how Settings looks and behaves, including Simple vs Advanced mode.",
+            "Uprav si vzhled a chování obrazovky Nastavení včetně jednoduchého a pokročilého režimu.",
+        ),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingLabel(kt("Settings mode", "Režim nastavení"), Icons.Filled.Tune, 0x2563EB)
+            Segmented(
+                options = listOf(true, false),
+                value = s.simpleMode,
+                label = { isSimple -> if (isSimple) kt("Simple", "Jednoduché") else kt("Advanced", "Pokročilé") },
+            ) {
+                s.simpleMode = it
+                KiteDebugRecorder.record("M3", "settings_mode_switch", if (it) "simple" else "advanced")
+            }
+        }
+        RowDivider()
+        PickRow("Settings icon colors", Icons.Filled.ColorLens, 0x6D4EB0, s.settingsIconColors,
+            SettingsIconColors.entries, { it.label }) { s.settingsIconColors = it }
+        if (isM3Expressive()) {
+            RowDivider()
+            ToggleRow(kt("Expand settings groups", "Rozbalovat skupiny nastavení"),
+                Icons.Filled.UnfoldMore, 0x2563EB, s.expandSettingsGroups,
+                detail = kt("Remember individual groups when going back.", "Při návratu zůstanou otevřené jen skupiny, které sis vybral.")) {
+                s.expandSettingsGroups = it
+            }
+        }
+        RowDivider()
+        ToggleRow(
+            kt("Reduced motion", "Omezit animace"),
+            Icons.Filled.Animation,
+            0x6366F1,
+            s.reducedMotion,
+            detail = kt("Uses simpler, faster transitions across screens.", "Použije jednodušší a rychlejší přechody obrazovek."),
+        ) { s.reducedMotion = it }
+        RowDivider()
+        ToggleRow(
+            kt("Show Planning tab", "Zobrazit záložku Plánování"),
+            Icons.Filled.Route,
+            0x16A34A,
+            s.showPlanningTab,
+            detail = kt("Shows Planning in the bottom navigation bar.", "Zobrazí záložku Plánování ve spodní liště."),
+        ) { s.showPlanningTab = it }
+        RowDivider()
+        PickRow(
+            kt("Map button icon colors", "Barvy ikon na mapě"),
+            Icons.Filled.Tune,
+            0x2563EB,
+            s.mapControlIconStyle,
+            MapControlIconStyle.entries,
+            { it.label },
+        ) { s.mapControlIconStyle = it }
+        RowDivider()
+        PickRow(
+            kt("Map button icon set", "Sada ikon na mapě"),
+            Icons.Filled.AutoAwesomeMosaic,
+            0x0EA5E9,
+            s.mapControlIconPack,
+            MapControlIconPack.entries,
+            { it.label },
+        ) { s.mapControlIconPack = it }
+    }
+    SettingsGroup(
         header = kt("Design studios", "Designová studia"),
         footer = kt("All visual editors and studios unified in one place.", "Všechna designová studia a editory vzhledu na jednom místě."),
     ) {
@@ -1945,82 +2083,6 @@ private fun AppearanceSettings(
         RowDivider()
         MapSettingLink(kt("Pre-route card studio", "Studio karty před trasou"), Icons.Filled.ViewAgenda, 0x16A34A,
             detail = kt("5 styles, live preview, metrics & sections", "5 stylů, živý náhled, údaje a sekce"), open = openRouteCard)
-    }
-    SettingsGroup(
-        header = stringResource(R.string.appearance),
-        footer = kt(
-            "Choose dark mode, UI style and animations. Custom color overrides affect both buttons and panels.",
-            "Zvol si tmavý režim, styl rozhraní a omezení animací. Vlastní barvy ovlivní tlačítka i panely aplikace.",
-        ),
-    ) {
-        Column(Modifier.fillMaxWidth().settingsTarget(stringResource(R.string.app_theme)).padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingLabel(stringResource(R.string.app_theme), Icons.Filled.Contrast, 0x334155)
-            SettingChoiceCards(
-                options = listOf(
-                    ChoiceOption(ThemeMode.SYSTEM, kt("System", "Podle systému"), Icons.Filled.SettingsBrightness),
-                    ChoiceOption(ThemeMode.LIGHT, kt("Light", "Světlý"), Icons.Filled.LightMode),
-                    ChoiceOption(ThemeMode.DARK, kt("Dark", "Tmavý"), Icons.Filled.DarkMode),
-                    ChoiceOption(ThemeMode.BLACK, kt("Pure black", "Čistě černý"), Icons.Filled.Contrast),
-                    ChoiceOption(ThemeMode.SUN, kt("Sun", "Slunce"), Icons.Filled.WbTwilight),
-                ),
-                selected = s.theme,
-                onSelect = { s.theme = it },
-            )
-        }
-        RowDivider()
-        if (isM3Expressive()) {
-            ToggleRow(kt("Expand settings groups", "Rozbalovat skupiny nastavení"),
-                Icons.Filled.UnfoldMore, 0x2563EB, s.expandSettingsGroups,
-                detail = kt("Remember individual groups when going back.", "Při návratu zůstanou otevřené jen skupiny, které sis vybral.")) {
-                s.expandSettingsGroups = it
-            }
-            RowDivider()
-        }
-        ToggleRow("AMOLED black", Icons.Filled.DarkMode, 0x26313A, s.amoledDark,
-            detail = kt("Pure black surfaces in dark mode.", "Čistě černé plochy v tmavém režimu.")) { s.amoledDark = it }
-        RowDivider()
-        ToggleRow(
-            kt("Reduced motion", "Omezit animace"),
-            Icons.Filled.Animation,
-            0x6366F1,
-            s.reducedMotion,
-            detail = kt("Uses simpler, faster transitions across screens.", "Použije jednodušší a rychlejší přechody obrazovek."),
-        ) { s.reducedMotion = it }
-        RowDivider()
-        AppFontPicker()
-        RowDivider()
-        PickRow("Settings icon colors", Icons.Filled.ColorLens, 0x6D4EB0, s.settingsIconColors,
-            SettingsIconColors.entries, { it.label }) { s.settingsIconColors = it }
-        RowDivider()
-        PickRow(
-            kt("Map button icon colors", "Barvy ikon na mapě"),
-            Icons.Filled.Tune,
-            0x2563EB,
-            s.mapControlIconStyle,
-            MapControlIconStyle.entries,
-            { it.label },
-        ) { s.mapControlIconStyle = it }
-        RowDivider()
-        PickRow(
-            kt("Map button icon set", "Sada ikon na mapě"),
-            Icons.Filled.AutoAwesomeMosaic,
-            0x0EA5E9,
-            s.mapControlIconPack,
-            MapControlIconPack.entries,
-            { it.label },
-        ) { s.mapControlIconPack = it }
-        RowDivider()
-        ToggleRow(
-            kt("Show Planning tab", "Zobrazit záložku Plánování"),
-            Icons.Filled.Route,
-            0x16A34A,
-            s.showPlanningTab,
-            detail = kt("Shows Planning in the bottom navigation bar.", "Zobrazí záložku Plánování ve spodní liště."),
-        ) { s.showPlanningTab = it }
-        RowDivider()
-        MapInterfaceColors()
-        ResetSettingsButton(kt("Reset appearance", "Obnovit výchozí vzhled")) { s.resetAppearance() }
     }
     var pendingNotice by remember { mutableStateOf(LauncherAppearance.hasPending) }
     SettingsGroup(
@@ -3776,19 +3838,34 @@ internal fun <T> SettingChoiceCards(
     enabled: Boolean = true,
     onSelect: (T) -> Unit,
 ) {
+    val expressive = isM3Expressive()
+    val dark = LocalDark.current
+    val amoled = dark && interfaceSurface == Color.Black
+    val haptic = LocalHapticFeedback.current
     val rows = if (options.size <= 4) listOf(options) else options.chunked(3)
+    val cardShape = RoundedCornerShape(if (expressive) 20.dp else 14.dp)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { rowOptions ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 rowOptions.forEach { opt ->
                     val on = opt.value == selected
                     val bg by androidx.compose.animation.animateColorAsState(
-                        if (on) interfaceTonal.copy(alpha = if (enabled) 1f else 0.55f) else interfaceGround,
+                        when {
+                            expressive && on -> interfaceAccent.copy(alpha = if (enabled) (if (dark) 0.18f else 0.14f) else 0.08f)
+                            expressive -> if (amoled) Color.Black else interfaceSheet
+                            on -> interfaceTonal.copy(alpha = if (enabled) 1f else 0.55f)
+                            else -> interfaceGround
+                        },
                         tween(160),
                         label = "choiceBg",
                     )
                     val stroke by androidx.compose.animation.animateColorAsState(
-                        if (on) interfaceAccent.copy(alpha = if (enabled) 0.90f else 0.45f) else secondaryText.copy(alpha = 0.22f),
+                        when {
+                            expressive && on -> interfaceAccent.copy(alpha = if (enabled) 0.44f else 0.22f)
+                            expressive -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
+                            on -> interfaceAccent.copy(alpha = if (enabled) 0.90f else 0.45f)
+                            else -> secondaryText.copy(alpha = 0.22f)
+                        },
                         tween(160),
                         label = "choiceBorder",
                     )
@@ -3796,6 +3873,7 @@ internal fun <T> SettingChoiceCards(
                         when {
                             !enabled -> secondaryText.copy(alpha = 0.5f)
                             on -> interfaceAccentText
+                            expressive -> secondaryText
                             else -> primaryText
                         },
                         tween(160),
@@ -3803,13 +3881,18 @@ internal fun <T> SettingChoiceCards(
                     )
                     Surface(
                         color = bg,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(if (on) 1.5.dp else 1.dp, stroke),
+                        shape = cardShape,
+                        border = BorderStroke(if (on) 1.15.dp else 0.85.dp, stroke),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 66.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .let { m -> if (enabled) m.tap { onSelect(opt.value) } else m }
+                            .clip(cardShape)
+                            .let { m ->
+                                if (enabled) m.tap {
+                                    if (expressive && !on) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelect(opt.value)
+                                } else m
+                            }
                             .semantics { this.selected = on; contentDescription = opt.label },
                     ) {
                         Column(
@@ -4869,6 +4952,22 @@ private fun SimpleAppearanceSettings() {
             AppFont.entries,
             { it.displayName },
         ) { s.appFont = it }
+    }
+    SettingsGroup(header = kt("Settings", "Nastavení")) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingLabel(kt("Settings mode", "Režim nastavení"), Icons.Filled.Tune, 0x2563EB)
+            Segmented(
+                options = listOf(true, false),
+                value = s.simpleMode,
+                label = { isSimple -> if (isSimple) kt("Simple", "Jednoduché") else kt("Advanced", "Pokročilé") },
+            ) {
+                s.simpleMode = it
+                KiteDebugRecorder.record("M3", "settings_mode_switch", if (it) "simple" else "advanced")
+            }
+        }
+        RowDivider()
+        PickRow("Settings icon colors", Icons.Filled.ColorLens, 0x6D4EB0, s.settingsIconColors,
+            SettingsIconColors.entries, { it.label }) { s.settingsIconColors = it }
     }
 }
 
