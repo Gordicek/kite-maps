@@ -387,7 +387,8 @@ object AppSettings {
     var settingsIconColors by Pref("settingsIconColors", { p ->
         SettingsIconColors.entries.firstOrNull { it.name == p.getString("settingsIconColors", null) } ?: SettingsIconColors.AUTOMATIC
     }, { e, value -> e.putString("settingsIconColors", value.name) })
-    var amoledDark by bool("amoledDark", true)
+    var amoledDark by bool("amoledDark", false)
+    var fullMaterialColors by bool("fullMaterialColors", false)
     var units: UnitsMode by Pref("units", { p -> UnitsMode.entries.firstOrNull { it.name == p.getString("units", null) } ?: UnitsMode.AUTO },
         { e, v -> e.putString("units", v.name) })
     var voice by bool("voice", true)
@@ -571,7 +572,8 @@ object AppSettings {
     fun resetAppearance() {
         applyOverallAppearance(InterfacePalette.EXPRESSIVE)
         theme = ThemeMode.DARK
-        amoledDark = true
+        amoledDark = false
+        fullMaterialColors = false
         appFont = AppFont.ROUNDED
         settingsIconColors = SettingsIconColors.AUTOMATIC
         mapControlIconPack = MapControlIconPack.CLASSIC

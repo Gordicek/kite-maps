@@ -328,7 +328,12 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
     // AMOLED black: the toggle or the "Pure black" theme turns every card black too. A chosen
     // black night panel is NOT amoled: panelTones keeps nested surfaces lifted for it.
     val amoled = dark && (AppSettings.amoledDark || AppSettings.theme == ThemeMode.BLACK)
-    val panelOverride = if (amoled) Color.Black else parse(if (dark) AppSettings.mapUiNightPanel else AppSettings.mapUiDayPanel)
+    val neutralKite = activePalette == InterfacePalette.EXPRESSIVE && !AppSettings.fullMaterialColors
+    val panelOverride = when {
+        amoled -> Color.Black
+        dark -> parse(AppSettings.mapUiNightPanel) ?: Color.Black.takeIf { neutralKite }
+        else -> parse(AppSettings.mapUiDayPanel)
+    }
     val chrome = MapChrome(parse(AppSettings.mapUiAccent), panelOverride)
     val context = LocalContext.current
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current

@@ -400,7 +400,7 @@ fun SavedPage(model: AppModel) {
                     item("saved-search-shortcuts-group") {
                         Column(Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(RoundedCornerShape(18.dp)).background(interfaceSurface)) {
                             filteredShortcuts.forEachIndexed { idx, (label, place) ->
-                                if (idx > 0) HorizontalDivider(Modifier.padding(start = 74.dp), color = secondaryText.copy(alpha = 0.10f))
+                                if (idx > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = secondaryText.copy(alpha = 0.10f))
                                 val sub = listOfNotNull(label, distance(place), place.address).distinct().joinToString(" · ")
                                 SavedRow(place, SavedGlyph.BOOKMARK, interfaceAccent, sub, null, ::show, ::go)
                             }
@@ -679,7 +679,7 @@ fun SavedPage(model: AppModel) {
                         val bottom = if (i == filteredPlaces.lastIndex) 18.dp else 0.dp
                         val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
                         Column(Modifier.clip(shape).background(interfaceSurface)) {
-                            if (i > 0) HorizontalDivider(Modifier.padding(start = 74.dp), color = secondaryText.copy(alpha = 0.10f))
+                            if (i > 0) HorizontalDivider(Modifier.padding(start = 68.dp), color = secondaryText.copy(alpha = 0.10f))
                             val ownerFolder = folder ?: s.placeFolders.firstOrNull { p.id in it.members }
                             val itemColor = ownerFolder?.let { savedColor(it.colorHex) } ?: hex(0xF59E0B)
                             val glyph = SavedGlyph.find(p.savedIcon) ?: SavedGlyph.find(ownerFolder?.icon) ?: SavedGlyph.BOOKMARK
@@ -821,20 +821,20 @@ private fun SavedRow(p: Place, icon: SavedGlyph, color: Color, distance: String?
     val dark = LocalDark.current
     var menu by remember { mutableStateOf(false) }
     Box {
-        Row(Modifier.fillMaxWidth().heightIn(min = 88.dp).padding(start = 14.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(start = 14.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.weight(1f).combinedClickable(onClick = { show(p) }, onLongClick = { if (edit != null) menu = true }),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.size(48.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-                    SavedIcon(icon, 24.dp, Color.White)
+                Box(Modifier.size(40.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+                    SavedIcon(icon, 20.dp, Color.White)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(p.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    (distance ?: p.address ?: p.category)?.let { Text(it, fontSize = 16.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    Text(p.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    (distance ?: p.address ?: p.category)?.let { Text(it, fontSize = 13.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
-            Box(Modifier.size(60.dp).clip(CircleShape).background(interfaceAccent).tap { go(p) }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Navigation, "Go to ${p.name}", tint = interfaceOnAccent, modifier = Modifier.size(28.dp))
+            Box(Modifier.size(48.dp).clip(CircleShape).background(interfaceAccent).tap { go(p) }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Navigation, "Go to ${p.name}", tint = interfaceOnAccent, modifier = Modifier.size(22.dp))
             }
         }
         if (edit != null) DropdownMenu(menu, { menu = false }) {
@@ -1305,7 +1305,7 @@ fun SettingsGroup(header: String? = null, footer: String? = null, searchAnchor: 
         val shape = RoundedCornerShape(if (expressive) 24.dp else 18.dp)
         val dark = LocalDark.current
         val amoled = dark && interfaceSurface == Color.Black
-        val containerFill = if (expressive && !amoled) MaterialTheme.colorScheme.surfaceContainerLow else interfaceSurface
+        val containerFill = if (expressive && AppSettings.fullMaterialColors && !amoled) MaterialTheme.colorScheme.surfaceContainerLow else interfaceSurface
         val borderMod = if (expressive) Modifier.border(
             0.9.dp,
             if (amoled) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f),
@@ -3493,6 +3493,17 @@ private val darkPanelColors = linkedMapOf(
 )
 
 @Composable
+private fun FullMaterialColorsRow() {
+    if (!isM3Expressive()) return
+    RowDivider()
+    ToggleRow(kt("Full Material 3 colors", "Plné barvy Material 3"), Icons.Filled.Palette,
+        0x2B5B7A, AppSettings.fullMaterialColors,
+        detail = kt("Tint cards and panels with the accent color.", "Obarvit karty a panely podle akcentu.")) {
+        AppSettings.fullMaterialColors = it
+    }
+}
+
+@Composable
 internal fun MapInterfaceColors() {
     val s = AppSettings
     val dark = LocalDark.current
@@ -3584,6 +3595,7 @@ internal fun MapInterfaceColors() {
             }
         }
     }
+    FullMaterialColorsRow()
     RowDivider()
     MapUiColorRow("Control accent", s.mapUiAccent, accentColors) { s.mapUiAccent = it }
     RowDivider()
@@ -4847,6 +4859,7 @@ private fun SimpleAppearanceSettings() {
             InterfacePalette.available,
             { it.displayName },
         ) { s.setOverallAppearance(it) }
+        FullMaterialColorsRow()
         RowDivider()
         PickRow(
             kt("App font", "Písmo aplikace"),

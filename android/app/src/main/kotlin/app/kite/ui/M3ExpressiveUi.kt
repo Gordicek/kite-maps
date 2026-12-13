@@ -281,7 +281,7 @@ internal fun M3CategoryPillCard(
         label = "m3PillScale",
     )
     val amoled = dark && interfaceSurface == Color.Black
-    val container = if (amoled) Color.Black else interfaceAccent.copy(alpha = 0.075f).compositeOver(interfaceSurface)
+    val container = if (AppSettings.fullMaterialColors) interfaceAccent.copy(alpha = 0.075f).compositeOver(interfaceSurface) else interfaceSurface
     val border = if (amoled) Color.White.copy(alpha = 0.22f)
     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.36f else 0.45f)
     val (iconBg, iconTint) = m3IconColors(colorHex)
@@ -405,8 +405,8 @@ internal fun M3AccordionGroup(
     val headerBg by animateColorAsState(
         targetValue = when {
             expanded -> Color.Transparent
-            amoled -> Color.Black
-            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+            AppSettings.fullMaterialColors -> interfaceAccent.copy(alpha = 0.075f).compositeOver(interfaceSurface)
+            else -> interfaceSurface
         },
         animationSpec = if (reduced) snap() else tween(160),
         label = "m3AccordionHeaderBg",
@@ -482,7 +482,7 @@ internal fun M3AccordionGroup(
         ) {
             Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
                 val cardShape = RoundedCornerShape(24.dp)
-                val cardFill = if (amoled) Color.Black else interfaceAccent.copy(alpha = 0.05f).compositeOver(interfaceSurface)
+                val cardFill = if (AppSettings.fullMaterialColors) interfaceAccent.copy(alpha = 0.05f).compositeOver(interfaceSurface) else interfaceSurface
                 val cardBorder = if (amoled) Color.White.copy(alpha = 0.22f)
                 else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f)
                 Column(
@@ -562,7 +562,7 @@ internal fun M3ExpressiveDock(
     val amoled = dark && interfaceSurface == Color.Black
 
     val dockBg = if (amoled) Color.Black else interfaceSheet
-    val activePillBg = interfaceTonal
+    val activePillBg = interfaceAccent.copy(alpha = 0.14f)
     val activeInk = interfaceAccentText
     val inactiveInk = secondaryText
     val dockBorder = BorderStroke(0.7.dp, scheme.outlineVariant.copy(alpha = 0.48f))
@@ -593,11 +593,11 @@ internal fun M3ExpressiveDock(
             ) {
                 for ((tab, icon, title) in tabs) {
                     val on = model.tab == tab
-                    val iconScale by animateFloatAsState(if (on) 1.12f else 1f,
+                    val iconScale by animateFloatAsState(if (on) 1.08f else 1f,
                         animationSpec = if (reduced) snap() else spring(dampingRatio = 0.48f, stiffness = 510f),
                         label = "dockIconScale")
                     val itemBg by animateColorAsState(
-                        targetValue = if (on) activePillBg else Color.Transparent,
+                        targetValue = if (on) activePillBg else activePillBg.copy(alpha = 0f),
                         animationSpec = if (reduced) snap() else tween(160, easing = FastOutSlowInEasing),
                         label = "m3DockItemBg",
                     )
@@ -612,7 +612,7 @@ internal fun M3ExpressiveDock(
                             .widthIn(min = 48.dp)
                             .clip(CircleShape)
                             .background(itemBg)
-                            .animateContentSize(animationSpec = if (reduced) snap() else spring(dampingRatio = 0.76f, stiffness = 490f))
+                            .animateContentSize(animationSpec = if (reduced) snap() else spring(dampingRatio = 0.68f, stiffness = 440f))
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (tab != model.tab && model.tab == AppTab.SETTINGS) {
