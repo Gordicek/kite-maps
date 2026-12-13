@@ -738,11 +738,15 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (s.wazeOn && s.wazeOnMap) {
-                        Surface(onClick = { LayerPreset.set(MapLayer.REPORTS, false) }, shape = CircleShape,
+                        Surface(onClick = {
+                            val muted = !model.alertsMuted
+                            if (transitBarActive) model.muteTransitAlerts = muted
+                            if (svBarActive) model.muteStreetAlerts = muted
+                        }, shape = CircleShape,
                             color = interfaceSurface, shadowElevation = 3.dp) {
                             Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.NotificationsOff, null, Modifier.size(15.dp), tint = interfaceAccentText)
-                                Text(kt("Hide alerts", "Skrýt hlášení"), Modifier.padding(start = 5.dp), color = primaryText,
+                                Text(if (model.alertsMuted) kt("Show alerts", "Zobrazit hlášení") else kt("Hide alerts", "Skrýt hlášení"), Modifier.padding(start = 5.dp), color = primaryText,
                                     fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
@@ -1380,8 +1384,9 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                             Category(kt("Bench", "Lavička"), Icons.Filled.Weekend, "Bench"),
                         )
                         CategoryTileGrid(osmCategories, columns = 3, modifier = Modifier.padding(vertical = 4.dp)) { c ->
+                            val area = model.searchViewport(fromMap = true)
                             done()
-                            model.search(c.query, title = c.label)
+                            model.search(c.query, title = c.label, osmArea = area)
                         }
                     }
                     1 -> {

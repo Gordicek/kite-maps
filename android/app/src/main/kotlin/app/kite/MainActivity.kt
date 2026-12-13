@@ -79,6 +79,8 @@ import app.kite.core.TransitousClient
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -459,7 +461,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 val (center, _) = model.viewport
-                val zoom = model.visibleCamera?.invoke()?.zoom ?: 0.0
+                val zoom = model.visibleCamera?.invoke()?.zoom ?: model.map?.cameraPosition?.zoom ?: 0.0
                 val area = OutdoorData.bounds(center, if (zoom >= 13) 4_000.0 else 12_000.0)
                 val now = System.currentTimeMillis()
                 val source = s.czechTransitSource
@@ -467,9 +469,14 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                 val inCz = CzechGeography.boxIntersectsCzechia(area)
                 if (zoom >= 10.0) {
                     var vehicles: List<ObehyVehicle> = emptyList()
+                    val extra = if (source != CzechTransitSource.OBEHY) async(Dispatchers.IO) {
+                        optionalData("Transitous vehicles") { TransitousClient.mapLiveVehicles(area, zoom.toInt()) }
+                    } else null
                     if (preferObehy && inCz) {
                         val cooldown = ObehyApi.rateLimitRemainingMs(now)
                         if (cooldown > 0L) {
+                            vehicles = model.liveTransitVehicles.filter { now - it.reportedAt < 300_000 &&
+                                it.source?.startsWith("transitous-") != true }
                             // Silently respect HTTP 429 Retry-After without showing any error banners.
                             effectiveIntervalMs = maxOf(effectiveIntervalMs * 2L, cooldown.coerceAtMost(60_000L)).coerceAtMost(60_000L)
                             cleanRounds = 0
@@ -479,7 +486,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                             for (batch in due.chunked(4)) {
                                 if (ObehyApi.isRateLimited()) break
                                 coroutineScope {
-                                    batch.map { cell -> async {
+                                    batch.map { cell -> async(Dispatchers.IO) {
                                         val rows = optionalData("Obehy vehicles") { ObehyApi.liveVehicles(cell.key) }
                                         cell to rows
                                     } }.awaitAll()
@@ -503,28 +510,32 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                             }
                             val current = model.viewport.first
                             if (current.distanceTo(center) < 9_000) {
-                                vehicles = ObehyVehicleGrid.mergeVehicles(cells.flatMap { cache[it.key]?.second.orEmpty() })
+                                val cached = cells.map { cache[it.key]?.second.orEmpty() }
+                                vehicles = withContext(Dispatchers.Default) {
+                                    ObehyVehicleGrid.mergeVehicles(cached.flatten())
                                     .asSequence().filter { it.position != null && now - it.reportedAt < 5 * 60_000 }
                                     .filter { it.position?.let { at -> at.lat in area.s..area.n && at.lng in area.w..area.e } == true }
-                                    .sortedBy { it.position!!.distanceTo(current) }.take(if (zoom < 12.5) 100 else 250).toList()
+                                    .map { it to it.position!!.distanceTo(current) }.sortedBy { it.second }
+                                    .take(if (zoom < 12.5) 100 else 250).map { it.first }.toList()
+                                }
                             }
                             cache.entries.removeAll { now - it.value.first > 5 * 60_000 }
                         }
                     }
-                    if (source != CzechTransitSource.OBEHY) {
-                        val fallback = optionalData("Transitous vehicles") {
-                            TransitousClient.mapLiveVehicles(area, zoom.toInt())
-                        }.orEmpty()
-                        val current = model.viewport.first
-                        if (current.distanceTo(center) < 9_000) {
-                            vehicles = app.kite.core.SmartTransit.vehicles(vehicles, fallback)
-                                .asSequence().filter { it.position != null }
-                                .sortedBy { it.position!!.distanceTo(current) }
-                                .take(if (zoom < 12.5) 100 else 250)
-                                .toList()
+                    if (vehicles.isNotEmpty() && model.liveTransitVehicles.isEmpty()) model.liveTransitVehicles = vehicles
+                    val fallback = extra?.await().orEmpty()
+                    val current = model.viewport.first
+                    if (current.distanceTo(center) < 4000) {
+                        val merged = withContext(Dispatchers.Default) {
+                            app.kite.core.SmartTransit.vehicles(vehicles, fallback)
+                                .mapNotNull { v -> v.position?.let { v to it.distanceTo(current) } }
+                                .sortedBy { it.second }.take(if (zoom < 12.5) 100 else 250).map { it.first }
+                        }
+                        model.liveTransitVehicles = merged.ifEmpty {
+                            model.liveTransitVehicles.filter { now - it.reportedAt < 90_000 &&
+                                (it.position?.distanceTo(current) ?: Double.MAX_VALUE) < 4000 }
                         }
                     }
-                    model.liveTransitVehicles = vehicles
                 } else if (model.liveTransitVehicles.isNotEmpty()) {
                     model.liveTransitVehicles = emptyList()
                 }
@@ -538,7 +549,14 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             }
         }
     }
-    LaunchedEffect(model.transitFocused, model.liveTransitVehicles, model.transitStopInfo, model.activeObehyLineShape, model.activeObehyStops, model.activeObehyColor, AppSettings.transitVisibleModes, model.tab) {
+    LaunchedEffect(kiteMap, model) {
+        snapshotFlow { model.liveTransitVehicles }.conflate().collect { kiteMap.renderLiveVehicles() }
+    }
+    LaunchedEffect(s.transitLines, s.liveTransitVehicles, s.streetViewCoverage, model.streetView != null) {
+        if (!s.transitLines && !s.liveTransitVehicles) model.muteTransitAlerts = false
+        if (!s.streetViewCoverage && model.streetView == null) model.muteStreetAlerts = false
+    }
+    LaunchedEffect(model.transitFocused, model.transitStopInfo, model.activeObehyLineShape, model.activeObehyStops, model.activeObehyColor, AppSettings.transitVisibleModes, model.tab) {
         if (model.tab != AppTab.MAP) return@LaunchedEffect
         kiteMap.renderTransitOverlays()
         kiteMap.render()
@@ -623,6 +641,11 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     }
     val previewRoute = model.directions?.route
     LaunchedEffect(previewRoute?.id) { model.prepareRoadControls(previewRoute) }
+    val previewTrafficSource = if (s.traffic || s.mapTraffic) s.trafficProvider else app.kite.core.TrafficProvider.DEFAULT
+    LaunchedEffect(previewRoute?.id, model.directions?.routes?.get(app.kite.core.TravelMode.DRIVE)?.map { it.id },
+        previewTrafficSource, s.datexUrl, model.nav != null) {
+        if (model.nav == null) model.previewTraffic(previewRoute, previewTrafficSource)
+    }
     val sceneryRoute = model.nav?.route ?: previewRoute
     val scenerySection by remember(model) {
         derivedStateOf { ((model.nav?.progress?.alongMeters ?: 0.0) / 1800.0).toInt() }
@@ -646,7 +669,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         app.kite.core.Valhalla.baseUrl = s.valhallaUrl
         app.kite.core.DatexTraffic.customUrl = s.datexUrl
         snapshotFlow {
-            listOf(model.mapTick, model.previewControls, model.previewCameras, model.results, model.searching, model.highlightedArea?.placeId, model.streetView != null, model.directions, model.pathSectionHighlight, model.mapNavigator, model.mapNavigator?.following, model.nav?.stops, model.navStopPreview?.id, model.navAlternativePreview?.id, model.transitGuidance?.legIndex, model.transitGuidance?.overviewing, model.transitStepPreview, model.transitLive, model.stopSearch?.id, model.stopSearch?.results, model.stopSearch?.onlyOpen, model.stopSearch?.onHighwayOnly, model.stopSearch?.sameSideOnly, model.stopSearch?.overview, model.stopSearch?.fuelQuotes, model.measurement, model.nav?.routeWaze, model.nav?.camerasTick, model.nav?.routeCameras, model.mapNavigator?.roadControls, model.nav?.roadTraffic, model.openNowOnly, model.rating4Only, model.priceFilter, model.sort,
+            listOf(model.mapTick, model.alertsMuted, model.previewControls, model.previewCameras, model.results, model.searching, model.highlightedArea?.placeId, model.streetView != null, model.directions, model.pathSectionHighlight, model.mapNavigator, model.mapNavigator?.following, model.nav?.stops, model.navStopPreview?.id, model.navAlternativePreview?.id, model.transitGuidance?.legIndex, model.transitGuidance?.overviewing, model.transitStepPreview, model.transitLive, model.stopSearch?.id, model.stopSearch?.results, model.stopSearch?.onlyOpen, model.stopSearch?.onHighwayOnly, model.stopSearch?.sameSideOnly, model.stopSearch?.overview, model.stopSearch?.fuelQuotes, model.measurement, model.nav?.routeWaze, model.nav?.camerasTick, model.nav?.routeCameras, model.mapNavigator?.roadControls, model.nav?.roadTraffic, model.openNowOnly, model.rating4Only, model.priceFilter, model.sort,
                 s.mapTraffic, s.trafficProvider, s.datexUrl, s.satellite, s.terrain, s.transitLines, s.streetViewCoverage, s.showBrowsingSpeedCameras, s.speedCameras, s.cameraWarnings, s.mapPlateCameras, s.mapBuildings, s.wazeOnMap, s.wazeHeatmap,
                 s.home, s.work, s.parking, s.saved, s.placeFolders, LocationService.authorized, model.tab,
                 s.welcomed, s.noGoogle, s.surveillanceCameras, s.wazeOn, s.wazeKinds, s.wazeMaxAge,
@@ -1095,15 +1118,9 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     if (model.addingStop) StopPicker(model)
     if (!inPip) model.transitTapChoice?.let { (stop, vehicle) ->
         val dismiss = { model.transitTapChoice = null }
-        AlertDialog(onDismissRequest = dismiss, containerColor = interfaceSheet,
-            title = { Text(stop.name, color = primaryText) },
-            text = { Text(listOfNotNull(vehicle.line, vehicle.headsign).joinToString(" · "), color = secondaryText) },
-            confirmButton = { TextButton({ dismiss(); model.selectLiveTransitVehicle(vehicle.id) }) {
-                Text(kt("Vehicle", "Vozidlo"), color = interfaceAccentText)
-            } },
-            dismissButton = { TextButton({ dismiss(); model.showTransitStop(stop) }) {
-                Text(kt("Stop", "Zastávka"), color = interfaceAccentText)
-            } })
+        TransitTapSheet(stop, vehicle, dismiss,
+            onStop = { dismiss(); model.showTransitStop(stop) },
+            onVehicle = { dismiss(); model.selectLiveTransitVehicle(vehicle.id) })
     }
     if (!inPip) model.obehyScreen?.let { screen ->
         ObehyDetailSheets(model, screen) {

@@ -30,6 +30,26 @@ class GuidancePreviewTests {
         assertEquals(0.0, LiveTraffic.delayEstimate(listOf(TrafficSpan(1, 0.0, 5000.0))))
     }
 
+    @Test fun fillMissingHopsWithoutDuplicatingReverseDirection() {
+        val hop = Transitous.MapLine("1", "BUS", "#101010", listOf(a,b), "42")
+        val missing = hop.copy(id = "2", points = listOf(b,c))
+        val echo = hop.copy(id = "3", points = listOf(b,a))
+        assertEquals(listOf(hop, missing), SmartTransit.lines(listOf(hop), listOf(echo, missing)))
+        assertEquals(TransitLeg.Vehicle.TRAIN, TransitLeg.Vehicle.of("TRAIN"))
+    }
+
+    @Test fun liveJamChangesPreviewWithoutDoubleCountingOrMutatingQuote() {
+        val route = Route(TravelMode.DRIVE, listOf(a,b,c), 260.0, 60.0, null, null, mutableListOf(), source = "valhalla")
+        val jam = LiveTrafficSegment("one", listOf(a,b), 3, delaySeconds = 120)
+        val result = LiveTraffic.preview(route, listOf(jam, jam.copy(id = "two")))
+        assertEquals(180.0, result.durationSeconds, 0.5)
+        assertEquals(route.id, result.id)
+        assertEquals(1, result.trafficSpans.size)
+        assertEquals(60.0, route.durationSeconds)
+        assertEquals(200.0, LiveTraffic.preview(route.copy(trafficSeconds = 200.0), listOf(jam)).durationSeconds)
+        assertEquals(route, LiveTraffic.preview(route, listOf(jam.copy(points = listOf(b,a)))))
+    }
+
     @Test fun walkingStepsUseGeometryAndKeepOriginalTurnList() {
         val len = a.distanceTo(b)
         val steps = mutableListOf(

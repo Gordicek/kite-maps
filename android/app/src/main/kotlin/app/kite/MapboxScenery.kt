@@ -439,8 +439,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         st.addSource(VectorSource.Builder(OpenMapStyle.SOURCE).url(OpenMapStyle.tileJsonUrl()).build())
         val baseRail = LineLayer(OpenMapStyle.RAIL_BASE, OpenMapStyle.SOURCE).sourceLayer("transportation").slot("middle")
             .filter(Expression.fromRaw(OpenMapStyle.RAIL_FILTER)).lineColor(Expression.fromRaw(OpenMapStyle.railBasePaint(look.dark)))
-            .lineWidth(Expression.fromRaw(OpenMapStyle.RAIL_WIDTH)).minZoom(4.0).maxZoom(KiteMap.TRANSIT_STOPS_ZOOM)
-            .lineOpacity(0.90).lineCap(LineCap.ROUND).lineEmissiveStrength(1.0)
+            .lineWidth(Expression.fromRaw(OpenMapStyle.RAIL_WIDTH)).minZoom(3.0).maxZoom(15.0)
+            .lineOpacity(Expression.fromRaw(OpenMapStyle.RAIL_ALPHA)).lineCap(LineCap.ROUND).lineEmissiveStrength(1.0)
             .visibility(if (AppSettings.transitLines && !model.transitFocused && !model.isGuiding && app.kite.core.TransitModeFilter.TRAIN in AppSettings.transitVisibleModes) Visibility.VISIBLE else Visibility.NONE)
         if (st.styleLayerExists("kite-rail-case")) st.addLayerBelow(baseRail, "kite-rail-case") else st.addLayer(baseRail)
         val poiLayer = SymbolLayer(OpenMapStyle.POIS, OpenMapStyle.SOURCE).sourceLayer("poi").slot("top")
@@ -618,7 +618,9 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                 osmFillIn = lastOsmFillIn,
                 browsing = !model.isGuiding && model.cruise == null,
             )
-            if (filterJson != lastAppliedOsmFilter) {
+            if (filterJson == lastAppliedOsmFilter) {
+                pendingOsmFilter = null
+            } else {
                 if (viewportMoving) {
                     pendingOsmFilter = filterJson
                 } else {
@@ -1531,6 +1533,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         view = null
         overlayJob?.cancel()
         pendingOverlays.clear()
+        placesOverlayJob?.cancel()
+        deferredPlacesJson = null
         overlayData.clear()
         prepareRoute(null, 0)
         lampRequests.values.forEach { it.cancel() }
@@ -1906,11 +1910,11 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .filter(Expression.fromRaw("""["==",["geometry-type"],"Point"]""")).circleRadius(6.5)
             .circleColor(measureAccentHex).circleStrokeColor(Color.WHITE).circleStrokeWidth(2.5).circleEmissiveStrength(1.0))
         val net = KiteMap.TRANSIT_NETWORK
-        st.addLayer(LineLayer("$net-case", net).slot("middle").minZoom(KiteMap.TRANSIT_STOPS_ZOOM)
+        st.addLayer(LineLayer("$net-case", net).slot("middle").minZoom(4.0)
             .lineColor(if (look.dark) 0xD90B121C.toInt() else 0xE0FFFFFF.toInt())
             .lineWidth(Expression.fromRaw(KiteMap.NET_EDGE))
             .lineCap(LineCap.ROUND).lineJoin(LineJoin.ROUND).lineEmissiveStrength(1.0))
-        st.addLayer(LineLayer(net, net).slot("middle").minZoom(KiteMap.TRANSIT_STOPS_ZOOM)
+        st.addLayer(LineLayer(net, net).slot("middle").minZoom(4.0)
             .lineColor(Expression.toColor(Expression.get("color")))
             .lineWidth(Expression.fromRaw(KiteMap.NET_CORE))
             .lineOpacity(Expression.fromRaw("""["interpolate",["linear"],["zoom"],10.0,["match",["get","tier"],0,0.80,0.96],13.5,0.98]"""))
@@ -1930,6 +1934,9 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .circleRadius(Expression.fromRaw(KiteMap.TRANSIT_STOP_RADIUS))
             .circleColor(Expression.fromRaw(KiteMap.transitPaint(look.dark))).circleStrokeColor(Color.WHITE)
             .circleStrokeWidth(Expression.fromRaw(KiteMap.TRANSIT_STOP_STROKE)).circleEmissiveStrength(1.0))
+        val obehyShape = KiteMap.OBEHY_LINE_SHAPE
+        st.addLayer(line(obehyShape, obehyShape, Color.WHITE, 4.5).slot("top")
+            .lineColor(Expression.toColor(Expression.get("color"))).lineEmissiveStrength(1.0))
         val live = KiteMap.LIVE_TRANSIT_VEHICLES
         st.addLayer(CircleLayer(live, live).slot("top").maxZoom(KiteMap.LIVE_VEHICLE_CARD_ZOOM + 0.1)
             .circleRadius(Expression.fromRaw("""["interpolate",["linear"],["zoom"],10.0,4.2,12.8,6.2]"""))
@@ -1940,18 +1947,16 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .iconImage(Expression.get("direction")).iconSize(1.0 / MapIcons.BADGE_SUPERSAMPLE)
             .iconRotate(Expression.get("heading")).iconRotationAlignment(IconRotationAlignment.MAP)
             .iconAllowOverlap(true).iconIgnorePlacement(true).iconEmissiveStrength(1.0))
-        st.addLayer(SymbolLayer("$live-label", live).slot("top").minZoom(KiteMap.LIVE_VEHICLE_CARD_ZOOM)
+        st.addLayer(SymbolLayer("$live-label", live).slot("top")
             .iconImage(Expression.get("badge"))
-            .iconSize(1.0 / MapIcons.BADGE_SUPERSAMPLE).iconAllowOverlap(true).iconIgnorePlacement(true).iconEmissiveStrength(1.0))
+            .iconSize(Expression.fromRaw("""["step",["zoom"],["case",["==",["get","focused"],true],${1.15 / MapIcons.BADGE_SUPERSAMPLE},0],${KiteMap.LIVE_VEHICLE_CARD_ZOOM},${1.0 / MapIcons.BADGE_SUPERSAMPLE}]"""))
+            .iconOcclusionOpacity(1.0).iconAllowOverlap(true).iconIgnorePlacement(true).iconEmissiveStrength(1.0))
         st.addLayer(SymbolLayer("$live-tag", live).slot("top").minZoom(KiteMap.LIVE_VEHICLE_TAG_ZOOM)
             .textField(Expression.get("label")).textSize(10.0)
             .textColor(if (look.dark) 0xFFF1F5F9.toInt() else 0xFF0F172A.toInt())
             .textHaloColor(if (look.dark) 0xEE0F172A.toInt() else 0xEEFFFFFF.toInt()).textHaloWidth(1.5)
             .textAnchor(TextAnchor.TOP).textOffset(listOf(0.0, 1.35))
             .textOptional(true).textAllowOverlap(false).textEmissiveStrength(1.0))
-        val obehyShape = KiteMap.OBEHY_LINE_SHAPE
-        st.addLayer(line(obehyShape, obehyShape, Color.WHITE, 4.5).slot("top")
-            .lineColor(Expression.toColor(Expression.get("color"))).lineEmissiveStrength(1.0))
         val vehicles = KiteMap.TRANSIT_VEHICLES
         st.addLayer(CircleLayer(vehicles, vehicles).slot("top").circleRadius(13.0)
             .circleColor(Expression.toColor(Expression.get("color"))).circleStrokeColor(Color.WHITE)

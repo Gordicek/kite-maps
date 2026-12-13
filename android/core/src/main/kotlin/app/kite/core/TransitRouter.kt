@@ -53,11 +53,12 @@ object TransitRouter {
     }
 
     /** Smart network lines query with automatic Oběhy -> Transitous fallback. */
-    suspend fun mapNetworkLines(box: Box, center: LatLng, zoom: Int, preferred: CzechTransitSource): List<Transitous.MapLine>? {
+    suspend fun mapNetworkLines(box: Box, center: LatLng, zoom: Int, preferred: CzechTransitSource,
+                                onLocal: suspend (List<Transitous.MapLine>) -> Unit = {}): List<Transitous.MapLine>? {
         val clients = nearbyMotis(center, preferred)
         if (preferred == CzechTransitSource.BOTH && clients.size == 2) {
             return SmartTransit.combine(
-                { if (ObehyMotisClient.coolingDown()) null else ObehyMotisClient.mapNetworkLines(box, zoom) },
+                { if (ObehyMotisClient.coolingDown()) null else ObehyMotisClient.mapNetworkLines(box, zoom)?.also { if (it.isNotEmpty()) onLocal(it) } },
                 { if (TransitousClient.coolingDown()) null else TransitousClient.mapNetworkLines(box, zoom) },
                 SmartTransit::lines)
         }

@@ -55,15 +55,40 @@ object SmartTransit {
     private fun service(mode: String, raw: String?) = TransitLeg.Vehicle.of(mode) to
         line(raw).removePrefix("tramvaj").removePrefix("tram").removePrefix("bus").trimStart('0')
 
-    fun lines(a: List<Transitous.MapLine>, b: List<Transitous.MapLine>) =
-        fill(a, b, { service(it.mode, it.line) }) { x, y ->
-            !x.line.isNullOrBlank() || x.points.isNotEmpty() && y.points.isNotEmpty() &&
-                listOf(0, 1, 2).all { i ->
-                    val pt = x.points[x.points.lastIndex * i / 2]
-                    y.points[y.points.lastIndex * i / 2].distanceTo(pt) < 35 ||
-                        y.points[y.points.lastIndex * (2-i) / 2].distanceTo(pt) < 35
-                }
+    // Provider IDs differ, and a route number alone cannot identify a segment.
+    // Index both ends so the reverse direction and slightly shifted platforms match.
+    fun lines(a: List<Transitous.MapLine>, b: List<Transitous.MapLine>): List<Transitous.MapLine> {
+        if (a.isEmpty() || b.isEmpty()) return a.ifEmpty { b }
+        fun key(m: Transitous.MapLine) = service(m.mode, m.line)
+        // A single busy service may account for hundreds of hops. Index by service
+        // and latitude of either endpoint before doing any geodesic comparisons.
+        fun band(at: LatLng) = kotlin.math.floor(at.lat * 1000).toInt()
+        val byLine = a.filter { it.points.size >= 2 }.groupBy(::key).mapValues { (_, rows) ->
+            val index = mutableMapOf<Int, MutableList<Transitous.MapLine>>()
+            for (hop in rows) {
+                val start = band(hop.points.first())
+                val end = band(hop.points.last())
+                index.getOrPut(start) { mutableListOf() }.add(hop)
+                if (start != end) index.getOrPut(end) { mutableListOf() }.add(hop)
+            }
+            index
         }
+        val added = b.filter { extra ->
+            val p = extra.points
+            if (p.size < 2) return@filter false
+            val index = byLine[key(extra)] ?: return@filter true
+            val row = band(p.first())
+            (row - 1..row + 1).none { cell ->
+                index[cell].orEmpty().any { local ->
+                    val q = local.points
+                    ((q.first().distanceTo(p.first()) < 70 && q.last().distanceTo(p.last()) < 70) ||
+                        (q.first().distanceTo(p.last()) < 70 && q.last().distanceTo(p.first()) < 70)) &&
+                        (p.size == 2 || q.size == 2 || q[q.size / 2].distanceTo(p[p.size / 2]) < 160)
+                }
+            }
+        }
+        return if (added.isEmpty()) a else a + added
+    }
 
     fun vehicles(a: List<ObehyVehicle>, b: List<ObehyVehicle>) =
         fill(a, b, { service(it.mode, it.line) }) { x, y ->

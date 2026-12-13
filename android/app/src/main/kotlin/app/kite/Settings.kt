@@ -228,20 +228,17 @@ enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK
 
 enum class InterfacePalette(val label: Int) {
     KITE(R.string.palette_kite),
-    GLOSSY(R.string.palette_kite),
     EXPRESSIVE(R.string.palette_expressive);
 
     val displayName: String
         get() = when (this) {
             KITE -> kt("Classic Kite", "Klasický Kite")
-            GLOSSY -> kt("Glossy", "Glossy")
-            EXPRESSIVE -> kt("Material 3 Expressive", "Material 3 Expressive")
+            EXPRESSIVE -> "Kite · Material 3 Expressive"
         }
 
     val subtitle: String
         get() = when (this) {
             KITE -> kt("Original crisp Kite blue & clean surfaces", "Původní čistý modrý vzhled Kite")
-            GLOSSY -> kt("Obsidian glass depth, warm copper shine", "Obsidian sklo, lesk a měděný akcent")
             EXPRESSIVE -> kt("Google Material You dynamic tonal containers", "Autentický Google Material 3 s dynamickými tóny")
         }
 
@@ -250,9 +247,8 @@ enum class InterfacePalette(val label: Int) {
             get() = entries
 
         fun fromPreference(value: String?): InterfacePalette = when (value) {
-            "WALLPAPER", EXPRESSIVE.name -> EXPRESSIVE
-            GLOSSY.name -> GLOSSY
-            else -> KITE
+            KITE.name -> KITE
+            else -> EXPRESSIVE
         }
     }
 }
@@ -391,7 +387,7 @@ object AppSettings {
     var settingsIconColors by Pref("settingsIconColors", { p ->
         SettingsIconColors.entries.firstOrNull { it.name == p.getString("settingsIconColors", null) } ?: SettingsIconColors.AUTOMATIC
     }, { e, value -> e.putString("settingsIconColors", value.name) })
-    var amoledDark by bool("amoledDark")
+    var amoledDark by bool("amoledDark", true)
     var units: UnitsMode by Pref("units", { p -> UnitsMode.entries.firstOrNull { it.name == p.getString("units", null) } ?: UnitsMode.AUTO },
         { e, v -> e.putString("units", v.name) })
     var voice by bool("voice", true)
@@ -458,6 +454,9 @@ object AppSettings {
     var layersGridView by bool("layersGridViewDefault", true)
     var showPlanningTab by bool("showPlanningTab", false)
     var debugCaptureEnabled by bool("debugCaptureEnabled", true)
+    var expandSettingsGroups by bool("expandSettingsGroups", true)
+    var showQuickDebug by bool("showQuickDebug", false)
+    var matchGuidanceControls by bool("matchGuidanceControls", false)
     var debugHudOverlay by bool("debugHudOverlay", false)
     var mapControlIconStyle: MapControlIconStyle by Pref("mapControlIconStyle", { p ->
         MapControlIconStyle.entries.firstOrNull { it.name == p.getString("mapControlIconStyle", null) } ?: MapControlIconStyle.AUTO
@@ -570,9 +569,9 @@ object AppSettings {
     }
 
     fun resetAppearance() {
-        applyOverallAppearance(InterfacePalette.KITE)
+        applyOverallAppearance(InterfacePalette.EXPRESSIVE)
         theme = ThemeMode.DARK
-        amoledDark = false
+        amoledDark = true
         appFont = AppFont.ROUNDED
         settingsIconColors = SettingsIconColors.AUTOMATIC
         mapControlIconPack = MapControlIconPack.CLASSIC

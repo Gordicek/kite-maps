@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -280,7 +281,7 @@ internal fun M3CategoryPillCard(
         label = "m3PillScale",
     )
     val amoled = dark && interfaceSurface == Color.Black
-    val container = if (amoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh
+    val container = if (amoled) Color.Black else interfaceAccent.copy(alpha = 0.075f).compositeOver(interfaceSurface)
     val border = if (amoled) Color.White.copy(alpha = 0.22f)
     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.36f else 0.45f)
     val (iconBg, iconTint) = m3IconColors(colorHex)
@@ -394,13 +395,7 @@ internal fun M3AccordionGroup(
             localExpanded = controller.expandAllTarget
         }
     }
-    LaunchedEffect(forceExpanded) {
-        if (forceExpanded) {
-            localExpanded = true
-            controller?.setExpanded(key, true)
-        }
-    }
-    val expanded = controller?.isExpanded(key, localExpanded) ?: localExpanded
+    val expanded = forceExpanded || (controller?.isExpanded(key, localExpanded) ?: localExpanded)
 
     val chevronAngle by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
@@ -487,7 +482,7 @@ internal fun M3AccordionGroup(
         ) {
             Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
                 val cardShape = RoundedCornerShape(24.dp)
-                val cardFill = if (amoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow
+                val cardFill = if (amoled) Color.Black else interfaceAccent.copy(alpha = 0.05f).compositeOver(interfaceSurface)
                 val cardBorder = if (amoled) Color.White.copy(alpha = 0.22f)
                 else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f)
                 Column(
@@ -566,12 +561,11 @@ internal fun M3ExpressiveDock(
     val scheme = MaterialTheme.colorScheme
     val amoled = dark && interfaceSurface == Color.Black
 
-    val dockBg = if (amoled) Color(0xFF141414) else scheme.primary
-    val activePillBg = if (amoled) scheme.primary else scheme.onPrimary
-    val activeInk = if (amoled) scheme.onPrimary else scheme.primary
-    val inactiveInk = if (amoled) Color.White.copy(alpha = 0.78f) else scheme.onPrimary.copy(alpha = 0.85f)
-    val dockBorder = if (amoled) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.55f))
-    else BorderStroke(0.5.dp, scheme.onPrimary.copy(alpha = 0.14f))
+    val dockBg = if (amoled) Color.Black else interfaceSheet
+    val activePillBg = interfaceTonal
+    val activeInk = interfaceAccentText
+    val inactiveInk = secondaryText
+    val dockBorder = BorderStroke(0.7.dp, scheme.outlineVariant.copy(alpha = 0.48f))
 
     Box(
         modifier
@@ -585,7 +579,7 @@ internal fun M3ExpressiveDock(
             color = dockBg,
             border = dockBorder,
             shadowElevation = 12.dp,
-            tonalElevation = 6.dp,
+            tonalElevation = 0.dp,
         ) {
             Row(
                 modifier = Modifier
@@ -599,6 +593,9 @@ internal fun M3ExpressiveDock(
             ) {
                 for ((tab, icon, title) in tabs) {
                     val on = model.tab == tab
+                    val iconScale by animateFloatAsState(if (on) 1.12f else 1f,
+                        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.48f, stiffness = 510f),
+                        label = "dockIconScale")
                     val itemBg by animateColorAsState(
                         targetValue = if (on) activePillBg else Color.Transparent,
                         animationSpec = if (reduced) snap() else tween(160, easing = FastOutSlowInEasing),
@@ -615,6 +612,7 @@ internal fun M3ExpressiveDock(
                             .widthIn(min = 48.dp)
                             .clip(CircleShape)
                             .background(itemBg)
+                            .animateContentSize(animationSpec = if (reduced) snap() else spring(dampingRatio = 0.76f, stiffness = 490f))
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (tab != model.tab && model.tab == AppTab.SETTINGS) {
@@ -636,7 +634,7 @@ internal fun M3ExpressiveDock(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     ) {
-                        Icon(icon, contentDescription = title, tint = itemInk, modifier = Modifier.size(22.dp))
+                        Icon(icon, contentDescription = title, tint = itemInk, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale })
                         if (on) {
                             Text(
                                 text = title,

@@ -43,14 +43,12 @@ object OpenPlaceSearch {
         val found = if (category != null) {
             val radius = ((span ?: 4_000.0) / 2).coerceIn(1_200.0, 6_000.0)
             nearby?.takeIf { it.cs == key.czech && now - it.time < 300_000_000_000L &&
-                it.center.distanceTo(center) + minOf(radius, 3000.0) <= it.radius }?.let { area ->
+                it.center.distanceTo(center) + radius <= it.radius }?.let { area ->
                 val hits = area.rows.filter { it.category?.let(OutdoorData::kind) == category && it.location.distanceTo(center) <= radius }
                     .sortedBy { it.location.distanceTo(center) }.take(35)
                 if (hits.isNotEmpty()) return hits.map { it.copy() }
             }
-            suspend fun nearby(range: Double) = withTimeoutOrNull(6_500) { OutdoorData.find(category, center, range) }.orEmpty()
-            if (radius == 6_000.0) nearby(radius)
-            else firstOpenSearchResults(250, { nearby(radius) }, { nearby(max(4_000.0, radius * 2).coerceAtMost(6_000.0)) })
+            withTimeoutOrNull(6_500) { OutdoorData.find(category, center, radius) }.orEmpty()
         } else {
             val radius = ((span ?: 10_000.0) * 0.6).coerceIn(4_000.0, 25_000.0)
             firstOpenSearchResults(

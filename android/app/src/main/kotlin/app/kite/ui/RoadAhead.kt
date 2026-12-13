@@ -325,7 +325,8 @@ private fun RoadAheadContent(
     val style = AppSettings.roadStripStyle
     val vela = style == RoadStripStyle.VELA
     val beside = (vela || AppSettings.roadStripIconsBeside) && markers.isNotEmpty()
-    val railColor = interfaceAccent
+    val linked = AppSettings.matchGuidanceControls
+    val railColor = if (linked) tripInk() else interfaceAccent
     val origin = LocalMapChrome.current?.accent ?: if (dark) Color(0xFF82E6D8) else Color(0xFF0B8074)
     var opened by remember { mutableStateOf<List<AheadMarker>?>(null) }
     fun action(group: List<AheadMarker>): Modifier = when {
@@ -413,12 +414,14 @@ private fun RoadAheadContent(
         RoadStripStyle.CONTRAST -> 7.dp
     }
     val railEdge = when {
+        linked -> tripPanel()
         isHorizon -> Color(0xFF21313B)
         isM3 -> MaterialTheme.colorScheme.surfaceContainerHighest
         dark -> Color(0xFF1E2B41)
         else -> Color(0xFFDCE6EF)
     }
     val trackColor = when {
+        linked -> railColor
         isHorizon -> Color(0xFF38BDF8)
         isTimeline -> interfaceAccent.copy(alpha = 0.72f)
         else -> railColor
@@ -434,12 +437,13 @@ private fun RoadAheadContent(
         else Modifier.fillMaxWidth()
     val chrome = when {
         isMinimal -> Modifier
+        linked -> Modifier.clip(shape).background(tripPanel()).border(1.dp, tripInk().copy(alpha = .18f), shape)
         isHorizon -> Modifier.clip(shape).background(Color(0xFF131D24).copy(alpha = 0.94f)).border(1.dp, Color.White.copy(alpha = 0.16f), shape)
         isM3 -> Modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh).border(1.dp, interfaceAccent.copy(alpha = 0.24f), shape)
         else -> Modifier.glass(shape, solid = true)
     }
-    val headerInk = if (isHorizon) Color.White else primaryText
-    val subInk = if (isHorizon) Color.White.copy(alpha = 0.68f) else secondaryText
+    val headerInk = if (linked) tripInk() else if (isHorizon) Color.White else primaryText
+    val subInk = if (linked) tripInk().copy(alpha = 0.78f) else if (isHorizon) Color.White.copy(alpha = 0.68f) else secondaryText
 
     Column(modifier.then(stripSize).then(chrome).padding(if (isMinimal) 0.dp else if (vertical) 5.dp else 9.dp)) {
         if (showLabels && !vertical && !isMinimal) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp),
@@ -518,11 +522,13 @@ private fun RoadAheadContent(
                 val size = 19.dp * if (marker.scalable) iconScale else 1f
                 val badgeShape = CircleShape
                 val readable = when {
+                    linked && !marker.warning && marker.alert == null -> tripInk()
                     isHorizon -> horizonReadableColor(marker.color)
                     dark && marker.color.luminance() < 0.24f -> horizonReadableColor(marker.color)
                     else -> marker.color
                 }
                 val badgeBg = when {
+                    linked -> tripPanel()
                     isHorizon -> Color(0xFF1B2A34)
                     isM3 -> lerp(MaterialTheme.colorScheme.surfaceContainerHighest, readable, if (dark) 0.22f else 0.14f)
                     else -> interfaceSurface

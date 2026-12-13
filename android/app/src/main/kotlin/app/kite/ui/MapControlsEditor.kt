@@ -954,6 +954,11 @@ internal fun MapControlsEditorScreen(
                         )
                     }
                     if (mode.isNav) {
+                        ToggleRow(kt("Match guidance card", "Barvy navigační karty"), Icons.Filled.Palette,
+                            0x2563EB, s.matchGuidanceControls,
+                            detail = kt("Apply to map buttons and Road Ahead.", "Pro tlačítka mapy a lištu před vámi.")) {
+                            s.matchGuidanceControls = it
+                        }
                         Column(
                             Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1412,7 +1417,9 @@ private fun EditorDragCanvas(
                         ) {
                             SpeedBadge(mps = 13.9, limitKmh = 50.0, reliable = true)
                         }
-                    } else {
+                    } else androidx.compose.runtime.CompositionLocalProvider(
+                        LocalGuidanceControls provides ((canvasKey as? MapControlMode)?.isNav == true && AppSettings.matchGuidanceControls)
+                    ) {
                         val ctrlShape = mapControlButtonShape()
                         Box(
                             itemModifier
@@ -1466,6 +1473,7 @@ internal fun FloatingMapControlsLayer(
     visibleIds: Set<MapControlId>,
     modifier: Modifier = Modifier,
     controlSize: Dp = 48.dp,
+    guidance: Boolean = false,
     render: @Composable (placed: PlacedMapControl) -> Unit,
 ) {
     val active = remember(layout, visibleIds) {
@@ -1501,7 +1509,9 @@ internal fun FloatingMapControlsLayer(
                 slotMod,
                 contentAlignment = Alignment.Center,
             ) {
-                render(placed)
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalGuidanceControls provides (guidance && AppSettings.matchGuidanceControls)
+                ) { render(placed) }
             }
         }
     }

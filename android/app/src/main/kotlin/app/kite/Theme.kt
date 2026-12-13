@@ -65,66 +65,21 @@ object Vela {
     val camera = Color(0xFFFF8A00)
     val police = Color(0xFF2F7BFF)
 
-    private val glossy: Boolean get() = runCatching { AppSettings.interfacePalette == InterfacePalette.GLOSSY }.getOrDefault(false)
 
-    fun accent(dark: Boolean) = if (glossy) {
-        if (dark) Color(0xFFF0B996) else Color(0xFFC47043)
-    } else {
-        if (dark) Color(0xFF68AED6) else Color(0xFF2B5B7A)
-    }
-    fun onAccent(dark: Boolean) = if (glossy) {
-        if (dark) Color(0xFF1E130D) else Color(0xFFFFFFFF)
-    } else {
-        if (dark) Color(0xFF0A1926) else Color(0xFFFFFFFF)
-    }
-    fun accentText(dark: Boolean) = if (glossy) {
-        if (dark) Color(0xFFF0B996) else Color(0xFFB35E33)
-    } else {
-        if (dark) Color(0xFF7BC0E6) else Color(0xFF234D69)
-    }
-    fun sheet(dark: Boolean) = if (glossy) {
-        if (dark) Color(0xFF181A20) else Color(0xFFFFFFFF)
-    } else {
-        if (dark) Color(0xFF111827) else Color(0xFFFFFFFF)
-    }
-    fun surface(dark: Boolean) = if (glossy) {
-        if (dark) Color(0xFF20232B) else Color(0xFFFFFFFF)
-    } else {
-        if (dark) Color(0xFF182234) else Color(0xFFFFFFFF)
-    }
-    fun ground(dark: Boolean) = if (glossy) {
-        if (dark) Color(0xFF101216) else Color(0xFFF5F3F0)
-    } else {
-        if (dark) Color(0xFF0B111C) else Color(0xFFF2F4F7)
-    }
-    fun chip(dark: Boolean) = if (glossy) {
-        if (dark) Color(0xFF2A2E38) else Color(0xFFECE9E4)
-    } else {
-        if (dark) Color(0xFF223047) else Color(0xFFE7ECF3)
-    }
+    fun accent(dark: Boolean) = if (dark) Color(0xFF68AED6) else Color(0xFF2B5B7A)
+    fun onAccent(dark: Boolean) = if (dark) Color(0xFF0A1926) else Color(0xFFFFFFFF)
+    fun accentText(dark: Boolean) = if (dark) Color(0xFF7BC0E6) else Color(0xFF234D69)
+    fun sheet(dark: Boolean) = if (dark) Color(0xFF111827) else Color(0xFFFFFFFF)
+    fun surface(dark: Boolean) = if (dark) Color(0xFF182234) else Color(0xFFFFFFFF)
+    fun ground(dark: Boolean) = if (dark) Color(0xFF0B111C) else Color(0xFFF2F4F7)
+    fun chip(dark: Boolean) = if (dark) Color(0xFF223047) else Color(0xFFE7ECF3)
     /** A soft amber for "worth knowing" chips, like a longer route or a road charge. */
     fun warnFill(dark: Boolean) = if (dark) Color(0xFF3A2A10) else Color(0xFFFDEFD9)
     fun warnText(dark: Boolean) = if (dark) Color(0xFFFBBF24) else Color(0xFF9A4A08)
-    fun tonal(dark: Boolean) = if (glossy) {
-        if (dark) Color(0xFF32251D) else Color(0xFFFBE6D8)
-    } else {
-        if (dark) Color(0xFF1A3549) else Color(0xFFDCEAF3)
-    }
-    fun onTonal(dark: Boolean) = if (glossy) {
-        if (dark) Color(0xFFF5C9AC) else Color(0xFF7A3B1B)
-    } else {
-        if (dark) Color(0xFFCDE6F6) else Color(0xFF183C54)
-    }
-    fun muted(dark: Boolean) = if (glossy) {
-        if (dark) Color(0xFFA8B0BE) else Color(0xFF646C7A)
-    } else {
-        if (dark) Color(0xFF9BA8BE) else Color(0xFF5D6A7D)
-    }
-    fun primary(dark: Boolean) = if (glossy) {
-        if (dark) Color(0xFFF7F7F9) else Color(0xFF14161B)
-    } else {
-        if (dark) Color(0xFFF4F7FC) else Color(0xFF101828)
-    }
+    fun tonal(dark: Boolean) = if (dark) Color(0xFF1A3549) else Color(0xFFDCEAF3)
+    fun onTonal(dark: Boolean) = if (dark) Color(0xFFCDE6F6) else Color(0xFF183C54)
+    fun muted(dark: Boolean) = if (dark) Color(0xFF9BA8BE) else Color(0xFF5D6A7D)
+    fun primary(dark: Boolean) = if (dark) Color(0xFFF4F7FC) else Color(0xFF101828)
 }
 
 /** Whether the screen is in dark colors right now. */
@@ -728,7 +683,6 @@ fun Modifier.amoledBorder(shape: Shape): Modifier =
 
 /**
  * Adaptive floating panel surface across all 3 design systems:
- * - GLOSSY: translucent obsidian/warm glass with vertical sheen & luminous rim border
  * - EXPRESSIVE: authentic Google Material 3 tonal surfaceContainer without fake gloss
  * - KITE: original crisp Kite translucent/solid surface with clean hairline border
  */
@@ -741,29 +695,6 @@ fun Modifier.glass(shape: Shape, solid: Boolean = false): Modifier {
     val hasCustomPanel = LocalPanelTones.current != null
     val bg = if (solid) interfaceSheet else interfaceSurface
     return when (palette) {
-        InterfacePalette.GLOSSY -> {
-            if (isBlackSheet) {
-                // Pure black: flat true-black glass, crisp white rim, no heavy sheen.
-                this
-                    .clip(shape)
-                    .background(Color.Black)
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
-            } else {
-                val sheenTop = if (dark) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.70f)
-                val sheenBottom = if (dark) Color.White.copy(alpha = 0.01f) else Color.White.copy(alpha = 0.0f)
-                val borderBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(
-                        if (dark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.85f),
-                        if (dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.07f),
-                    ),
-                )
-                this
-                    .clip(shape)
-                    .background(if (solid) bg else bg.copy(alpha = if (dark) 0.94f else 0.92f))
-                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(sheenTop, sheenBottom)))
-                    .border(0.85.dp, borderBrush, shape)
-            }
-        }
         InterfacePalette.EXPRESSIVE -> {
             if (isBlackSheet) {
                 this
@@ -799,20 +730,6 @@ fun Modifier.glossCard(shape: Shape, accentBorder: Boolean = false): Modifier {
     val palette = LocalInterfacePalette.current
     val amoled = dark && interfaceSurface == Color.Black
     return when (palette) {
-        InterfacePalette.GLOSSY -> {
-            val sheenTop = if (dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.55f)
-            val borderColor = when {
-                accentBorder -> interfaceAccent.copy(alpha = 0.45f)
-                amoled -> Color.White.copy(alpha = 0.22f)
-                dark -> Color.White.copy(alpha = 0.11f)
-                else -> Color.Black.copy(alpha = 0.07f)
-            }
-            this
-                .clip(shape)
-                .background(interfaceSurface)
-                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(sheenTop, Color.Transparent)))
-                .border(if (accentBorder) 1.2.dp else 0.85.dp, borderColor, shape)
-        }
         InterfacePalette.EXPRESSIVE -> {
             val m3Fill = if (amoled) Color.Black
             else if (accentBorder) MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (dark) 0.36f else 0.48f)
@@ -842,9 +759,14 @@ fun Modifier.glossCard(shape: Shape, accentBorder: Boolean = false): Modifier {
     }
 }
 
+internal val LocalGuidanceControls = staticCompositionLocalOf { false }
+
 /** Per-button icon color supporting AUTO / COLORFUL / ACCENT / MONOCHROME styles. */
 @Composable
 fun mapControlIconTint(id: MapControlId?, explicitTint: Color? = null): Color {
+    if (LocalGuidanceControls.current) {
+        return explicitTint?.withContrast(app.kite.ui.tripPanel(), app.kite.ui.tripInk()) ?: app.kite.ui.tripInk()
+    }
     if (explicitTint != null) return explicitTint.withContrast(interfaceSurface, primaryText)
     return when (AppSettings.mapControlIconStyle) {
         MapControlIconStyle.INK -> primaryText
@@ -890,7 +812,9 @@ fun mapControlButtonShape(pack: MapControlIconPack = AppSettings.mapControlIconP
     }
 
 @Composable
-fun Modifier.mapButtonSurface(shape: Shape): Modifier = when (AppSettings.mapControlIconStyle) {
+fun Modifier.mapButtonSurface(shape: Shape): Modifier = if (LocalGuidanceControls.current) {
+    clip(shape).background(app.kite.ui.tripPanel()).border(1.dp, app.kite.ui.tripInk().copy(alpha = .18f), shape)
+} else when (AppSettings.mapControlIconStyle) {
     MapControlIconStyle.INK -> clip(shape).background(interfaceTonal).border(1.dp, primaryText.copy(alpha = .30f), shape)
     MapControlIconStyle.AIR -> clip(shape).background(interfaceSurface).border(1.dp, interfaceAccent.copy(alpha = .42f), shape)
     else -> glass(shape, solid = true)

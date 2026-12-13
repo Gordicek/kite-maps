@@ -301,6 +301,8 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.APPEARANCE, "Reduced motion", "Omezit animace", "animace přechody otevírání zavírání motion", "Reduced motion"),
     SettingMatch(SettingsScreen.APPEARANCE, "Settings icon colors", "Barvy ikon nastavení", "barevné ikonky colorful monochromatické ikony akcent"),
     SettingMatch(SettingsScreen.DIAGNOSTICS, "Record debug trace & frame metrics", "Zaznamenávat události a plynulost snímků", "debug log trace fps jank testování záznamník diagnostika", "Diagnostics"),
+    SettingMatch(SettingsScreen.APPEARANCE, "Expand settings groups", "Rozbalovat skupiny nastavení", "accordion collapsed expand rozbalit sbalit karty"),
+    SettingMatch(SettingsScreen.DIAGNOSTICS, "Debug shortcut in settings", "Tlačítko diagnostiky v nastavení", "debug capture zkratka tlačítko"),
     SettingMatch(SettingsScreen.DIAGNOSTICS, "Floating quick-capture pill", "Plovoucí tlačítko rychlého zachycení", "debug hud overlay bug zachytit zip", "Diagnostics"),
     SettingMatch(SettingsScreen.APPEARANCE, "Map button icon colors", "Barvy ikon na mapě", "mapové ikony tlačítka barevné akcent monochromatické ink inkoust air vzdušný"),
     SettingMatch(SettingsScreen.APPEARANCE, "Show Planning tab", "Zobrazit záložku Plánování", "plánování spodní lišta dock skrýt vypnout tab"),
@@ -466,7 +468,7 @@ internal fun SettingsMenu(open: (SettingsScreen, String?) -> Unit) {
         M3SettingsHub(simple = simple, visit = ::visit)
         return
     }
-    // Quick 1-tap switch into the new Android 17 / Material 3 Expressive experience from Classic/Glossy
+    // Quick 1-tap switch into the new Android 17 / Material 3 Expressive experience from Classic
     SettingsGroup {
         Row(
             Modifier
@@ -629,96 +631,23 @@ private fun M3SettingsHub(
             },
         )
 
-        val primaryEntries: List<MenuEntry> = if (simple) {
-            simpleMenu
-        } else {
-            listOf(
-                SettingsScreen.APPEARANCE,
-                SettingsScreen.MAP,
-                SettingsScreen.CONTENT,
-                SettingsScreen.NAVIGATION,
-                SettingsScreen.TRANSIT,
-                SettingsScreen.TRAFFIC,
-                SettingsScreen.PLACES,
-                SettingsScreen.OFFLINE,
-                SettingsScreen.ASSISTANT,
-                SettingsScreen.LANGUAGE,
-                SettingsScreen.BACKUP,
-                SettingsScreen.PRIVACY,
-                SettingsScreen.ABOUT,
-            ).map(::menuEntryFor)
+        val main = if (simple) simpleMenu else listOf(
+            SettingsScreen.APPEARANCE, SettingsScreen.MAP, SettingsScreen.NAVIGATION,
+            SettingsScreen.TRANSIT, SettingsScreen.TRAFFIC, SettingsScreen.OFFLINE, SettingsScreen.LANGUAGE,
+        ).map(::menuEntryFor)
+        main.forEach { entry ->
+            M3CategoryPillCard(title = entry.label, subtitle = entry.detail,
+                icon = entry.icon, colorHex = entry.fallback, onClick = { visit(entry.screen, null) })
         }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            primaryEntries.forEach { entry ->
-                M3CategoryPillCard(
-                    title = entry.label,
-                    subtitle = entry.detail,
-                    icon = entry.icon,
-                    colorHex = entry.fallback,
-                    onClick = {
-                        KiteDebugRecorder.record("M3", "open_category", entry.screen.name)
-                        visit(entry.screen, null)
-                    },
-                )
+        if (!simple) {
+            M3AccordionGroup(key = "more-settings", title = kt("More settings", "Další nastavení"),
+                icon = Icons.Filled.Tune, colorHex = 0x64748B, defaultExpanded = false) {
+                listOf(SettingsScreen.CONTENT, SettingsScreen.PLACES, SettingsScreen.ASSISTANT,
+                    SettingsScreen.BACKUP, SettingsScreen.PRIVACY, SettingsScreen.DIAGNOSTICS,
+                    SettingsScreen.ABOUT).map(::menuEntryFor).forEach { entry ->
+                    MapSettingLink(entry.label, entry.icon, entry.fallback, open = { visit(entry.screen, null) })
+                }
             }
-            if (!simple) {
-                M3CategoryPillCard(
-                    title = kt("Test diagnostics & capture", "Testovací diagnostika a záznamník"),
-                    subtitle = kt("Frame metrics, UI/M3 trace, logcat & 1-tap ZIP", "Plynulost snímků, záznam UI/M3, logcat a 1-klik ZIP"),
-                    icon = Icons.Filled.BugReport,
-                    colorHex = 0x7C3AED,
-                    badge = "DEBUG",
-                    onClick = {
-                        KiteDebugRecorder.record("M3", "open_category", "DIAGNOSTICS")
-                        visit(SettingsScreen.DIAGNOSTICS, null)
-                    },
-                )
-            }
-        }
-
-        // Quick-access collapsible section right on the root screen (like Device pairing / Backup in the reference video)
-        M3AccordionGroup(
-            key = "hub-quick-controls",
-            title = kt("Quick controls", "Rychlé předvolby"),
-            icon = Icons.Filled.Tune,
-            colorHex = 0x0EA5E9,
-            defaultExpanded = true,
-        ) {
-            ToggleRow(
-                kt("Colorful settings icons", "Barevné ikonky nastavení"),
-                Icons.Filled.ColorLens,
-                0xEC4899,
-                s.settingsIconColors == SettingsIconColors.COLORFUL,
-                detail = kt("Vibrant color badges on every category and row", "Výrazné barevné odznaky u každé kategorie i položky"),
-            ) { colorful ->
-                s.settingsIconColors = if (colorful) SettingsIconColors.COLORFUL else SettingsIconColors.AUTOMATIC
-                KiteDebugRecorder.record("M3", "colorful_icons_toggle", colorful.toString())
-            }
-            RowDivider()
-            ToggleRow(
-                kt("AMOLED black", "AMOLED černá"),
-                Icons.Filled.DarkMode,
-                0x334155,
-                s.amoledDark,
-                detail = kt("Pure black cards and backgrounds in dark mode", "Čistě černé karty a pozadí v tmavém režimu"),
-            ) { s.amoledDark = it }
-            RowDivider()
-            ToggleRow(
-                kt("Reduced motion", "Omezit animace"),
-                Icons.Filled.Animation,
-                0x6366F1,
-                s.reducedMotion,
-                detail = kt("Instant transitions without spring animations", "Okamžité přechody bez pružných animací"),
-            ) { s.reducedMotion = it }
-            RowDivider()
-            ToggleRow(
-                kt("Floating debug capture pill", "Plovoucí debug štítek"),
-                Icons.Filled.BugReport,
-                0x7C3AED,
-                s.debugHudOverlay,
-                detail = kt("1-tap bug & frame-time capture from any screen", "1-klik zachycení chyby a snímků z libovolné obrazovky"),
-            ) { s.debugHudOverlay = it }
         }
     }
 }

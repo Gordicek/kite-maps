@@ -217,7 +217,7 @@ data class TransitLeg(
                 "SUBWAY", "METRO" -> METRO
                 "TRAM", "LIGHT_RAIL", "STREETCAR", "CABLE_CAR", "FUNICULAR", "AERIAL_LIFT" -> TRAM
                 "FERRY" -> FERRY
-                else -> if (mode.contains("RAIL", ignoreCase = true) || mode.equals("SUBURBAN", ignoreCase = true) || mode.equals("LONG_DISTANCE", ignoreCase = true)) TRAIN else OTHER
+                else -> if (mode.equals("TRAIN", ignoreCase = true) || mode.contains("RAIL", ignoreCase = true) || mode.equals("SUBURBAN", ignoreCase = true) || mode.equals("LONG_DISTANCE", ignoreCase = true)) TRAIN else OTHER
             }
         }
     }
@@ -494,36 +494,51 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
      * Publiť-style colored network lines in [box] from MOTIS `/api/v6/map/trips` (deduplicated by hop & color,
      * with mode-colored fallback matching Publiť: red trams, blue buses, green trolleybuses, orange rail, teal metro).
      */
+    // A dense city may exceed MOTIS's trip limit (422). Reduce the time span, keeping
+    // the same area and modes. A rate limit is not a reason to try another API version.
+    private suspend fun mapTrips(args: String, start: Long, end: Long): HttpResp? = withContext(Dispatchers.IO) {
+        val pivot = System.currentTimeMillis().coerceIn(start, end)
+        repeat(3) { attempt ->
+            val from = pivot - (pivot - start) / (1 shl attempt)
+            val until = pivot + (end - pivot) / (1 shl attempt)
+            val query = "$args&startTime=${urlEnc(java.time.Instant.ofEpochMilli(from).toString())}" +
+                "&endTime=${urlEnc(java.time.Instant.ofEpochMilli(until).toString())}"
+            val response = Http.getOrNull("$base/api/v6/map/trips?$query", headers, planClient) ?: return@withContext null
+            when (response.code) {
+                404, 405 -> return@withContext Http.getOrNull("$base/api/v1/map/trips?$query", headers, planClient)?.takeIf { it.ok }
+                422 -> Unit
+                else -> return@withContext response.takeIf { it.ok }
+            }
+        }
+        null
+    }
+
     suspend fun mapNetworkLines(box: Box, zoom: Int): List<Transitous.MapLine>? {
-        val z = zoom.coerceIn(10, 16)
+        val z = zoom.coerceIn(4, 16)
         val step = if (z >= 13) 0.01 else 0.04
         val q = { v: Double -> (kotlin.math.round(v / step) * step).plain() }
         val key = "${q(box.s)},${q(box.w)},${q(box.n)},${q(box.e)}:$z"
         val now = System.currentTimeMillis()
         synchronized(mapLinesCache) {
-            mapLinesCache[key]?.takeIf { now - it.atMs <= 30_000L }?.let { return it.list }
+            mapLinesCache[key]?.takeIf { now - it.atMs <= 180_000L }?.let { return it.list }
         }
         val windowMinutes = when {
             z >= 14 -> 6L
             z >= 12 -> 14L
             else -> 22L
         }
-        val start = java.time.Instant.ofEpochMilli(now - 2 * 60_000L).toString()
-        val end = java.time.Instant.ofEpochMilli(now + windowMinutes * 60_000L).toString()
         val precision = if (z >= 14) 5 else 4
         val scale = if (precision == 5) 1e5 else 1e4
         val args = "min=${box.s.plain()},${box.w.plain()}&max=${box.n.plain()},${box.e.plain()}" +
-            "&zoom=$z&precision=$precision&startTime=${urlEnc(start)}&endTime=${urlEnc(end)}"
-        val r = withContext(Dispatchers.IO) {
-            Http.getOrNull("$base/api/v6/map/trips?$args", headers, planClient)?.takeIf { it.ok }
-                ?: Http.getOrNull("$base/api/v1/map/trips?$args", headers, planClient)?.takeIf { it.ok }
-        } ?: return null
+            "&zoom=$z&precision=$precision"
+        val r = mapTrips(args, now - 2 * 60_000L, now + windowMinutes * 60_000L) ?: return null
         return withContext(Dispatchers.Default) {
             val segments = Json.parse(r.body).asMaps().orEmpty()
             val out = LinkedHashMap<String, Transitous.MapLine>(minOf(segments.size, 1200))
             for (seg in segments) {
                 val mode = (seg["mode"] as? String)?.trim()?.uppercase().orEmpty()
                 if (mode.isEmpty() || mode == "AIRPLANE" || mode == "WALK") continue
+                if (z < 10 && TransitLeg.Vehicle.of(mode) != TransitLeg.Vehicle.TRAIN) continue
                 val rawPoly = seg["polyline"] as? String ?: continue
                 val pts = Geo.decodePolyline(rawPoly, scale).filter { it.isWebMercatorCoordinate() }
                 if (pts.size < 2) continue
@@ -550,13 +565,21 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
                 val existing = out[hopKey]
                 if (existing == null) {
                     out[hopKey] = Transitous.MapLine(hopKey, mode, colorHex, pts, lineName)
-                    if (out.size >= 1400) break
                 } else if (existing.line.isNullOrBlank() && !lineName.isNullOrBlank()) {
                     out[hopKey] = existing.copy(line = lineName)
                 }
             }
             // Sort drawing order: buses at bottom, trams, metro, trains on top.
-            out.values.sortedBy {
+            // The server can group its response by operator. A prefix cap loses entire
+            // modes. Keep the nearest segments per mode first, then fill available space.
+            val selected = if (out.size <= 1600) out.values else {
+                val center = LatLng((box.n + box.s) / 2, (box.e + box.w) / 2)
+                val ordered = out.values.map { it to it.points[it.points.size / 2].distanceTo(center) }
+                    .sortedBy { it.second }.map { it.first }
+                val reserved = ordered.groupBy { TransitLeg.Vehicle.of(it.mode) }.values.flatMap { it.take(160) }
+                (reserved + ordered).distinctBy { it.id }.take(1600)
+            }
+            selected.sortedBy {
                 when (TransitLeg.Vehicle.of(it.mode)) {
                     TransitLeg.Vehicle.BUS -> 0
                     TransitLeg.Vehicle.TROLLEYBUS -> 1
@@ -568,7 +591,7 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
                 }
             }
         }.also { parsed ->
-            synchronized(mapLinesCache) { mapLinesCache[key] = CachedNetworkLines(System.currentTimeMillis(), parsed) }
+            if (parsed.isNotEmpty()) synchronized(mapLinesCache) { mapLinesCache[key] = CachedNetworkLines(System.currentTimeMillis(), parsed) }
         }
     }
 
@@ -586,16 +609,11 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
         synchronized(mapVehiclesCache) {
             mapVehiclesCache[key]?.takeIf { now - it.atMs <= 4_000L }?.let { return it.list }
         }
-        val start = java.time.Instant.ofEpochMilli(now - 90_000L).toString()
-        val end = java.time.Instant.ofEpochMilli(now + 90_000L).toString()
         val precision = if (z >= 14) 5 else 4
         val scale = if (precision == 5) 1e5 else 1e4
         val args = "min=${box.s.plain()},${box.w.plain()}&max=${box.n.plain()},${box.e.plain()}" +
-            "&zoom=$z&precision=$precision&startTime=${urlEnc(start)}&endTime=${urlEnc(end)}"
-        val r = withContext(Dispatchers.IO) {
-            Http.getOrNull("$base/api/v6/map/trips?$args", headers, planClient)?.takeIf { it.ok }
-                ?: Http.getOrNull("$base/api/v1/map/trips?$args", headers, planClient)?.takeIf { it.ok }
-        } ?: return null
+            "&zoom=$z&precision=$precision"
+        val r = mapTrips(args, now - 90_000L, now + 90_000L) ?: return null
         return withContext(Dispatchers.Default) {
             val segments = Json.parse(r.body).asMaps().orEmpty()
             val out = LinkedHashMap<String, ObehyVehicle>(minOf(segments.size, 320))

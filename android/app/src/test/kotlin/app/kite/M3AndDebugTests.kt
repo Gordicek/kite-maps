@@ -33,6 +33,15 @@ class M3AndDebugTests {
         assertTrue(ctrl.anyExpanded)
     }
 
+    @Test fun reenteringSettingsRestoresOnlyTheManuallyExpandedGroup() {
+        val ctrl = M3AccordionController(initialExpandAll = true)
+        val keys = listOf("map", "card", "layout")
+        keys.forEach { ctrl.register(it, ctrl.expandAllTarget) }
+        ctrl.toggleAll()
+        ctrl.toggle("card", false)
+        assertEquals(listOf(false, true, false), keys.map { ctrl.register(it, ctrl.expandAllTarget) })
+    }
+
     @Test fun debugAndColorfulIconsAreDiscoverableInSettingsSearch() {
         assertTrue(searchSettings("barevné ikonky").any { it.screen == SettingsScreen.APPEARANCE })
         assertTrue(searchSettings("debug hud").any { it.screen == SettingsScreen.DIAGNOSTICS })

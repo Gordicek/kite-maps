@@ -4,6 +4,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsTransit
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -67,8 +69,9 @@ internal fun ObehyDetailSheets(model: AppModel, root: ObehyScreen, close: () -> 
     }
     fun map(paths: List<List<LatLng>>, stops: List<Place>, colorHex: String? = null) {
         if (paths.isEmpty() && stops.size < 2) return
+        val vehicle = model.focusedVehicle?.takeIf { screen is ObehyScreen.Trip && it.tripId == screen.id }
         close()
-        model.showObehyRouteOnMap(paths, stops, colorHex, frameRoute = true)
+        model.showObehyRouteOnMap(paths, stops, colorHex, frameRoute = true, vehicle = vehicle)
     }
     // One window for the whole drill-down. Never dismiss a child window while its
     // predictive-back animation or composition polling is still running.
@@ -512,7 +515,7 @@ private fun ObehyVehicleDetails(
                                     val stops = model.activeObehyStops
                                     val color = model.activeObehyColor
                                     close()
-                                    model.showObehyRouteOnMap(paths, stops, color, frameRoute = true)
+                                    model.showObehyRouteOnMap(paths, stops, color, frameRoute = true, vehicle = current)
                                 },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(16.dp),
@@ -546,7 +549,7 @@ private fun ObehyVehicleDetails(
                     val paths = model.activeObehyLineShape
                     val color = model.activeObehyColor
                     close()
-                    model.showObehyRouteOnMap(paths, stops, color, frameRoute = false)
+                    model.showObehyRouteOnMap(paths, stops, color, frameRoute = false, vehicle = current)
                     model.showTransitStop(stop, keepObehyLine = true)
                     model.frame(listOf(stop.location), bottomFraction = .4f, top = 110, singlePointZoom = 16.0)
                 }
@@ -779,3 +782,37 @@ private fun ObehyRecord.lineColorHex(): String? {
 private fun span(a: String?, b: String?) = listOfNotNull(a, b).joinToString(" – ").takeIf(String::isNotBlank)
 private fun tripTarget(row: ObehyRecord, date: String, label: String) =
     row.string("trip_id")?.let { ObehyScreen.Trip(it, row.string("service_date") ?: date, label.ifBlank { kt("Service", "Spoj") }) }
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TransitTapSheet(stop: Place, vehicle: ObehyVehicle, dismiss: () -> Unit,
+                             onStop: () -> Unit, onVehicle: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = dismiss, containerColor = interfaceSheet,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(kt("On the map", "Na mapě"), color = primaryText, fontSize = KType.headline,
+                fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp, bottom = 12.dp))
+            for (ride in listOf(true, false)) {
+                Surface(onClick = if (ride) onVehicle else onStop, color = interfaceSurface,
+                    shape = if (ride) RoundedCornerShape(24.dp, 24.dp, 6.dp, 6.dp)
+                        else RoundedCornerShape(6.dp, 6.dp, 24.dp, 24.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(Modifier.size(44.dp).background(interfaceTonal, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(if (ride) Icons.Filled.DirectionsTransit else Icons.Filled.Place, null, tint = interfaceAccentText)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            val label = if (ride) kt("Vehicle", "Vozidlo") else kt("Stop", "Zastávka")
+                            Text(label, fontSize = KType.caption, color = secondaryText)
+                            Text(if (ride) listOfNotNull(vehicle.line, vehicle.headsign).joinToString("  ·  ").ifBlank { vehicle.mode }
+                                else stop.name, color = primaryText, fontWeight = FontWeight.SemiBold)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText)
+                    }
+                }
+            }
+        }
+    }
+}

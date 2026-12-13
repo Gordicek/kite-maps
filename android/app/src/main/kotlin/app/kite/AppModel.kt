@@ -302,6 +302,7 @@ class AppModel {
     var offlineSelecting by mutableStateOf(false)
     var offlineSettingsRequested by mutableStateOf(false)
     var preserveSettingsSubscreen by mutableStateOf(false)
+    internal val settingsAccordions = mutableMapOf<String, app.kite.ui.M3AccordionController>()
     val settingsScroll = mutableMapOf<String, Int>()
 
     fun resetSettingsRoot() {
@@ -395,6 +396,11 @@ class AppModel {
         !searching && (results.isEmpty() || (city != null && CityBoundaryLookup.isGeographicCandidate(city)))
     }
     /** Effective map POI suppression derived from active Street View / Transit layer preferences. */
+    var muteTransitAlerts by mutableStateOf(false)
+    var muteStreetAlerts by mutableStateOf(false)
+    val alertsMuted: Boolean get() = !isGuiding && (
+        muteTransitAlerts && (settings.transitLines || settings.liveTransitVehicles) ||
+        muteStreetAlerts && (settings.streetViewCoverage || streetView != null))
     val hideMapPois: Boolean
         get() {
             val svActive = (settings.streetViewCoverage || streetView != null) && !settings.noGoogle
@@ -587,7 +593,15 @@ class AppModel {
     private var obehyVehicleRouteJob: Job? = null
     internal var obehyScreen by mutableStateOf<app.kite.ui.ObehyScreen?>(null)
 
+    private var lineVehicle by mutableStateOf<ObehyVehicle?>(null)
+    val focusedVehicle: ObehyVehicle? get() {
+        val original = lineVehicle ?: selectedLiveVehicle ?: return null
+        return liveTransitVehicles.firstOrNull { it.id == original.id && (original.tripId == null || it.tripId == original.tripId) }
+            ?: original.takeIf { System.currentTimeMillis() - it.reportedAt < 5 * 60_000L }
+    }
+
     fun clearActiveObehyLine() {
+        lineVehicle = null
         obehyVehicleRouteJob?.cancel()
         obehyVehicleRouteJob = null
         activeObehyLineShape = emptyList()
@@ -600,7 +614,9 @@ class AppModel {
         stops: List<Place>,
         colorHex: String? = null,
         frameRoute: Boolean = true,
+        vehicle: ObehyVehicle? = null,
     ) {
+        lineVehicle = vehicle
         val effectivePaths = paths.ifEmpty {
             val stopPoints = stops.map { it.location }.filter { it.isWebMercatorCoordinate() }
             if (stopPoints.size >= 2) listOf(stopPoints) else emptyList()
@@ -623,7 +639,7 @@ class AppModel {
     }
 
     fun selectLiveTransitVehicle(id: String?): Boolean {
-        val vehicle = liveTransitVehicles.firstOrNull { it.id == id } ?: return false
+        val vehicle = liveTransitVehicles.firstOrNull { it.id == id } ?: focusedVehicle?.takeIf { it.id == id } ?: return false
         boundaryJob?.cancel()
         highlightedArea = null
         closeTransitStop()
@@ -802,6 +818,50 @@ class AppModel {
         private set
     private var previewCameraJob: Job? = null
 
+    private data class TrafficQuote(val seconds: Double?, val spans: List<TrafficSpan>)
+    private val routerQuotes = mutableMapOf<String, TrafficQuote>()
+    private var previewProvider = TrafficProvider.DEFAULT
+
+    // The effect is scoped to the visible route. Keep the original quote even when
+    // switching alternatives so repeated refreshes and provider switches are reversible.
+    internal suspend fun previewTraffic(selected: Route?, provider: TrafficProvider) {
+        val routes = directions?.routes?.get(TravelMode.DRIVE).orEmpty()
+        routerQuotes.keys.retainAll(routes.map { it.id }.toSet())
+        if (routes.isEmpty()) return
+        val originals = routes.map { route ->
+            val quote = routerQuotes.getOrPut(route.id) { TrafficQuote(route.trafficSeconds, route.trafficSpans) }
+            route.copy(trafficSeconds = quote.seconds, trafficSpans = quote.spans)
+        }
+        fun publish(updated: List<Route>) {
+            val current = directions?.routes?.get(TravelMode.DRIVE) ?: return
+            if (current.map { it.id } != routes.map { it.id }) return
+            val painted = current.zip(updated) { r, fresh ->
+                r.copy(trafficSpans = fresh.trafficSpans, trafficSeconds = fresh.trafficSeconds)
+            }
+            if (painted != current) edit { it.copy(routes = it.routes + (TravelMode.DRIVE to painted)) }
+        }
+        if (provider != previewProvider || provider == TrafficProvider.DEFAULT) publish(originals)
+        previewProvider = provider
+        if (provider == TrafficProvider.DEFAULT || selected?.mode != TravelMode.DRIVE || selected.polyline.size < 2) return
+        while (currentCoroutineContext().isActive) {
+            val fresh = try {
+                withContext(Dispatchers.IO) {
+                    when (provider) {
+                        TrafficProvider.WAZE_JAMS -> Waze.jamsAlongRoute(selected.polyline)
+                        TrafficProvider.DATEX_II -> DatexTraffic.alongRoute(selected.polyline)
+                        else -> null
+                    }
+                }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (fresh != null) {
+                val updated = withContext(Dispatchers.Default) { originals.map { LiveTraffic.preview(it, fresh) } }
+                if (directions?.route?.id != selected.id || nav != null) return
+                publish(updated)
+            }
+            delay(60_000L)
+        }
+    }
+
     fun prepareRoadControls(route: Route?) {
         val old = preparedRoadControls
         if (route == null || route.id != old?.first) {
@@ -916,7 +976,7 @@ class AppModel {
     }
 
     val viewport: Pair<LatLng, Double?> get() = searchViewport()
-    private fun searchViewport(fromMap: Boolean = false): Pair<LatLng, Double?> {
+    internal fun searchViewport(fromMap: Boolean = false): Pair<LatLng, Double?> {
         val initial = LocationService.mapStartPosition() ?: settings.home?.location ?: LatLng(0.0, 0.0)
         val liveCam = visibleCamera?.invoke()
         val m = map
@@ -939,7 +999,7 @@ class AppModel {
 
     private var searchGeneration = 0
 
-    fun search(text: String? = null, title: String? = null, fromMap: Boolean = false) {
+    fun search(text: String? = null, title: String? = null, fromMap: Boolean = false, osmArea: Pair<LatLng, Double?>? = null) {
         val q = (text ?: query).trim()
         if (q.isEmpty()) return
         val gen = ++searchGeneration
@@ -961,30 +1021,43 @@ class AppModel {
             priceFilter = null
             sort = SortMode.RELEVANCE
         }
-        val vp = searchViewport(fromMap)
+        val vp = osmArea ?: searchViewport(fromMap)
         submittedSearch = q to title
         searchCenter = vp.first
-        searchZoom = map?.cameraPosition?.zoom
+        searchZoom = visibleCamera?.invoke()?.zoom ?: map?.cameraPosition?.zoom
         canSearchHere = false
         val searchSource = if (settings.noGoogle) SearchSource.OSM else settings.searchSource
-        val osmOnly = searchSource == SearchSource.OSM
+        val osmOnly = searchSource == SearchSource.OSM || osmArea != null
+        val facility = if (osmOnly) OutdoorData.kind(q) else null
+        if (facility != null) {
+            results = emptyList()
+            resultsTitle = title ?: q
+        }
         val useBoth = searchSource == SearchSource.BOTH
         val user = userLatLng
         val personalMatches = if (!fromMap && title == null) settings.personalSearchMatches(q, user, limit = 5) else emptyList()
         val sameQuery = !fromMap && suggestedQuery == Place.fold(q)
         val pendingSuggestions = suggestTask.takeIf { sameQuery }
         val visibleSuggestions = providerSuggestions.takeIf { sameQuery }.orEmpty()
-        val openPreview = if (osmOnly) PlaceSearch.forMap(q, vp.first, vp.second, emptyList(), visibleSuggestions) else emptyList()
+        val openPreview = if (osmOnly && facility == null) PlaceSearch.forMap(q, vp.first, vp.second, emptyList(), visibleSuggestions) else emptyList()
         if (openPreview.isNotEmpty()) {
             resultsTitle = title ?: q
             results = openPreview
             detent = SheetDetent.HALF
         }
         searchTask = scope.launch {
+            suspend fun localSearch() = withContext(Dispatchers.IO) {
+                val center = if (facility != null || fromMap) vp.first else user ?: vp.first
+                val hits = OfflineStore.searchLocal(KiteApp.app, q, center)
+                if (facility == null) hits else hits.filter {
+                    it.category?.let(OutdoorData::kind) == facility &&
+                        it.location.distanceTo(center) <= ((vp.second ?: 4000.0) / 2).coerceIn(1200.0, 6000.0)
+                }
+            }
             var offlineUsed = false
             val answer = if (!Connectivity.online) {
                 offlineUsed = true
-                val localHits = withContext(Dispatchers.IO) { OfflineStore.searchLocal(KiteApp.app, q, user ?: vp.first) }
+                val localHits = localSearch()
                 PlaceSearch.Result(localHits)
             } else if (osmOnly) {
                 PlaceSearch.Result(OpenPlaceSearch.search(q, vp.first, vp.second).ifEmpty { openPreview })
@@ -1022,14 +1095,14 @@ class AppModel {
                 scope.launch(Dispatchers.IO) { OfflineStore.indexPlaces(KiteApp.app, toIndex) }
             }
             if (places.isEmpty() && !offlineUsed) {
-                val localHits = withContext(Dispatchers.IO) { OfflineStore.searchLocal(KiteApp.app, q, user ?: vp.first) }
+                val localHits = localSearch()
                 if (localHits.isNotEmpty()) {
                     places = localHits
                     offlineUsed = true
                 }
             }
             // A personal alias is a fallback, never a replacement for a provider result.
-            val personalOnly = places.isEmpty() && personalMatches.isNotEmpty()
+            val personalOnly = facility == null && places.isEmpty() && personalMatches.isNotEmpty()
             if (personalOnly) places = personalMatches
             val isFuel = OutdoorData.kind(q) == "fuel"
             if (isFuel) places = FuelPrices.rankedStations(places, user ?: vp.first)

@@ -539,6 +539,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                     exit = fadeOut(tween(110)),
                 ) {
                 FloatingMapControlsLayer(
+                    guidance = true,
                     layout = AppSettings.controlsLayout(navControlMode),
                     visibleIds = visibleNavIds,
                     modifier = Modifier.fillMaxSize().padding(bottom = reserved).padding(horizontal = 16.dp, vertical = 4.dp),
@@ -3088,7 +3089,7 @@ fun EndTripCard(destination: String, onKeep: () -> Unit, onEnd: () -> Unit) {
  * - Expanded (progress = 1): rises smoothly to half-screen via drag or tap, showing all navigation actions & quick along-route searches.
  */
 @Composable
-private fun tripPanel() = when (AppSettings.guidanceCardStyle) {
+internal fun tripPanel() = when (AppSettings.guidanceCardStyle) {
     GuidanceCardStyle.INK -> interfaceAccent
     GuidanceCardStyle.HORIZON_ROAD -> if (LocalDark.current) Color(0xFF23663E) else Color(0xFF2D7B4A)
     GuidanceCardStyle.AIR -> interfaceSurface
@@ -3098,7 +3099,7 @@ private fun tripPanel() = when (AppSettings.guidanceCardStyle) {
 }
 
 @Composable
-private fun tripInk() = when (AppSettings.guidanceCardStyle) {
+internal fun tripInk() = when (AppSettings.guidanceCardStyle) {
     GuidanceCardStyle.INK -> interfaceOnAccent
     GuidanceCardStyle.HORIZON_ROAD -> Color.White
     else -> primaryText

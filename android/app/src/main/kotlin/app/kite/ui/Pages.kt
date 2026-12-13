@@ -1006,7 +1006,10 @@ fun SettingsPage(model: AppModel) {
                 SettingsScreen.PLACE_CARD_STUDIO,
                 SettingsScreen.DIAGNOSTICS,
             )
-            val accordionController = remember(sc) { M3AccordionController(initialExpandAll = singleGroupScreen) }
+            val expandGroups = AppSettings.expandSettingsGroups
+            val accordionController = model.settingsAccordions.getOrPut("${sc.name}:$expandGroups") {
+                M3AccordionController(initialExpandAll = singleGroupScreen || expandGroups)
+            }
             Column(
                 Modifier
                     .fillMaxSize()
@@ -1037,7 +1040,7 @@ fun SettingsPage(model: AppModel) {
                                     if (colorfulOn) SettingsIconColors.AUTOMATIC else SettingsIconColors.COLORFUL
                                 KiteDebugRecorder.record("M3", "topbar_colorful_toggle", (!colorfulOn).toString())
                             }
-                            M3TopCircleButton(
+                            if (AppSettings.showQuickDebug) M3TopCircleButton(
                                 icon = Icons.Filled.BugReport,
                                 contentDescription = kt("Quick debug capture", "Rychlé debug zachycení"),
                             ) {
@@ -1092,7 +1095,7 @@ fun SettingsPage(model: AppModel) {
                                     icon = if (accordionController.anyExpanded) Icons.Filled.UnfoldLess else Icons.Filled.UnfoldMore,
                                     contentDescription = if (accordionController.anyExpanded) kt("Collapse all", "Sbalit vše") else kt("Expand all", "Rozbalit vše"),
                                 ) { accordionController.toggleAll() }
-                                M3TopCircleButton(
+                                if (AppSettings.showQuickDebug) M3TopCircleButton(
                                     icon = Icons.Filled.BugReport,
                                     contentDescription = kt("Quick debug capture", "Rychlé debug zachycení"),
                                 ) {
@@ -1394,7 +1397,32 @@ fun <T> PickRow(title: String, icon: ImageVector?, color: Long, value: T, option
                 Icon(Icons.Filled.UnfoldMore, null, tint = secondaryText, modifier = Modifier.size(18.dp))
             }
         }
-        DropdownMenu(open, { open = false }, Modifier.align(Alignment.CenterEnd)) {
+        if (expressive && open) {
+            ModalBottomSheet(onDismissRequest = { open = false }, containerColor = interfaceSheet,
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(localizeLabel(title), fontSize = 23.sp, fontWeight = FontWeight.Bold,
+                        color = primaryText, modifier = Modifier.padding(start = 8.dp, bottom = 14.dp))
+                    options.forEachIndexed { index, option ->
+                        val selected = option == value
+                        val top = if (index == 0) 24.dp else 6.dp
+                        val bottom = if (index == options.lastIndex) 24.dp else 6.dp
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom))
+                            .background(if (selected) interfaceTonal else MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .selectable(selected, role = androidx.compose.ui.semantics.Role.RadioButton,
+                                onClick = { open = false; set(option) })
+                            .heightIn(min = 60.dp).padding(horizontal = 18.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(localizeLabel(label(option)), fontSize = 16.sp, modifier = Modifier.weight(1f),
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) interfaceAccentText else primaryText)
+                            if (selected) Icon(Icons.Filled.Check, null, tint = interfaceAccentText)
+                        }
+                    }
+                }
+            }
+        } else if (!expressive) DropdownMenu(open, { open = false }, Modifier.align(Alignment.CenterEnd)) {
             options.forEach { o ->
                 DropdownMenuItem(text = { Text(localizeLabel(label(o))) }, trailingIcon = { if (o == value) Icon(Icons.Filled.Check, null) }, onClick = { set(o); open = false })
             }
@@ -1489,7 +1517,7 @@ private fun LiveCamSettings() {
 }
 
 @Composable
-private fun MapSettingLink(
+internal fun MapSettingLink(
     title: String,
     icon: ImageVector,
     tint: Long,
@@ -1941,6 +1969,14 @@ private fun AppearanceSettings(
             )
         }
         RowDivider()
+        if (isM3Expressive()) {
+            ToggleRow(kt("Expand settings groups", "Rozbalovat skupiny nastavení"),
+                Icons.Filled.UnfoldMore, 0x2563EB, s.expandSettingsGroups,
+                detail = kt("Remember individual groups when going back.", "Při návratu zůstanou otevřené jen skupiny, které sis vybral.")) {
+                s.expandSettingsGroups = it
+            }
+            RowDivider()
+        }
         ToggleRow("AMOLED black", Icons.Filled.DarkMode, 0x26313A, s.amoledDark,
             detail = kt("Pure black surfaces in dark mode.", "Čistě černé plochy v tmavém režimu.")) { s.amoledDark = it }
         RowDivider()
@@ -3472,8 +3508,6 @@ internal fun MapInterfaceColors() {
                 val (bgPreview, surfacePreview, accentPreview, dockPreview) = when (palette) {
                     InterfacePalette.KITE -> if (dark) listOf(Color(0xFF0B111C), Color(0xFF182234), Color(0xFF68AED6), Color(0xFF1A3549))
                     else listOf(Color(0xFFF2F4F7), Color(0xFFFFFFFF), Color(0xFF2B5B7A), Color(0xFFDCEAF3))
-                    InterfacePalette.GLOSSY -> if (dark) listOf(Color(0xFF101216), Color(0xFF20232B), Color(0xFFF0B996), Color(0xFF32251D))
-                    else listOf(Color(0xFFF5F3F0), Color(0xFFFFFFFF), Color(0xFFC47043), Color(0xFFFBE6D8))
                     InterfacePalette.EXPRESSIVE -> if (dark) listOf(Color(0xFF141218), Color(0xFF2B2930), Color(0xFFD0BCFF), Color(0xFF4A4458))
                     else listOf(Color(0xFFFEF7FF), Color(0xFFF3EDF7), Color(0xFF6750A4), Color(0xFFE8DEF8))
                 }
@@ -3495,8 +3529,8 @@ internal fun MapInterfaceColors() {
                             .clip(RoundedCornerShape(12.dp))
                             .background(bgPreview)
                             .border(
-                                width = if (palette == InterfacePalette.GLOSSY) 1.dp else 0.7.dp,
-                                color = if (palette == InterfacePalette.GLOSSY) Color.White.copy(alpha = 0.25f) else secondaryText.copy(alpha = 0.2f),
+                                width = 0.7.dp,
+                                color = secondaryText.copy(alpha = 0.2f),
                                 shape = RoundedCornerShape(12.dp),
                             )
                             .padding(5.dp),
@@ -4782,6 +4816,13 @@ private fun SimpleAppearanceSettings() {
                 onSelect = { s.theme = it },
             )
         }
+        if (isM3Expressive()) {
+            RowDivider()
+            ToggleRow(kt("Expand settings groups", "Rozbalovat skupiny nastavení"),
+                Icons.Filled.UnfoldMore, 0x2563EB, s.expandSettingsGroups) { s.expandSettingsGroups = it }
+        }
+        RowDivider()
+        ToggleRow("AMOLED black", Icons.Filled.DarkMode, 0x26313A, s.amoledDark) { s.amoledDark = it }
         RowDivider()
         Column(Modifier.fillMaxWidth().padding(14.dp).settingsTarget("Map lighting"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(kt("Map lighting", "Režim mapy"), fontSize = KType.subheadline, fontWeight = FontWeight.SemiBold, color = primaryText)

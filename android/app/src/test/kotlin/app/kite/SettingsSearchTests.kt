@@ -118,12 +118,12 @@ class SettingsSearchTests {
     }
 
     @Test fun interfacePalettesSupportClassicGlossyAndExpressive() {
-        assertEquals(3, InterfacePalette.entries.size)
+        assertEquals(2, InterfacePalette.entries.size)
         assertEquals(InterfacePalette.KITE, InterfacePalette.fromPreference("KITE"))
-        assertEquals(InterfacePalette.GLOSSY, InterfacePalette.fromPreference("GLOSSY"))
+        assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference("GLOSSY"))
         assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference("EXPRESSIVE"))
         assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference("WALLPAPER"))
-        assertEquals(InterfacePalette.KITE, InterfacePalette.fromPreference(null))
+        assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference(null))
     }
 
     @Test fun mapControlIconStylesPlanningToggleAndCorridorAnchorsWork() {

@@ -27,7 +27,34 @@ object LiveTraffic {
      * Projects [segments] onto [routeLine], respecting travel direction (bearing within 70°)
      * and lateral tolerance (<= 35 m). Merges overlapping spans keeping the highest severity level.
      */
-    fun projectToRoute(segments: List<LiveTrafficSegment>, routeLine: List<LatLng>): List<TrafficSpan> {
+    fun projectToRoute(segments: List<LiveTrafficSegment>, routeLine: List<LatLng>): List<TrafficSpan> =
+        project(segments, routeLine) { _, _ -> }
+
+    /** Start with the router's unmodified quote every time. For overlapping reports,
+     * charge the largest delay density once, prorated to the shared road. */
+    fun preview(base: Route, segments: List<LiveTrafficSegment>): Route {
+        if (segments.isEmpty() || base.mode != TravelMode.DRIVE) return base
+        val rates = mutableListOf<Pair<TrafficSpan, Double>>()
+        val spans = project(segments, base.polyline) { seg, span ->
+            val length = seg.points.zipWithNext { a, b -> a.distanceTo(b) }.sum()
+            val seconds = seg.delaySeconds?.takeIf { it > 0 }
+            val rate = if (seconds != null) seconds / max(length, span.lengthMeters)
+                else if (span.level == 1) .02 else delayEstimate(listOf(span)) / span.lengthMeters
+            rates.add(span to rate)
+        }
+        if (spans.isEmpty()) return base
+        val boundaries = rates.flatMap { (s, _) -> listOf(s.startMeters, s.startMeters + s.lengthMeters) }.distinct().sorted()
+        val delay = boundaries.zipWithNext { start, end ->
+            val rate = rates.maxOf { (s, r) ->
+                if (start >= s.startMeters && end <= s.startMeters + s.lengthMeters) r else 0.0
+            }
+            (end - start) * rate
+        }.sum()
+        return base.copy(trafficSpans = spans, trafficSeconds = max(base.durationSeconds, base.typicalSeconds + delay))
+    }
+
+    private fun project(segments: List<LiveTrafficSegment>, routeLine: List<LatLng>,
+        matched: (LiveTrafficSegment, TrafficSpan) -> Unit): List<TrafficSpan> {
         if (segments.isEmpty() || routeLine.size < 2) return emptyList()
         val cum = Geo.cumulative(routeLine)
         val total = cum.last()
@@ -90,15 +117,15 @@ object LiveTraffic {
                 }
             }
             if (matchedLen >= 25.0 && spanEnd > spanStart) {
-                rawSpans += TrafficSpan(seg.level.coerceIn(1, 3), spanStart, spanEnd - spanStart)
-            } else if (seg.points.size == 2 && seg.points[0].distanceTo(seg.points[1]) < 30.0) {
+                rawSpans += TrafficSpan(seg.level.coerceIn(1, 3), spanStart, spanEnd - spanStart).also { matched(seg, it) }
+            } else if (seg.source == TrafficProvider.DATEX_II && seg.points.size == 2 && seg.points[0].distanceTo(seg.points[1]) < 30.0) {
                 // Short point-like closure/incident from DATEX II: mark a 160m span around it
                 val mid = seg.points[0]
                 val proj = Geo.project(mid, routeLine, cum)
                 if (proj.offset <= 32.0) {
                     val a = (proj.along - 80.0).coerceAtLeast(0.0)
                     val b = (proj.along + 80.0).coerceAtMost(total)
-                    if (b - a > 10.0) rawSpans += TrafficSpan(seg.level.coerceIn(1, 3), a, b - a)
+                    if (b - a > 10.0) rawSpans += TrafficSpan(seg.level.coerceIn(1, 3), a, b - a).also { matched(seg, it) }
                 }
             }
         }

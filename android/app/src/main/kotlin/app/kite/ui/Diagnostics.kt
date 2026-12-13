@@ -168,6 +168,11 @@ fun DiagnosticsSettings(model: AppModel) {
         ) { s.debugCaptureEnabled = it }
         RowDivider()
         ToggleRow(
+            kt("Debug shortcut in settings", "Tlačítko diagnostiky v nastavení"),
+            Icons.Filled.BugReport, 0x7C3AED, s.showQuickDebug,
+        ) { s.showQuickDebug = it }
+        RowDivider()
+        ToggleRow(
             kt("Floating quick-capture pill", "Plovoucí tlačítko rychlého zachycení"),
             Icons.Filled.Speed,
             0x2563EB,
