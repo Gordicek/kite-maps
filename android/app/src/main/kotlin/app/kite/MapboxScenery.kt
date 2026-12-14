@@ -221,7 +221,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         MapIcons.registerImages(look.dark) { id, bitmap -> st.addImage(id, bitmap) }
         badgeImages.forEach { (id, bitmap) -> registerStyleBitmap(st, id, bitmap, badgeScales[id] ?: 1f) }
         savedImages.forEach { (id, bitmap) -> st.addImage(id, bitmap) }
-        MapIcons.registerMapPlaces(look.satellite) { id, bitmap -> st.addImage(id, bitmap) }
+        MapIcons.registerMapPlaces(look.satellite, AppSettings.ambientTheme(model.isGuiding)) { id, bitmap -> st.addImage(id, bitmap) }
     }
 
     private val radarLayers = RadarLayers(model.scope)
@@ -286,7 +286,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                 Value.fromJson(KiteMap.ambientVisibility(reviewed, density)).value?.let {
                     st.setStyleLayerProperty(id, "filter", it)
                 }
-                st.setStyleLayerProperty(id, "minzoom", Value.valueOf(KiteMap.ambientMarkerZoom(reviewed, density)))
+                st.setStyleLayerProperty(id, "minzoom", Value.valueOf(if (AppSettings.earlierPins(model.isGuiding)) 12.5 else KiteMap.ambientMarkerZoom(reviewed, density)))
                 st.setStyleLayerProperty(id, "icon-padding", Value.valueOf(density.iconPadding))
                 Value.fromJson(KiteMap.ambientIconAllowOverlap(density)).value?.let {
                     st.setStyleLayerProperty(id, "icon-allow-overlap", it)
@@ -296,7 +296,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                 Value.fromJson(labelOpacity(reviewed, density)).value?.let { st.setStyleLayerProperty(id, "text-opacity", it) }
             }
             if (st.styleLayerExists(OpenMapStyle.POIS)) {
-                st.setStyleLayerProperty(OpenMapStyle.POIS, "minzoom", Value.valueOf(density.osmMinZoom))
+                st.setStyleLayerProperty(OpenMapStyle.POIS, "minzoom", Value.valueOf(if (AppSettings.earlierPins(model.isGuiding)) 12.5 else density.osmMinZoom))
                 st.setStyleLayerProperty(OpenMapStyle.POIS, "icon-padding", Value.valueOf(density.iconPadding))
             }
         }
@@ -314,7 +314,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     private fun applyPinSizes(st: Style) {
         val navScale = if (model.isGuiding) AppSettings.navigationIconPercent.coerceIn(60, 200) / 100.0 else 1.0
         val waze = (AppSettings.wazeMapPercent.coerceIn(60, 160) / 100.0 * navScale).coerceAtMost(2.2)
-        st.setStyleLayerProperty("kite-vela-signals", "icon-size", Value.valueOf(1.17 * navScale))
+        st.setStyleLayerProperty("kite-vela-signals", "icon-size", Value.valueOf(1.32 * navScale))
         for (id in listOf("kite-vela-waze", "kite-vela-waze-group", "kite-vela-cameras")) {
             st.setStyleLayerProperty(id, "icon-size", Value.valueOf(1.17 * waze))
         }
@@ -449,7 +449,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .textSize(Expression.fromRaw("""["step",["zoom"],11.5,15,13,17,14]"""))
             .textField(Expression.fromRaw("""["step",["zoom"],"",14.3,["get","name"]]"""))
             .textColor(text).textHaloColor(halo).textHaloWidth(1.35).textHaloBlur(0.0)
-            .minZoom(density.osmMinZoom)
+            .minZoom(if (AppSettings.earlierPins(model.isGuiding)) 12.5 else density.osmMinZoom)
             .iconSize(0.55 * sizes.osm)
             .symbolSortKey(Expression.fromRaw("""["number",["get","rank"],["get","frank"],999]"""))
             .iconImage(Expression.fromRaw(OpenMapStyle.icon))
@@ -878,6 +878,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
 
     /** Start the place hit test on release, without waiting for the SDK's double-tap interval. */
     fun tapUp(x: Float, y: Float) {
+        if (model.dismissMapReport()) return
         val mapView = view ?: return
         val navigatingRoad = model.nav != null
         if (!ready || model.tab != AppTab.MAP || model.showLayers || model.isGuiding && !navigatingRoad || model.cruise != null ||
@@ -1995,7 +1996,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .lineWidth(Expression.fromRaw("""["+",${KiteMap.ARROW_WIDTH},4]""")))
         st.addLayer(line("kite-turn-arrow", "vela-turn-arrow", Color.WHITE, 10.0).slot("top").minZoom(KiteMap.TURN_ARROW_MIN_ZOOM)
             .lineColor(Expression.fromRaw(KiteMap.ARROW_FILL)).lineWidth(Expression.fromRaw(KiteMap.ARROW_WIDTH)))
-        st.addLayer(SymbolLayer("kite-vela-next-road", "vela-next-road").slot("top")
+        st.addLayer(SymbolLayer("kite-vela-next-road", "vela-next-road").slot("top").iconSize(1.72)
             .minZoom(KiteMap.TURN_ARROW_MIN_ZOOM)
             .iconImage(Expression.get("icon"))
             .iconAllowOverlap(true).iconIgnorePlacement(true)
@@ -2037,7 +2038,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     }
 
     private fun addPlaces(st: Style) {
-        MapIcons.registerMapPlaces(look.satellite) { id, bitmap -> st.addImage(id, bitmap) }
+        MapIcons.registerMapPlaces(look.satellite, AppSettings.ambientTheme(model.isGuiding)) { id, bitmap -> st.addImage(id, bitmap) }
         val density = AppSettings.mapPoiDensity
         st.addLayer(CircleLayer(KiteMap.GOOGLE_DOTS, "kite-google-places").slot("middle")
             .minZoom(density.dotMinZoom)
@@ -2054,7 +2055,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .textColor(if (look.dark) 0xFFB9C2CF.toInt() else 0xFF263A4F.toInt())
             .textHaloColor(if (look.dark) 0xFF12161C.toInt() else Color.WHITE).textHaloWidth(1.2).textHaloBlur(if (look.dark) 0.75 else 0.35).minZoom(density.osmMinZoom)
         fun googleMarker(id: String, reviewed: Boolean) = SymbolLayer(id, "kite-google-places").slot("top")
-            .minZoom(KiteMap.ambientMarkerZoom(reviewed, density))
+            .minZoom(if (AppSettings.earlierPins(model.isGuiding)) 12.5 else KiteMap.ambientMarkerZoom(reviewed, density))
             .iconImage(Expression.get("icon"))
             .iconSize(Expression.fromRaw(KiteMap.ambientIconSize(MapPinSizes.read(model.isGuiding).google)))
             .iconAllowOverlap(Expression.fromRaw(KiteMap.ambientIconAllowOverlap(density)))
@@ -2123,8 +2124,11 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             .circleStrokeOpacity(Expression.fromRaw(KiteMap.POSITION_OPACITY))
             .circlePitchAlignment(CirclePitchAlignment.VIEWPORT).circleEmissiveStrength(1.0))
         val probe = KiteMap.PROFILE_PROBE
-        st.addLayer(CircleLayer(probe, probe).slot("top").circleRadius(8.0)
-            .circleColor(0xFF7C3AED.toInt()).circleStrokeColor(Color.WHITE).circleStrokeWidth(3.0).circleEmissiveStrength(1.0))
+        st.addLayer(CircleLayer(probe, probe).slot("top").circleRadius(7.0)
+            .circleColor(0xFF00796B.toInt()).circleStrokeColor(Color.WHITE).circleStrokeWidth(2.5).circleEmissiveStrength(1.0))
+        st.addLayer(SymbolLayer("$probe-access", probe).slot("top")
+            .filter(Expression.fromRaw("""["==",["get","role"],"entrance"]"""))
+            .iconImage("station-access").iconAllowOverlap(true).iconIgnorePlacement(true).iconEmissiveStrength(1.0))
         val pano = KiteMap.STREET_VIEW
         st.addLayer(FillLayer("$pano-cone", pano).slot("top")
             .fillColor(0xFF0EA5A4.toInt()).fillOpacity(0.35).fillOutlineColor(0xFF15807C.toInt()).fillEmissiveStrength(1.0))

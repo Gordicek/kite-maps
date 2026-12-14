@@ -60,7 +60,11 @@ internal fun TransitStopSheet(
     var day by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
     var arrivals by rememberSaveable(place.id) { mutableStateOf(false) }
     var tab by rememberSaveable(place.id) { mutableIntStateOf(0) }
-    var grouped by rememberSaveable(place.id) { mutableStateOf(place.id.startsWith("transit-station:")) }
+    val platformsAtHub = remember(place.id) {
+        TransitMapStop.hubs(listOf(place) + model.visibleStopPlatforms.filter { it.id != place.id &&
+            it.location.distanceTo(place.location) <= 400 }).first()
+    }
+    var grouped by rememberSaveable(place.id) { mutableStateOf(platformsAtHub.size > 1 || place.id.startsWith("transit-station:")) }
     var byHour by rememberSaveable(place.id) { mutableStateOf(false) }
     var mode by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
     var platformFilter by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
@@ -80,6 +84,9 @@ internal fun TransitStopSheet(
         } else {
             stationPhotos = emptyList()
         }
+    }
+    DisposableEffect(place.id) { onDispose { model.clearStationEntrance() } }
+    LaunchedEffect(place.id) {
         stationExits = optionalData("OSM station exits") {
             StationExits.near(place.location, radiusMeters = 240)
         }.orEmpty()
@@ -135,7 +142,25 @@ internal fun TransitStopSheet(
         }
     }
 
-    val rows = (board?.departures.orEmpty() + more)
+    // Resolve each missing mode at its own platform. Paging cursors stay with the
+    // main board. A slow supplemental feed never blocks the first departures.
+    val extraBoards = remember(queryToken) { mutableStateMapOf<String, List<Transitous.Departure>>() }
+    LaunchedEffect(queryToken, board, answered) {
+        if (!grouped || !answered) return@LaunchedEffect
+        val served = board?.departures.orEmpty().map { it.vehicle }.toSet()
+        extraBoards.keys.toList().forEach { id ->
+            if (platformsAtHub.any { it.id == id && TransitMapStop.vehicle(it) in served }) extraBoards.remove(id)
+        }
+        platformsAtHub.filter { it.id != place.id && TransitMapStop.vehicle(it)?.let { v -> v !in served } == true }
+            .distinctBy { TransitMapStop.vehicle(it) }.take(4).forEach { platform ->
+                launch {
+                    optionalData("Station connections") {
+                        TransitRouter.board(platform, preference, at, arrivals, true)
+                    }?.let { extraBoards[platform.id] = it.departures }
+                }
+            }
+    }
+    val rows = extraBoards.values.fold(board?.departures.orEmpty() + more, SmartTransit::departures)
         .distinctBy { listOf(it.tripId ?: it.obehyTripId ?: it.line, it.stopId, it.sequence, it.time) }
         .filter { day == null || Instant.ofEpochMilli(it.time).atZone(zone).toLocalDate().toString() == day }
         .sortedBy { it.time }
@@ -160,7 +185,7 @@ internal fun TransitStopSheet(
             }
         }
     }
-    val lines = rows.distinctBy { it.mode to it.line }.filter { it.line.isNotBlank() }
+    val lines = shown.distinctBy { it.mode to it.line }.filter { it.line.isNotBlank() }
     val selectedDay = day?.let(LocalDate::parse)
     val favorite = AppSettings.favoriteStops.any { it.id == place.id && it.source == place.source }
     fun toggleFavorite() {
@@ -174,7 +199,7 @@ internal fun TransitStopSheet(
         if (coverUnderlyingSheet && model.transitStopDetent == SheetDetent.PEEK) SheetDetent.HALF else model.transitStopDetent,
         { model.transitStopDetent = it; model.nudgeCameraForSheetDetent(it) },
         height,
-        peekHeight = minOf(height * 0.34f, 224.dp),
+        peekHeight = minOf(height * 0.41f, 290.dp),
         allowPeek = !coverUnderlyingSheet,
         halfFraction = if (coverUnderlyingSheet) 0.64f else 0.52f,
         fullFraction = 0.94f,
@@ -229,6 +254,45 @@ internal fun TransitStopSheet(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (peek && (stationPhotos.isNotEmpty() || stationExits.isNotEmpty())) item("station-overview") {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(interfaceSurface)
+                    .clickable { tab = 0; model.transitStopDetent = SheetDetent.HALF }.padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    stationPhotos.firstOrNull()?.let { photo ->
+                        AsyncImage(model = photo.thumbUrl, contentDescription = photo.title,
+                            modifier = Modifier.size(68.dp, 50.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(listOfNotNull(kt("Photos", "Fotky").takeIf { stationPhotos.isNotEmpty() },
+                            kt("Entrances", "Vchody").takeIf { stationExits.isNotEmpty() }).joinToString(" · "), color = primaryText)
+                        stationPhotos.firstOrNull()?.let { Text("${it.author} · ${it.license}", maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, color = secondaryText, fontSize = KType.caption) }
+                    }
+                    Icon(Icons.Filled.ExpandLess, null, tint = interfaceAccentText)
+                }
+            }
+            if (!peek && tab == 0) item("station-modes") {
+                    if (rows.distinctBy { it.vehicle }.size > 1 || mode != null) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(mode == null, { mode = null; lineFilter = null; platformFilter = null; direction = null }, { Text(kt("All lines", "Všechny linky")) })
+                        rows.distinctBy { it.vehicle }.forEach { departure ->
+                            FilterChip(mode == departure.vehicle.name, { mode = departure.vehicle.name; lineFilter = null; platformFilter = null; direction = null },
+                                { Text(transitModeName(departure.vehicle)) })
+                        }
+                    }
+            }
+            if (!peek && stationExits.isNotEmpty()) item("station-entrances") {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    stationExits.forEach { exit ->
+                        FilledTonalButton(onClick = { model.showStationEntrance(exit.location) }) {
+                            Icon(if (exit.kind == StationExits.Kind.ELEVATOR) Icons.Filled.Elevator else Icons.Filled.MeetingRoom,
+                                null, Modifier.size(19.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(exit.name.ifBlank { kt("Entrance", "Vchod") }, maxLines = 1)
+                        }
+                    }
+                }
+            }
             if (!peek && stationPhotos.isNotEmpty() && tab != 1) {
                 item("station-photos") {
                     WikimediaPhotoStrip(
@@ -269,13 +333,6 @@ internal fun TransitStopSheet(
                         FilterChip(grouped, { grouped = !grouped }, { Text(kt("Station area", "Celý uzel")) },
                             enabled = !place.id.startsWith("transit-station:"))
                         FilterChip(byHour, { byHour = !byHour }, { Text(kt("By hour", "Po hodinách")) })
-                    }
-                    if (rows.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(mode == null, { mode = null }, { Text(kt("All lines", "Všechny linky")) })
-                        rows.distinctBy { it.vehicle }.forEach { departure ->
-                            FilterChip(mode == departure.vehicle.name, { mode = departure.vehicle.name },
-                                { Text(transitModeName(departure.vehicle)) })
-                        }
                     }
                     val lineNames = rows.map { it.line }.filter { it.isNotBlank() }.distinct()
                     val directions = rows.filter { lineFilter == null || it.line == lineFilter }

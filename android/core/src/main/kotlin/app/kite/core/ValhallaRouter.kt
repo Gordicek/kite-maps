@@ -185,7 +185,7 @@ object ValhallaRouter {
                 }
                 // Roundabout exit step is marked as leavesRoundabout so Kite handles roundabout exit geometry properly
                 val isRoundaboutExit = typeCode == 27
-                val roundaboutExitCount = m["roundabout_exit_count"].int()
+                val roundaboutExitCount = m["roundabout_exit_count"].int()?.takeIf { it in 1..24 && typeCode == 26 }
 
                 // Prefer normalized OSRM.instruction so English & Czech UI/TTS stay uniform, falling back to Valhalla narrative if needed.
                 val instruction = OSRM.instruction(

@@ -48,7 +48,8 @@ object Roundabouts {
             val out = exitAngle(route.polyline, cum, m.alongMeters, leave)
             val s = shape(ways, m.location, route.polyline, cum, m.alongMeters, clockwise)
             val sketch = m.roundabout
-            if (s != null) {
+            if (s != null && (m.exit == null || m.exit == s.taken + 1 || route.source == "google") &&
+                (out == null || angleGap(s.exits[s.taken], out) < 50)) {
                 m.roundabout = s
                 val matchedExit = s.taken + 1
                 if (m.exit == null || route.mode == TravelMode.DRIVE && route.source == "google") {
@@ -99,7 +100,10 @@ object Roundabouts {
             val m = r.maneuvers[i]
             if (m.type != ManeuverType.ROUNDABOUT) continue
             if (m.leavesRoundabout) {
-                if (i > 0 && r.maneuvers[i - 1].type == ManeuverType.ROUNDABOUT) m.roundabout = r.maneuvers[i - 1].roundabout
+                if (i > 0 && r.maneuvers[i - 1].type == ManeuverType.ROUNDABOUT) {
+                    m.roundabout = r.maneuvers[i - 1].roundabout
+                    m.exit = r.maneuvers[i - 1].exit ?: m.exit
+                }
                 continue
             }
             val s = m.roundabout

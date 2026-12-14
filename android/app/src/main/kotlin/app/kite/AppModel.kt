@@ -724,6 +724,7 @@ class AppModel {
         nearbyDeparturesOpen = true
     }
 
+    var visibleStopPlatforms = emptyList<Place>()
     var transitStopInfo by mutableStateOf<Place?>(null)
         private set
 
@@ -733,6 +734,7 @@ class AppModel {
 
     fun showTransitStop(place: Place, keepObehyLine: Boolean = false) {
         if (transitStopInfo?.id == place.id) return
+        clearStationEntrance()
         boundaryJob?.cancel()
         highlightedArea = null
         if (!keepObehyLine) clearActiveObehyLine()
@@ -744,7 +746,15 @@ class AppModel {
         transitStopInfo = place
     }
 
-    fun closeTransitStop() { transitStopInfo = null }
+    fun closeTransitStop() {
+        clearStationEntrance()
+        transitStopInfo = null
+    }
+
+    fun clearStationEntrance() {
+        stationEntranceJob?.cancel()
+        stationEntrance = null
+    }
 
 
     fun showTransitVehicle(tripId: String, vehicle: String?, line: String?, estimated: Boolean): Boolean {
@@ -863,6 +873,25 @@ class AppModel {
             }
             delay(60_000L)
         }
+    }
+
+    fun dismissMapReport(): Boolean {
+        if (wazeInfo != null) { wazeInfo = null; return true }
+        val n = nav ?: return false
+        if (n.wazeAhead == null) return false
+        n.dismissWaze()
+        return true
+    }
+
+    fun focusAhead(along: Double) {
+        val n = nav ?: return
+        val route = n.route
+        if (route.polyline.size < 2) return
+        val cumulative = Geo.cumulative(route.polyline)
+        val target = Geo.point(route.polyline, along.coerceIn(0.0, cumulative.last()), cumulative)
+        n.following = false
+        frame(listOf(target), bottomFraction = 0.26f, top = 170, flat = true,
+            duration = if (settings.reducedMotion) 0 else 420, singlePointZoom = 17.4)
     }
 
     fun prepareRoadControls(route: Route?) {
@@ -2938,7 +2967,7 @@ class AppModel {
         val useGoogle = settings.welcomed && !settings.noGoogle
         val language = settings.language.locale.toLanguageTag()
         val fuelQuery = OutdoorData.kind(q) == "fuel" || FuelPrices.isFuelRequest(q)
-        val wantSameSide = wantHighwayOnly || (driving != null && fuelQuery && settings.navFuelSameSideOnly)
+        val wantSameSide = wantHighwayOnly
         val search = StopSearch(q, wasFollowing = stopSearch?.wasFollowing ?: (driving?.following == true),
             parking = parking, maxDetour = maxDetour, assistantSessionId = assistant?.id,
             onHighwayOnly = wantHighwayOnly, sameSideOnly = wantSameSide)
@@ -5548,12 +5577,13 @@ class AppModel {
         mapNavigator?.following = false
         transitGuidance?.following = false
         val m = map ?: return
-        if (!isGuiding) detent = SheetDetent.PEEK
+        if (transitStopInfo != null) transitStopDetent = SheetDetent.PEEK
+        else if (!isGuiding) detent = SheetDetent.PEEK
         MapCam.animate(m, CameraPosition.Builder(m.cameraPosition).target(at.ml()).zoom(18.6).build(),
             padding = intArrayOf(0, 60, 0, (mapHeightDp * 0.30f).toInt()), ms = 230, native = nativeCamera)
         stationEntrance = at
         stationEntranceJob?.cancel()
-        stationEntranceJob = scope.launch { delay(18_000); stationEntrance = null }
+        stationEntranceJob = scope.launch { delay(4_000); stationEntrance = null }
     }
 
     private var stationEntranceJob: Job? = null

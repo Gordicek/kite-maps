@@ -129,12 +129,9 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
     var aircraftNear by mutableStateOf<AircraftNear?>(null); private set
     var averageCheck by mutableStateOf<AverageCheck?>(null); private set
     var roadControls by mutableStateOf(route0.roadControls); private set
-    var effectiveLaneApproaches by mutableStateOf(route0.laneApproaches); private set
     private var preparedControls: Deferred<Overpass.RouteControlsAndLanes?>? = null
     private var nearRoadControls = emptyList<Overpass.RoadControl>()
     private var allRoadControls = emptyList<Overpass.RoadControl>()
-    private var nearSignalLanes = emptyList<LaneApproach>()
-    private var allSignalLanes = emptyList<LaneApproach>()
     private var roadControlsJob: Job? = null
     private var roadControlsAt = 0L
     private var roadControlsAlong = -10_000.0
@@ -143,18 +140,6 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         roadControls = Overpass.mergeRoadControls(
             route.roadControls, nearRoadControls, allRoadControls,
         )
-    }
-
-    private fun publishLaneApproaches() {
-        val merged = route.laneApproaches.filterTo(mutableListOf()) { approach ->
-            approach.lanes.size >= 2 && approach.lanes.any { it.valid }
-        }
-        for (extra in (allSignalLanes + nearSignalLanes).sortedBy { it.alongMeters }) {
-            if (merged.none { abs(it.alongMeters - extra.alongMeters) < 40.0 }) {
-                merged += extra
-            }
-        }
-        effectiveLaneApproaches = merged.sortedBy { it.alongMeters }
     }
 
     fun seedWazeReports(reports: List<WazeAlert>) {
@@ -170,6 +155,9 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
 
     fun usePreparedControls(prepared: Deferred<Overpass.RouteControlsAndLanes?>?) {
         preparedControls = prepared
+        // Consume a completed preview before the first GPS update. The first request
+        // always expands the range from zero, which formerly discarded this result.
+        if (prepared != null && !prepared.isCancelled) refreshRoadControls(0.0)
     }
 
     private var roadControlsFetchMeters = 0.0
@@ -184,7 +172,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         roadControlsAlong = along
         roadControlsFetchMeters = wantedFetch
         val current = route
-        val prepared = preparedControls.takeIf { along < 200 && !expandedRange }
+        val prepared = preparedControls.takeIf { along < 200 && it?.isCancelled == false }
         preparedControls = null
         val from = if (prepared != null) 0.0 else (along - 100).coerceAtLeast(0.0)
         roadControlsJob = scope.launch {
@@ -203,10 +191,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                 return@launch
             }
             nearRoadControls = localBundle.controls.map { it.copy(along = it.along + from) }
-            if (localBundle.laneApproaches.isNotEmpty()) {
-                nearSignalLanes = localBundle.laneApproaches.map { it.copy(alongMeters = it.alongMeters + from) }
-                publishLaneApproaches()
-            }
+
             publishRoadControls()
         }
     }
@@ -778,10 +763,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                 val first = Overpass.alongRoute(start, speed, plate) ?: return@launch
                 if (!stopped && route.id == id && !fullRoadData) {
                     allRoadControls = first.controls
-                    if (first.laneApproaches.isNotEmpty()) {
-                        allSignalLanes = first.laneApproaches
-                        publishLaneApproaches()
-                    }
+
                     publishRoadControls()
                     val nearLimits = withContext(Dispatchers.Default) { Overpass.speedLimits(first.ways, start) }
                     if (!stopped && route.id == id && !fullRoadData) {
@@ -813,8 +795,6 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
             publishLimits()
             zones = CameraAlerts.merge(found.zones, CameraAlerts.averageZones(routeCameras))
             allRoadControls = found.controls
-            allSignalLanes = found.laneApproaches
-            publishLaneApproaches()
             publishRoadControls()
             camerasTick++
         }
@@ -1545,10 +1525,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         currentTraffic = null
         providerTraffic = emptyList()
         slowDrivingSince = 0L
-        nearSignalLanes = emptyList()
-        allSignalLanes = emptyList()
         route = fresh
-        effectiveLaneApproaches = fresh.laneApproaches
         tracker = RouteTracker(fresh)
         spokenStage = mutableMapOf()
         toldContinue = mutableSetOf()
@@ -1599,15 +1576,25 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
 
 /** Which lanes to use for a step, and the words for them. */
 object LaneGuide {
-    fun lanes(m: Maneuver, leftTraffic: Boolean): Pair<List<Lane>, String>? {
-        if (m.lanes.size > 1) return named(m.lanes)
-        val hint = m.laneHint
-        if (hint != null && !hint.contains("any lane", ignoreCase = true) && m.type != ManeuverType.ROUNDABOUT) {
-            val words = hint.replace("use the ", "", ignoreCase = true)
-            return emptyList<Lane>() to words.capitalizedFirst()
+    // A turn angle or lane count does not identify a usable lane. Only show explicit
+    // indications attached to this exact maneuver, shared by voice, PiP and the banner.
+    fun lanes(m: Maneuver, @Suppress("UNUSED_PARAMETER") leftTraffic: Boolean): Pair<List<Lane>, String>? {
+        val expected = when (m.type) {
+            ManeuverType.STRAIGHT -> "straight"
+            ManeuverType.TURN_LEFT, ManeuverType.SHARP_LEFT, ManeuverType.SLIGHT_LEFT,
+            ManeuverType.RAMP_LEFT, ManeuverType.KEEP_LEFT, ManeuverType.FORK_LEFT -> "left"
+            ManeuverType.TURN_RIGHT, ManeuverType.SHARP_RIGHT, ManeuverType.SLIGHT_RIGHT,
+            ManeuverType.RAMP_RIGHT, ManeuverType.KEEP_RIGHT, ManeuverType.FORK_RIGHT -> "right"
+            else -> return null
         }
-        if (m.type != ManeuverType.ROUNDABOUT || m.leavesRoundabout) return null
-        val lanes = m.roundabout?.ruleLanes(leftTraffic, m.laneHint) ?: return null
+        val lanes = m.lanes
+        if (lanes.size !in 2..6 || lanes.any { lane ->
+                lane.indications.isEmpty() || lane.indications.any {
+                    it !in setOf("straight", "left", "right", "slight left", "slight right", "sharp left", "sharp right", "uturn")
+                } || (lane.valid && lane.indications.none { it.substringAfterLast(' ') == expected })
+            }) return null
+        val valid = lanes.indices.filter { lanes[it].valid }
+        if (valid.isEmpty() || valid.last() - valid.first() + 1 != valid.size) return null
         return named(lanes)
     }
 

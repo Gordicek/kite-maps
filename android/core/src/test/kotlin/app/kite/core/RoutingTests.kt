@@ -166,7 +166,7 @@ class RoutingTests {
         val out = OSRM.keepLaneThroughMerges(steps(), mapOf(1 to "slight right"))
         assertEquals(listOf(ManeuverType.DEPART, ManeuverType.RAMP_LEFT, ManeuverType.ARRIVE), out.map { it.type })
         assertEquals(700.0, out[0].distanceMeters)
-        assertEquals(listOf(true, false), out[1].lanes.map { it.valid })
+        assertTrue(out[1].lanes.isEmpty(), "A merge alone supplies no lane markings")
         val far = steps(); far[2].type = ManeuverType.RAMP_RIGHT
         assertEquals(4, OSRM.keepLaneThroughMerges(far, mapOf(1 to "slight right")).size)
     }

@@ -169,9 +169,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             """["match",["get","level"],1,"#FFAB32",2,"#EF4444",3,"#C51F36","rgba(0,0,0,0)"]"""
         internal const val NET_EDGE = """["interpolate",["linear"],["zoom"],10,["match",["get","tier"],2,4.2,1,3.0,2.3],13.5,["match",["get","tier"],2,6.8,1,5.4,4.4],16.5,["match",["get","tier"],2,8.4,1,6.8,5.6]]"""
         internal const val NET_CORE = """["interpolate",["linear"],["zoom"],10,["match",["get","tier"],2,2.8,1,1.9,1.4],13.5,["match",["get","tier"],2,4.8,1,3.8,3.0],16.5,["match",["get","tier"],2,6.2,1,5.0,4.0]]"""
-        internal const val NET_CASE_ALPHA = """["interpolate",["linear"],["zoom"],10.0,0.0,10.6,0.92]"""
-        internal const val NET_CORE_ALPHA = """["interpolate",["linear"],["zoom"],10.0,0.0,10.6,["match",["get","tier"],0,0.86,0.98],13.5,0.99]"""
-        private const val MAX_TRANSIT_NET_FEATURES = 750
+        internal const val NET_CASE_ALPHA = """["interpolate",["linear"],["zoom"],10.0,0.62,10.6,0.92]"""
+        internal const val NET_CORE_ALPHA = """["interpolate",["linear"],["zoom"],10.0,0.78,10.6,["match",["get","tier"],0,0.86,0.98],13.5,0.99]"""
+        private const val MAX_TRANSIT_NET_FEATURES = 1500
         private const val MAX_TRANSIT_SHIELDS = 48
         internal fun transitPaint(dark: Boolean) = """["to-color",["get","color${if (dark) "Night" else ""}"]]"""
         internal const val ARROW_SCALE = """["coalesce",["get","scale"],1]"""
@@ -593,9 +593,15 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         } finally { syncingClassic = false }
     }
 
+    fun refreshTurnPreview() {
+        if (!mapOccluded && styleReady) renderRoutes(map?.style)
+    }
+
     fun refreshProfileProbe() {
         val style = map?.style?.takeIf { styleReady }
-        setShape(style, PROFILE_PROBE, listOfNotNull((model.profileProbe ?: model.stationEntrance)?.let { point(it, emptyMap()) }))
+        setShape(style, PROFILE_PROBE, listOfNotNull((model.profileProbe ?: model.stationEntrance)?.let {
+            point(it, mapOf("role" to if (model.profileProbe == null) "entrance" else "profile"))
+        }))
     }
 
     fun refreshIndoor() {
@@ -773,6 +779,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private var lastPuckKey = ""
     private var lastHeadKey = ""
     private var lastNextRoadKey = ""
+    // Alternate two fixed-size sprite slots. Retaining a high-DPI image for every
+    // visited street would grow the style atlas throughout a long drive.
+    private var roadLabelSlot = 0
     private var lastRoadNameKey = ""
     private var styledDriving: Boolean? = null
     private var styledGuidance: Boolean? = null
@@ -1858,7 +1867,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                         val mode = if (TransitColors.isCable(null, stop.category)) "CABLE" else TransitMapStop.vehicle(stop)?.name
                         matchesTransitFilter(mode, filters)
                     }
-                    buildTransitStopFeatures(filtered, night)
+                    buildTransitStopFeatures(TransitMapStop.hubs(filtered).map { it.first() }, night)
                 }
             }
         }
@@ -1875,6 +1884,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
         networkPaintJob = scope.launch {
             val badges = linkedMapOf<String, Pair<String, String>>()
+            val networkCenter = networkRequest?.center
             val zoomNow = (model.visibleCamera?.invoke() ?: map?.cameraPosition)?.zoom ?: 13.0
             val json = withContext(Dispatchers.Default) {
                 val colors = mutableMapOf<String, String>()
@@ -1908,7 +1918,13 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 }
                 // Keep all Metro/Train (tier 2) and Tram/Ferry (tier 1) first, then cap dense Bus corridors.
                 val capped = if (filtered.size <= MAX_TRANSIT_NET_FEATURES) filtered else {
-                    filtered.sortedByDescending { it.first }.take(MAX_TRANSIT_NET_FEATURES)
+                    val center = networkCenter ?: filtered.first().second.points.first()
+                    val nearest = filtered.map { row ->
+                        val pts = row.second.points
+                        row to pts[pts.size / 2].distanceTo(center)
+                    }.sortedBy { it.second }.map { it.first }
+                    val reserved = nearest.groupBy { TransitLeg.Vehicle.of(it.second.mode) }.values.flatMap { it.take(180) }
+                    (reserved + nearest).distinctBy { it.second.id }.take(MAX_TRANSIT_NET_FEATURES)
                 }
                 // Draw buses at bottom, trams in middle, metro & trains on top.
                 val drawOrder = capped.sortedBy { it.first }
@@ -2000,7 +2016,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     fun refreshMarkerTheme() {
         val style = map?.style?.takeIf { styleReady } ?: return
         MapIcons.register(style, dark)
-        MapIcons.registerMapPlaces(style, selectedStyle?.json != null)
+        MapIcons.registerMapPlaces(style, selectedStyle?.json != null, AppSettings.ambientTheme(model.isGuiding))
     }
 
     fun refreshPinSizes() { map?.style?.let(::applyPinSizes) }
@@ -2011,6 +2027,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     }
 
     private fun applyPoiDensity(style: Style) {
+        val early = AppSettings.earlierPins(model.isGuiding)
         val density = AppSettings.mapPoiDensity
         (style.getLayer(GOOGLE_DOTS) as? CircleLayer)?.apply {
             setFilter(raw(ambientVisibility(density = density)))
@@ -2024,19 +2041,19 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         for ((id, reviewed) in listOf("kite-google-places" to true, GOOGLE_UNREVIEWED to false)) {
             (style.getLayer(id) as? SymbolLayer)?.apply {
                 setFilter(raw(selectedPoiFilterJson(ambientVisibility(reviewed, density))))
-                minZoom = ambientMarkerZoom(reviewed, density).toFloat()
+                minZoom = if (early) 12.5f else ambientMarkerZoom(reviewed, density).toFloat()
                 setProperties(
                     iconPadding(density.iconPadding.toFloat()),
                     iconAllowOverlap(raw(ambientIconAllowOverlap(density))),
                     iconIgnorePlacement(false),
-                    iconOpacity(raw(ambientIconOpacity(reviewed, density))),
+                    if (early) iconOpacity(1f) else iconOpacity(raw(ambientIconOpacity(reviewed, density))),
                     textOpacity(raw(ambientTextOpacity(reviewed, density))),
                     textField(raw(ambientLabel(reviewed, density))),
                 )
             }
         }
         (style.getLayer(OpenMapStyle.POIS) as? SymbolLayer)?.apply {
-            minZoom = density.osmMinZoom.toFloat()
+            minZoom = if (early) 12.5f else density.osmMinZoom.toFloat()
             setProperties(iconPadding(density.iconPadding.toFloat()))
         }
         layerOptions = null
@@ -2048,7 +2065,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val navScale = if (model.isGuiding) AppSettings.navigationIconPercent.coerceIn(60, 200) / 100f else 1f
         val waze = (AppSettings.wazeMapPercent.coerceIn(60, 160) / 100f * navScale).coerceAtMost(2.2f)
         (style.getLayer("vela-signals") as? SymbolLayer)?.setProperties(
-            iconSize(interpolate(linear(), zoom(), stop(14, 1.05f * navScale), stop(17, 1.25f * navScale))))
+            iconSize(interpolate(linear(), zoom(), stop(14, 1.16f * navScale), stop(17, 1.38f * navScale))))
         for (id in listOf("vela-waze", "vela-waze-group")) {
             (style.getLayer(id) as? SymbolLayer)?.setProperties(iconSize(
                 interpolate(linear(), zoom(), stop(11, 0.62f * waze), stop(15, 0.95f * waze))))
@@ -2119,6 +2136,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             transitNetworkLines = emptyList()
             networkRevision++
             transitStops = emptyList()
+            model.visibleStopPlatforms = emptyList()
             stopsRevision++
             stopsPublishJob?.cancel()
             TransitStopsCache.ensureSource(source)
@@ -2134,13 +2152,22 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val bounds = OutdoorData.bounds(center, radius)
         if (!moving) scheduleStopPublication(m, source)
         // 2) Prefetch missing spatial cells concurrently without cancelling in-flight cells.
-        val missing = TransitStopsCache.missingCells(bounds, source, maxCells = if (moving) 4 else 8)
+        val missing = TransitStopsCache.missingCells(bounds, source, maxCells = if (moving) 3 else 16)
         for (cell in missing) {
+            if (inFlightStopCells.size >= 16) break
             if (inFlightStopCells[cell]?.isActive == true) continue
             val job = scope.launch {
                 val places = stopHttpGate.withPermit { withContext(Dispatchers.Default) {
                     try {
-                        val rows = TransitRouter.mapStops(cell.bounds, cell.center, source)
+                        val rows = TransitRouter.mapStops(cell.bounds, cell.center, source) { local ->
+                            val partial = Transitous.mapStopPlaces(local)
+                            withContext(Dispatchers.Main.immediate) {
+                                if (map === m && outdoorTransitSource == source) {
+                                    TransitStopsCache.put(cell, source, partial)
+                                    scheduleStopPublication(m, source)
+                                }
+                            }
+                        }
                         rows?.let(Transitous::mapStopPlaces)
                     } catch (e: CancellationException) {
                         throw e
@@ -2149,7 +2176,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     }
                 } }
                 inFlightStopCells.remove(cell)
-                if (map !== m || places == null) return@launch
+                if (map !== m || outdoorTransitSource != source || places == null) return@launch
                 TransitStopsCache.put(cell, source, places)
                 scheduleStopPublication(m, source)
             }
@@ -2157,11 +2184,13 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
     }
 
+    private var stopPublication = 0L
+
     private fun scheduleStopPublication(m: MapLibreMap, source: CzechTransitSource) {
         if (stopsPublishJob?.isActive == true) return
         stopsPublishJob = scope.launch {
             delay(65) // coalesce neighbouring cell responses
-            while (viewportMoving) delay(75)
+            if (viewportMoving) delay(85)
             val camera = model.visibleCamera?.invoke() ?: m.cameraPosition
             val center = camera.target?.kite() ?: return@launch
             val zoom = camera.zoom
@@ -2172,11 +2201,15 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 zoom >= 12 -> 4200.0
                 else -> 6500.0
             }
+            // Allow responses arriving during sorting to schedule a trailing pass.
+            stopsPublishJob = null
+            val publication = ++stopPublication
             val rows = withContext(Dispatchers.Default) {
                 TransitStopsCache.query(OutdoorData.bounds(center, radius), center, zoom, source)
             }
-            if (map !== m || outdoorTransitSource != source || rows == transitStops) return@launch
+            if (publication != stopPublication || map !== m || outdoorTransitSource != source || rows == transitStops) return@launch
             transitStops = rows
+            model.visibleStopPlatforms = rows
             stopsRevision++
             publishTransit(m.style?.takeIf { styleReady })
         }
@@ -2337,7 +2370,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 if (liveDriving != driving || !googlePlacesEnabled()) return
                 // ALWAYS read LIVE googlePlaces inside the lock so concurrent tiles/RAM hits never clobber newer POIs.
                 val liveRetained = googlePlaces.takeUnless { googlePlacesDriving != driving }.orEmpty()
-                val navLine = if (driving && AppSettings.navFuelSameSideOnly) model.mapNavigator?.route?.polyline else null
+                val navLine = if (driving && model.stopSearch?.sameSideOnly == true) model.mapNavigator?.route?.polyline else null
                 val built = withContext(Dispatchers.Default) {
                     val candidates = if (driving) fresh else fresh.filter(OpenMapStyle::ambientDestination)
                     val merged = AmbientPlaces.merge(liveRetained, candidates, anchor, radius, poiLimit)
@@ -2561,7 +2594,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 style.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList()), opts))
             }
         }
-        MapIcons.registerMapPlaces(style, AppSettings.satellite)
+        MapIcons.registerMapPlaces(style, AppSettings.satellite, AppSettings.ambientTheme(model.isGuiding))
         val poiDensity = AppSettings.mapPoiDensity
         val landStroke = runCatching { Color.parseColor(mapPalette.previewColor(MapColor.LAND, dark)) }.getOrDefault(if (dark) c(0x171A20) else Color.WHITE)
         style.addSource(
@@ -2606,7 +2639,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             textRadialOffset(1.4f),
             textJustify(Property.TEXT_JUSTIFY_AUTO),
         ).also {
-            it.minZoom = ambientMarkerZoom(reviewed, poiDensity).toFloat()
+            it.minZoom = if (AppSettings.earlierPins(model.isGuiding)) 12.5f else ambientMarkerZoom(reviewed, poiDensity).toFloat()
             it.setFilter(raw(ambientVisibility(reviewed)))
             val fadeMs = if (AppSettings.reducedMotion) 0L else 200L
             it.setIconOpacityTransition(TransitionOptions(fadeMs, 0L))
@@ -2945,7 +2978,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             textHaloColor(Color.WHITE), textHaloWidth(1.3f)))
         src(PROFILE_PROBE)
         style.addLayer(CircleLayer(PROFILE_PROBE, PROFILE_PROBE).withProperties(
-            circleRadius(8f), circleColor(0xFF7C3AED.toInt()), circleStrokeColor(Color.WHITE), circleStrokeWidth(3f)))
+            circleRadius(7f), circleColor(c(0x00796B)), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
+        style.addLayer(SymbolLayer("$PROFILE_PROBE-access", PROFILE_PROBE)
+            .withFilter(eq(get("role"), literal("entrance"))).withProperties(
+                iconImage("station-access"), iconAllowOverlap(true), iconIgnorePlacement(true)))
         src(STREET_VIEW)
         style.addLayer(FillLayer("$STREET_VIEW-cone", STREET_VIEW).withProperties(
             fillColor(c(0x0EA5A4)), fillOpacity(0.35f), fillOutlineColor(c(0x15807C))))
@@ -3005,7 +3041,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         src("vela-next-road")
         style.addLayer(SymbolLayer("vela-next-road", "vela-next-road").withProperties(
             iconImage(get("icon")),
-            iconSize(0.5f),
+            iconSize(0.86f),
             iconAnchor(Property.ICON_ANCHOR_CENTER),
             iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
             iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
@@ -4359,7 +4395,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             var nextRoad: Pair<LatLng, String>? = null
             val arrowRange = if (m != null && NavigationDrawing.isExitApproach(m)) 950 else 600
             if (m != null && m.type != ManeuverType.ARRIVE && m.type != ManeuverType.DEPART &&
-                m.type != ManeuverType.STRAIGHT && (preview != null || p != null &&
+                (preview != null || m.type != ManeuverType.STRAIGHT && p != null &&
                     m.alongMeters - p.alongMeters < arrowRange)) {
                 val isExit = NavigationDrawing.isExitApproach(m)
                 var end = m.alongMeters + if (isExit) 78 else 40
@@ -4399,7 +4435,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             if (nextRoadKey != lastNextRoadKey) {
                 lastNextRoadKey = nextRoadKey
                 val feats = nextRoad?.let { (at, name) ->
-                    val iconId = "next-road-${name.hashCode()}-${if (dark) 1 else 0}-${bloomAccent.hashCode()}"
+                    roadLabelSlot = 1 - roadLabelSlot
+                    val iconId = "next-road-$roadLabelSlot"
                     val accentInt = runCatching { Color.parseColor(bloomAccent) }.getOrDefault(0xFF3B82F6.toInt())
                     val bmp = MapIcons.nextRoadCallout(name, dark, accentInt)
                     if (style != null && style.isFullyLoaded) {
@@ -4521,6 +4558,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private fun str(f: Feature, k: String): String? = f.getProperty(k)?.takeIf { it.isJsonPrimitive }?.asString
 
     private fun tapped(m: MapLibreMap, at: org.maplibre.android.geometry.LatLng, collapseResults: Boolean = true): Boolean {
+        if (model.dismissMapReport()) return true
         if (model.selectIndoor(at.kite())) return true
         if (model.streetView != null) {
             if (!model.hideMapPois) {

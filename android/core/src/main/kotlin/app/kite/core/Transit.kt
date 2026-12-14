@@ -498,7 +498,7 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
     // the same area and modes. A rate limit is not a reason to try another API version.
     private suspend fun mapTrips(args: String, start: Long, end: Long): HttpResp? = withContext(Dispatchers.IO) {
         val pivot = System.currentTimeMillis().coerceIn(start, end)
-        repeat(3) { attempt ->
+        repeat(5) { attempt ->
             val from = pivot - (pivot - start) / (1 shl attempt)
             val until = pivot + (end - pivot) / (1 shl attempt)
             val query = "$args&startTime=${urlEnc(java.time.Instant.ofEpochMilli(from).toString())}" +
@@ -523,15 +523,15 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
             mapLinesCache[key]?.takeIf { now - it.atMs <= 180_000L }?.let { return it.list }
         }
         val windowMinutes = when {
-            z >= 14 -> 6L
-            z >= 12 -> 14L
-            else -> 22L
+            z >= 14 -> 25L
+            z >= 12 -> 24L
+            else -> 28L
         }
         val precision = if (z >= 14) 5 else 4
         val scale = if (precision == 5) 1e5 else 1e4
         val args = "min=${box.s.plain()},${box.w.plain()}&max=${box.n.plain()},${box.e.plain()}" +
             "&zoom=$z&precision=$precision"
-        val r = mapTrips(args, now - 2 * 60_000L, now + windowMinutes * 60_000L) ?: return null
+        val r = mapTrips(args, now - 5 * 60_000L, now + windowMinutes * 60_000L) ?: return null
         return withContext(Dispatchers.Default) {
             val segments = Json.parse(r.body).asMaps().orEmpty()
             val out = LinkedHashMap<String, Transitous.MapLine>(minOf(segments.size, 1200))
@@ -916,18 +916,25 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
         val out = mutableListOf<Transitous.Line>()
         for (p in polys) {
             val rs = (p["routeIndexes"].asList() ?: emptyList()).mapNotNull { it.int()?.let { i -> routes.getOrNull(i) } }
-            val rail = rs.filter { TransitLeg.Vehicle.of(it["mode"] as? String ?: "") in setOf(TransitLeg.Vehicle.METRO, TransitLeg.Vehicle.TRAM, TransitLeg.Vehicle.TRAIN) }
-            if (rail.isEmpty()) continue
             val enc = p["polyline"].asMap() ?: continue
             val pts = enc["points"] as? String ?: continue
-            val color = rail.firstNotNullOfOrNull { hex(it["transitRoutes"].asMaps()?.firstOrNull()?.get("color")) }
-            val metro = rail.any { TransitLeg.Vehicle.of(it["mode"] as? String ?: "") != TransitLeg.Vehicle.TRAIN }
-            val names = rail.mapNotNull { it["transitRoutes"].asMaps()?.firstOrNull()?.get("shortName") as? String }
             val precision = (enc["precision"].int() ?: 6).coerceIn(5, 7)
             val line = Geo.decodePolyline(pts, 10.0.pow(precision))
             if (line.size < 2) continue
-            if (!metro && Geo.length(line) / (line.size - 1) > 700) continue
-            out.add(Transitous.Line(line, color ?: if (metro) 0x5F6368 else 0x8E8E93, metro, names.distinct().sorted()))
+            if (line.any { !it.isWebMercatorCoordinate() }) continue
+            // A road segment can carry both tram and bus routes. Keep each mode independently.
+            val groups = rs.groupBy { TransitLeg.Vehicle.of(it["mode"] as? String ?: "") }
+            for ((vehicle, routesHere) in groups) {
+                if (vehicle == TransitLeg.Vehicle.WALK || vehicle == TransitLeg.Vehicle.OTHER) continue
+                val mode = routesHere.first()["mode"] as? String ?: continue
+                val urban = vehicle != TransitLeg.Vehicle.TRAIN
+                if (vehicle != TransitLeg.Vehicle.METRO && Geo.length(line) / (line.size - 1) > (if (urban) 2500 else 12000)) continue
+                val feeds = routesHere.flatMap { it["transitRoutes"].asMaps().orEmpty() }
+                val color = feeds.firstNotNullOfOrNull { hex(it["color"]) }
+                    ?: TransitColors.baseModeHex(mode, vehicle).removePrefix("#").toLong(16)
+                val names = feeds.mapNotNull { it["shortName"] as? String }.distinct().sorted()
+                out.add(Transitous.Line(line, color, vehicle == TransitLeg.Vehicle.METRO || vehicle == TransitLeg.Vehicle.TRAM, names, mode))
+            }
         }
         return out
     }
@@ -957,7 +964,7 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
             if (r.code != 200) ": " + r.text.take(120) else ""
         if (r.code != 200) return null
         return withContext(Dispatchers.Default) { parseLines(r.body) }.also { parsed ->
-            synchronized(lineCache) { lineCache[key] = CachedLines(System.currentTimeMillis(), parsed) }
+            if (parsed.isNotEmpty()) synchronized(lineCache) { lineCache[key] = CachedLines(System.currentTimeMillis(), parsed) }
         }
     }
 
@@ -1270,7 +1277,7 @@ object Transitous {
     }
 
     /** A stretch of metro or rail track with its lines' color, for the transit map layer. */
-    data class Line(val points: List<LatLng>, val color: Long, val metro: Boolean, val names: List<String>)
+    data class Line(val points: List<LatLng>, val color: Long, val metro: Boolean, val names: List<String>, val mode: String = "RAIL")
 
     /** A colored transit network line segment from MOTIS `/map/trips` (Publiť-style). */
     data class MapLine(val id: String, val mode: String, val colorHex: String, val points: List<LatLng>, val line: String? = null)

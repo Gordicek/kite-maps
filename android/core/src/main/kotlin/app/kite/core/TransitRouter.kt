@@ -1,5 +1,9 @@
 package app.kite.core
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+
 /**
  * Central transit source selection. A domestic Czech query can opt into Oběhy,
  * with Transitous as a supplement in Smart mode or as fallback and Google appended when enabled. Paging cursors are namespaced per
@@ -28,11 +32,14 @@ object TransitRouter {
         planChain(point, point, preferred, noGoogle = true).map(::motisFor)
 
     /** Fast map stops query with automatic Oběhy -> Transitous fallback in BOTH mode. */
-    suspend fun mapStops(box: Box, center: LatLng, preferred: CzechTransitSource, grouped: Boolean = false): List<Transitous.Stop>? {
+    suspend fun mapStops(box: Box, center: LatLng, preferred: CzechTransitSource, grouped: Boolean = false,
+                         onLocal: suspend (List<Transitous.Stop>) -> Unit = {}): List<Transitous.Stop>? {
         val clients = nearbyMotis(center, preferred)
         if (preferred == CzechTransitSource.BOTH && clients.size == 2) {
             return SmartTransit.combine(
-                { if (ObehyMotisClient.coolingDown()) null else ObehyMotisClient.stops(box, grouped) },
+                { if (ObehyMotisClient.coolingDown()) null else ObehyMotisClient.stops(box, grouped)?.also {
+                    if (it.isNotEmpty()) onLocal(it)
+                } },
                 { if (TransitousClient.coolingDown()) null else TransitousClient.stops(box, grouped) },
                 SmartTransit::stops)
         }
@@ -55,6 +62,29 @@ object TransitRouter {
     /** Smart network lines query with automatic Oběhy -> Transitous fallback. */
     suspend fun mapNetworkLines(box: Box, center: LatLng, zoom: Int, preferred: CzechTransitSource,
                                 onLocal: suspend (List<Transitous.MapLine>) -> Unit = {}): List<Transitous.MapLine>? {
+        // Timetabled trips alone leave holes between infrequent services and after hours.
+        // Query the cached network concurrently and never use static shapes as live vehicles.
+        return coroutineScope {
+            val scheduled = async(Dispatchers.IO) {
+                if (zoom < 12 || TransitousClient.coolingDown()) return@async emptyList()
+                try {
+                    Transitous.lines(box.s, box.w, box.n, box.e, zoom).orEmpty().mapIndexed { i, shape ->
+                        Transitous.MapLine("network:$i", shape.mode, "#%06X".format(shape.color and 0xffffffL),
+                            shape.points, shape.names.firstOrNull())
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { emptyList() }
+            }
+            val trips = activeNetwork(box, center, zoom, preferred, onLocal)
+            val base = scheduled.await()
+            if (base.isEmpty()) trips else kotlinx.coroutines.withContext(Dispatchers.Default) {
+                SmartTransit.lines(trips.orEmpty(), base)
+            }
+        }
+    }
+
+    private suspend fun activeNetwork(box: Box, center: LatLng, zoom: Int, preferred: CzechTransitSource,
+                                      onLocal: suspend (List<Transitous.MapLine>) -> Unit): List<Transitous.MapLine>? {
         val clients = nearbyMotis(center, preferred)
         if (preferred == CzechTransitSource.BOTH && clients.size == 2) {
             return SmartTransit.combine(
@@ -72,7 +102,7 @@ object TransitRouter {
             } catch (_: Exception) {
                 null
             } ?: continue
-            if (lines.isNotEmpty()) return lines
+            if (lines.isNotEmpty()) { onLocal(lines); return lines }
             empty = lines
         }
         return empty

@@ -240,30 +240,13 @@ enum class MapPlacesSource(val en: String, val cs: String) {
 enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark"), BLACK("Pure black"), SUN("Sunrise & sunset") }
 
 enum class InterfacePalette(val label: Int) {
-    KITE(R.string.palette_kite),
     EXPRESSIVE(R.string.palette_expressive);
-
-    val displayName: String
-        get() = when (this) {
-            KITE -> kt("Classic Kite", "Klasický Kite")
-            EXPRESSIVE -> "Kite · Material 3 Expressive"
-        }
-
-    val subtitle: String
-        get() = when (this) {
-            KITE -> kt("Original crisp Kite blue & clean surfaces", "Původní čistý modrý vzhled Kite")
-            EXPRESSIVE -> kt("Google Material You dynamic tonal containers", "Autentický Google Material 3 s dynamickými tóny")
-        }
+    val displayName: String get() = "Kite · Material 3 Expressive"
+    val subtitle: String get() = kt("Dynamic tonal surfaces", "Dynamické barevné plochy")
 
     companion object {
-        /** Material 3 Expressive is first & default; Classic Kite sits below it. */
-        val available: List<InterfacePalette>
-            get() = listOf(EXPRESSIVE, KITE)
-
-        fun fromPreference(value: String?): InterfacePalette = when (value) {
-            KITE.name -> KITE
-            else -> EXPRESSIVE
-        }
+        // Old backups and preferences migrate without resetting custom panels.
+        fun fromPreference(@Suppress("UNUSED_PARAMETER") value: String?) = EXPRESSIVE
     }
 }
 enum class SettingsIconColors(val label: String) {
@@ -873,6 +856,15 @@ object AppSettings {
     var browseNorthUp by bool("browseNorthUp", true)
     var preloadRouteProfile by bool("preloadRouteProfile", true)
     var navigationPlaces by bool("navigationPlaces")
+    var navigationMarkerTheme by Pref("navigationMarkerTheme",
+        { p -> MarkerTheme.selectable.firstOrNull { it.name == p.getString("navigationMarkerTheme", null) } },
+        { e, v -> e.putString("navigationMarkerTheme", v?.name) })
+    var navigationEarlyPins by bool("navigationEarlyPins", false)
+
+    fun ambientTheme(guiding: Boolean) =
+        if (guiding && navigationPlaces) navigationMarkerTheme ?: markerTheme else markerTheme
+
+    fun earlierPins(guiding: Boolean) = guiding && navigationPlaces && navigationEarlyPins
     var navigationPlaceSource by Pref("navigationPlaceSource",
         { p -> NavigationPlaceSource.entries.firstOrNull { it.name == p.getString("navigationPlaceSource", null) }
             ?: NavigationPlaceSource.OPENSTREETMAP },
@@ -1139,7 +1131,6 @@ object AppSettings {
     fun effectiveDrivingAheadFetchMeters(cityKm: Int = drivingAheadCityKm, highwayKm: Int = drivingAheadHighwayKm): Double =
         (maxOf(effectiveDrivingAheadCityKm(cityKm), effectiveDrivingAheadHighwayKm(highwayKm), 12).coerceAtMost(30) * 1_000).toDouble()
     /** Show only same-side-of-road gas stations during navigation (both ambient icons & on-route search). */
-    var navFuelSameSideOnly: Boolean by bool("navFuelSameSideOnly", false)
     /** Default presentation when searching stops while driving: MAP_AHEAD or LIST_FIRST. */
     var stopSearchStartView: StopSearchStartView by Pref("stopSearchStartView",
         { p -> StopSearchStartView.entries.firstOrNull { it.name == p.getString("stopSearchStartView", null) } ?: StopSearchStartView.MAP_AHEAD },

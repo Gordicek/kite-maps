@@ -1500,7 +1500,8 @@ fun SettingsPage(model: AppModel) {
                     }
                     if (sc == SettingsScreen.OFFLINE) OfflineMapsPage(model)
                     else if (sc == SettingsScreen.PRE_ROUTE_STUDIO) PreRouteCardStudioSettings()
-                    else Column(Modifier.fillMaxSize().verticalScroll(pageScroll).padding(horizontal = 16.dp).padding(bottom = 128.dp),
+                    else Box(Modifier.fillMaxSize()) {
+                        Column(Modifier.fillMaxSize().verticalScroll(pageScroll).padding(horizontal = 16.dp).padding(bottom = 128.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         CompositionLocalProvider(
                             LocalSettingTarget provides target.takeIf { sc == screen },
@@ -1618,6 +1619,9 @@ fun SettingsPage(model: AppModel) {
                                 SettingsScreen.DIAGNOSTICS -> DiagnosticsSettings(model)
                             }
                         }
+                        }
+                        if (pageScroll.canScrollBackward) M3ProgressiveBlurScrim(true,
+                            Modifier.align(Alignment.TopCenter).height(32.dp))
                     }
                 }
             }
@@ -2385,16 +2389,18 @@ private fun M3AppearanceCardStack(openFonts: () -> Unit) {
             ) {
                 val effectiveTheme = when (s.theme) {
                     ThemeMode.LIGHT -> ThemeMode.LIGHT
+                    ThemeMode.SUN -> ThemeMode.SUN
                     ThemeMode.DARK, ThemeMode.BLACK -> ThemeMode.DARK
                     else -> ThemeMode.SYSTEM
                 }
                 M3SegmentedPill(
-                    options = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK),
+                    options = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.SUN),
                     selected = effectiveTheme,
                     label = { mode ->
                         when (mode) {
                             ThemeMode.SYSTEM -> kt("System", "Systém")
                             ThemeMode.LIGHT -> kt("Light", "Světlý")
+                            ThemeMode.SUN -> kt("Sun", "Slunce")
                             else -> kt("Dark", "Tmavý")
                         }
                     },
@@ -2431,52 +2437,6 @@ private fun M3AppearanceCardStack(openFonts: () -> Unit) {
                             if (!next && s.theme == ThemeMode.BLACK) s.theme = ThemeMode.DARK
                         },
                     )
-                }
-                HorizontalDivider(color = secondaryText.copy(alpha = 0.12f))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        kt("Interface style", "Styl rozhraní"),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = secondaryText,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    val classicActive = s.interfacePalette == InterfacePalette.KITE
-                    Row(
-                        Modifier
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        listOf(
-                            InterfacePalette.EXPRESSIVE to "Material 3",
-                            InterfacePalette.KITE to "Kite Classic",
-                        ).forEach { (style, label) ->
-                            val selected = if (style == InterfacePalette.KITE) classicActive else !classicActive
-                            Box(
-                                Modifier
-                                    .clip(CircleShape)
-                                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        s.setOverallAppearance(style)
-                                    }
-                                    .padding(horizontal = 11.dp, vertical = 5.dp),
-                            ) {
-                                Text(
-                                    label,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else secondaryText,
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -3037,6 +2997,7 @@ private fun AppearanceSettings(
     if (showPipStudio) PipStudio { showPipStudio = false }
     if (isM3Expressive()) {
         M3AppearanceCardStack(openFonts = openFonts)
+        MapIconDesignSettings()
     } else {
         SettingsGroup(
             header = stringResource(R.string.appearance),
@@ -3428,6 +3389,7 @@ private fun MapIconDesignSettings() {
                 onSelect = { s.markerTheme = it },
             )
         }
+        NavigationMarkerChoices()
         DeferredSettingsPreview(96.dp, Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).height(96.dp).clip(RoundedCornerShape(16.dp))) {
                 RenderedMapPreview(mapPalette(LocalDark.current), LocalDark.current, Modifier.fillMaxSize())
@@ -3463,6 +3425,17 @@ private fun MapIconDesignSettings() {
         PinSizeRow(kt("Map icons during navigation", "Ikony na mapě při navigaci"),
             s.navigationIconPercent, MapIcons.Sample.GOOGLE, maxPercent = 200) { s.navigationIconPercent = it }
     }
+}
+
+@Composable
+private fun NavigationMarkerChoices() {
+    val s = AppSettings
+    PickRow(kt("Icons during navigation", "Ikony při navigaci"), Icons.Filled.Navigation, 0x2B5B7A,
+        s.navigationMarkerTheme, listOf(null) + MarkerTheme.selectable,
+        { it?.label ?: kt("Same as map", "Stejné jako na mapě") }) { s.navigationMarkerTheme = it }
+    ToggleRow(kt("Show icons sooner", "Zobrazovat ikony dříve"), Icons.Filled.ZoomOutMap, 0x2B5B7A,
+        s.navigationEarlyPins, detail = kt("Show selected categories at a wider navigation zoom.",
+            "Při navigaci zobrazit vybrané kategorie i na oddálené mapě.")) { s.navigationEarlyPins = it }
 }
 
 @Composable
@@ -3557,8 +3530,8 @@ private fun NavigationIconSettings() {
 @Composable
 private fun GuidanceStyleSettings() {
     val s = AppSettings
-    NavigationIconSettings()
     GuidanceStylePreview()
+    NavigationIconSettings()
     ResetSettingsButton(kt("Reset guidance style", "Obnovit vzhled pokynů")) {
         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
             s.guidanceCardStyle = GuidanceCardStyle.CLASSIC
@@ -3922,7 +3895,6 @@ private fun MapContentSettings() {
         ToggleRow("Cycleways", Icons.Filled.PedalBike, 0x2563EB, s.cycleways,
             detail = kt("Dedicated cycle lanes and paths.", "Samostatné cyklostezky a cyklistické pruhy.")) { s.cycleways = it }
     }
-    MapIconDesignSettings()
     if (editOpenPlaces) TripSheet(kt("OpenStreetMap icons", "Ikony OpenStreetMap"), kt("Done", "Hotovo"), { editOpenPlaces = false }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp)) {
             SettingsGroup(header = kt("Visible categories", "Zobrazené kategorie")) {
@@ -4012,7 +3984,7 @@ private fun NavigationSettings(
             kt("Places while navigating", "Místa během navigace"),
             Icons.Filled.Place,
             0x0F766E,
-            detail = kt("POI groups, source & same-side fuel stations while driving", "Body zájmu, zdroj a benzínky na vaší straně během navigace"),
+            detail = kt("Categories, source and icon style", "Kategorie, zdroj a vzhled ikon"),
         ) { editNavigationPlaces = true }
         RowDivider()
         MapSettingLink(
@@ -4032,14 +4004,6 @@ private fun NavigationSettings(
         )
     }
     SettingsGroup(header = kt("In-drive stop & fuel search", "Vyhledávání benzínek a zastávek za jízdy")) {
-        ToggleRow(
-            kt("Fuel stations on my side only", "Benzínky jen na mojí straně cesty"),
-            Icons.Filled.LocalGasStation,
-            0x0F766E,
-            s.navFuelSameSideOnly,
-            detail = kt("Hides opposite-carriageway highway gas stations while navigating.", "Při navigaci skryje benzínky v protisměru dálnice."),
-        ) { s.navFuelSameSideOnly = it }
-        RowDivider()
         PickRow(
             kt("After searching stops", "Po vyhledání zastávek"),
             Icons.Filled.Map,
@@ -4074,6 +4038,7 @@ private fun NavigationSettings(
                 SettingsGroup(footer = kt("Tap a place for its details. Touch and hold a place to add it as the next stop.", "Klepnutím zobrazíš detaily místa, podržením ho přidáš jako další zastávku.")) {
                     ToggleRow(kt("Show places while navigating", "Zobrazovat místa během navigace"), Icons.Filled.Place, 0x0F766E, s.navigationPlaces) { s.navigationPlaces = it }
                     RowDivider()
+                    NavigationMarkerChoices()
                     val choice = if (s.noGoogle) NavigationPlaceSource.OPENSTREETMAP else s.navigationPlaceSource
                     val sourceOptions = buildList {
                         if (!s.noGoogle) {
@@ -4105,15 +4070,6 @@ private fun NavigationSettings(
                 }
             }
             item(key = "nav-places-fuel-side") {
-                SettingsGroup(header = kt("Fuel & highway filtering", "Filtrování benzínek na trase")) {
-                    ToggleRow(
-                        kt("Fuel stations on my side only", "Benzínky jen na mojí straně cesty"),
-                        Icons.Filled.LocalGasStation,
-                        0x0F766E,
-                        s.navFuelSameSideOnly,
-                        detail = kt("Hides opposite-carriageway highway gas stations while navigating.", "Při navigaci skryje benzínky v protisměru dálnice."),
-                    ) { s.navFuelSameSideOnly = it }
-                }
             }
         }
     }
@@ -4651,94 +4607,6 @@ private fun FullMaterialColorsRow() {
 internal fun MapInterfaceColors() {
     val s = AppSettings
     val dark = LocalDark.current
-    val available = InterfacePalette.available
-    val current = s.interfacePalette.takeIf { it in available } ?: InterfacePalette.KITE
-    Column(Modifier.fillMaxWidth().settingsTarget("Overall appearance").padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SettingLabel(kt("Interface style", "Styl rozhraní"), Icons.Filled.Palette, 0x6D4EB0)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            available.forEach { palette ->
-                val selected = current == palette
-                val cardShape = RoundedCornerShape(18.dp)
-                val (bgPreview, surfacePreview, accentPreview, dockPreview) = when (palette) {
-                    InterfacePalette.KITE -> if (dark) listOf(Color(0xFF0B111C), Color(0xFF182234), Color(0xFF68AED6), Color(0xFF1A3549))
-                    else listOf(Color(0xFFF2F4F7), Color(0xFFFFFFFF), Color(0xFF2B5B7A), Color(0xFFDCEAF3))
-                    InterfacePalette.EXPRESSIVE -> if (dark) listOf(Color(0xFF141218), Color(0xFF2B2930), Color(0xFFD0BCFF), Color(0xFF4A4458))
-                    else listOf(Color(0xFFFEF7FF), Color(0xFFF3EDF7), Color(0xFF6750A4), Color(0xFFE8DEF8))
-                }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(cardShape)
-                        .background(if (selected) interfaceAccent.copy(alpha = 0.12f) else interfaceGround.copy(alpha = 0.72f))
-                        .border(if (selected) 1.6.dp else 1.dp, if (selected) interfaceAccent else secondaryText.copy(alpha = 0.16f), cardShape)
-                        .clickable { s.setOverallAppearance(palette) }
-                        .padding(11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    // Mini live UI preview swatch
-                    Column(
-                        Modifier
-                            .size(width = 62.dp, height = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(bgPreview)
-                            .border(
-                                width = 0.7.dp,
-                                color = secondaryText.copy(alpha = 0.2f),
-                                shape = RoundedCornerShape(12.dp),
-                            )
-                            .padding(5.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        // Top mini card
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(18.dp)
-                                .clip(RoundedCornerShape(if (palette == InterfacePalette.EXPRESSIVE) 9.dp else 6.dp))
-                                .background(surfacePreview)
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(accentPreview))
-                            Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(accentPreview.copy(alpha = 0.35f)))
-                        }
-                        // Bottom mini dock
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(13.dp)
-                                .clip(CircleShape)
-                                .background(surfacePreview)
-                                .padding(horizontal = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                        ) {
-                            Box(Modifier.size(width = 16.dp, height = 7.dp).clip(CircleShape).background(dockPreview))
-                            Box(Modifier.size(5.dp).clip(CircleShape).background(secondaryText.copy(alpha = 0.4f)))
-                            Box(Modifier.size(5.dp).clip(CircleShape).background(secondaryText.copy(alpha = 0.4f)))
-                        }
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(palette.displayName, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = primaryText)
-                        Text(palette.subtitle, fontSize = 12.sp, color = secondaryText, lineHeight = 16.sp)
-                    }
-                    Box(
-                        Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) interfaceAccent else Color.Transparent)
-                            .border(1.5.dp, if (selected) interfaceAccent else secondaryText.copy(alpha = 0.4f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (selected) Icon(Icons.Filled.Check, null, tint = interfaceOnAccent, modifier = Modifier.size(14.dp))
-                    }
-                }
-            }
-        }
-    }
     FullMaterialColorsRow()
     RowDivider()
     MapUiColorRow("Control accent", s.mapUiAccent, accentColors) { s.mapUiAccent = it }
@@ -4920,82 +4788,32 @@ internal fun <T> SettingChoiceCards(
     enabled: Boolean = true,
     onSelect: (T) -> Unit,
 ) {
-    val expressive = isM3Expressive()
-    val dark = LocalDark.current
-    val amoled = dark && interfaceSurface == Color.Black
     val haptic = LocalHapticFeedback.current
-    val rows = if (options.size <= 4) listOf(options) else options.chunked(3)
-    val cardShape = RoundedCornerShape(if (expressive) 20.dp else 14.dp)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        rows.forEach { rowOptions ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                rowOptions.forEach { opt ->
-                    val on = opt.value == selected
-                    val bg by androidx.compose.animation.animateColorAsState(
-                        when {
-                            expressive && on -> interfaceAccent.copy(alpha = if (enabled) (if (dark) 0.18f else 0.14f) else 0.08f)
-                            expressive -> if (amoled) Color.Black else interfaceSheet
-                            on -> interfaceTonal.copy(alpha = if (enabled) 1f else 0.55f)
-                            else -> interfaceGround
-                        },
-                        tween(160),
-                        label = "choiceBg",
-                    )
-                    val stroke by androidx.compose.animation.animateColorAsState(
-                        when {
-                            expressive && on -> interfaceAccent.copy(alpha = if (enabled) 0.44f else 0.22f)
-                            expressive -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
-                            on -> interfaceAccent.copy(alpha = if (enabled) 0.90f else 0.45f)
-                            else -> secondaryText.copy(alpha = 0.22f)
-                        },
-                        tween(160),
-                        label = "choiceBorder",
-                    )
-                    val ink by androidx.compose.animation.animateColorAsState(
-                        when {
-                            !enabled -> secondaryText.copy(alpha = 0.5f)
-                            on -> interfaceAccentText
-                            expressive -> secondaryText
-                            else -> primaryText
-                        },
-                        tween(160),
-                        label = "choiceInk",
-                    )
-                    Surface(
-                        color = bg,
-                        shape = cardShape,
-                        border = BorderStroke(if (on) 1.15.dp else 0.85.dp, stroke),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 66.dp)
-                            .clip(cardShape)
-                            .let { m ->
-                                if (enabled) m.tap {
-                                    if (expressive && !on) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelect(opt.value)
-                                } else m
-                            }
-                            .semantics { this.selected = on; contentDescription = opt.label },
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
-                        ) {
-                            Icon(opt.icon, null, tint = ink, modifier = Modifier.size(20.dp))
-                            Text(
-                                opt.label,
-                                color = ink,
-                                fontSize = 12.sp,
-                                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                lineHeight = 14.sp,
-                            )
-                        }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        options.forEachIndexed { index, opt ->
+            val active = opt.value == selected
+            val top = if (index == 0) 24.dp else 6.dp
+            val bottom = if (index == options.lastIndex) 24.dp else 6.dp
+            val shape = if (active) RoundedCornerShape(24.dp) else RoundedCornerShape(top, top, bottom, bottom)
+            val color by androidx.compose.animation.animateColorAsState(
+                if (active) interfaceTonal else interfaceGround,
+                tween(if (AppSettings.reducedMotion) 0 else 150), label = "choiceSurface")
+            val ink = if (active) interfaceAccentText else primaryText
+            Row(Modifier.fillMaxWidth().clip(shape).background(color)
+                .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.RadioButton) {
+                    if (!active) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(opt.value)
                     }
-                }
+                }.semantics { this.selected = active }
+                .heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(opt.icon, null, tint = if (enabled) ink else secondaryText, modifier = Modifier.size(22.dp))
+                Text(opt.label, Modifier.weight(1f), color = if (enabled) ink else secondaryText,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, fontSize = 15.sp)
+                Icon(if (active) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                    null, tint = if (active) interfaceAccentText else secondaryText.copy(alpha = 0.6f),
+                    modifier = Modifier.size(22.dp))
             }
         }
     }
@@ -6028,15 +5846,6 @@ private fun SimpleAppearanceSettings(openFonts: () -> Unit = {}) {
             }
         }
         SettingsGroup(header = kt("Style & typography", "Styl a písmo")) {
-            PickRow(
-                kt("Overall appearance", "Celkový vzhled"),
-                Icons.Filled.Palette,
-                0x2B5B7A,
-                s.interfacePalette,
-                InterfacePalette.available,
-                { it.displayName },
-            ) { s.setOverallAppearance(it) }
-            RowDivider()
             MapSettingLink(
                 kt("Font in use", "Použité písmo"),
                 Icons.Filled.TextFields,

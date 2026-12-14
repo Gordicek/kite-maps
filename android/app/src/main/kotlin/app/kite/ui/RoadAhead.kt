@@ -123,7 +123,7 @@ internal fun warningSignIcon(kind: Overpass.ControlKind): ImageVector = when (ki
 
 @Composable
 fun RoadAheadStrip(nav: Navigator, modifier: Modifier = Modifier, showLabels: Boolean = true,
-                   verticalHeight: androidx.compose.ui.unit.Dp? = null, onAlert: (WazeAlert) -> Unit = {}) {
+                   verticalHeight: androidx.compose.ui.unit.Dp? = null, onFocus: (Double) -> Unit = {}, onAlert: (WazeAlert) -> Unit = {}) {
     val progress = nav.progress
     if ((progress?.offsetMeters ?: 0.0) > 120 || (progress?.remainingMeters ?: nav.route.distanceMeters) <= 0) return
     val start = progress?.alongMeters ?: 0.0
@@ -184,7 +184,7 @@ fun RoadAheadStrip(nav: Navigator, modifier: Modifier = Modifier, showLabels: Bo
     }
     AnimatedVisibility(!autoHide || hasEvents || !idleTimedOut, modifier, enter = fadeIn(), exit = fadeOut()) {
         RoadAheadContent(markers, traffic, start, range, Modifier, showLabels, verticalHeight,
-            AppSettings.wazeStripPercent.coerceIn(60, 160) / 100f, onAlert)
+            AppSettings.wazeStripPercent.coerceIn(60, 160) / 100f, onAlert, onFocus)
     }
 }
 
@@ -315,10 +315,11 @@ private fun RoadGlyph(
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun RoadAheadContent(
     markers: List<AheadMarker>, traffic: List<TrafficSpan>, start: Double, range: Double,
-    modifier: Modifier, showLabels: Boolean, verticalHeight: Dp?, iconScale: Float, onAlert: (WazeAlert) -> Unit,
+    modifier: Modifier, showLabels: Boolean, verticalHeight: Dp?, iconScale: Float, onAlert: (WazeAlert) -> Unit, onFocus: (Double) -> Unit = {},
 ) {
     val vertical = verticalHeight != null
     val dark = LocalDark.current
@@ -329,31 +330,36 @@ private fun RoadAheadContent(
     val railColor = if (linked) tripInk() else interfaceAccent
     val origin = LocalMapChrome.current?.accent ?: if (dark) Color(0xFF82E6D8) else Color(0xFF0B8074)
     var opened by remember { mutableStateOf<List<AheadMarker>?>(null) }
-    fun action(group: List<AheadMarker>): Modifier = when {
-        group.size > 1 || group.first().warning -> Modifier.clickable { opened = group }
-        else -> group.first().alert?.let { alert -> Modifier.clickable { onAlert(alert) } } ?: Modifier
+    var openedAt by remember { mutableDoubleStateOf(0.0) }
+    fun action(group: List<AheadMarker>): Modifier = Modifier.clickable {
+        openedAt = start
+        opened = group
     }
     opened?.let { group ->
-        AlertDialog(onDismissRequest = { opened = null }, title = { Text(if (group.size == 1) kt("Traffic sign", "Dopravní značka") else kt("Road ahead", "Co je před vámi")) },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(group) { marker ->
-                        val click = marker.alert?.let { alert ->
-                            Modifier.clickable { opened = null; onAlert(alert) }
-                        } ?: Modifier
-                        Row(Modifier.fillMaxWidth().then(click).padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RoadGlyph(marker.icon, marker.name, 22.dp, marker.color, material3Rounded = style == RoadStripStyle.MATERIAL3)
-                            Column(Modifier.weight(1f)) {
-                                Text(marker.name, color = primaryText, fontWeight = FontWeight.SemiBold)
-                                marker.alert?.street?.let { Text(it, color = secondaryText, fontSize = KType.caption) }
-                            }
-                            Text(Fmt.distance(marker.distance), color = secondaryText)
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { opened = null },
+            containerColor = app.kite.interfaceSheet) {
+            Text(kt("Road ahead", "Co je před vámi"), fontWeight = FontWeight.Bold,
+                color = primaryText, style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(horizontal = 22.dp))
+            LazyColumn(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(group) { marker ->
+                    Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+                        .background(app.kite.interfaceSurface).clickable {
+                            opened = null
+                            onFocus(openedAt + marker.distance)
+                            marker.alert?.let(onAlert)
+                        }.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RoadGlyph(marker.icon, marker.name, 32.dp, marker.color, material3Rounded = true)
+                        Column(Modifier.weight(1f)) {
+                            Text(marker.name, color = primaryText, fontWeight = FontWeight.SemiBold)
+                            Text(marker.alert?.street ?: kt("Show on map", "Ukázat na mapě"), color = secondaryText, fontSize = KType.caption)
                         }
+                        Text(Fmt.distance((openedAt + marker.distance - start).coerceAtLeast(0.0)), color = interfaceAccent)
                     }
                 }
-            },
-            confirmButton = { TextButton({ opened = null }) { Text(localizeLabel("Close")) } })
+            }
+        }
     }
     if (style == RoadStripStyle.CONTRAST && markers.isNotEmpty()) {
         val n = if (vertical) ((requireNotNull(verticalHeight).value - 10) / 53).toInt().coerceIn(1, 4) else 4

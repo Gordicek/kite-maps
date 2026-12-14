@@ -281,8 +281,8 @@ object MapIcons {
     }
 
     private val plates = mutableMapOf<MarkerTheme, Bitmap>()
-    private fun drawThemePlate(canvas: Canvas, icon: ImageVector, tint: Int, size: Float, emphasized: Boolean = false): Boolean {
-        val theme = AppSettings.markerTheme
+    private fun drawThemePlate(canvas: Canvas, icon: ImageVector, tint: Int, size: Float, emphasized: Boolean = false,
+        theme: MarkerTheme = AppSettings.markerTheme): Boolean {
         if (theme == MarkerTheme.M3_TONAL) {
             val pad = size * 0.09f
             val shape = RectF(pad, pad, size - pad, size - pad)
@@ -722,6 +722,9 @@ object MapIcons {
 
     fun registerImages(dark: Boolean, accentArgb: Int? = null, add: (String, Bitmap) -> Unit) {
         overlayImages(dark).forEach { (id, asset) -> add(id, asset) }
+        add("station-access", badge(c(0x00796B)) { cv, _ ->
+            drawIcon(cv, Icons.Filled.MeetingRoom, RectF(10f, 10f, 36f, 36f), Color.WHITE)
+        })
         for (marker in DriveMarker.entries) {
             val bitmap = drivePuck(marker, dark, accentArgb = accentArgb)
             add(marker.sprite, bitmap)
@@ -748,24 +751,26 @@ object MapIcons {
 
     /** Crisp Material 3 Expressive floating road-name pill for upcoming navigation turns (2x supersampled). */
     fun nextRoadCallout(label: String, dark: Boolean, accentArgb: Int): Bitmap {
-        val text = label.trim().take(28)
-        val scale = 2f
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val scale = 2f * density
+        val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (dark) Color.WHITE else 0xFF0F172A.toInt()
             textSize = 13.5f * scale
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
+        val text = android.text.TextUtils.ellipsize(label.trim(), textPaint, 146f * scale,
+            android.text.TextUtils.TruncateAt.END).toString()
         val textW = textPaint.measureText(text)
         val padH = 14f * scale
         val w = (textW + padH * 2f).coerceIn(58f * scale, 220f * scale)
         val h = 30f * scale
         val shadowPad = 5f * scale
-        val bw = (w + shadowPad * 2f).toInt().coerceAtLeast(1)
+        val bw = (174f * scale + shadowPad * 2f).toInt().coerceAtLeast(1)
         val bh = (h + shadowPad * 2f).toInt().coerceAtLeast(1)
         val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        bmp.density = KiteApp.app.resources.displayMetrics.densityDpi
         val cv = Canvas(bmp)
-        val rect = RectF(shadowPad, shadowPad, shadowPad + w, shadowPad + h)
+        val rect = RectF((bw - w) / 2f, shadowPad, (bw + w) / 2f, shadowPad + h)
         val radius = h / 2f
 
         val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -928,21 +933,21 @@ object MapIcons {
     }
 
     /** Vela-style ambient POI pins, centered at the place so the tail doesn't shift the marker. */
-    fun registerMapPlaces(style: Style, satellite: Boolean) =
-        registerMapPlaces(satellite) { id, bitmap -> style.addImage(id, bitmap) }
+    fun registerMapPlaces(style: Style, satellite: Boolean, theme: MarkerTheme) =
+        registerMapPlaces(satellite, theme) { id, bitmap -> style.addImage(id, bitmap) }
 
     private var placeAtlasKey: Pair<MarkerTheme, Boolean>? = null
     private var placeAtlas = emptyMap<String, Bitmap>()
 
-    fun registerMapPlaces(satellite: Boolean, register: (String, Bitmap) -> Unit) {
-        val key = AppSettings.markerTheme to satellite
+    fun registerMapPlaces(satellite: Boolean, theme: MarkerTheme, register: (String, Bitmap) -> Unit) {
+        val key = theme to satellite
         if (placeAtlasKey != key) {
             placeAtlas = buildMap {
                 for (kind in kinds) {
                     val category = kind.name.removePrefix("cat-")
-                    put("poi-$category", ambientBadge(kind.icon, kind.color, satellite))
+                    put("poi-$category", ambientBadge(kind.icon, kind.color, satellite, theme))
                 }
-                put("poi-default", ambientBadge(Icons.Filled.FiberManualRecord, c(0x5F6F82), satellite))
+                put("poi-default", ambientBadge(Icons.Filled.FiberManualRecord, c(0x5F6F82), satellite, theme))
             }
             placeAtlasKey = key
         }
@@ -950,10 +955,10 @@ object MapIcons {
     }
 
     /** Marker silhouette and proportions adapted from Vela's PoiIcons (GPL-3.0). */
-    private fun ambientBadge(icon: ImageVector, categoryColor: Int, satellite: Boolean = false): Bitmap {
-        if (AppSettings.markerTheme == MarkerTheme.VELA) return velaPlace(icon, categoryColor, 43f, search = false, satellite = satellite)
+    private fun ambientBadge(icon: ImageVector, categoryColor: Int, satellite: Boolean = false, theme: MarkerTheme = AppSettings.markerTheme): Bitmap {
+        if (theme == MarkerTheme.VELA) return velaPlace(icon, categoryColor, 43f, search = false, satellite = satellite)
         return image(29f, 29f) { cv ->
-            if (drawThemePlate(cv, icon, categoryColor, 29f)) return@image
+            if (drawThemePlate(cv, icon, categoryColor, 29f, theme = theme)) return@image
             val center = 14.5f
             val tip = 27.5f
             val rim = 9.7f
@@ -1568,7 +1573,8 @@ object MapIcons {
         }
         val label = android.text.TextUtils.ellipsize(name, text, 156f, android.text.TextUtils.TruncateAt.END).toString()
         val width = text.measureText(label) + 22f
-        return image(width, 34f) { canvas ->
+        return image(width * 1.85f, 34f * 1.85f) { canvas ->
+            canvas.scale(1.85f, 1.85f)
             val middle = width / 2
             val box = RectF(1.5f, 1f, width - 1.5f, 26f)
             val pointer = Path().apply {

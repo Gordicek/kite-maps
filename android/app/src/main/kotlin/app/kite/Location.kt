@@ -71,6 +71,21 @@ object LocationService {
     internal fun mapStartPosition(): LatLng? =
         if (authorized) last?.coord ?: AppSettings.lastMapPosition.takeUnless { reducedAccuracy } else null
 
+    private var countrySample: LatLng? = null
+    private var countrySampleAt = 0L
+
+    private fun updateUnits(at: LatLng) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - countrySampleAt < 60_000 && countrySample?.distanceTo(at)?.let { it < 2000 } == true) return
+        countrySampleAt = now
+        countrySample = at
+        // Use the visited network, not the SIM's home country. No remote GPS lookup.
+        Fmt.detectedCountry = if (app.kite.core.CzechGeography.isInCzechia(at)) "CZ" else runCatching {
+            KiteApp.app.getSystemService(android.telephony.TelephonyManager::class.java)
+                ?.networkCountryIso.orEmpty().uppercase(java.util.Locale.ROOT)
+        }.getOrDefault("")
+    }
+
     private fun publish(fix: Fix) {
         if (!fix.coord.isWebMercatorCoordinate()) return
         if (!simulating && authorized && !reducedAccuracy && fix.accuracy in 0.0..200.0) {
@@ -81,6 +96,7 @@ object LocationService {
                 savedPositionAt = now
             }
         }
+        if (!simulating && authorized && AppSettings.units == UnitsMode.AUTO) updateUnits(fix.coord)
         last = fix
         onUpdate?.invoke(fix)
     }

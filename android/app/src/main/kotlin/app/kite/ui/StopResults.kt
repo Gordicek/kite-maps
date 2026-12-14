@@ -264,7 +264,7 @@ internal fun StopResultCard(
 
 @Composable
 internal fun NavigationPlaceCard(model: AppModel, place: Place, modifier: Modifier = Modifier) {
-    var expanded by rememberSaveable(place.id) { mutableStateOf(false) }
+    var expanded by rememberSaveable(place.id) { mutableStateOf(true) }
     val nav = model.nav ?: return
     val candidate = remember(place) { StopCandidate(place, null, 0.0) }
     val search = remember(place) { StopSearch(place.name, wasFollowing = nav.following, loading = false) }

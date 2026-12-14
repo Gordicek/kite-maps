@@ -127,8 +127,8 @@ class SettingsSearchTests {
     }
 
     @Test fun interfacePalettesSupportClassicGlossyAndExpressive() {
-        assertEquals(2, InterfacePalette.entries.size)
-        assertEquals(InterfacePalette.KITE, InterfacePalette.fromPreference("KITE"))
+        assertEquals(1, InterfacePalette.entries.size)
+        assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference("KITE"))
         assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference("GLOSSY"))
         assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference("EXPRESSIVE"))
         assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference("WALLPAPER"))

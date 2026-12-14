@@ -33,7 +33,7 @@ class MapPaletteTests {
     @Test fun bothOldExpressivePreferencesMigrateToDynamicColor() {
         assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference("WALLPAPER"))
         assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference("EXPRESSIVE"))
-        assertEquals(InterfacePalette.KITE, InterfacePalette.fromPreference("KITE"))
+        assertEquals(InterfacePalette.EXPRESSIVE, InterfacePalette.fromPreference("KITE"))
         val obsolete = MapPalette.decode("#FAF2F9,#ABD2EA,#C5DCCB,#DED2E5,#FFFBFF,#E6BAF8,#6D3AB4")
         assertTrue(requireNotNull(obsolete).wasFixedExpressive())
     }

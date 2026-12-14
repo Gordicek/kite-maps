@@ -37,6 +37,8 @@ object BackupManager {
             "avoidHighways" to s.avoidHighways,
             "avoidTolls" to s.avoidTolls,
             "markerTheme" to s.markerTheme.name,
+            "navigationMarkerTheme" to (s.navigationMarkerTheme?.name ?: "FOLLOW"),
+            "navigationEarlyPins" to s.navigationEarlyPins,
             "appFont" to s.appFont.name,
             "advancedLayersSheet" to s.advancedLayersSheet,
             "guidanceCardStyle" to s.guidanceCardStyle.name,
@@ -100,6 +102,10 @@ object BackupManager {
         (root["autoCountryVignette"] as? Boolean)?.let { s.autoCountryVignette = it }
         (root["avoidHighways"] as? Boolean)?.let { s.avoidHighways = it }
         (root["avoidTolls"] as? Boolean)?.let { s.avoidTolls = it }
+        (root["navigationMarkerTheme"] as? String)?.let { name ->
+            s.navigationMarkerTheme = MarkerTheme.selectable.firstOrNull { it.name == name }
+        }
+        (root["navigationEarlyPins"] as? Boolean)?.let { s.navigationEarlyPins = it }
         (root["markerTheme"] as? String)?.let { name ->
             s.markerTheme = MarkerTheme.entries.firstOrNull { it.name == name && it in MarkerTheme.selectable } ?: MarkerTheme.MINIMAL
         }

@@ -67,7 +67,7 @@ internal fun NavigationPictureInPicture(model: AppModel, showMapbox: Boolean) {
     val conversion = if (Fmt.metric) 3.6 else 2.23694
     val speed = nav?.takeIf { !it.gpsLost && progress != null }?.let { "${kotlin.math.round(it.speedMps * conversion).toInt()} $unit" }
     val limit = nav?.speedLimitKmh?.let { kotlin.math.round(it * if (Fmt.metric) 1.0 else 0.621371).toInt().toString() }
-    val lanes = maneuver?.takeIf { (progress?.distanceToNext ?: Double.MAX_VALUE) < 1_500.0 }
+    val lanes = maneuver?.takeIf { progress != null && !progress.offRoute && progress.distanceToNext < 750.0 }
         ?.let { LaneGuide.lanes(it, leftTraffic)?.first }.orEmpty()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 125.dp

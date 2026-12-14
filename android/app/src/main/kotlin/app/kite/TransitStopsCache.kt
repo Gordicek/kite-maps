@@ -9,12 +9,12 @@ import kotlin.math.floor
 /**
  * Dedicated spatial RAM cache for public-transit stops, completely isolated from the POI engine.
  *
- * Partitions the map into fixed ~2.4 km x 2.3 km geographic cells so panning/zooming paints
+ * Partitions the map into fixed ~4.4 km x 4.3 km geographic cells so panning/zooming paints
  * immediately from memory (0 ms) with zero viewport-moving blocks and zero random stop drops.
  */
 object TransitStopsCache {
-    private const val CELL_LAT = 0.022
-    private const val CELL_LNG = 0.032
+    private const val CELL_LAT = 0.040
+    private const val CELL_LNG = 0.060
     private const val MAX_CELLS = 140
     private const val TTL_MS = 8 * 60_000L
 
@@ -71,10 +71,10 @@ object TransitStopsCache {
     @Synchronized
     fun missingCells(bounds: Box, source: CzechTransitSource, nowMs: Long = System.currentTimeMillis(), maxCells: Int = 9): List<Cell> {
         ensureSource(source)
-        return cellsFor(bounds, maxCells).filter { cell ->
+        return cellsFor(bounds, 36).filter { cell ->
             val entry = cells[cell.key]
             entry == null || nowMs - entry.fetchedAt > TTL_MS
-        }
+        }.take(maxCells)
     }
 
     @Synchronized
@@ -104,9 +104,9 @@ object TransitStopsCache {
             }
         }
         val cap = when {
-            zoom < 12.0 -> 85
-            zoom < 13.5 -> 140
-            else -> 220
+            zoom < 12.0 -> 950
+            zoom < 13.5 -> 720
+            else -> 440
         }
         return byId.values
             .map { it to it.location.distanceTo(center) }

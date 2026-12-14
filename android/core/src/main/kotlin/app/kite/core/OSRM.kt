@@ -217,13 +217,6 @@ object OSRM {
                         exitCode = banner?.exitCode ?: signs.number,
                     )
                     man.lanes = lanes(step)
-                    // Fallback to the approach intersection at the end of the previous step (e.g., traffic-light stop line before a left/right turn).
-                    if (man.lanes.isEmpty() && si > 0 && type != "arrive" && type != "depart" && type != "exit roundabout" && type != "exit rotary") {
-                        steps[si - 1]["intersections"].asMaps()?.lastOrNull()?.let { prevInt ->
-                            val direct = intersectionLanes(prevInt)
-                            man.lanes = if (direct.isNotEmpty()) direct else approachLanes(prevInt, at, modifier, Geo.drivesOnLeft(at))
-                        }
-                    }
                     man.exit = exit
                     if (type == "roundabout" || type == "rotary") {
                         val exitStep = steps.getOrNull(si + 1)?.takeIf {
@@ -340,6 +333,7 @@ object OSRM {
     private fun intersectionLanes(intersection: Map<String, Any?>): List<Lane> {
         val raw = intersection["lanes"].asMaps() ?: return emptyList()
         if (raw.size <= 1) return emptyList()
+        if (raw.any { it["valid"] !is Boolean }) return emptyList()
         val lanes = raw.map { l ->
             Lane(l["indications"].asList()?.mapNotNull { it as? String } ?: listOf("none"), l["valid"] as? Boolean ?: false)
         }
@@ -370,12 +364,6 @@ object OSRM {
             }
             val m = m0.copy()
             if (dropped && m.silent) { out.add(m); continue }
-            if (dropped && m.lanes.isEmpty()) {
-                val left = m.type in leftSide
-                val exit = Lane(listOf(if (left) "slight left" else "slight right"), true)
-                val main = Lane(listOf("straight"), false)
-                m.lanes = if (left) listOf(exit, main) else listOf(main, exit)
-            }
             dropped = false
             out.add(m)
         }
@@ -927,7 +915,10 @@ object Directions {
             val along = project(m.location, m.alongMeters) ?: continue
             val step = steps.filter { it.type == m.type && it.leavesRoundabout == m.leavesRoundabout }
                 .minByOrNull { abs(it.alongMeters - along) } ?: continue
-            if (step.lanes.isEmpty() && abs(step.alongMeters - along) <= 15) step.lanes = m.lanes
+            // Do not transplant arrows from an adjacent junction or parallel carriageway.
+            if (step.lanes.isEmpty() && abs(step.alongMeters - along) <= 8 &&
+                step.location.distanceTo(m.location) <= 8 && step.exit == m.exit
+            ) step.lanes = m.lanes
         }
         val approaches = route.laneApproaches.toMutableList()
         for (lane in alternate.laneApproaches) {

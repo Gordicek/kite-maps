@@ -10,7 +10,7 @@ import kotlin.math.roundToInt
  */
 object WikimediaCommons {
     enum class Profile(val radiusMeters: Int, val limit: Int) {
-        TRANSIT_STOP(radiusMeters = 200, limit = 16),
+        TRANSIT_STOP(radiusMeters = 300, limit = 32),
         OUTDOOR_PLACE(radiusMeters = 350, limit = 16),
     }
 
@@ -100,12 +100,12 @@ object WikimediaCommons {
             "&generator=geosearch&ggsnamespace=6" +
             "&ggscoord=${URLEncoder.encode(coord, "UTF-8")}" +
             "&ggsradius=${profile.radiusMeters}&ggslimit=${profile.limit}" +
-            "&prop=imageinfo|coordinates" +
-            "&iiprop=url|extmetadata|mime&iiurlwidth=720"
+            "&prop=imageinfo%7Ccoordinates" +
+            "&iiprop=url%7Cextmetadata%7Cmime&iiurlwidth=500&iiurlheight=500&iiextmetadatafilter=Artist%7CCredit%7CLicenseShortName"
 
-        val resp = Http.getOrNull(url, client = client)?.takeIf { it.ok } ?: return emptyList()
+        val resp = Http.getOrNull(url, mapOf("User-Agent" to "KiteMaps/1.16 (https://github.com/Gordicek/kite-maps)"), client = client)?.takeIf { it.ok } ?: return emptyList()
         val parsed = parseResponse(resp.body, at, queryName, profile).take(maxPhotos)
-        synchronized(cacheLock) { cache[key] = parsed }
+        if (parsed.isNotEmpty()) synchronized(cacheLock) { cache[key] = parsed }
         return parsed
     }
 

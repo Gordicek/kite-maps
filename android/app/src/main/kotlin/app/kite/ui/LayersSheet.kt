@@ -1353,12 +1353,16 @@ private fun LayerGrid(title: String, layers: List<LayerCard>, editing: LayerPres
 
 @Composable
 private fun LayerSection(title: String, active: Int? = null, count: Int? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), fontSize = KType.subheadline, fontWeight = FontWeight.Bold, color = primaryText)
-            if (active != null && count != null) Text("$active/$count", color = secondaryText, fontSize = KType.caption)
-        }
-        content()
+    val icon = when (title) {
+        kt("Weather", "Počasí") -> Icons.Filled.Cloud
+        kt("Traffic and cameras", "Doprava a kamery") -> Icons.Filled.Traffic
+        kt("Routes and paths", "Trasy a cesty") -> Icons.Filled.Route
+        kt("Places on the map", "Místa na mapě") -> Icons.Filled.Place
+        else -> Icons.Filled.Layers
+    }
+    M3AccordionGroup(key = "layer:$title", title = title, icon = icon, colorHex = 0x2B5B7A,
+        footer = if (active != null && count != null) "$active / $count" else null) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
     }
 }
 

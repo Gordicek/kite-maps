@@ -75,38 +75,30 @@ internal fun RenderedMapPreview(
         trees = !settings.lighterMap && settings.mapTrees, shadows = !settings.lighterMap && settings.buildingShadows,
         zoomOffset = zoomOffset)
     var frame by remember(dark) { mutableStateOf(frames[look]) }
-    var pending by remember { mutableStateOf(frame == null) }
     LaunchedEffect(look, token) {
         frames[look]?.let {
             frame = it
-            pending = false
             return@LaunchedEffect
         }
-        pending = true
         delay(160)
         val standard = token?.let { withTimeoutOrNull(6_000) { standardSnapshot(context, look, it) } }
         val result = if (standard != null) PreviewFrame(standard, true)
             else withTimeoutOrNull(7_000) { openSnapshot(context, look) }?.let { PreviewFrame(it, false) }
-        frame = result
+        if (result != null) frame = result
         if (result != null && result.standard == look.standard) frames.put(look, result)
-        pending = false
     }
     val holder = if (dark) Color(0xFF222A34) else Color(0xFFE6E8EB)
-    val messageColor = guidanceInk(holder)
     val rendered = frame
     val boxMod = if (fillContainer) modifier.clip(RoundedCornerShape(18.dp)).background(holder)
         else modifier.aspectRatio(WIDTH.toFloat() / HEIGHT).clip(RoundedCornerShape(18.dp)).background(holder)
     Box(boxMod, contentAlignment = Alignment.Center) {
-        if (rendered != null) {
-            val image = remember(rendered.bitmap) { rendered.bitmap.asImageBitmap() }
-            Image(image, kt("Map preview of Olomouc", "Náhled mapy Olomouce"), Modifier.fillMaxSize(),
+        androidx.compose.animation.Crossfade(targetState = rendered,
+            animationSpec = androidx.compose.animation.core.tween(if (AppSettings.reducedMotion) 0 else 260),
+            label = "Map preview") { current ->
+            if (current == null) MapAppearanceScene(palette, Modifier.fillMaxSize())
+            else Image(remember(current.bitmap) { current.bitmap.asImageBitmap() },
+                kt("Map preview of Olomouc", "Náhled mapy Olomouce"), Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop)
-        } else {
-            MapAppearanceScene(palette, Modifier.fillMaxSize())
-        }
-        if (pending) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp)
-            .background(holder.copy(alpha = 0.85f), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(15.dp), color = messageColor, strokeWidth = 2.dp)
         }
     }
 }

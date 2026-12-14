@@ -548,7 +548,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                 RoadAheadStrip(
                     nav,
                     Modifier.padding(horizontal = 12.dp).graphicsLayer { alpha = chromeAlpha },
-                    showLabels = h >= 550.dp,
+                    onFocus = model::focusAhead, showLabels = h >= 550.dp,
                 ) { if (sheetProgress < 0.08f) model.wazeInfo = it }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 androidx.compose.animation.AnimatedVisibility(
@@ -575,7 +575,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                             .padding(horizontal = 10.dp)
                             .offset(y = travelY * sideY)
                             .graphicsLayer { alpha = chromeAlpha },
-                        showLabels = false,
+                        onFocus = model::focusAhead, showLabels = false,
                         verticalHeight = stripH,
                     ) { if (sheetProgress < 0.08f) model.wazeInfo = it }
                 }
@@ -742,11 +742,11 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                 }
                 if (leftStrip && compactSideStrip) {
                     RoadAheadStrip(nav, Modifier.align(Alignment.CenterStart).padding(start = 10.dp).graphicsLayer { alpha = chromeAlpha },
-                        showLabels = false, verticalHeight = if (AppSettings.roadStripStyle == RoadStripStyle.VELA) 188.dp else 128.dp) { if (sheetProgress < 0.08f) model.wazeInfo = it }
+                        onFocus = model::focusAhead, showLabels = false, verticalHeight = if (AppSettings.roadStripStyle == RoadStripStyle.VELA) 188.dp else 128.dp) { if (sheetProgress < 0.08f) model.wazeInfo = it }
                 }
                 if (rightStrip && compactSideStrip) {
                     RoadAheadStrip(nav, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp).graphicsLayer { alpha = chromeAlpha },
-                        showLabels = false, verticalHeight = if (AppSettings.roadStripStyle == RoadStripStyle.VELA) 188.dp else 128.dp) { if (sheetProgress < 0.08f) model.wazeInfo = it }
+                        onFocus = model::focusAhead, showLabels = false, verticalHeight = if (AppSettings.roadStripStyle == RoadStripStyle.VELA) 188.dp else 128.dp) { if (sheetProgress < 0.08f) model.wazeInfo = it }
                 }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = nextNavStop != null,
@@ -872,9 +872,15 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                                         color = interfaceAccentText,
                                     )
                                     Text(previewStop.name, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    previewStop.address?.takeIf { it.isNotBlank() }?.let {
+                                        Text(it, color = secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = KType.caption)
+                                    }
                                     dist?.let { Text(it, fontSize = KType.caption, color = secondaryText) }
                                 }
-                                IconButton({ showStopsEditor = true }, Modifier.size(36.dp)) {
+                                IconButton({ model.showNavigationPlace(previewStop) }, Modifier.size(48.dp)) {
+                                    Icon(Icons.Filled.Info, kt("Place details", "Podrobnosti místa"), tint = interfaceAccentText)
+                                }
+                                IconButton({ showStopsEditor = true }, Modifier.size(48.dp)) {
                                     Icon(Icons.Filled.EditLocationAlt, kt("Edit stops", "Upravit zastávky"), tint = secondaryText)
                                 }
                             }
@@ -926,7 +932,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                     }
                 }
             }
-            if (bottomStrip) RoadAheadStrip(nav, Modifier.padding(horizontal = 12.dp).graphicsLayer { alpha = chromeAlpha }, showLabels = h >= 550.dp) {
+            if (bottomStrip) RoadAheadStrip(nav, Modifier.padding(horizontal = 12.dp).graphicsLayer { alpha = chromeAlpha }, onFocus = model::focusAhead, showLabels = h >= 550.dp) {
                 if (sheetProgress < 0.08f) model.wazeInfo = it
             }
             if (jam != null && !nav.paused && !showRoadAhead) TrafficLine(jam, Modifier.align(Alignment.CenterHorizontally).graphicsLayer { alpha = chromeAlpha }.tap { if (sheetProgress < 0.08f) nav.dismissWaze() })
@@ -1830,24 +1836,9 @@ private fun DrivingTurns(
             val distance = nav.progress?.let { progress ->
                 turn?.let { (it.alongMeters - progress.alongMeters).coerceAtLeast(0.0) } ?: progress.distanceToNext
             }
-            val along = nav.progress?.alongMeters
-            val approach = if (page == 0 && turn == null && along != null && !nav.arrived && nav.progress?.offRoute == false) {
-                val next = nav.nextManeuver
-                val approaches = nav.effectiveLaneApproaches
-                if (next != null && NavigationDrawing.isExitApproach(next)) {
-                    NavigationDrawing.exitLanes(next, approaches)?.takeIf {
-                        it.alongMeters > along + 5 && it.alongMeters <= along + 750
-                    }
-                } else approaches.firstOrNull {
-                    it.alongMeters > along + 2 && it.alongMeters <= along + 380 &&
-                        it.alongMeters <= (next?.alongMeters ?: Double.POSITIVE_INFINITY) + 15.0 &&
-                        (next == null || it.alongMeters < next.alongMeters - 35 ||
-                            (next.type != ManeuverType.ROUNDABOUT && (next.lanes.size < 2 || next.lanes.none { lane -> lane.valid })))
-                }
-            } else null
             DrivingBanner(turn ?: nav.nextManeuver, distance, nav.thenManeuver.takeIf { page == 0 },
-                compact, preview = page > 0, onSteps = onSteps, laneApproach = approach,
-                approachDistance = if (approach != null && along != null) approach.alongMeters - along else null)
+                compact, preview = page > 0, onSteps = onSteps, showLanes = page > 0 ||
+                    (turn == null && nav.progress?.offRoute == false && !nav.arrived))
         }
     }
 }
@@ -2335,7 +2326,7 @@ private fun TurnArrowMiniPreview(style: TurnArrowStyle) {
 @Composable
 internal fun DrivingBanner(
     maneuver: Maneuver?, distance: Double?, then: Maneuver?, compact: Boolean, preview: Boolean, onSteps: (() -> Unit)?,
-    laneApproach: LaneApproach? = null, approachDistance: Double? = null, forcePromoteLanes: Boolean = false,
+    laneApproach: LaneApproach? = null, approachDistance: Double? = null, forcePromoteLanes: Boolean = false, showLanes: Boolean = true,
 ) {
     val leftTraffic = maneuver?.let { Geo.drivesOnLeft(it.location) } ?: false
     val headline = Banner.headline(maneuver)
@@ -2358,8 +2349,8 @@ internal fun DrivingBanner(
     val mainLabel = if (numberedCircle) headline else road ?: instruction
     val exitCode = maneuver?.exitCode?.takeIf(String::isNotBlank)
     val lanes = laneApproach?.let { LaneGuide.named(it.lanes, allowAllValid = true) }
-        ?: if (maneuver != null && (preview || distance != null && distance < 1_500)) {
-            LaneGuide.named(maneuver.lanes, allowAllValid = true) ?: LaneGuide.lanes(maneuver, leftTraffic)
+        ?: if (showLanes && maneuver != null && (preview || distance != null && distance < 750)) {
+            LaneGuide.lanes(maneuver, leftTraffic)
         } else null
     val separateApproach = laneApproach != null && (maneuver == null || laneApproach.alongMeters < maneuver.alongMeters - 35.0)
     val promoteLanes = (forcePromoteLanes || (AppSettings.focusApproachLanes && !preview && (distance == null || distance > 450.0))) &&
@@ -2920,7 +2911,7 @@ fun InstructionBanner(nav: Navigator) {
         }
         return
     }
-    val lanes = if (m != null && p != null && p.distanceToNext < 1_500) LaneGuide.lanes(m, leftTraffic) else null
+    val lanes = if (m != null && p != null && !p.offRoute && p.distanceToNext < 750) LaneGuide.lanes(m, leftTraffic) else null
     Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(28.dp), solid = true).padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (m?.type == ManeuverType.ROUNDABOUT) {
@@ -4151,7 +4142,9 @@ private fun pickLaneIndication(lane: Lane, turn: ManeuverType, exitAngle: Double
         ManeuverType.UTURN -> listOf("uturn")
         else -> listOf("straight")
     }
-    return want.firstOrNull { it in lane.indications } ?: lane.indications.firstOrNull() ?: "straight"
+    return want.firstOrNull { it in lane.indications }
+        ?: lane.indications.firstOrNull { it.substringAfterLast(' ') == want.first().substringAfterLast(' ') }
+        ?: lane.indications.firstOrNull() ?: "straight"
 }
 
 /** Horizon-style 3D trapezoidal perspective road lane panel with glowing active lane highlights. */
@@ -4165,7 +4158,7 @@ internal fun PerspectiveLanePanel(
     highwayGreenHighlight: Boolean = false,
     showAdvice: Boolean = !compact,
 ) {
-    val shown = lanes.take(6)
+    val shown = lanes.takeIf { it.size <= 6 }.orEmpty()
     if (shown.isEmpty()) return
     val accent = interfaceAccent
     val advice = remember(shown, czechUi) { LaneGuide.bannerAdvice(shown, czechUi) }
@@ -4314,7 +4307,7 @@ fun LaneStrip(
     val recommendedLabel = kt("Recommended lane", "Doporučený jízdní pruh")
     val otherLabel = kt("Other lane", "Jiný jízdní pruh")
     BoxWithConstraints {
-        val shown = lanes.take(6)
+        val shown = lanes.takeIf { it.size <= 6 }.orEmpty()
         if (shown.isEmpty()) return@BoxWithConstraints
         val spacing = if (style == LaneArrowStyle.HORIZON || style == LaneArrowStyle.HIGHWAY) 0.dp else 4.dp
         val tile = minOf(tileSize, (maxWidth - spacing * (shown.size - 1)) / shown.size.toFloat())

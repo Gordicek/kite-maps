@@ -785,7 +785,9 @@ object Overpass {
     fun notWorking(tags: Map<String, String>): Boolean {
         fun no(k: String) = tags[k]?.lowercase() in setOf("no", "false")
         fun yes(k: String) = tags[k]?.lowercase() in setOf("yes", "true")
-        if (no("active") || no("operational") || no("working")) return true
+        if (no("active") || no("operational") || no("working") || no("enforcement")) return true
+        if (yes("inactive") || yes("decommissioned") || yes("destroyed") || yes("razed")) return true
+        if (tags["status"]?.trim()?.lowercase() in setOf("removed", "inactive", "disused", "decommissioned", "dummy")) return true
         if (yes("disused") || yes("abandoned") || yes("removed") || yes("demolished") || yes("dummy")) return true
         return tags["operational_status"]?.lowercase() in
             setOf("closed", "disused", "abandoned", "decommissioned", "removed", "inactive", "non-operational")

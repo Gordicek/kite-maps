@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.drop
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -1944,11 +1945,12 @@ fun VignetteCountryPicker(
 @Composable
 fun VehicleVignetteSheet(model: AppModel, onDismiss: () -> Unit) {
     val s = AppSettings
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(kt("Vehicle & country vignettes", "Vozidlo a dálniční známky"), fontWeight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = interfaceSheet,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(kt("Vehicle & country vignettes", "Vozidlo a dálniční známky"),
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = primaryText)
                 Text(kt("Driving profile", "Profil vozidla"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = secondaryText)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     VehicleProfile.entries.forEach { profile ->
@@ -1979,9 +1981,10 @@ fun VehicleVignetteSheet(model: AppModel, onDismiss: () -> Unit) {
                     )
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(localizeLabel("Done")) } },
-    )
+        Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp)) {
+            Text(localizeLabel("Done"))
+        }
+    }
 }
 
 fun modeIcon(m: TravelMode): ImageVector = when (m) {
@@ -3557,7 +3560,7 @@ private fun CompactNavStopHeader(
                             if (expressive) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             onReturnToNav()
                         }
-                        .padding(horizontal = 12.dp, vertical = if (expressive) 10.dp else 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -3703,7 +3706,7 @@ private fun CompactNavStopHeader(
                 } else {
                     Box(
                         Modifier
-                            .size(34.dp)
+                            .size(46.dp)
                             .clip(CircleShape)
                             .background(interfaceSurface)
                             .tap(onClose),
@@ -3778,6 +3781,15 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                     onReturnToNav = model::returnFromStopPreview,
                     onClose = { model.closeStopSearch() },
                 )
+                if (model.nav != null && !search.parking && panel == StopPanel.MAP) {
+                    Surface(shape = CircleShape, color = interfaceSheet, shadowElevation = 3.dp) {
+                        Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FilterChipLabel(kt("My side", "Na mé straně"), search.sameSideOnly, menu = false) {
+                                model.filterSameSideStops(!search.sameSideOnly)
+                            }
+                        }
+                    }
+                }
                 if (showMapbox) MapboxAttribution(Modifier.padding(start = 4.dp))
             }
         }
@@ -3877,7 +3889,17 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .navigationBarsPadding(),
+                    .navigationBarsPadding()
+                    .pointerInput(search.id, pager.currentPage) {
+                        var drag = 0f
+                        detectVerticalDragGestures(onDragStart = { drag = 0f }, onDragEnd = {
+                            when {
+                                drag < -96.dp.toPx() -> expandList()
+                                drag < -24.dp.toPx() -> expandedCardId = ordered.getOrNull(pager.currentPage)?.place?.id
+                                drag > 24.dp.toPx() -> expandedCardId = null
+                            }
+                        }) { change, delta -> change.consume(); drag += delta }
+                    },
                 contentPadding = PaddingValues(horizontal = if (ordered.size > 1) 20.dp else 12.dp),
                 pageSpacing = 8.dp,
                 verticalAlignment = Alignment.Bottom,

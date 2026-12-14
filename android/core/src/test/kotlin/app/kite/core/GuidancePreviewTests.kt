@@ -3,6 +3,32 @@ package app.kite.core
 import kotlin.test.*
 
 class GuidancePreviewTests {
+    @Test fun hubPreservesPlatformIdsAndSeparatesUnrelatedOrDistantStops() {
+        val tram = Place("transit:tram", "Olomouc,hl.nádr.", LatLng(49.59, 17.28), "osm", category = "tram stop")
+        val train = tram.copy(id = "transit:rail", name = "Hlavní nádraží", category = "railway station",
+            location = LatLng(49.5903, 17.281))
+        val remote = train.copy(id = "transit:remote", location = LatLng(50.0, 14.0))
+        val other = tram.copy(id = "transit:other", name = "Pošta")
+        val hubs = TransitMapStop.hubs(listOf(tram, train, remote, other))
+        assertEquals(3, hubs.size)
+        assertEquals(listOf(train.id, tram.id), hubs.first().map { it.id })
+    }
+
+    @Test fun staticMapKeepsBusesAndTramsSharingOneStreet() {
+        val data = """{"routes":[{"mode":"BUS","transitRoutes":[{"shortName":"12"}]},
+            {"mode":"TRAM","transitRoutes":[{"shortName":"7"}]}],
+            "polylines":[{"polyline":{"points":"??gEgE","precision":5},"routeIndexes":[0,1]}]}"""
+        val lines = Transitous.parseLines(data.toByteArray())
+        assertEquals(setOf("BUS", "TRAM"), lines.map { it.mode }.toSet())
+        assertEquals(setOf("12", "7"), lines.flatMap { it.names }.toSet())
+    }
+
+    @Test fun inactiveOrRemovedCamerasDoNotAlert() {
+        assertTrue(Overpass.notWorking(mapOf("status" to "removed")))
+        assertTrue(Overpass.notWorking(mapOf("decommissioned" to "yes")))
+        assertFalse(Overpass.notWorking(mapOf("highway" to "speed_camera")))
+    }
+
     private val a = LatLng(49.59, 17.25)
     private val b = LatLng(49.591, 17.25)
     private val c = LatLng(49.591, 17.252)

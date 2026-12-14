@@ -1,6 +1,9 @@
 package app.kite
 
 import app.kite.core.LatLng
+import app.kite.core.Maneuver
+import app.kite.core.ManeuverType
+import app.kite.core.Lane
 import app.kite.core.Place
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +11,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MapControlsLayoutTests {
+    @Test fun laneAdviceRequiresConsistentMarkedLanesForThisTurn() {
+        val turn = Maneuver(ManeuverType.TURN_RIGHT, "Right", LatLng(49.6, 17.2), 80.0, 20.0)
+        turn.laneHint = "Use the left lane"
+        assertEquals(null, LaneGuide.lanes(turn, false))
+        val straight = Lane(listOf("straight"), false)
+        val right = Lane(listOf("right"), true)
+        turn.lanes = listOf(straight, right)
+        assertEquals("Right lane", LaneGuide.lanes(turn, false)?.second)
+        turn.type = ManeuverType.TURN_LEFT
+        assertEquals(null, LaneGuide.lanes(turn, false))
+        turn.type = ManeuverType.TURN_RIGHT
+        for (invalid in listOf(listOf(right, straight, right), listOf(right, right), List(6) { straight } + right,
+            listOf(straight, Lane(listOf("none"), true)), listOf(straight, straight))) {
+            turn.lanes = invalid
+            assertEquals(null, LaneGuide.lanes(turn, false))
+        }
+        turn.type = ManeuverType.ROUNDABOUT
+        turn.lanes = listOf(straight, right)
+        assertEquals(null, LaneGuide.lanes(turn, true))
+    }
+
     @Test fun browseAndNavigationLayoutsRoundTripAndSnapEdges() {
         val browse = MapControlsLayout.defaultBrowse()
             .withAdded(MapControlId.ZOOM_IN, MapControlMode.BROWSE)

@@ -84,6 +84,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -173,8 +174,12 @@ class MainActivity : ComponentActivity() {
         if (active) compass.start() else compass.stop()
     }
 
+    private var backgroundNav: Navigator? = null
+
     override fun onResume() {
         super.onResume()
+        if (backgroundNav != null && backgroundNav === model.nav && !isInPictureInPictureMode) model.recenterNav()
+        backgroundNav = null
         Fmt.refreshTimeFormat()
         LocationService.visible = true
         LocationService.refreshPermission()
@@ -183,6 +188,7 @@ class MainActivity : ComponentActivity() {
 
     /** Out of sight and not driving: GPS off to save the battery (back on at onResume). */
     override fun onStop() {
+        backgroundNav = model.nav
         super.onStop()
         KiteDebugRecorder.detachWindow()
         DriveService.surface(visible = false, pip = isInPictureInPictureMode)
@@ -416,16 +422,16 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     LaunchedEffect(mapDark, baseMapDark, classicSatellite, s.satelliteSource, classicToken, classicStandby, look.palette) {
         kiteMap.applyBasemap(mapDark, classicSatellite, classicToken, look.palette, basemapDark = baseMapDark, standby = classicStandby, satelliteSource = s.satelliteSource)
     }
-    LaunchedEffect(s.markerTheme) { kiteMap.refreshMarkerTheme(); scenery.refreshMarkerTheme() }
+    LaunchedEffect(s.markerTheme, s.ambientTheme(model.isGuiding)) { kiteMap.refreshMarkerTheme(); scenery.refreshMarkerTheme() }
     LaunchedEffect(s.mapPoiScalePercent, s.googleIconPercent, s.osmIconPercent, s.resultIconPercent, s.wazeMapPercent, s.navigationIconPercent, model.isGuiding) {
         kiteMap.refreshPinSizes()
         scenery.refreshPinSizes()
     }
-    LaunchedEffect(s.mapPoiDensity) {
+    LaunchedEffect(s.mapPoiDensity, s.earlierPins(model.isGuiding)) {
         kiteMap.refreshPoiDensity()
         kiteMap.refreshGooglePlaces()
     }
-    LaunchedEffect(model.transitFocused, s.googleMapPlaces, s.openMapPlaces, s.openPlaceGroups, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups, s.navFuelSameSideOnly, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, s.transitLines, s.liveTransitVehicles, s.transitVisibleModes, s.czechTransitSource, s.streetViewCoverage, s.streetViewHideIcons, s.transitHideIcons, model.streetView != null, model.hideMapPois, s.noGoogle, model.tab, model.mapNavigator != null, model.transitGuidance != null, model.directions != null, model.cruise != null, model.searching, model.results.isEmpty()) {
+    LaunchedEffect(model.transitFocused, s.googleMapPlaces, s.openMapPlaces, s.openPlaceGroups, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups, model.stopSearch?.sameSideOnly, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, s.transitLines, s.liveTransitVehicles, s.transitVisibleModes, s.czechTransitSource, s.streetViewCoverage, s.streetViewHideIcons, s.transitHideIcons, model.streetView != null, model.hideMapPois, s.noGoogle, model.tab, model.mapNavigator != null, model.transitGuidance != null, model.directions != null, model.cruise != null, model.searching, model.results.isEmpty()) {
         if (model.tab != AppTab.MAP) return@LaunchedEffect
         kiteMap.refreshGooglePlaces()
         scenery.applyOutdoorLayers()
@@ -673,12 +679,17 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                 s.mapTraffic, s.trafficProvider, s.datexUrl, s.satellite, s.terrain, s.transitLines, s.streetViewCoverage, s.showBrowsingSpeedCameras, s.speedCameras, s.cameraWarnings, s.mapPlateCameras, s.mapBuildings, s.wazeOnMap, s.wazeHeatmap,
                 s.home, s.work, s.parking, s.saved, s.placeFolders, LocationService.authorized, model.tab,
                 s.welcomed, s.noGoogle, s.surveillanceCameras, s.wazeOn, s.wazeKinds, s.wazeMaxAge,
-                s.mapLiveCameras, s.liveCams, s.liveRoadCams, s.liveWebcams, LiveCamStore.version, model.cruise, s.driveMarker, s.routeArrowStyle, s.stopPinBadgeStyle, s.navFuelSameSideOnly, model.routeReports,
+                s.mapLiveCameras, s.liveCams, s.liveRoadCams, s.liveWebcams, LiveCamStore.version, model.cruise, s.driveMarker, s.routeArrowStyle, s.stopPinBadgeStyle, model.routeReports,
                 s.aheadSignals, s.aheadStops, s.aheadGiveWay, s.aheadRail, s.aheadCrossings, s.roadWarningSigns, s.aheadWaze, s.aheadCameras, s.aheadTraffic, s.roadWazeKinds, s.navigationPlaces, s.navigationPlaceSource, s.navigationPlaceGroups)
         }.conflate().collect { kiteMap.render() }
     }
     LaunchedEffect(kiteMap, model) {
         snapshotFlow { model.selected?.id }.collect { kiteMap.renderSelected() }
+    }
+    LaunchedEffect(kiteMap, model) {
+        snapshotFlow { model.navigatingStep to model.plannedStep }.drop(1).collect {
+            kiteMap.refreshTurnPreview()
+        }
     }
     LaunchedEffect(kiteMap, model) {
         snapshotFlow { model.stopSearch?.selected?.place?.id }.collect { kiteMap.refreshStopSelection() }

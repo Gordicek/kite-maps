@@ -11,6 +11,33 @@ object TransitMapStop {
     fun nameKey(name: String): String = Place.fold(name).replace(punctuation, " ")
         .trim().replace(mainStation, "hlavni nadrazi")
 
+    // A hub is represented by a real platform, never the centroid between tracks.
+    // Keep distinct IDs so timetable queries and boarding directions use the correct feed.
+    fun hubs(places: List<Place>): List<List<Place>> {
+        val hubs = mutableListOf<MutableList<Place>>()
+        val byName = mutableMapOf<String, MutableList<MutableList<Place>>>()
+        for (place in places) {
+            val name = nameKey(place.name)
+            val key = if (name.endsWith("hlavni nadrazi")) "hlavni nadrazi" else name
+            val groups = byName.getOrPut(key) { mutableListOf() }
+            val radius = if (key == "hlavni nadrazi" || key.endsWith("hauptbahnhof")) 390 else 125
+            val match = groups.firstOrNull { key.isNotBlank() && it.first().location.distanceTo(place.location) <= radius }
+            if (match != null) match.add(place) else {
+                val group = mutableListOf(place)
+                groups.add(group)
+                hubs.add(group)
+            }
+        }
+        return hubs.map { group ->
+            group.sortedWith(compareBy<Place> { when (vehicle(it)) {
+                Vehicle.TRAIN -> 0
+                Vehicle.METRO -> 1
+                Vehicle.TRAM -> 2
+                else -> 3
+            } }.thenBy { it.id })
+        }
+    }
+
     fun forCall(id: String?, name: String?, at: LatLng, mode: String?, provider: TransitProviderId = TransitProviderId.TRANSITOUS): Place? {
         val label = name?.takeIf { it.isNotBlank() } ?: return null
         val cable = TransitColors.isCable(mode, null)

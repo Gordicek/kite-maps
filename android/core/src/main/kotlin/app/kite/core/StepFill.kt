@@ -388,7 +388,7 @@ fun StepMerge.tidy(steps: MutableList<Maneuver>) {
                 // Google and one from the open router): the first, with whatever the second adds.
                 val a = steps[p]
                 if (!saysWhere(a.instruction) && saysWhere(w)) a.instruction = w
-                if (a.lanes.isEmpty()) a.lanes = s.lanes
+                if (a.lanes.isEmpty() && a.type == s.type && a.location.distanceTo(s.location) <= 8) a.lanes = s.lanes
                 if (a.laneHint == null) a.laneHint = s.laneHint
                 s.silent = true
                 return@step
@@ -408,7 +408,8 @@ fun StepMerge.tidy(steps: MutableList<Maneuver>) {
                 if (a.type != ManeuverType.ROUNDABOUT && s.type != ManeuverType.ROUNDABOUT && s.alongMeters - a.alongMeters < 20 &&
                     side(a.type) != 0 && side(a.type) == side(s.type)) {
                     // One turn told twice: the second, with the first's lanes.
-                    if (s.lanes.isEmpty()) s.lanes = a.lanes
+                    if (s.lanes.isEmpty() && s.road != null && a.road == s.road &&
+                        s.alongMeters - a.alongMeters <= 9 && a.location.distanceTo(s.location) <= 9) s.lanes = a.lanes
                     if (s.laneHint == null) s.laneHint = a.laneHint
                     a.silent = true
                     return@step

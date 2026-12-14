@@ -131,7 +131,7 @@ internal val LocalBaseDark = staticCompositionLocalOf { true }
 internal val LocalMapBadgeColors = staticCompositionLocalOf { MapIcons.BadgeColors.FALLBACK }
 
 val LocalMapChrome = staticCompositionLocalOf<MapChrome?> { null }
-val LocalInterfacePalette = staticCompositionLocalOf { InterfacePalette.KITE }
+val LocalInterfacePalette = staticCompositionLocalOf { InterfacePalette.EXPRESSIVE }
 private val LocalInterfaceScheme = staticCompositionLocalOf<ColorScheme?> { null }
 internal val LocalSettingsPalette = staticCompositionLocalOf<ColorScheme?> { null }
 
@@ -682,7 +682,9 @@ val primaryText: Color @Composable get() = LocalInterfaceScheme.current?.onSurfa
 val secondaryText: Color @Composable get() = LocalInterfaceScheme.current?.onSurfaceVariant ?: Vela.muted(LocalDark.current)
 
 object Fmt {
-    private val country: String get() = AppSettings.language.locale.country
+    // The UI can be English in a metric country. Never infer units from the app language.
+    var detectedCountry by mutableStateOf("")
+    private val country: String get() = detectedCountry.ifBlank { java.util.Locale.getDefault().country }
     private val autoImperial: Boolean get() = country in setOf("US", "GB", "LR", "MM", "UK")
 
     val metric: Boolean
@@ -937,18 +939,11 @@ fun Modifier.glass(shape: Shape, solid: Boolean = false): Modifier {
                     .border(0.75.dp, m3Border, shape)
             }
         }
-        InterfacePalette.KITE -> {
-            val border = if (isBlackSheet) Color.White.copy(alpha = 0.22f)
-            else if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f)
-            this
-                .clip(shape)
-                .background(if (isBlackSheet) Color.Black else if (solid) bg else bg.copy(alpha = 0.94f))
-                .border(if (isBlackSheet) 1.dp else 0.75.dp, border, shape)
-        }
+
     }
 }
 
-/** Adaptive in-page card surface across Classic Kite, Glossy, and Material 3 Expressive. */
+/** Adaptive Material 3 card surface. */
 @Composable
 fun Modifier.glossCard(shape: Shape, accentBorder: Boolean = false): Modifier {
     val dark = LocalDark.current
@@ -971,18 +966,7 @@ fun Modifier.glossCard(shape: Shape, accentBorder: Boolean = false): Modifier {
                 .background(m3Fill)
                 .border(if (accentBorder) 1.1.dp else 0.85.dp, m3Border, shape)
         }
-        InterfacePalette.KITE -> {
-            val borderColor = when {
-                accentBorder -> interfaceAccent.copy(alpha = 0.45f)
-                amoled -> Color.White.copy(alpha = 0.22f)
-                dark -> Color.White.copy(alpha = 0.08f)
-                else -> Color.Black.copy(alpha = 0.06f)
-            }
-            this
-                .clip(shape)
-                .background(interfaceSurface)
-                .border(if (accentBorder) 1.2.dp else 0.75.dp, borderColor, shape)
-        }
+
     }
 }
 
