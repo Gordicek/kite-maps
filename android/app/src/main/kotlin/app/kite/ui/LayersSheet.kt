@@ -447,16 +447,8 @@ fun LayersSheet(
                                                         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                                                     }
                                                 }
-                                                AnimatedVisibility(
-                                                    visible = s.transitLines,
-                                                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                                    exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
-                                                ) { TransitLineFilterChips() }
-                                                AnimatedVisibility(
-                                                    visible = s.rainRadar,
-                                                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                                    exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
-                                                ) { RadarControls(showToggle = false) }
+                                                SectionReveal(s.transitLines) { TransitLineFilterChips() }
+                                                SectionReveal(s.rainRadar) { RadarControls(showToggle = false) }
                                             }
                                         } else {
                                             Column(
@@ -481,11 +473,7 @@ fun LayersSheet(
                                                     available = true,
                                                     onCheckedChange = { LayerPreset.set(MapLayer.TRANSIT, it, editing) },
                                                 )
-                                                AnimatedVisibility(
-                                                    visible = s.transitLines,
-                                                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                                    exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
-                                                ) {
+                                                SectionReveal(s.transitLines) {
                                                     Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                                                         TransitLineFilterChips()
                                                     }
@@ -525,11 +513,7 @@ fun LayersSheet(
                                                     available = true,
                                                     onCheckedChange = { LayerPreset.set(MapLayer.RADAR, it, editing) },
                                                 )
-                                                AnimatedVisibility(
-                                                    visible = s.rainRadar,
-                                                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                                    exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
-                                                ) {
+                                                SectionReveal(s.rainRadar) {
                                                     Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                                                         RadarControls(showToggle = false)
                                                     }
@@ -800,11 +784,7 @@ fun LayersSheet(
                                                 checked = s.routeWeather,
                                                 onCheckedChange = { s.routeWeather = it },
                                             )
-                                            AnimatedVisibility(
-                                                visible = s.rainRadar,
-                                                enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                                exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
-                                            ) {
+                                            SectionReveal(s.rainRadar) {
                                                 Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                                     RadarControls(showToggle = false)
                                                 }
@@ -818,11 +798,7 @@ fun LayersSheet(
                                                 LayerToggle(Modifier.weight(1f), Icons.Filled.Cloud, stringResource(R.string.route_weather),
                                                     s.routeWeather, true) { s.routeWeather = it }
                                             }
-                                            AnimatedVisibility(
-                                                visible = s.rainRadar,
-                                                enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                                exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
-                                            ) { RadarControls(showToggle = false) }
+                                            SectionReveal(s.rainRadar) { RadarControls(showToggle = false) }
                                         }
                                     }
                                 }
@@ -843,28 +819,12 @@ fun LayersSheet(
                                             }
                                         }
                                     } else {
-                                        val arrowRotation by animateFloatAsState(if (s.layersAppearanceExpanded) 180f else 0f,
-                                            tween(200, easing = FastOutSlowInEasing), label = "appearanceChevron")
-                                        Column(Modifier.fillMaxWidth().glossCard(RoundedCornerShape(20.dp))) {
-                                            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
-                                                .tap { s.layersAppearanceExpanded = !s.layersAppearanceExpanded }.padding(horizontal = 14.dp),
-                                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                                Icon(Icons.Filled.Palette, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
-                                                Text(kt("App appearance", "Vzhled rozhraní"), Modifier.weight(1f), color = primaryText, fontWeight = FontWeight.Bold)
-                                                Icon(Icons.Filled.ExpandMore, null, tint = secondaryText, modifier = Modifier.rotate(arrowRotation))
+                                        KiteDisclosure(kt("App appearance", "Vzhled rozhraní"), Icons.Filled.Palette,
+                                            initiallyOpen = s.layersAppearanceExpanded) {
+                                            Box(Modifier.padding(horizontal = 8.dp)) {
+                                                AppearanceOptions(s.theme, ThemeMode.entries, kt("System", "Systém")) { s.theme = it }
                                             }
-                                            AnimatedVisibility(
-                                                visible = s.layersAppearanceExpanded,
-                                                enter = expandVertically(tween(210, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                                exit = shrinkVertically(tween(170, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
-                                            ) {
-                                                Column {
-                                                    Box(Modifier.padding(horizontal = 8.dp)) {
-                                                        AppearanceOptions(s.theme, ThemeMode.entries, kt("System", "Systém")) { s.theme = it }
-                                                    }
-                                                    MapInterfaceColors()
-                                                }
-                                            }
+                                            MapInterfaceColors()
                                         }
                                     }
                                 }

@@ -63,7 +63,7 @@ internal fun NearbyDepartures(model: AppModel, height: Dp, close: () -> Unit) {
 
     BottomSheet(detent, { detent = it }, height, peekHeight = minOf(184.dp, height * 0.39f),
         opaque = true, halfFraction = 0.52f, fullFraction = 0.91f, edgeToEdge = true, onDismiss = close,
-        detentAnimationMillis = if (AppSettings.reducedMotion) 0 else MAP_CARD_MOTION_MS,
+        detentAnimationMillis = if (AppSettings.reducedMotion) 0 else 190,
         header = {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -104,7 +104,6 @@ internal fun NearbyDepartures(model: AppModel, height: Dp, close: () -> Unit) {
             if (tab == 0) {
                 items(departures.orEmpty()) { departure ->
                     DepartureRow(departure, if (model.isGuiding) null else ({
-                        close()
                         model.previewDeparture(it)
                     }), showStop = true)
                 }

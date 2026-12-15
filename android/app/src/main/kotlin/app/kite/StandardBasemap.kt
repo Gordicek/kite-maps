@@ -15,7 +15,7 @@ internal object StandardBasemap {
             put("show3dObjects", !indoor && (buildings || trees))
             put("show3dBuildings", !indoor && buildings)
             put("show3dTrees", !indoor && trees)
-            put("show3dLandmarks", !indoor)
+            put("show3dLandmarks", !indoor && buildings)
             put("showPlaceLabels", true)
             put("showRoadLabels", true)
             put("colorRoadLabels", when {

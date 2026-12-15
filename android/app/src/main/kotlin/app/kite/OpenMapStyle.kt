@@ -186,11 +186,12 @@ object OpenMapStyle {
     }
 
     fun visibleGroups(model: AppModel): Set<OpenPlaceGroup> = when {
-        model.hideMapPois -> emptySet()
+        model.hideMapPois || model.transitFocused -> emptySet()
         model.nav != null || model.cruise != null ->
             if (AppSettings.navigationPlaces && navigationUsesOsm()) AppSettings.navigationPlaceGroups else emptySet()
         model.transitGuidance == null && AppSettings.openMapPlaces && model.allowsAmbientPlaces ->
-            AppSettings.openPlaceGroups
+            if (AppSettings.transitLines || AppSettings.liveTransitVehicles)
+                AppSettings.openPlaceGroups - OpenPlaceGroup.TRANSIT else AppSettings.openPlaceGroups
         else -> emptySet()
     }
 

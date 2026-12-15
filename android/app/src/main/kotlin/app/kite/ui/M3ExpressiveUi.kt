@@ -88,6 +88,8 @@ internal class M3AccordionController(
         runCatching { AppSettings.collapsedM3Groups = next }
     }
 
+    val hasGroups: Boolean get() = states.isNotEmpty()
+
     fun register(key: String, defaultExpanded: Boolean): Boolean {
         return states.getOrPut(key) {
             if (persist && defaultExpanded) key !in readCollapsed()
@@ -646,7 +648,7 @@ internal fun M3AccordionGroup(
     val dark = LocalDark.current
     val amoled = dark && interfaceSurface == Color.Black
 
-    var localExpanded by remember(key) {
+    var localExpanded by androidx.compose.runtime.saveable.rememberSaveable(key) {
         mutableStateOf(controller?.register(key, defaultExpanded) ?: defaultExpanded)
     }
     LaunchedEffect(controller?.expandAllEpoch) {
@@ -656,9 +658,14 @@ internal fun M3AccordionGroup(
     }
     val expanded = forceExpanded || (controller?.isExpanded(key, localExpanded) ?: localExpanded)
 
+    val progress by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = if (reduced) snap() else tween(185, easing = sectionCurve),
+        label = "Disclosure shape",
+    )
     val chevronAngle by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
-        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.84f, stiffness = 660f),
+        animationSpec = if (reduced) snap() else tween(155, easing = sectionCurve),
         label = "m3AccordionChevron",
     )
     val headerBg by animateColorAsState(
@@ -681,14 +688,14 @@ internal fun M3AccordionGroup(
     )
     val (iconBg, iconTint) = m3IconColors(colorHex)
 
-    Column(modifier = modifier.fillMaxWidth().padding(top = 6.dp)) {
+    val shell = RoundedCornerShape((30f - 10f * progress).dp)
+    Column(modifier = modifier.fillMaxWidth().padding(top = 6.dp)
+        .clip(shell).background(headerBg).border(0.9.dp, headerBorder, shell)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(28.dp))
-                .background(headerBg)
-                .border(if (expanded) 0.dp else 0.9.dp, headerBorder, RoundedCornerShape(28.dp))
-                .clickable {
+                .clickable(enabled = !forceExpanded) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     if (controller != null) {
                         controller.toggle(key, defaultExpanded)
@@ -698,47 +705,37 @@ internal fun M3AccordionGroup(
                         KiteDebugRecorder.record("M3", if (localExpanded) "accordion_expand" else "accordion_collapse", key)
                     }
                 }
-                .padding(horizontal = if (expanded) 8.dp else 14.dp, vertical = if (expanded) 10.dp else 13.dp),
+                .padding(horizontal = (14f - 8f * progress).dp, vertical = (11f - 3f * progress).dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
+            if (!forceExpanded) Box(
                 modifier = Modifier
-                    .size(if (expanded) 34.dp else 38.dp)
+                    .size((38f - 12f * progress).dp)
                     .clip(CircleShape)
                     .background(iconBg),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, null, tint = iconTint, modifier = Modifier.size(if (expanded) 18.dp else 20.dp))
+                Icon(icon, null, tint = iconTint, modifier = Modifier.size((20f - 2f * progress).dp))
             }
             Text(
                 text = title,
-                fontSize = if (expanded) 15.5.sp else 16.5.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = primaryText,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Icon(
+            if (!forceExpanded) Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
+                contentDescription = if (expanded) kt("Collapse", "Sbalit") else kt("Expand", "Rozbalit"),
                 tint = secondaryText,
                 modifier = Modifier.size(20.dp).rotate(chevronAngle),
             )
         }
 
-        AnimatedVisibility(
-            visible = expanded,
-            enter = if (reduced) fadeIn(snap()) else expandVertically(
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 680f),
-                expandFrom = Alignment.Top,
-            ) + fadeIn(tween(120, easing = FastOutSlowInEasing)),
-            exit = if (reduced) fadeOut(snap()) else shrinkVertically(
-                animationSpec = spring(dampingRatio = 0.90f, stiffness = 720f),
-                shrinkTowards = Alignment.Top,
-            ) + fadeOut(tween(90, easing = FastOutSlowInEasing)),
-        ) {
+        SectionReveal(expanded) {
             Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
                 if (containerlessContent) {
                     Column(modifier = Modifier.fillMaxWidth(), content = content)

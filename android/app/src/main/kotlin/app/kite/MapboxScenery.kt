@@ -153,6 +153,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                 lastCopiedZoom = camera.zoom
                 copyCameraToKite(map)
             }
+            kite.refreshResultZoom(camera.zoom)
             kite.noteVisibleHeading(camera.bearing)
             kite.refreshRouteBadges()
             if (movingFromTouch) {
@@ -161,7 +162,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             }
             refreshLamps()
         }
-        kite.prefetchViewportPlaces(camera.center.kite(), camera.zoom)
+        kite.flushPendingGoogleFeatures()
         flushPendingOsmFilter()
         flushOverlays()
         kite.scheduleDeclutter()
@@ -173,7 +174,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         if (viewportMoving && model.glide.mapTouched) return
         viewportMoving = true
         map.removeCallbacks(viewportSettled)
-        if (!model.glide.mapTouched) map.postDelayed(viewportSettled, 180)
+        if (!model.glide.mapTouched) map.postDelayed(viewportSettled, 85)
     }
     private var movingFromTouch = false
     private var downCenter: LatLng? = null
@@ -372,11 +373,17 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     private fun applyTransitFiltersToStyle(st: Style) {
         val f = transitFilters ?: return
         runCatching {
+            val net = KiteMap.TRANSIT_NETWORK
+            val stops = KiteMap.TRANSIT_STOPS
+            for (id in listOf(net, "$net-case", stops, "$stops-dots")) {
+                st.setStyleLayerProperty(id, "visibility", Value.valueOf(if (f.dim) "none" else "visible"))
+            }
             Value.fromJson(f.network).value?.let {
                 st.setStyleLayerProperty("${KiteMap.TRANSIT_NETWORK}-case", "filter", it)
                 st.setStyleLayerProperty(KiteMap.TRANSIT_NETWORK, "filter", it)
             }
             Value.fromJson(f.stops).value?.let {
+                st.setStyleLayerProperty("$net-labels", "filter", it)
                 st.setStyleLayerProperty("${KiteMap.TRANSIT_STOPS}-dots", "filter", it)
                 st.setStyleLayerProperty(KiteMap.TRANSIT_STOPS, "filter", it)
             }
@@ -414,6 +421,15 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         style?.let(::applyOutdoorLayers)
     }
 
+    private var declutterQuery: com.mapbox.common.Cancelable? = null
+    private var declutterWork: Job? = null
+    private fun cancelDeclutter() {
+        declutterQuery?.cancel()
+        declutterQuery = null
+        declutterWork?.cancel()
+        declutterWork = null
+    }
+
     fun runViewportDeclutter(density: MapPoiDensity, onResult: (Set<String>, Boolean) -> Unit) {
         val mapView = view ?: return
         val st = style?.takeIf { it.isValid() } ?: return
@@ -426,46 +442,55 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             ScreenCoordinate(0.0, 0.0),
             ScreenCoordinate(mapView.width.toDouble(), mapView.height.toDouble()),
         )
-        map.queryRenderedFeatures(RenderedQueryGeometry(screenBox), RenderedQueryOptions(layers, null)) { result ->
-            if (view !== mapView || viewportMoving) return@queryRenderedFeatures
+        cancelDeclutter()
+        declutterQuery = map.queryRenderedFeatures(RenderedQueryGeometry(screenBox), RenderedQueryOptions(layers, null)) { result ->
+            if (view !== mapView || style !== st || viewportMoving) return@queryRenderedFeatures
             val queried = result.value.orEmpty()
-            val googleRendered = ArrayList<MapDeclutter.VisiblePin>()
-            val osmRendered = ArrayList<MapDeclutter.VisiblePin>()
-            for (item in queried) {
-                val feat = item.queriedFeature.feature
-                val pt = feat.geometry() as? Point ?: continue
-                fun str(k: String) = feat.getProperty(k)?.takeIf { it.isJsonPrimitive }?.asString
-                val px = map.pixelForCoordinate(pt)
-                val isGoogle = GOOGLE_PLACES in item.layers || KiteMap.GOOGLE_UNREVIEWED in item.layers
-                if (isGoogle) {
-                    val name = str("name") ?: continue
-                    val cat = str("category_en")
-                    googleRendered += MapDeclutter.VisiblePin(
-                        id = str("id"),
-                        rawName = name,
-                        location = LatLng(pt.latitude(), pt.longitude()),
-                        screenX = px.x,
-                        screenY = px.y,
-                        category = cat,
-                        isFuel = MapDeclutter.isFuelCategory(cat, name),
-                    )
-                } else if (OpenMapStyle.POIS in item.layers) {
-                    val name = str("name") ?: str("name:cs") ?: str("name:en") ?: continue
-                    val cat = str("subclass") ?: str("class")
-                    osmRendered += MapDeclutter.VisiblePin(
-                        id = null,
-                        rawName = name,
-                        location = LatLng(pt.latitude(), pt.longitude()),
-                        screenX = px.x,
-                        screenY = px.y,
-                        category = cat,
-                        isFuel = MapDeclutter.isFuelCategory(cat, name),
-                        allNames = listOfNotNull(str("name"), str("name:cs"), str("name:en")).distinct(),
-                    )
+            declutterWork = model.scope.launch {
+                // One native projection for the viewport. Parse names and match
+                // duplicates off the UI thread, not in the SDK callback.
+                val points = withContext(Dispatchers.Default) {
+                    queried.map { it.queriedFeature.feature.geometry() as? Point ?: Point.fromLngLat(0.0, 0.0) }
                 }
-            }
-            model.scope.launch {
+                if (view !== mapView || style !== st || viewportMoving) return@launch
+                val pixels = map.pixelsForCoordinates(points)
+                if (pixels.size != queried.size) return@launch
                 val declutter = withContext(Dispatchers.Default) {
+                    val googleRendered = ArrayList<MapDeclutter.VisiblePin>()
+                    val osmRendered = ArrayList<MapDeclutter.VisiblePin>()
+                    for ((index, item) in queried.withIndex()) {
+                        val feat = item.queriedFeature.feature
+                        val pt = feat.geometry() as? Point ?: continue
+                        fun str(k: String) = feat.getProperty(k)?.takeIf { it.isJsonPrimitive }?.asString
+                        val px = pixels[index]
+                        val isGoogle = GOOGLE_PLACES in item.layers || KiteMap.GOOGLE_UNREVIEWED in item.layers
+                        if (isGoogle) {
+                            val name = str("name") ?: continue
+                            val cat = str("category_en")
+                            googleRendered += MapDeclutter.VisiblePin(
+                                id = str("id"),
+                                rawName = name,
+                                location = LatLng(pt.latitude(), pt.longitude()),
+                                screenX = px.x,
+                                screenY = px.y,
+                                category = cat,
+                                isFuel = MapDeclutter.isFuelCategory(cat, name),
+                            )
+                        } else if (OpenMapStyle.POIS in item.layers) {
+                            val name = str("name") ?: str("name:cs") ?: str("name:en") ?: continue
+                            val cat = str("subclass") ?: str("class")
+                            osmRendered += MapDeclutter.VisiblePin(
+                                id = null,
+                                rawName = name,
+                                location = LatLng(pt.latitude(), pt.longitude()),
+                                screenX = px.x,
+                                screenY = px.y,
+                                category = cat,
+                                isFuel = MapDeclutter.isFuelCategory(cat, name),
+                                allNames = listOfNotNull(str("name"), str("name:cs"), str("name:en")).distinct(),
+                            )
+                        }
+                    }
                     MapDeclutter.hideOpenTwins(osmRendered, googleRendered, density)
                 }
                 if (view === mapView && style === st && !viewportMoving && density == AppSettings.mapPoiDensity) {
@@ -767,15 +792,23 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         mapView.logo.enabled = false
         mapView.attribution.enabled = false
         mapView.compass.enabled = false
+        var lastCameraSample = 0L
         var headingUpdatedAt = 0L
         var lastHeading = Double.NaN
         cameraSubscription = map.subscribeCameraChangedCoalesced {
             if (!ready || flyoverActive) return@subscribeCameraChangedCoalesced
-            kite.refreshResultZoom(map.cameraState.zoom)
+            // The renderer already advances the gesture. Sample only UI and prefetch
+            // bookkeeping here, avoiding repeated JNI camera reads at 90/120 Hz.
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (viewportMoving && now - lastCameraSample < 48L && model.mapNavigator?.following != true) {
+                if (!model.glide.mapTouched && cameraEase == null) scheduleViewportSettled(mapView)
+                return@subscribeCameraChangedCoalesced
+            }
+            lastCameraSample = now
+            val state = map.cameraState
+            kite.refreshResultZoom(state.zoom)
             if (model.mapNavigator?.following == true) kite.watchFollowingCamera()
             else {
-                val state = map.cameraState
-                val now = android.os.SystemClock.elapsedRealtime()
                 val headingInterval = if (movingFromTouch || viewportMoving) 140L else 96L
                 val headingDelta = if (movingFromTouch || viewportMoving) 4.5 else 2.0
                 if (now - headingUpdatedAt >= headingInterval && (lastHeading.isNaN() || Geo.diff(state.bearing, lastHeading) > headingDelta)) {
@@ -825,6 +858,9 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     if (search != null && model.stopSearch?.id == search.id && model.stopSearch?.onlyOpen == search.onlyOpen) kite.selectStopSearchPin(
                         result.value?.firstOrNull()?.queriedFeature?.feature?.getStringProperty("id"))
                 }
+                true
+            } else if (model.transitDetail != null && !model.placingStop) {
+                browseAt(mapView, point)
                 true
             } else if (model.mapTransitTrip != null && !model.placingStop) {
                 val tripId = model.mapTransitTrip?.id
@@ -997,14 +1033,20 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             "kite-vela-mine", "kite-vela-livecams", "kite-vela-cameras",
             "${KiteMap.LIVE_TRANSIT_VEHICLES}-label", KiteMap.LIVE_TRANSIT_VEHICLES, KiteMap.RIDE_STOPS,
             KiteMap.TRANSIT_STOPS, "${KiteMap.TRANSIT_STOPS}-dots", GOOGLE_PLACES, OpenMapStyle.POIS, KiteMap.GOOGLE_UNREVIEWED)
-        val existingLayers = layers.filter { style?.styleLayerExists(it) == true }
+        val detail = model.transitDetail
+        val existingLayers = if (detail != null) listOf(KiteMap.RIDE_STOPS)
+            else layers.filter { style?.styleLayerExists(it) == true }
         val hitbox = RenderedQueryGeometry(hitBox(mapView, pixel, 20.0))
         fun current() = view === mapView && tap == browseTapRequest && !movingFromTouch &&
             model.tab == AppTab.MAP && !model.showLayers && !model.isGuiding && model.streetView == null &&
-            model.directions == null && model.stopSearch == null
+            model.transitDetail === detail && (detail != null || model.directions == null) && model.stopSearch == null
         map.queryRenderedFeatures(hitbox, RenderedQueryOptions(existingLayers, null)) { result ->
             if (!current()) return@queryRenderedFeatures
             val hits = result.value.orEmpty()
+            if (detail != null && hits.isEmpty()) {
+                model.closeTransitStop()
+                return@queryRenderedFeatures
+            }
             val vehicleHit = hits.firstOrNull { KiteMap.LIVE_TRANSIT_VEHICLES in it.layers || "${KiteMap.LIVE_TRANSIT_VEHICLES}-label" in it.layers }
             val stopHit = hits.firstOrNull { KiteMap.TRANSIT_STOPS in it.layers || "${KiteMap.TRANSIT_STOPS}-dots" in it.layers }
             if (vehicleHit != null && stopHit != null && kite.chooseTransitHit(
@@ -1144,6 +1186,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     downZoom = cs.zoom
                     downBearing = cs.bearing
                 }
+                cancelDeclutter()
                 viewportMoving = true
             }
             MotionEvent.ACTION_MOVE -> if (!movingFromTouch && model.glide.mapTouched && model.glide.mapGestureMoved) {
@@ -1495,12 +1538,10 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
 
     private var placesOverlayJob: Job? = null
     private var deferredPlacesJson: String? = null
-    private var lastMovingPlacesPublishAt = 0L
 
     fun updateOverlay(id: String, json: () -> String) {
         if (id !in overlaySources || view == null) return
-        // Dedicated fast-path for ambient Google places: throttle live pushes during pan/fling (every 320ms)
-        // so new POIs gently appear while moving instead of bursting all at once after stopping.
+        // Encode asynchronously and publish the latest batch after the gesture.
         if (id == "kite-google-places") {
             placesOverlayJob?.cancel()
             placesOverlayJob = model.scope.launch {
@@ -1562,6 +1603,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     }
 
     fun detach(mapView: MapView) {
+        cancelDeclutter()
         if (view !== mapView) return
         destroying = true
         cancelCameraEase()

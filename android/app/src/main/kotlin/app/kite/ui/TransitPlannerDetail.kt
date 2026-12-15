@@ -658,7 +658,11 @@ private fun TransitPlannerLeg(model: AppModel, trip: TransitTrip, index: Int, le
                         val serviceDate = leg.obehyServiceDate
                         if (obehyId != null && serviceDate != null) {
                             TextButton({
-                                model.obehyScreen = ObehyScreen.Trip(obehyId, serviceDate, leg.headsign ?: leg.line)
+                                model.previewDeparture(app.kite.core.Transitous.Departure(
+                                    leg.line, leg.mode, leg.color, leg.textColor, leg.headsign ?: leg.toName,
+                                    leg.depart ?: System.currentTimeMillis(), leg.delayMinutes, leg.tripId,
+                                    provider = leg.provider, obehyTripId = obehyId, serviceDate = serviceDate,
+                                ))
                             }) { Text(kt("Service in Oběhy.cz", "Spoj v Oběhy.cz")) }
                         }
                     }

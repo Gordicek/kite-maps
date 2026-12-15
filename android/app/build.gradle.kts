@@ -6,7 +6,7 @@ plugins {
 }
 
 // The same version numbers as the iPhone app. CI can pass -PappVersionName=0.7.6.
-val kiteVersion = (project.findProperty("appVersionName") as String?) ?: "1.18.1"
+val kiteVersion = (project.findProperty("appVersionName") as String?) ?: "1.19.0"
 // 0.7.6 -> 706: always goes up with the version, so F-Droid sees every release as an update.
 val kiteAbi = providers.gradleProperty("kiteAbi").orNull
 val kiteCode = kiteVersion.split(".").map { it.toIntOrNull() ?: 0 }.let { (it.getOrElse(0) { 0 } * 10000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }
@@ -17,6 +17,10 @@ android {
 
     defaultConfig {
         applicationId = "app.kite.driving"
+        if (providers.gradleProperty("kitePreview").orNull == "true") {
+            applicationIdSuffix = ".preview.glm"
+            manifestPlaceholders["kiteLabel"] = "Kite GLM 1.19"
+        } else manifestPlaceholders["kiteLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 35
         versionCode = kiteCode
@@ -45,7 +49,8 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             val env = signingConfigs.getByName("releaseFromEnv")
-            signingConfig = if (env.storeFile?.exists() == true) env else signingConfigs.getByName("debug")
+            signingConfig = if (providers.gradleProperty("unsignedForLocalSigning").orNull == "true") null
+                else if (env.storeFile?.exists() == true) env else signingConfigs.getByName("debug")
         }
     }
 

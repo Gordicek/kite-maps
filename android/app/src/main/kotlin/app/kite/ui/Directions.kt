@@ -193,7 +193,7 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
                 topClearance = clearance,
                 opaque = true, allowPeek = !transit,
                 halfFraction = if (transit) 0.46f else roadHalf / full.value.coerceAtLeast(1f),
-                detentAnimationMillis = if (transit) null else MAP_CARD_MOTION_MS,
+                detentAnimationMillis = if (transit) 190 else MAP_CARD_MOTION_MS,
                 onHeaderHeight = if (transit) null else { measured -> model.routePreviewHeaderDp = measured.value },
                 floatingAbove = if (model.detent != SheetDetent.FULL && model.wazeInfo != null) {
                     { SheetWazeOverlay(model, model.detent) }

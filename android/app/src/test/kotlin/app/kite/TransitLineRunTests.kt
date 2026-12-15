@@ -30,7 +30,10 @@ class TransitLineRunTests {
     private val toFibichova = info.patterns[3]
 
     private fun at(clock: String) = assertNotNull(app.kite.core.Transitous.date("2026-12-14T$clock+01:00"))
-    private fun hhmm(epoch: Long?) = epoch?.let { java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, java.util.Locale.US).format(java.util.Date(it)) }
+    // The sample timetable is in Olomouc. Do not depend on the CI host zone or locale spacing.
+    private val clock = java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US)
+        .withZone(java.time.ZoneId.of("Europe/Prague"))
+    private fun hhmm(epoch: Long?) = epoch?.let { clock.format(java.time.Instant.ofEpochMilli(it)) }
 
     private fun vehicle(trip: String, delay: Int?, source: String = "idsok") = ObehyVehicle(
         id = "vehicle-1", position = LatLng(49.5910, 17.2700), bearing = 0.0, reportedAt = 1L,

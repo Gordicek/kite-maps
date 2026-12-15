@@ -1620,7 +1620,7 @@ fun SettingsPage(model: AppModel) {
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                M3TopCircleButton(
+                                if (accordionController.hasGroups && target == null) M3TopCircleButton(
                                     icon = if (accordionController.anyExpanded) Icons.Filled.UnfoldLess else Icons.Filled.UnfoldMore,
                                     contentDescription = if (accordionController.anyExpanded) kt("Collapse all", "Sbalit vše") else kt("Expand all", "Rozbalit vše"),
                                 ) { accordionController.toggleAll() }
@@ -2977,7 +2977,11 @@ private fun AppearanceSettings(
     var showPipStudio by rememberSaveable { mutableStateOf(false) }
     if (showPipStudio) PipStudio { showPipStudio = false }
     if (isM3Expressive()) {
-        M3AppearanceCardStack(openFonts = openFonts)
+        M3AccordionGroup(
+            key = "app-appearance", title = stringResource(R.string.appearance),
+            icon = Icons.Filled.Palette, colorHex = 0x7664D8, defaultExpanded = true,
+            forceExpanded = LocalSettingTarget.current != null, containerlessContent = true,
+        ) { M3AppearanceCardStack(openFonts = openFonts) }
         MapIconDesignSettings()
     } else {
         SettingsGroup(

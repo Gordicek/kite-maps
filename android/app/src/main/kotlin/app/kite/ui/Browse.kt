@@ -898,7 +898,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     }
                 }
             }
-            if (showMapbox && (!idle || !s.categoryMenu || transitBarActive))
+            if (showMapbox && model.transitDetail == null && (!idle || !s.categoryMenu || transitBarActive))
                 MapboxAttribution(Modifier.align(Alignment.End).padding(end = 16.dp))
             AnimatedVisibility(
                 visible = model.selected == null && model.canSearchHere && !model.searching,

@@ -70,7 +70,7 @@ object TransitNetworkGeoJson {
             if (!first) sb.append(',')
             first = false
             sb.append("{\"type\":\"Feature\",\"properties\":{\"shield\":\"").append(id)
-                .append("\",\"tier\":").append(tier).append("},\"geometry\":{\"type\":\"LineString\",\"coordinates\":")
+                .append("\",\"cls\":\"").append(hop.styleClass).append("\",\"tier\":").append(tier).append("},\"geometry\":{\"type\":\"LineString\",\"coordinates\":")
             appendLine(sb.append('['), hop.coords)
             sb.append("]}}")
         }

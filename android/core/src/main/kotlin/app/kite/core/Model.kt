@@ -46,6 +46,7 @@ data class Place(
     val wikipediaTag: String? = null,
     val wikipediaPageId: Long? = null,
     val wikipediaLanguage: String? = null,
+    val transitModes: Set<TransitLeg.Vehicle> = emptySet(),
 ) {
     /** The same nearby named feature across map and search providers. */
     fun matchesNearby(other: Place): Boolean {

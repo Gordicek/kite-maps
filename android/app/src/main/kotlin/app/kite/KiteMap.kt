@@ -199,6 +199,19 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         const val TRANSIT_SHIELDS = "kite-transit-shields"
         internal const val EMPTY_COLLECTION = """{"type":"FeatureCollection","features":[]}"""
 
+        private fun transitStopModeKey(stop: Place): String {
+            if (TransitColors.isCable(null, stop.category)) return "CABLE"
+            val v = TransitMapStop.vehicle(stop)
+            return TransitColors.modeKey(v?.name, v ?: TransitLeg.Vehicle.BUS)
+        }
+
+        internal fun filteredStop(stop: Place, filters: Set<TransitModeFilter>): Place? {
+            val modes = stop.transitModes
+            if (modes.isEmpty()) return stop.takeIf { matchesTransitFilter(transitStopModeKey(it), filters) }
+            val mode = modes.firstOrNull { matchesTransitFilter(it.name, filters) } ?: return null
+            return if (modes.size > 1) stop.copy(category = TransitMapStop.category(mode)) else stop
+        }
+
         internal fun matchesTransitFilter(mode: String?, filters: Set<TransitModeFilter>): Boolean {
             if (filters.isEmpty()) return false
             if (filters.size == TransitModeFilter.entries.size) return true
@@ -360,7 +373,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     fun onClassicTouch(ev: MotionEvent): Boolean =
         if (standardVisible) false else zoomGestures?.onTouch(ev) == true
 
-    private fun flushPendingGoogleFeatures() {
+    fun flushPendingGoogleFeatures() {
         if (viewportMoving) return
         if (deferredAmbient) {
             showGooglePlaces(map?.style?.takeIf { styleReady })
@@ -836,7 +849,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private var lastWazeKey: List<Any?>? = null
     private var googlePlaces = emptyList<Place>()
     private var shownGooglePlaces: List<Place>? = null
-    private var shownTransitStopsKey: Pair<Long, Boolean>? = null
+    private var shownTransitStopsKey: Triple<Long, Boolean, Set<TransitModeFilter>>? = null
     private var stopsRevision = 0L
     private var stopPaintJob: Job? = null
     private var vehiclePaintJob: Job? = null
@@ -889,6 +902,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     fun refreshResultZoom(zoom: Double) {
         val bucket = resultPinZoomBucket(zoom)
+        if (model.stopSearch == null && model.results.isEmpty()) return
         val hasStops = model.stopSearch?.visibleResults?.isNotEmpty() == true && shownStopPins?.zoomBucket != bucket
         val hasResults = model.visibleResults.isNotEmpty() && lastResultPinsKey?.zoom != bucket && !model.isGuiding
         if (pendingZoomBucket == bucket && resultClusterJob?.isActive == true) return
@@ -1227,6 +1241,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     }
 
     fun detach(v: MapView) {
+        placeLookupJob?.cancel()
+        linePaintJob?.cancel()
+        lastLineShape = null
+        lastLineRenderer = null
         v.removeOnDidBecomeIdleListener(radarIdle)
         radarLayers.reset()
         if (view !== v) return
@@ -1734,12 +1752,6 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
     }
 
-    private fun transitStopModeKey(stop: Place): String {
-        if (TransitColors.isCable(null, stop.category)) return "CABLE"
-        val v = TransitMapStop.vehicle(stop)
-        return TransitColors.modeKey(v?.name, v ?: TransitLeg.Vehicle.BUS)
-    }
-
     /** Dedicated pipeline for transit stops, completely separated from the POI engine and budgets. */
     private fun buildTransitStopFeatures(stops: List<Place>, night: Boolean): List<Feature> = stops.mapNotNull { stop ->
         if (!stop.location.isWebMercatorCoordinate()) return@mapNotNull null
@@ -1762,6 +1774,19 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     }
 
     private var deferredAmbient = false
+    private var placeLookupJob: Job? = null
+    private var ambientSource: List<Place>? = null
+    private var ambientOnly = emptyList<Place>()
+
+    private fun withoutTransit(): List<Place> {
+        if (ambientSource !== googlePlaces) {
+            ambientSource = googlePlaces
+            ambientOnly = googlePlaces.filterNot(TransitMapStop::isStop).let {
+                if (it.size == googlePlaces.size) googlePlaces else it
+            }
+        }
+        return ambientOnly
+    }
 
     private fun showGooglePlaces(style: Style?) {
         if (!standardVisible && viewportMoving && !model.isGuiding && shownGooglePlaces != null && styleReady) {
@@ -1776,11 +1801,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val googleVisible = when {
             !googlePlacesEnabled() -> emptyList()
             driving -> googlePlaces.filter { OpenMapStyle.groupFor(it) in s.navigationPlaceGroups }
-            browsing && s.googleMapPlaces -> googlePlaces
+            browsing && s.googleMapPlaces -> if (s.transitLines || s.liveTransitVehicles) withoutTransit() else googlePlaces
             else -> emptyList()
         }
         val native = standardVisible && scenery?.ready == true
-        val viewingTransitRoute = model.directions?.transit == true || model.mapTransitTrip != null || model.activeObehyLineShape.isNotEmpty()
+        val viewingTransitRoute = model.directions?.transit == true || model.transitFocused
         val groups = if (viewingTransitRoute) emptySet() else OpenMapStyle.visibleGroups(model)
         val searchActive = !model.allowsAmbientPlaces
         val googleLayer = !model.hideMapPois && !viewingTransitRoute && (driving || browsing && s.googleMapPlaces && !searchActive)
@@ -1886,7 +1911,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     /** Which style classes pass the user's mode filter, as a map filter expression. */
     internal fun transitClassFilter(filters: Set<TransitModeFilter>): String {
-        if (filters.size == TransitModeFilter.entries.size) return "true"
+        if (filters.size == TransitModeFilter.entries.size) return """["has","cls"]"""
         val on = mutableListOf<String>()
         if (TransitModeFilter.TRAIN in filters) on += "rail"
         if (TransitModeFilter.METRO in filters) on += "metro"
@@ -1895,38 +1920,36 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (TransitModeFilter.TROLLEYBUS in filters || TransitModeFilter.BUS in filters) on += "trolley"
         if (TransitModeFilter.FERRY in filters) on += "ferry"
         if (TransitModeFilter.CABLE in filters || TransitModeFilter.BUS in filters) on += "other"
-        if (on.isEmpty()) return "false"
+        if (on.isEmpty()) return """["==",["get","cls"],"__none__"]"""
         return """["match",["get","cls"],["${on.joinToString("\",\"")}"],true,false]"""
     }
 
-    /**
-     * Local bus streets appear at city zoom, single-line streets only when zoomed in. Filters with
-     * zoom are evaluated at whole tile zooms z and z+1, so the steps sit one level higher.
-     */
-    internal val transitLevelFilter = """["<=",["get","lvl"],["step",["zoom"],0,13,1,15,2]]"""
+    // Use the same city threshold for all local modes. The source retains its
+    // vertex budget and the broad overview still shows high capacity corridors.
+    internal val transitLevelFilter = """["any",["==",["get","lvl"],0],[">=",["zoom"],11]]"""
 
-    /**
-     * Mode filters and the dimmed state of the network are layer properties, so toggling a mode
-     * or selecting a line never regenerates a single coordinate.
-     */
     private fun applyTransitFilters(style: Style?, show: Boolean) {
         val filters = model.settings.transitVisibleModes
-        val dimmed = model.transitFocused || model.activeObehyLineShape.isNotEmpty()
+        val dimmed = model.transitFocused
         val key = "$filters|$dimmed|$show"
         if (appliedTransitFilterKey == key) return
         appliedTransitFilterKey = key
         val classFilter = transitClassFilter(filters)
         val netFilter = """["all",$classFilter,$transitLevelFilter]"""
-        val dim = dimmed && show
+        val dim = dimmed || !show
         val caseAlpha = if (dim) NET_CASE_ALPHA_DIM else NET_CASE_ALPHA
         val coreAlpha = if (dim) NET_CORE_ALPHA_DIM else NET_CORE_ALPHA
         if (style != null && style.isFullyLoaded) runCatching {
+            for (id in listOf(TRANSIT_STOPS, "$TRANSIT_STOPS-dots", "$TRANSIT_NETWORK-case", TRANSIT_NETWORK)) {
+                visible(style, id, !dim)
+            }
             for (id in listOf("$TRANSIT_NETWORK-case", TRANSIT_NETWORK)) {
                 (style.getLayer(id) as? LineLayer)?.setFilter(raw(netFilter))
             }
             (style.getLayer("$TRANSIT_NETWORK-case") as? LineLayer)?.setProperties(lineOpacity(raw(caseAlpha)))
             (style.getLayer(TRANSIT_NETWORK) as? LineLayer)?.setProperties(lineOpacity(raw(coreAlpha)))
             val labels = style.getLayer("$TRANSIT_NETWORK-labels") as? SymbolLayer
+            labels?.setFilter(raw(classFilter))
             labels?.setProperties(visibility(if (dim || !show) Property.NONE else Property.VISIBLE))
             (style.getLayer("$TRANSIT_STOPS-dots") as? CircleLayer)?.setFilter(raw(classFilter))
             (style.getLayer(TRANSIT_STOPS) as? SymbolLayer)?.setFilter(raw(classFilter))
@@ -1940,11 +1963,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     private fun publishTransit(style: Style?) {
         val s = model.settings
-        // A selected line dims the rest of the network instead of hiding it (see applyTransitFilters).
+        // Keep the source warm while a detail hides it. Return only flips visibility.
         val show = !model.isGuiding && (s.transitLines || s.liveTransitVehicles)
         val night = dark
         applyTransitFilters(style, show)
-        val stopsKey = (if (show) stopsRevision else -1L) to night
+        val filters = s.transitVisibleModes
+        val stopsKey = Triple(if (show) stopsRevision else -1L, night, filters)
         if (shownTransitStopsKey != stopsKey) {
             shownTransitStopsKey = stopsKey
             stopPaintJob?.cancel()
@@ -1953,7 +1977,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 stopPaintJob = scope.launch { publishTransitText(TRANSIT_STOPS) { EMPTY_COLLECTION } }
             } else {
                 stopPaintJob = scope.launch {
-                    publishTransitJson(TRANSIT_STOPS) { buildTransitStopFeatures(TransitMapStop.hubs(stops).map { it.first() }, night) }
+                    publishTransitJson(TRANSIT_STOPS) { buildTransitStopFeatures(TransitMapStop.hubs(stops.mapNotNull { filteredStop(it, filters) }).map { it.first() }, night) }
                 }
             }
         }
@@ -1972,23 +1996,23 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             return
         }
         networkPaintJob = scope.launch {
-            val built = withContext(Dispatchers.Default) {
-                TransitNetworkGeoJson.network(snapshot, night) to TransitNetworkGeoJson.shields(snapshot, night)
+            val netJson = withContext(Dispatchers.Default) { TransitNetworkGeoJson.network(snapshot, night) }
+            publishTransitText(TRANSIT_NETWORK) { netJson }
+            val (shieldJson, badgeList) = withContext(Dispatchers.Default) {
+                TransitNetworkGeoJson.shields(snapshot, night)
             }
-            val (netJson, shields) = built
-            val (shieldJson, badgeList) = shields
             // Only unique bitmaps cross the SDK boundary, in small batches; shields of the previous
             // viewport are released so panning through a city never piles up hundreds of bitmaps.
             val ids = badgeList.mapTo(HashSet()) { it.id }
             for (stale in transitShieldIds - ids) releaseBadge(stale)
             transitShieldIds = ids
-            for ((i, shield) in badgeList.withIndex()) {
-                if (i % 6 == 0) kotlinx.coroutines.android.awaitFrame()
+            for ((i, shield) in badgeList.distinctBy { it.id }.withIndex()) {
+                while (viewportMoving) delay(50)
+                if (i % 3 == 0) kotlinx.coroutines.android.awaitFrame()
                 if (shownTransitNetworkKey != key) return@launch
                 mapBadge(style, shield.id, MapIcons.BADGE_SUPERSAMPLE) { MapIcons.routeLineShield(shield.label, shield.fillHex, night) }
             }
             if (shownTransitNetworkKey != key) return@launch
-            publishTransitText(TRANSIT_NETWORK) { netJson }
             publishTransitText(TRANSIT_SHIELDS) { shieldJson }
         }
     }
@@ -2087,14 +2111,14 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     fun chooseTransitHit(vehicleId: String?, stopId: String?): Boolean {
         if (vehicleId == null || stopId == null || model.transitFocused) return false
-        val stop = transitStops.firstOrNull { it.id == stopId } ?: return false
+        val stop = transitStops.firstOrNull { it.id == stopId }?.let { filteredStop(it, AppSettings.transitVisibleModes) } ?: return false
         val vehicle = model.liveTransitVehicles.firstOrNull { it.id == vehicleId } ?: return false
         model.transitTapChoice = stop to vehicle
         return true
     }
 
     fun openOutdoorPlace(id: String?): Boolean {
-        val place = transitStops.firstOrNull { it.id == id } ?: return false
+        val place = transitStops.firstOrNull { it.id == id }?.let { filteredStop(it, AppSettings.transitVisibleModes) } ?: return false
         model.showTransitStop(place)
         return true
     }
@@ -2104,9 +2128,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val s = model.settings
         val showTransitMap = !model.transitFocused && !model.isGuiding && model.tab == AppTab.MAP && (s.transitLines || s.liveTransitVehicles)
         if (!showTransitMap) return
-        val camera = model.visibleCamera?.invoke() ?: m.cameraPosition
-        val center = target?.first ?: camera.target?.kite() ?: return
-        val zoom = target?.second ?: camera.zoom
+        val camera = if (target == null) model.visibleCamera?.invoke() ?: m.cameraPosition else null
+        val center = target?.first ?: camera?.target?.kite() ?: return
+        val zoom = target?.second ?: camera?.zoom ?: return
         if (!center.isWebMercatorCoordinate() || zoom < TRANSIT_STOPS_ZOOM) return
         val source = s.czechTransitSource
         if (outdoorTransitSource != source) {
@@ -2162,7 +2186,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (stopsPublishJob?.isActive == true) return
         stopsPublishJob = scope.launch {
             delay(65) // coalesce neighbouring cell responses
-            if (viewportMoving) delay(85)
+            while (viewportMoving) delay(50)
             val camera = model.visibleCamera?.invoke() ?: m.cameraPosition
             val center = camera.target?.kite() ?: return@launch
             val zoom = camera.zoom
@@ -2222,7 +2246,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 publishTransit(m.style?.takeIf { styleReady })
             }
             transitNetworkJob = scope.launch {
-                delay(120) // coalesce idle callbacks from a single pinch
+                delay(45) // coalesce idle callbacks from a single pinch
                 try {
                     val radius = when {
                         netZoomBucket >= 14 -> 2_600.0
@@ -2234,7 +2258,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     while (viewportMoving) delay(60)
                     val area = OutdoorData.bounds(center, radius)
                     val found = TransitRouter.mapNetwork(area, center, netZoomBucket, source)
-                    if (map === m && networkRequest == request) publish(found)
+                    if (map === m && networkRequest == request) {
+                        if (found != null && found.hops.isNotEmpty()) publish(found)
+                        else networkRequest = null // retry on next idle, never blank good data on failure
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -2287,11 +2314,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     private fun loadGooglePlaces(m: MapLibreMap, target: Pair<LatLng, Double>? = null, moving: Boolean = false) {
         if (viewportMoving && target == null) return
+        if (model.transitFocused) { placeLookupJob?.cancel(); return }
         val driving = OpenMapStyle.googleNavigationActive(model) && model.stopSearch == null && !model.placingStop
         val browsing = !model.isGuiding && model.cruise == null && AppSettings.googleMapPlaces && model.directions == null
             && model.allowsAmbientPlaces
-        val camera = model.visibleCamera?.invoke() ?: m.cameraPosition
-        val zoom = target?.second ?: camera.zoom
+        val camera = if (target == null) model.visibleCamera?.invoke() ?: m.cameraPosition else null
+        val zoom = target?.second ?: camera?.zoom ?: return
         if (!googlePlacesEnabled() || zoom < ambientDotMinZoom() || !(driving || browsing) || model.tab != AppTab.MAP) {
             if (!moving) {
                 googlePlacesJob?.cancel()
@@ -2315,7 +2343,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val needSecondary = secondaryTerms.isNotEmpty()
         val terms = primaryTerms + secondaryTerms
         if (terms.isEmpty()) return
-        val center = target?.first ?: camera.target?.kite() ?: return
+        val center = target?.first ?: camera?.target?.kite() ?: return
         val prevCenter = lastPlaceViewportCenter
         if (prevCenter != null && prevCenter.distanceTo(center) > 2_500.0) {
             ambientStability.reset()
@@ -2328,6 +2356,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             MapPoiDensity.BALANCED -> 88
             MapPoiDensity.MORE -> 120
         }
+        // Long, slow drags used to restart a cache scan on every prefetch tick.
+        // Idle always gets a final unthrottled lookup at the exact settled position.
+        val prior = googleArea
+        if (moving && prior != null && prior.zoomBucket == zoomBucket && prior.terms == terms &&
+            prior.center.distanceTo(center) < (span * 0.06).coerceIn(65.0, 240.0)) return
         val request = PlaceArea(center, terms, driving, zoomBucket)
         val radius = if (driving) 4_200.0 else (span * 0.96).coerceIn(2_000.0, 6_600.0)
         googleArea = request
@@ -2335,7 +2368,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         suspend fun publish(fresh: List<Place>, settled: Boolean, anchor: LatLng = center) {
             ambientPublishLock.withLock {
                 val liveDriving = OpenMapStyle.googleNavigationActive(model) && model.stopSearch == null && !model.placingStop
-                if (liveDriving != driving || !googlePlacesEnabled()) return
+                if (liveDriving != driving || !googlePlacesEnabled() || model.transitFocused) return
                 // ALWAYS read LIVE googlePlaces inside the lock so concurrent tiles/RAM hits never clobber newer POIs.
                 val liveRetained = googlePlaces.takeUnless { googlePlacesDriving != driving }.orEmpty()
                 val navLine = if (driving && model.stopSearch?.sameSideOnly == true) model.mapNavigator?.route?.polyline else null
@@ -2384,7 +2417,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 }
                 googlePlaces = visible
                 if (!viewportMoving) showGooglePlaces(map?.style?.takeIf { styleReady })
-                else queueViewportRefresh(delayMillis = 45)
+                else deferredAmbient = true
             }
         }
 
@@ -2414,10 +2447,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             for (ahead in targets) {
                 if (!ahead.isWebMercatorCoordinate()) continue
                 val aheadKey = "${AmbientPlacesCache.tileKey(ahead, zoomBucket)}:p"
-                if (aheadKey !in inFlightPlaceTiles && AmbientPlacesCache.lookupSync(context, ahead, zoomBucket, 650.0)?.fresh != true) {
+                if (aheadKey !in inFlightPlaceTiles) {
                     val job = scope.launch(Dispatchers.IO) {
                         val myJob = coroutineContext[Job]
                         try {
+                            if (AmbientPlacesCache.lookupSync(context, ahead, zoomBucket, 650.0)?.fresh == true) return@launch
                             AmbientPlacesCache.prefetch(context, ahead, span.coerceAtLeast(3_200.0), zoomBucket, gate = ambientHttpGate)
                         } finally {
                             withContext(Dispatchers.Main.immediate + NonCancellable) {
@@ -2432,123 +2466,132 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             }
         }
 
-        // 1. Instant 0 ms synchronous RAM spatial cache hit — renders immediately even while dragging/flinging!
-        val ramHit = if (!driving) AmbientPlacesCache.lookupSync(
-            context,
-            center,
-            zoomBucket,
-            maxDistanceMeters = maxOf(span * 0.72, 2_000.0),
-            needSecondary = needSecondary,
-        ) else null
+        // The lookup scans up to twelve cells and may touch disk on first use. Supersede
+        // only that lookup. Nearby HTTP requests belong to the tile, not the camera.
+        placeLookupJob?.cancel()
+        placeLookupJob = scope.launch lookup@{
+            val ramHit = if (!driving) withContext(Dispatchers.IO) { AmbientPlacesCache.lookupSync(
+                context,
+                center,
+                zoomBucket,
+                maxDistanceMeters = maxOf(span * 0.72, 2_000.0),
+                needSecondary = needSecondary,
+            ) } else null
 
-        if (ramHit != null && ramHit.places.isNotEmpty()) {
-            googlePlacesJob?.cancel()
-            googlePlacesJob = scope.launch {
-                publish(ramHit.places, settled = ramHit.fresh)
+            if (googleArea !== request || map !== m || model.transitFocused) return@lookup
+            if (ramHit != null && ramHit.places.isNotEmpty()) {
+                googlePlacesJob?.cancel()
+                googlePlacesJob = scope.launch {
+                    publish(ramHit.places, settled = ramHit.fresh)
+                }
             }
-        }
 
-        if (ramHit?.fresh == true) {
-            prewarmNeighbors()
-            return
-        }
+            if (ramHit?.fresh == true) {
+                prewarmNeighbors()
+                return@lookup
+            }
 
-        // 2. Cancel stale far-away (>14 km) tile fetches; NEVER cancel nearby in-flight tiles on pan!
-        val staleKeys = inFlightPlaceTiles.entries
-            .filter { (_, pair) -> pair.first.distanceTo(center) > 14_000.0 }
-            .map { it.key }
-        staleKeys.forEach { k ->
-            inFlightPlaceTiles.remove(k)?.second?.cancel()
-        }
+            // 2. Cancel stale far-away (>14 km) tile fetches; NEVER cancel nearby in-flight tiles on pan!
+            val staleKeys = inFlightPlaceTiles.entries
+                .filter { (_, pair) -> pair.first.distanceTo(center) > 14_000.0 }
+                .map { it.key }
+            staleKeys.forEach { k ->
+                inFlightPlaceTiles.remove(k)?.second?.cancel()
+            }
 
-        // 3. Tile-keyed non-cancelling fetch using shared ambientHttpGate (never bursts Google 429!).
-        val tileKey = if (driving) "drive:${AmbientPlacesCache.tileKey(center, 13)}"
-        else "${AmbientPlacesCache.tileKey(center, zoomBucket)}:${if (needSecondary) "s" else "p"}"
-        val existingFlight = inFlightPlaceTiles[tileKey]
-        if (existingFlight != null && existingFlight.second.isActive && existingFlight.first.distanceTo(center) < 1_150.0) {
-            return
-        }
+            // 3. Tile-keyed non-cancelling fetch using shared ambientHttpGate (never bursts Google 429!).
+            val tileKey = if (driving) "drive:${AmbientPlacesCache.tileKey(center, 13)}"
+            else "${AmbientPlacesCache.tileKey(center, zoomBucket)}:${if (needSecondary) "s" else "p"}"
+            val existingFlight = inFlightPlaceTiles[tileKey]
+            if (existingFlight != null && existingFlight.second.isActive && existingFlight.first.distanceTo(center) < 1_150.0) {
+                return@lookup
+            }
 
-        // Split into 2 clean waves (primary -> single publish; secondary -> single quiet enrichment publish)
-        // so the GeoJSON source is updated at most ONCE or TWICE instead of flickering 5-6 times per pan!
-        val needPrimary = driving || ramHit == null || !ramHit.localPrimary
-        val wave1Terms = if (needPrimary) primaryTerms else emptyList()
-        val wave2Terms = if (needSecondary && (driving || ramHit?.hasSecondary != true)) secondaryTerms else emptyList()
-        if (wave1Terms.isEmpty() && wave2Terms.isEmpty()) return
+            // Split into 2 clean waves (primary -> single publish; secondary -> single quiet enrichment publish)
+            // so the GeoJSON source is updated at most ONCE or TWICE instead of flickering 5-6 times per pan!
+            val needPrimary = driving || ramHit == null || !ramHit.localPrimary
+            val wave1Terms = if (needPrimary) primaryTerms else emptyList()
+            val wave2Terms = if (needSecondary && (driving || ramHit?.hasSecondary != true)) secondaryTerms else emptyList()
+            if (wave1Terms.isEmpty() && wave2Terms.isEmpty()) return@lookup
 
-        val fetchJob = scope.launch {
-            try {
-                suspend fun fetchWave(wave: List<String>, pageSize: Int): List<Place> {
-                    if (wave.isEmpty()) return emptyList()
-                    return coroutineScope {
-                        wave.map { term ->
-                            async(Dispatchers.IO) {
-                                try {
-                                    ambientHttpGate.withPermit { GoogleClient.shared.searchAmbient(term, center, span, pageSize = pageSize) }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Throwable) {
-                                    emptyList()
+            val fetchJob = scope.launch {
+                try {
+                    suspend fun fetchWave(wave: List<String>, pageSize: Int): List<Place> {
+                        if (wave.isEmpty()) return emptyList()
+                        return coroutineScope {
+                            wave.map { term ->
+                                async(Dispatchers.IO) {
+                                    try {
+                                        ambientHttpGate.withPermit { GoogleClient.shared.searchAmbient(term, center, span, pageSize = pageSize) }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                        emptyList()
+                                    }
+                                }
+                            }.awaitAll().flatten()
+                        }
+                    }
+
+                    val found = ArrayList<Place>()
+                    if (wave1Terms.isNotEmpty()) {
+                        val wave1Tasks = wave1Terms.map { term ->
+                            suspend {
+                                withContext(Dispatchers.IO) {
+                                    ambientHttpGate.withPermit { GoogleClient.shared.searchAmbient(term, center, span, pageSize = 48) }
                                 }
                             }
-                        }.awaitAll().flatten()
-                    }
-                }
-
-                val found = ArrayList<Place>()
-                if (wave1Terms.isNotEmpty()) {
-                    val wave1Tasks = wave1Terms.map { term ->
-                        suspend {
-                            withContext(Dispatchers.IO) {
-                                ambientHttpGate.withPermit { GoogleClient.shared.searchAmbient(term, center, span, pageSize = 48) }
-                            }
                         }
-                    }
-                    val primaryFound = AmbientPlaces.collectStreamingWave(
-                        tasks = wave1Tasks,
-                        coalesceWindowMs = 220L,
-                        onEarlyBatch = { earlyBatch ->
+                        val primaryFound = AmbientPlaces.collectStreamingWave(
+                            tasks = wave1Tasks,
+                            coalesceWindowMs = if (moving) 135L else 95L,
+                            onEarlyBatch = { earlyBatch ->
+                                val liveCenter = lastPlaceViewportCenter ?: center
+                                if (earlyBatch.isNotEmpty() && liveCenter.distanceTo(center) <= maxOf(radius * 1.25, 4_000.0)) {
+                                    publish(earlyBatch, settled = false, anchor = liveCenter)
+                                }
+                            },
+                        )
+                        if (primaryFound.isNotEmpty()) {
+                            found += primaryFound
                             val liveCenter = lastPlaceViewportCenter ?: center
-                            if (earlyBatch.isNotEmpty() && liveCenter.distanceTo(center) <= maxOf(radius * 1.25, 4_000.0)) {
-                                publish(earlyBatch, settled = false, anchor = liveCenter)
+                            if (liveCenter.distanceTo(center) <= maxOf(radius * 1.25, 4_000.0)) {
+                                publish(found, settled = wave2Terms.isEmpty(), anchor = liveCenter)
                             }
-                        },
-                    )
-                    if (primaryFound.isNotEmpty()) {
-                        found += primaryFound
+                            if (!driving) {
+                                withContext(Dispatchers.Default) {
+                                    val tilePlaces = AmbientPlaces.merge(ramHit?.places.orEmpty(), found, center, radius, 200)
+                                    AmbientPlacesCache.put(context, center, zoomBucket, tilePlaces, span, hasSecondary = wave2Terms.isEmpty() && needSecondary)
+                                }
+                            }
+                        }
+                    }
+                    if (wave2Terms.isNotEmpty()) {
+                        val secondaryFound = fetchWave(wave2Terms, pageSize = 44)
                         val liveCenter = lastPlaceViewportCenter ?: center
-                        if (liveCenter.distanceTo(center) <= maxOf(radius * 1.25, 4_000.0)) {
-                            publish(found, settled = wave2Terms.isEmpty(), anchor = liveCenter)
+                        val stillNear = liveCenter.distanceTo(center) <= maxOf(radius * 1.25, 4_000.0)
+                        if (secondaryFound.isNotEmpty()) {
+                            found += secondaryFound
                         }
-                        if (!driving) {
-                            val tilePlaces = AmbientPlaces.merge(ramHit?.places.orEmpty(), found, center, radius, 200)
-                            AmbientPlacesCache.put(context, center, zoomBucket, tilePlaces, span, hasSecondary = wave2Terms.isEmpty() && needSecondary)
+                        if (stillNear) {
+                            publish(found, settled = true, anchor = liveCenter)
+                        }
+                        if (!driving && found.isNotEmpty()) {
+                            withContext(Dispatchers.Default) {
+                                val tilePlaces = AmbientPlaces.merge(ramHit?.places.orEmpty(), found, center, radius, 200)
+                                AmbientPlacesCache.put(context, center, zoomBucket, tilePlaces, span, hasSecondary = true)
+                            }
                         }
                     }
-                }
-                if (wave2Terms.isNotEmpty()) {
-                    val secondaryFound = fetchWave(wave2Terms, pageSize = 44)
-                    val liveCenter = lastPlaceViewportCenter ?: center
-                    val stillNear = liveCenter.distanceTo(center) <= maxOf(radius * 1.25, 4_000.0)
-                    if (secondaryFound.isNotEmpty()) {
-                        found += secondaryFound
+                    prewarmNeighbors()
+                } finally {
+                    if (inFlightPlaceTiles[tileKey]?.second === coroutineContext[Job]) {
+                        inFlightPlaceTiles.remove(tileKey)
                     }
-                    if (stillNear) {
-                        publish(found, settled = true, anchor = liveCenter)
-                    }
-                    if (!driving && found.isNotEmpty()) {
-                        val tilePlaces = AmbientPlaces.merge(ramHit?.places.orEmpty(), found, center, radius, 200)
-                        AmbientPlacesCache.put(context, center, zoomBucket, tilePlaces, span, hasSecondary = true)
-                    }
-                }
-                prewarmNeighbors()
-            } finally {
-                if (inFlightPlaceTiles[tileKey]?.second === coroutineContext[Job]) {
-                    inFlightPlaceTiles.remove(tileKey)
                 }
             }
+            inFlightPlaceTiles[tileKey] = center to fetchJob
         }
-        inFlightPlaceTiles[tileKey] = center to fetchJob
     }
 
     private fun addVelaLayers(style: Style) {
@@ -3394,7 +3437,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     private fun renderMine(style: Style?) {
         val s = model.settings
-        val hidden = model.isGuiding || model.directions != null
+        val hidden = model.transitFocused || model.isGuiding || model.directions != null
         val selected = model.selected
         val fastRef = listOf(hidden, s.home, s.work, s.parking, s.saved, s.placeFolders, selected?.id)
         if (lastMineRef == fastRef) return
@@ -3945,9 +3988,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     }
 
     private fun renderResults(style: Style?, zoomBucket: Int = resultPinZoomBucket(), animateClusters: Boolean = false) {
-        val showList = model.directions == null && !model.isGuiding
+        val showList = !model.transitFocused && model.directions == null && !model.isGuiding
         val list = if (showList) model.visibleResults else emptyList()
-        val directions = model.directions.takeIf { model.nav == null }
+        val directions = model.directions.takeIf { model.nav == null && model.transitDetail == null }
         val plan = directions?.orderedPlaces()
         val here = model.userLatLng
         val target = model.mapNavigator?.destination ?: model.transitGuidance?.destination ?:
@@ -4134,13 +4177,14 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val visible = model.settings.liveTransitVehicles && model.tab == AppTab.MAP && !model.isGuiding
         val rows = when {
             !visible -> emptyList()
-            // A selected line keeps its own vehicles moving on it; the rest of the map's vehicles step back.
-            model.activeObehyLineShape.isNotEmpty() -> model.focusedTransitVehicles()
+            // Only the chosen vehicle remains over a focused route.
+            model.transitDetail is AppModel.TransitDetail.Vehicle -> model.focusedTransitVehicles()
             model.transitFocused -> emptyList()
             else -> model.liveTransitVehicles
         }
         vehiclePaintJob?.cancel()
         if (rows.isEmpty()) {
+            appliedTransitJson.remove(LIVE_TRANSIT_VEHICLES)
             setShape(style, LIVE_TRANSIT_VEHICLES, emptyList())
             return
         }
@@ -4169,6 +4213,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }
     }
 
+    private var linePaintJob: Job? = null
+    private var lastLineShape: List<List<LatLng>>? = null
+    private var lastLineColor: String? = null
+    private var lastLineRenderer: Any? = null
+
     fun renderTransitOverlays() {
         val style = map?.style?.takeIf { it.isFullyLoaded }
         renderLiveVehicles()
@@ -4178,13 +4227,25 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         }))
         val obehyRawHex = model.activeObehyColor ?: "#7664D8"
         val obehyColorHex = TransitColors.strokeHex(obehyRawHex, dark)
-        val obehyColorLong = obehyRawHex.removePrefix("#").toLongOrNull(16) ?: 0x7664D8L
         val obehyColorNight = TransitColors.strokeHex(obehyRawHex, true)
-        setShape(style, OBEHY_LINE_SHAPE, model.activeObehyLineShape.filter { it.size > 1 }.map {
-            polyline(it, mapOf("color" to obehyColorHex, "colorNight" to obehyColorNight))
-        })
+        val shape = model.activeObehyLineShape
+        val renderer: Any? = if (standardVisible) scenery else style
+        if (shape !== lastLineShape || lastLineColor != obehyColorHex || lastLineRenderer !== renderer) {
+            lastLineShape = shape
+            lastLineColor = obehyColorHex
+            lastLineRenderer = renderer
+            linePaintJob?.cancel()
+            linePaintJob = scope.launch {
+                val features = withContext(Dispatchers.Default) {
+                    shape.filter { it.size > 1 }.map {
+                        polyline(it, mapOf("color" to obehyColorHex, "colorNight" to obehyColorNight))
+                    }
+                }
+                setShape(style, OBEHY_LINE_SHAPE, features)
+            }
+        }
         if (model.mapTransitTrip == null && model.activeObehyLineShape.isNotEmpty() && model.activeObehyStops.isNotEmpty()) {
-            val picked = model.selectedTransitStop?.id
+            val picked = model.transitStopInfo?.id ?: model.selectedTransitStop?.id
             setShape(style, RIDE_STOPS, model.activeObehyStops.mapIndexedNotNull { idx, stop ->
                 if (!stop.location.isWebMercatorCoordinate()) return@mapIndexedNotNull null
                 val endpoint = idx == 0 || idx == model.activeObehyStops.lastIndex
@@ -4208,9 +4269,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val overview = session?.overviewing == true
         val navAlternative = model.navAlternativePreview
         if (n != null && !overview) { main = n.route; from = n.progress?.alongMeters ?: 0.0 }
-        else if (d != null && session == null) { main = d.route; alts = d.current.filter { it.id != main?.id } }
+        else if (d != null && session == null && model.transitDetail == null) { main = d.route; alts = d.current.filter { it.id != main?.id } }
         if (navAlternative != null && n != null) alts = model.navAlternatives.orEmpty().sortedBy { it.id == navAlternative.id }
-        val trip = if (session != null) session.trip else if (n == null) d?.pickedTrip ?: model.departurePreview else null
+        val trip = if (model.transitDetail != null) null else if (session != null) session.trip else if (n == null) d?.pickedTrip ?: model.departurePreview else null
         val transitPreview = model.transitStepPreview?.takeIf {
             it.tripId == trip?.id && (session == null || overview)
         }
@@ -4241,7 +4302,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             })
         }
         val keyForStops = listOf(trip?.id, session?.legIndex, session?.phase, overview, transitPreview)
-        if (transitStopsKey != keyForStops) {
+        if (trip == null && (model.transitDetail != null || model.activeObehyLineShape.isNotEmpty())) {
+            // The focused line owns RIDE_STOPS. Repaint the planner pins when we return.
+            transitStopsKey = null
+        } else if (transitStopsKey != keyForStops) {
             transitStopsKey = keyForStops
             val rideLegs = when {
                 transitPreview != null -> listOf(transitPreview.leg).filterNot { it.isWalk }

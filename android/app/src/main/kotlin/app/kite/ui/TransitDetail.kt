@@ -83,23 +83,22 @@ internal fun stopStage(index: Int, run: TransitTripRun, now: Long): StopStage = 
 @Composable
 internal fun TransitDetailOverlay(model: AppModel, height: Dp, showMapbox: Boolean) {
     val detail = model.transitDetail ?: return
-    val isVehicle = detail is AppModel.TransitDetail.Vehicle
+    val showsRun = detail !is AppModel.TransitDetail.Line
     val haptic = LocalHapticFeedback.current
     androidx.activity.compose.BackHandler { model.backFromTransitDetail() }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val dark = LocalDark.current
     val amoled = dark && interfaceSurface == Color.Black
     val cardColor = if (amoled) Color.Black else interfaceSurface
-    val cardBorder = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f))
     val reduced = AppSettings.reducedMotion
 
     val info = model.transitLineInfo
     val run = model.transitTripRun
-    val line = if (isVehicle) run?.line else info?.line
+    val line = if (showsRun) run?.line else info?.line
     val pattern = info?.patterns?.getOrNull(model.transitDetailDirection)
     val colorHex = line?.color?.let { String.format("#%06X", it and 0xFFFFFF) } ?: model.activeObehyColor ?: "#7664D8"
     val lineColor = Color(android.graphics.Color.parseColor(TransitColors.strokeHex(colorHex, dark)))
-    val headsign = if (isVehicle) run?.headsign else pattern?.headsign
+    val headsign = if (showsRun) run?.headsign ?: (detail as? AppModel.TransitDetail.Service)?.departure?.headsign else pattern?.headsign
 
     val minuteTick by produceState(System.currentTimeMillis() / 15_000L) {
         while (true) {
@@ -123,23 +122,26 @@ internal fun TransitDetailOverlay(model: AppModel, height: Dp, showMapbox: Boole
     // else the next of the day. Read here, so every vehicle refresh and minute shows at once.
     val lineRun = remember(model.transitLineTimetable, pattern, model.transitDetailDirection, model.liveTransitVehicles, nowMs) {
         val timetable = model.transitLineTimetable
-        if (timetable == null || pattern == null || isVehicle) null
+        if (timetable == null || pattern == null || showsRun) null
         else TransitDetailParser.run(timetable, pattern, model.transitDetailDirection, model.liveTransitVehicles, nowMs, info?.agency)
     }
-    val shownStops: List<TransitStopTime> = if (isVehicle) stops else lineRun?.stops ?: lineStops.mapIndexed { index, place ->
+    val shownStops: List<TransitStopTime> = if (showsRun) stops else lineRun?.stops ?: lineStops.mapIndexed { index, place ->
         TransitStopTime(place, index, null, null, null, null, false, false, null, false)
     }
     val selectedId = model.selectedTransitStop?.id
-    val selectedIndex = if (isVehicle) stops.indexOfFirst { it.place.id == selectedId } else lineStops.indexOfFirst { it.id == selectedId }
+    val selectedIndex = if (showsRun) stops.indexOfFirst { it.place.id == selectedId } else lineStops.indexOfFirst { it.id == selectedId }
 
     // A stop picked on the map scrolls the timeline to it; opening a vehicle shows where it is now.
     LaunchedEffect(model.transitStopScrollRequest, selectedIndex) {
         if (model.transitStopScrollRequest > 0 && selectedIndex >= 0) list.animateScrollToItem(selectedIndex.coerceAtLeast(0))
     }
-    LaunchedEffect(isVehicle, run?.tripId, lineRun?.tripId, lineRun?.realtime) {
+    var positioned by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(showsRun, run?.tripId, lineRun?.tripId, lineRun?.realtime) {
+        if (positioned || selectedId != null || list.firstVisibleItemIndex != 0) return@LaunchedEffect
         // A vehicle on its way: the timeline opens where the vehicle is.
-        val shown = if (isVehicle) run else lineRun?.takeIf { it.realtime != TransitRealtimeKind.SCHEDULED }
+        val shown = if (showsRun) run else lineRun?.takeIf { it.realtime != TransitRealtimeKind.SCHEDULED }
         if (shown != null && shownStops.isNotEmpty()) {
+            positioned = true
             val current = shown.currentIndex
             list.scrollToItem(current.coerceIn(0, shownStops.lastIndex))
         }
@@ -162,7 +164,7 @@ internal fun TransitDetailOverlay(model: AppModel, height: Dp, showMapbox: Boole
                 Column {
                     Text(headsign ?: (detail as? AppModel.TransitDetail.Line)?.label.orEmpty(), color = primaryText, fontSize = 14.sp,
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (isVehicle) kt("Live vehicle", "Živé vozidlo") else kt("Line", "Linka"), color = secondaryText, fontSize = 11.sp, maxLines = 1)
+                    Text(if (detail is AppModel.TransitDetail.Service) kt("Service", "Spoj") else if (showsRun) kt("Live vehicle", "Živé vozidlo") else kt("Line", "Linka"), color = secondaryText, fontSize = 11.sp, maxLines = 1)
                 }
             }
         }
@@ -173,39 +175,42 @@ internal fun TransitDetailOverlay(model: AppModel, height: Dp, showMapbox: Boole
                 { model.transitDetailDetent = it },
                 height,
                 peekHeight = 150.dp + navBottom,
-                halfFraction = 0.46f,
+                halfFraction = 0.54f,
                 fullFraction = 0.94f,
                 opaque = true,
                 onDismiss = { model.closeTransitDetail() },
                 dismissOnDragFromExpanded = true,
                 stablePeekContent = true,
                 onDragFraction = { dragFraction = it },
-                detentAnimationMillis = if (reduced) 0 else MAP_CARD_MOTION_MS,
+                detentAnimationMillis = if (reduced) 0 else 190,
                 header = {
-                    TransitDetailHeader(model, detail, line, headsign, isMini, colorHex, nowMs, tab, { tab = it })
+                    Column {
+                        TransitDetailHeader(model, detail, line, headsign, isMini, colorHex, nowMs, tab, { tab = it })
+                        if (showMapbox) MapboxAttribution(Modifier.align(Alignment.End).padding(end = 16.dp))
+                    }
                 },
             ) {
                 Column(Modifier.fillMaxSize()) {
                     when {
-                        line == null && !isVehicle -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        model.transitLoadFailed -> Text(kt("No service details available.", "Podrobnosti spoje nejsou dostupné."),
+                            Modifier.padding(20.dp), color = secondaryText)
+                        line == null && !showsRun -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.4.dp, color = interfaceAccent)
                         }
-                        isVehicle && run == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        showsRun && run == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.4.dp, color = interfaceAccent)
                         }
-                        isVehicle && tab == 1 -> Box(Modifier.weight(1f)) { VehicleInfoTab(model, run!!, navBottom) }
+                        showsRun && tab == 1 -> Box(Modifier.weight(1f)) { VehicleInfoTab(model, run!!, navBottom) }
                         else -> LazyColumn(
                             Modifier.weight(1f).fillMaxWidth(),
                             state = list,
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = navBottom + 18.dp),
                         ) {
-                            if (isVehicle) {
-                                timeline(run!!.stops, lineColor, selectedId, run, nowMs, ::clock) { model.focusTransitDetailStop(it) }
-                                item("run-inline") { InlineDepartures(model, cardColor, cardBorder, nowMs, ::clock) }
+                            if (showsRun) {
+                                timeline(model, run!!.stops, lineColor, selectedId, run, nowMs, ::clock) { model.focusTransitDetailStop(it) }
                                 item("source") { Box(Modifier.padding(top = 10.dp)) { TransitSourceFooter(run.provider) } }
                             } else {
-                                timeline(shownStops, lineColor, selectedId, lineRun, nowMs, ::clock) { model.focusTransitDetailStop(it) }
-                                item("line-inline") { InlineDepartures(model, cardColor, cardBorder, nowMs, ::clock) }
+                                timeline(model, shownStops, lineColor, selectedId, lineRun, nowMs, ::clock) { model.focusTransitDetailStop(it) }
                                 if (info != null) item("line-about") { LineAboutCard(info, cardColor) }
                                 item("source") { Box(Modifier.padding(top = 10.dp)) { TransitSourceFooter(app.kite.core.TransitProviderId.OBEHY_API) } }
                             }
@@ -214,7 +219,7 @@ internal fun TransitDetailOverlay(model: AppModel, height: Dp, showMapbox: Boole
                 }
             }
         }
-        if (showMapbox) MapboxAttribution(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 62.dp, end = 12.dp))
+
     }
 }
 
@@ -226,7 +231,7 @@ private fun TransitDetailHeader(
 ) {
     val run = model.transitTripRun
     val info = model.transitLineInfo
-    val isVehicle = detail is AppModel.TransitDetail.Vehicle
+    val showsRun = detail !is AppModel.TransitDetail.Line
     val haptic = LocalHapticFeedback.current
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -235,25 +240,27 @@ private fun TransitDetailHeader(
                 Text(headsign ?: (detail as? AppModel.TransitDetail.Line)?.label.orEmpty(), color = primaryText, fontSize = 17.sp,
                     fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val sub = when {
-                    isVehicle && run != null -> listOfNotNull(run.agency, run.positionLabel()).joinToString(" · ")
-                    isVehicle -> kt("Looking for the service…", "Hledám spoj…")
+                    showsRun && run != null -> listOfNotNull(run.agency, run.positionLabel()).joinToString(" · ")
+                    showsRun -> kt("Looking for the service…", "Hledám spoj…")
                     else -> listOfNotNull(info?.agency, info?.line?.vehicle?.let(::transitModeName), info?.let { patternRange(it, model.transitDetailDirection) })
                         .joinToString(" · ")
                 }
                 if (sub.isNotBlank()) Text(sub, color = secondaryText, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (isVehicle && run != null) {
+            if (detail is AppModel.TransitDetail.Service) {
+                TextButton(onClick = model::closeTransitDetail) { Text(kt("Done", "Hotovo")) }
+            } else if (showsRun && run != null) {
                 DelayChip(run, nowMs)
                 M3TopCircleButton(Icons.Filled.Close, kt("Close", "Zavřít")) { model.closeTransitDetail() }
             } else {
                 M3TopCircleButton(Icons.Filled.Close, kt("Close", "Zpět")) { model.closeTransitDetail() }
             }
         }
-        if (!isVehicle && info != null && info.patterns.size > 1) {
+        if (!showsRun && info != null && info.patterns.size > 1) {
             Spacer(Modifier.height(8.dp))
             val patterns = info.patterns
             if (patterns.size <= 3) {
-                Segmented(patterns.indices.toList(), model.transitDetailDirection, { "→ " + patterns[it].headsign.substringAfter(',') }) {
+                Segmented(patterns.indices.toList(), model.transitDetailDirection, { patterns[it].headsign.substringAfter(',').trim() }) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     model.chooseTransitDetailDirection(it)
                 }
@@ -262,24 +269,24 @@ private fun TransitDetailHeader(
                 Box {
                     Surface(onClick = { open = true }, shape = CircleShape, color = interfaceSurface, border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f))) {
                         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text("→ " + (headsign ?: ""), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1)
-                            Icon(Icons.Filled.KeyboardArrowDown, null, tint = secondaryText, modifier = Modifier.size(16.dp))
+                            Text(headsign.orEmpty(), Modifier.weight(1f, fill = false), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1)
+                            SectionArrow(open)
                         }
                     }
                     DropdownMenu(open, { open = false }) {
                         patterns.forEachIndexed { index, pattern ->
-                            DropdownMenuItem(text = { Text("→ " + pattern.headsign) }, onClick = { open = false; model.chooseTransitDetailDirection(index) },
+                            DropdownMenuItem(text = { Text(pattern.headsign) }, onClick = { open = false; model.chooseTransitDetailDirection(index) },
                                 trailingIcon = { if (index == model.transitDetailDirection) Icon(Icons.Filled.Check, null, tint = interfaceAccentText) })
                         }
                     }
                 }
             }
         }
-        if (isVehicle && !isMini) {
+        if (showsRun && !isMini) {
             Spacer(Modifier.height(8.dp))
             Segmented(listOf(0, 1), tab, { if (it == 0) kt("Stops", "Zastávky") else kt("Info", "Info") }, onTab)
             Spacer(Modifier.height(4.dp))
-        } else if (!isVehicle && !isMini) Spacer(Modifier.height(6.dp))
+        } else if (!showsRun && !isMini) Spacer(Modifier.height(6.dp))
     }
 }
 
@@ -327,6 +334,7 @@ private fun DelayChip(run: TransitTripRun, nowMs: Long) {
 /* ───────────── Timeline ───────────── */
 
 private fun LazyListScope.timeline(
+    model: AppModel,
     stops: List<TransitStopTime>,
     lineColor: Color,
     selectedId: String?,
@@ -335,8 +343,33 @@ private fun LazyListScope.timeline(
     clock: (Long) -> String,
     onFocus: (Place) -> Unit,
 ) {
+    val selectedIndex = stops.indexOfFirst { it.place.id == selectedId }
     itemsIndexed(stops, key = { index, stop -> "${stop.place.id}-$index" }) { index, stop ->
-        TimelineRow(stop, index, stops.lastIndex, lineColor, stop.place.id == selectedId, run, nowMs, clock, onClick = { onFocus(stop.place) })
+        val selected = index == selectedIndex
+        var expanded by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(selected) { if (!selected) expanded = false }
+        Column {
+            TimelineRow(stop, index, stops.lastIndex, lineColor, selected, run, nowMs, clock, onClick = { onFocus(stop.place) })
+            SectionReveal(selected) {
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(onClick = { expanded = !expanded }, shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.weight(1f)) {
+                            Row(Modifier.heightIn(min = 46.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(kt("Departures from here", "Odjezdy odsud"), Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                SectionArrow(expanded)
+                            }
+                        }
+                        FilledTonalIconButton(onClick = { model.tapRouteStop(stop.place) }) {
+                            Icon(Icons.Filled.Info, kt("Stop details", "Detail zastávky"))
+                        }
+                    }
+                    SectionReveal(expanded) {
+                        InlineDepartures(model, interfaceSurface, BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant), nowMs, clock)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -455,9 +488,10 @@ private fun TimelineRow(
 private fun InlineDepartures(model: AppModel, cardColor: Color, cardBorder: BorderStroke, nowMs: Long, clock: (Long) -> String) {
     if (model.selectedTransitStop == null) return
     val board = model.selectedStopBoard
-    Column(Modifier.fillMaxWidth().padding(start = 96.dp, end = 0.dp, bottom = 10.dp).animateContentSize()) {
+    Column(Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 6.dp)) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cardColor).border(cardBorder, RoundedCornerShape(20.dp)).padding(vertical = 6.dp)) {
             when {
+                board == null && model.boardFinished -> Text(kt("Departures unavailable", "Odjezdy nejsou dostupné"), Modifier.padding(14.dp), color = secondaryText)
                 board == null -> Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = interfaceAccent)
                     Text(kt("Departures from here", "Odjezdy odsud"), color = secondaryText, fontSize = 13.sp)
@@ -468,15 +502,7 @@ private fun InlineDepartures(model: AppModel, cardColor: Color, cardBorder: Bord
                     Text(kt("Departures from here", "Odjezdy odsud"), Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp),
                         color = interfaceAccentText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     board.departures.take(4).forEach { row ->
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val countdown = departureCountdown(row.time, nowMs)
-                            Text(countdown.label(kt("Now", "Teď"), { kt("$it min", "$it min") }, clock(row.time)), Modifier.width(58.dp),
-                                color = interfaceAccentText, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            Text(row.headsign, Modifier.weight(1f), color = primaryText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(if (row.realtimeKind == TransitRealtimeKind.ESTIMATED || row.realtimeKind == TransitRealtimeKind.LIVE_GPS) Icons.Filled.SettingsInputAntenna
-                                else Icons.Filled.CalendarToday, null, Modifier.size(13.dp), tint = secondaryText)
-                        }
+                        StopDepartureRow(row, nowMs, clock, guiding = false, onClick = { model.previewDeparture(row) })
                     }
                 }
             }
@@ -503,7 +529,7 @@ private fun LineAboutCard(info: TransitLineInfo, cardColor: Color) {
 private fun VehicleInfoTab(model: AppModel, run: TransitTripRun, navBottom: Dp) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = navBottom + 18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item("position") {
+        if (model.transitDetail is AppModel.TransitDetail.Vehicle) item("position") {
             DetailSection(Icons.Filled.MyLocation, kt("Vehicle position", "Poloha vozidla"), startOpen = true) {
                 InfoLine(Icons.Filled.Schedule, run.positionLabel() ?: kt("No position", "Bez polohy"))
                 run.positionAt?.let { InfoLine(Icons.Filled.Update, kt("Position at %s", "Poloha v %s").format(Fmt.time(java.util.Date(it)))) }
@@ -515,7 +541,7 @@ private fun VehicleInfoTab(model: AppModel, run: TransitTripRun, navBottom: Dp) 
         item("service") {
             val extras = run.extras
             val journey = extras.sub("journey")
-            DetailSection(Icons.Filled.Info, kt("Service", "Spoj")) {
+            DetailSection(Icons.Filled.Info, kt("Service", "Spoj"), startOpen = true) {
                 InfoLine(Icons.Filled.DirectionsTransit, "${transitModeName(run.line.vehicle)} ${run.line.line}")
                 run.tripId?.let { InfoLine(Icons.Filled.Tag, it) }
                 run.serviceDate?.let { InfoLine(Icons.Filled.CalendarMonth, it) }
@@ -580,18 +606,8 @@ private fun todayPrague() = java.time.LocalDate.now(java.time.ZoneId.of("Europe/
 /** A titled card that opens on tap; its content is loaded the first time it opens. */
 @Composable
 private fun DetailSection(icon: ImageVector, title: String, startOpen: Boolean = false, warn: Boolean = false, content: @Composable () -> Unit) {
-    var open by rememberSaveable { mutableStateOf(startOpen) }
-    val haptic = LocalHapticFeedback.current
-    val amoled = LocalDark.current && interfaceSurface == Color.Black
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(if (amoled) Color.Black else interfaceSurface)
-        .border(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f), RoundedCornerShape(24.dp)).animateContentSize()) {
-        Row(Modifier.fillMaxWidth().clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); open = !open }.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(icon, null, Modifier.size(19.dp), tint = if (warn) Vela.warnText(LocalDark.current) else interfaceAccentText)
-            Text(title, Modifier.weight(1f), color = primaryText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = secondaryText)
-        }
-        if (open) Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) { content() }
+    KiteDisclosure(title, icon, initiallyOpen = startOpen) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) { content() }
     }
 }
 

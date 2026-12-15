@@ -410,7 +410,9 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     val outdoorShade = (s.hikingTrails || s.bikeTrails) && detailed && !satellite && model.indoorView == null
     val look = MapboxScenery.Look(mapDark, satellite, detailed && s.terrain3D && model.indoorView == null, s.terrain || outdoorShade,
         detailed && s.buildingShadows, detailed && s.streetLamps, s.mapTraffic && !driving && s.liveTrafficProvider == app.kite.core.TrafficProvider.DEFAULT,
-        effectiveMapPalette, driving, indoor = model.indoorView != null, trees = detailed && s.mapTrees, buildings = s.mapBuildings,
+        effectiveMapPalette, driving, indoor = model.indoorView != null, trees = detailed && s.mapTrees,
+        // Ground geometry can be occluded by an extrusion even in the top style slot.
+        buildings = s.mapBuildings && !(s.transitLines || s.liveTransitVehicles || model.transitFocused),
         locale = s.language.locale, guiding = model.isGuiding || driving, tunnel = tunnelMap,
         satelliteSource = s.satelliteSource)
     LaunchedEffect(look) { scenery.setLook(look) }
@@ -924,8 +926,17 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                     is ScreenStage.TransitNav -> TransitNavigationOverlay(model, current.guidance, showingMapbox)
                     is ScreenStage.DrivingNav -> NavigationOverlay(model, current.nav, showingMapbox)
                     is ScreenStage.CruiseStage -> CruiseOverlay(model, current.cruise, showingMapbox)
-                    ScreenStage.Directions -> if (!(model.outingSheetOpen && AssistantSettings.session != null)) DirectionsOverlay(model, showingMapbox)
-                    is ScreenStage.Departure -> app.kite.ui.DeparturePreview(model, current.trip, showingMapbox)
+                    ScreenStage.Directions -> if (!(model.outingSheetOpen && AssistantSettings.session != null)) {
+                        // Retain the planner's scroll, route and sheet animation while a child owns the map.
+                        val covered = model.transitStopInfo != null || model.transitDetail != null
+                        androidx.compose.ui.layout.Layout(content = { Box { DirectionsOverlay(model, showingMapbox) } }) { children, constraints ->
+                            val page = if (covered) null else children.single().measure(constraints)
+                            layout(page?.width ?: constraints.minWidth, page?.height ?: constraints.minHeight) {
+                                page?.place(0, 0)
+                            }
+                        }
+                    }
+                    is ScreenStage.Departure -> if (model.transitStopInfo == null && model.transitDetail == null) app.kite.ui.DeparturePreview(model, current.trip, showingMapbox)
                     ScreenStage.Browse -> if (!(model.outingSheetOpen && AssistantSettings.session != null)) BrowseOverlay(model, showingMapbox)
                     ScreenStage.Saved -> SavedPage(model)
                     ScreenStage.Planning -> PlanningPage(model)
@@ -1010,25 +1021,37 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         val transitSheetHeight = maxHeight
         val stop = if (stopVisible) model.transitStopInfo else null
         androidx.activity.compose.BackHandler(enabled = stop != null) { model.backFromTransitStop() }
-        AnimatedContent(stop, modifier = Modifier.align(Alignment.BottomCenter), contentKey = { it?.id },
-            transitionSpec = {
-                if (reducedMotion) (EnterTransition.None togetherWith ExitTransition.None)
-                else (fadeIn(tween(190)) + slideInVertically(tween(190, easing = FastOutSlowInEasing)) { it / 5 }) togetherWith
-                    (fadeOut(tween(120)) + slideOutVertically(tween(120)) { it / 8 })
-            },
-            label = "stop card") { place ->
-            place?.let {
-                TransitStopSheet(
-                    model, it, transitSheetHeight,
-                    aboveDock = false,
-                    coverUnderlyingSheet = model.directions != null || model.isGuiding,
-                )
+        if (stop != null || model.transitDetail != null) {
+            val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            val boards = remember { mutableMapOf<String, Transitous.Board>() }
+            val depth = model.transitDepth
+            val key = if (stop != null) "stop:$depth:${stop.id}" else "route:$depth"
+            // Dispose popped pages, keeping only ancestors for Back. The same stop
+            // may occur on both sides of a transfer, hence the depth in its key.
+            DisposableEffect(key) {
+                val wasStop = stop != null
+                onDispose {
+                    if (model.transitDepth < depth || (wasStop && model.transitDepth == depth)) {
+                        pages.removeState(key)
+                        boards.keys.removeAll { it.startsWith("$key|") }
+                    }
+                }
             }
-        }
-
-        // A line or a live vehicle: the route stays on the map above the stop timeline.
-        if (!inPip && model.tab == AppTab.MAP && panorama == null && model.transitDetail != null) {
-            TransitDetailOverlay(model, maxHeight, showingMapbox)
+            pages.SaveableStateProvider(key) {
+                val entrance = remember { androidx.compose.animation.core.Animatable(if (reducedMotion) 1f else 0f) }
+                LaunchedEffect(Unit) { entrance.animateTo(1f, tween(if (reducedMotion) 0 else 155, easing = FastOutSlowInEasing)) }
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer {
+                    alpha = entrance.value
+                    translationY = (1f - entrance.value) * 22.dp.toPx()
+                }) {
+                    if (stop != null) {
+                        TransitStopSheet(model, stop, transitSheetHeight, aboveDock = false,
+                            coverUnderlyingSheet = model.directions != null || model.isGuiding ||
+                                model.transitDetail != null || model.departurePreview != null,
+                            boardCache = boards, pageKey = key)
+                    } else if (stopVisible) TransitDetailOverlay(model, transitSheetHeight, showingMapbox)
+                }
+            }
         }
 
         val nearbyOpen = stopVisible && model.nearbyDeparturesOpen

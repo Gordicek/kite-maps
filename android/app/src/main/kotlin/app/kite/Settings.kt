@@ -1073,7 +1073,7 @@ object AppSettings {
         { p ->
             val raw = p.getString("transitVisibleModes", null)
             when (raw) {
-                null -> TransitModeFilter.entries.toSet()
+                null -> TransitModeFilter.entries.toSet() - setOf(TransitModeFilter.BUS, TransitModeFilter.TROLLEYBUS)
                 "", "NONE" -> emptySet()
                 else -> raw.split(',').mapNotNull { name -> TransitModeFilter.entries.firstOrNull { it.name == name } }.toSet()
             }

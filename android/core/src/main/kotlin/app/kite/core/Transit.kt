@@ -1234,7 +1234,7 @@ object Transitous {
         fun asPlace(grouped: Boolean = false) = Place(
             if (grouped) TransitMapStop.STATION_PREFIX + (parentId ?: id) else TransitMapStop.PLATFORM_PREFIX + id,
             name, at, provider.wire,
-            category = vehicle?.let(TransitMapStop::category) ?: "Transit stop")
+            category = vehicle?.let(TransitMapStop::category) ?: "Transit stop", transitModes = vehicles)
     }
 
     /** A stretch of metro or rail track with its lines' color, for the transit map layer. */

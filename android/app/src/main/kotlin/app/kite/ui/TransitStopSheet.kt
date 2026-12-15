@@ -77,6 +77,8 @@ internal fun TransitStopSheet(
     height: Dp,
     aboveDock: Boolean,
     coverUnderlyingSheet: Boolean = false,
+    boardCache: MutableMap<String, Transitous.Board>? = null,
+    pageKey: String = place.id,
 ) {
     val context = LocalContext.current
     val open: (String) -> Unit = { context.open(it) }
@@ -107,7 +109,8 @@ internal fun TransitStopSheet(
     var picker by remember { mutableStateOf<String?>(null) }
     var answered by remember(place.id, day, minute, arrivals, preference, grouped, retry) { mutableStateOf(false) }
     var stale by remember(place.id, day, minute, arrivals, preference, grouped, retry) { mutableStateOf(false) }
-    var board by remember(place.id, day, minute, arrivals, preference, grouped, retry) { mutableStateOf<Transitous.Board?>(null) }
+    val boardKey = "$pageKey|$day|$minute|$arrivals|$preference|$grouped"
+    var board by remember(boardKey, retry) { mutableStateOf(boardCache?.get(boardKey)) }
     var stationPhotos by remember(place.id) { mutableStateOf<List<WikimediaCommons.Photo>>(emptyList()) }
     var stationExits by remember(place.id) { mutableStateOf<List<StationExits.ExitPoint>>(emptyList()) }
 
@@ -170,6 +173,8 @@ internal fun TransitStopSheet(
                         hasPaged = false
                     }
                     board = fresh
+                    boardCache?.keys?.removeAll { it.startsWith("$pageKey|") }
+                    boardCache?.put(boardKey, fresh)
                 }
                 answered = true
                 if (at != null) break
@@ -257,7 +262,7 @@ internal fun TransitStopSheet(
     var dragFraction by remember(place.id) { mutableFloatStateOf(if (isMini) 0f else 1f) }
     val peekProgress by animateFloatAsState(
         targetValue = if (isMini) 1f else 0f,
-        animationSpec = tween(if (AppSettings.reducedMotion) 0 else MAP_CARD_MOTION_MS, easing = FastOutSlowInEasing),
+        animationSpec = tween(if (AppSettings.reducedMotion) 0 else 190, easing = FastOutSlowInEasing),
         label = "stopPeek",
     )
     val livePeekProgress = if (coverUnderlyingSheet) 0f else (peekProgress * (1f - dragFraction)).coerceIn(0f, 1f)
@@ -275,7 +280,7 @@ internal fun TransitStopSheet(
         height,
         peekHeight = 68.dp + navBottom,
         allowPeek = !coverUnderlyingSheet,
-        halfFraction = if (coverUnderlyingSheet) 0.66f else 0.54f,
+        halfFraction = 0.54f,
         fullFraction = 0.94f,
         opaque = true,
         edgeToEdge = coverUnderlyingSheet,
@@ -283,13 +288,13 @@ internal fun TransitStopSheet(
         dismissOnDragFromExpanded = false,
         stablePeekContent = true,
         onDragFraction = { dragFraction = it },
-        detentAnimationMillis = if (reduced) 0 else MAP_CARD_MOTION_MS,
+        detentAnimationMillis = if (reduced) 0 else 190,
         header = {
             Box(Modifier.fillMaxWidth()) {
                 if (showDetail) {
                     StopDetailHeader(
                         Modifier.graphicsLayer { alpha = (1f - livePeekProgress * 1.45f).coerceIn(0f, 1f) },
-                        place, lineLegs, stopVehicles, favorite, isExpanded, tab,
+                        place, lineLegs, stopVehicles, favorite, isExpanded, tab, coverUnderlyingSheet,
                         onTab = { tab = it }, onFavorite = ::toggleFavorite, onClose = model::closeTransitStop,
                         onExpand = { if (!isExpanded) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); model.transitStopDetent = SheetDetent.FULL } },
                     )
@@ -438,6 +443,7 @@ private fun StopDetailHeader(
     favorite: Boolean,
     expanded: Boolean,
     tab: Int,
+    child: Boolean,
     onTab: (Int) -> Unit,
     onFavorite: () -> Unit,
     onClose: () -> Unit,
@@ -459,7 +465,8 @@ private fun StopDetailHeader(
                 context.share(place.name + "\nhttps://www.openstreetmap.org/?mlat=$lat&mlon=$lng#map=18/$lat/$lng")
             }
             M3TopCircleButton(if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder, kt("Favorite", "Oblíbit"), active = favorite, onClick = onFavorite)
-            M3TopCircleButton(Icons.Filled.Close, kt("Close", "Zavřít"), onClick = onClose)
+            if (child) TextButton(onClick = onClose) { Text(kt("Done", "Hotovo")) }
+            else M3TopCircleButton(Icons.Filled.Close, kt("Close", "Zavřít"), onClick = onClose)
         }
         if (lineLegs.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp),
@@ -772,9 +779,8 @@ private fun LazyListScope.infoTab(
 ) {
     if (photos.isNotEmpty()) item("info-photos") { StopPhotoGallery(photos) }
     if (exits.isNotEmpty()) {
-        item("info-exits-title") { StopSectionTitle(Icons.Filled.MeetingRoom, kt("Entrances, underpasses & lifts", "Vchody, podchody a výtahy")) }
         item("info-exits") {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cardColor)) {
+            KiteDisclosure(kt("Entrances, underpasses & lifts", "Vchody, podchody a výtahy"), Icons.Filled.MeetingRoom, initiallyOpen = true) {
                 exits.forEachIndexed { index, exit ->
                     if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = secondaryText.copy(alpha = 0.10f))
                     StopExitRow(exit, model)
@@ -789,9 +795,8 @@ private fun LazyListScope.infoTab(
     val platforms = board?.departures?.mapNotNull { it.platform }?.distinct()?.takeIf { it.isNotEmpty() }
     val alerts = board?.departures?.flatMap { it.alertIds }?.distinct().orEmpty()
     if (wheelchair != null || features.isNotEmpty() || platforms != null || alternatePlatforms.isNotEmpty()) {
-        item("info-access-title") { StopSectionTitle(Icons.Filled.Accessible, kt("Accessibility & equipment", "Bezbariérovost a vybavení")) }
         item("info-access") {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cardColor), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            KiteDisclosure(kt("Accessibility & equipment", "Bezbariérovost a vybavení"), Icons.Filled.Accessible, initiallyOpen = true) {
                 wheelchair?.let {
                     StopInfoLine(if (it == true) Icons.Filled.CheckCircle else Icons.Filled.Cancel,
                         if (it == true) kt("Step-free boarding", "Bezbariérový nástup") else kt("Step-free boarding unavailable", "Bezbariérový nástup není dostupný"),
@@ -810,9 +815,8 @@ private fun LazyListScope.infoTab(
             }
         }
     }
-    item("info-about-title") { StopSectionTitle(Icons.Filled.Info, kt("About this stop", "O této zastávce")) }
     item("info-about") {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cardColor)) {
+        KiteDisclosure(kt("About this stop", "O této zastávce"), Icons.Filled.Info, initiallyOpen = true) {
             StopInfoLine(Icons.Filled.ShareLocation, "%.5f, %.5f".format(java.util.Locale.US, place.location.lat, place.location.lng))
             StopInfoLine(Icons.Filled.OpenInNew, place.shareUrl, onClick = { open(place.shareUrl) })
             val modes = (board?.departures.orEmpty().map { it.vehicle }.distinct().sortedBy { StopLineGrouping.rank(it) })
@@ -827,9 +831,8 @@ private fun LazyListScope.infoTab(
             }
         }
     }
-    item("info-source-title") { StopSectionTitle(Icons.Filled.Source, kt("Data source", "Původ dat")) }
     item("info-source") {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        KiteDisclosure(kt("Data source", "Původ dat"), Icons.Filled.Source, initiallyOpen = false) {
             board?.let { TransitSourceFooter(it.provider, it.fallbackReason != null, it.departures.map { provider -> provider.provider }) }
             if (photos.isNotEmpty()) Text(kt("Photos from Wikimedia Commons", "Fotografie z Wikimedia Commons"), color = secondaryText, fontSize = 13.sp)
         }
@@ -948,13 +951,14 @@ private const val PHOTO_PREVIEW = 4
 
 @Composable
 private fun StopPhotoGallerySheet(photos: List<WikimediaCommons.Photo>, start: Int, close: () -> Unit) {
+    if (photos.isEmpty()) return
     val context = LocalContext.current
     val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = start.coerceIn(0, photos.lastIndex.coerceAtLeast(0))) { photos.size }
-    ModalBottomSheet(onDismissRequest = close, containerColor = interfaceSheet, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = interfaceSheet, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().height(320.dp)) {
                 androidx.compose.foundation.pager.HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), pageSpacing = 10.dp) { page ->
-                    AsyncImage(photos[page].fullUrl, photos[page].title, Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentScale = ContentScale.Crop)
+                    AsyncImage(photos[page].fullUrl, photos[page].title, Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentScale = ContentScale.Fit)
                 }
             }
             val photo = photos[pager.currentPage.coerceIn(0, photos.lastIndex)]
@@ -1232,11 +1236,12 @@ internal fun WikimediaPhotoStrip(
     expanded?.let { photo ->
         ModalBottomSheet(
             onDismissRequest = { expanded = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = interfaceSheet,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         ) {
             Column(
-                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp).padding(bottom = 22.dp),
+                Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 AsyncImage(

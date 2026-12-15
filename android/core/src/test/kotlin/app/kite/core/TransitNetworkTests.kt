@@ -74,6 +74,12 @@ class TransitNetworkTests {
         assertTrue(json.contains("\"cls\":\"bus\"") && json.contains("\"lvl\":0") && json.contains("\"colorNight\":"))
         val (shields, badges) = TransitNetworkGeoJson.shields(snapshot, dark = false, max = 48)
         assertTrue(shields.contains("\"shield\":\"kite-net-shield-"))
+        val labels = (Json.parse(shields) as Map<*, *>)["features"] as List<*>
+        assertEquals(badges.size, labels.size)
+        for (feature in labels) {
+            val props = (feature as Map<*, *>)["properties"] as Map<*, *>
+            assertTrue(snapshot.hops.any { it.styleClass == props["cls"] }, "shield must obey the same mode filter as its line")
+        }
         assertTrue(badges.isNotEmpty() && badges.all { it.label.isNotBlank() })
         assertTrue(badges.none { it.label == "16" }, "the shared bus corridor has no shield")
     }

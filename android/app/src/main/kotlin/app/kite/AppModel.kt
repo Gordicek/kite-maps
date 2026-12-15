@@ -419,7 +419,7 @@ class AppModel {
         get() {
             val svActive = (settings.streetViewCoverage || streetView != null) && !settings.noGoogle
             val transitActive = (settings.transitLines || settings.liveTransitVehicles) && !isGuiding
-            return (svActive && settings.streetViewHideIcons) || (transitActive && settings.transitHideIcons)
+            return transitDetail != null || mapTransitTrip != null || (svActive && settings.streetViewHideIcons) || (transitActive && settings.transitHideIcons)
         }
 
     fun toggleActiveLayerHideIcons() {
@@ -594,11 +594,11 @@ class AppModel {
     var departurePreview by mutableStateOf<TransitTrip?>(null)
         private set
     val mapTransitTrip: TransitTrip?
-        get() = transitGuidance?.trip ?: if (nav == null) directions?.pickedTrip ?: departurePreview else null
+        get() = if (transitDetail != null) null else transitGuidance?.trip ?: if (nav == null) directions?.pickedTrip ?: departurePreview else null
     var transitVehicleInfo by mutableStateOf<TransitVehicleInfo?>(null)
         private set
     var liveTransitVehicles by mutableStateOf<List<ObehyVehicle>>(emptyList())
-    val transitFocused: Boolean get() = activeObehyLineShape.isNotEmpty() || mapTransitTrip != null
+    val transitFocused: Boolean get() = transitDetail != null || activeObehyLineShape.isNotEmpty() || mapTransitTrip != null
     var transitTapChoice by mutableStateOf<Pair<Place, ObehyVehicle>?>(null)
     var selectedLiveVehicle by mutableStateOf<ObehyVehicle?>(null)
     var activeObehyLineShape by mutableStateOf<List<List<LatLng>>>(emptyList())
@@ -638,7 +638,6 @@ class AppModel {
             if (stopPoints.size >= 2) listOf(stopPoints) else emptyList()
         }
         if (effectivePaths.isEmpty()) return
-        closeTransitStop()
         tab = AppTab.MAP
         activeObehyLineShape = effectivePaths
         activeObehyStops = stops
@@ -656,6 +655,7 @@ class AppModel {
 
     fun selectLiveTransitVehicle(id: String?): Boolean {
         val vehicle = liveTransitVehicles.firstOrNull { it.id == id } ?: focusedVehicle?.takeIf { it.id == id } ?: return false
+        if (transitDetail == TransitDetail.Vehicle(vehicle.id)) return true
         boundaryJob?.cancel()
         highlightedArea = null
         rememberBeforeTransitDetail()
@@ -670,63 +670,69 @@ class AppModel {
 
     /** A stop of the route on the map: part of the open line or vehicle page, or a stop card. */
     fun tapRouteStop(stop: Place) {
-        if (transitDetail != null) selectTransitDetailStop(stop) else showTransitStop(stop, keepObehyLine = true)
+        showTransitStop(stop, keepObehyLine = true)
     }
 
     private fun loadLiveVehicleRouteOnMap(vehicle: ObehyVehicle) {
         obehyVehicleRouteJob?.cancel()
         val fallbackColor = String.format("#%06X", TransitLeg(false, vehicle.mode).mapColor and 0xFFFFFF)
         obehyVehicleRouteJob = scope.launch {
-            if (vehicle.source?.startsWith("transitous-") == true) {
-                val id = vehicle.tripId ?: return@launch
-                val leg = optionalData("Transitous vehicle route") {
-                    withContext(Dispatchers.IO) { TransitousClient.fetchTripLeg(id) }
-                } ?: return@launch
-                ensureActive()
-                val stops = leg.calls.mapNotNull { call ->
-                    TransitMapStop.forCall(call.stopId, call.name, call.at, leg.mode)
+            try {
+                val motis = listOf(TransitProviderId.TRANSITOUS, TransitProviderId.OBEHY_MOTIS)
+                    .firstOrNull { vehicle.source == it.wire + "-rt" || vehicle.source == it.wire + "-tt" }
+                if (motis != null) {
+                    val client = TransitRouter.motisFor(motis)
+                    val id = vehicle.tripId ?: return@launch
+                    val leg = optionalData("Transitous vehicle route") {
+                        withContext(Dispatchers.IO) { client.fetchTripLeg(id) }
+                    } ?: return@launch
+                    ensureActive()
+                    val stops = leg.calls.mapNotNull { call ->
+                        TransitMapStop.forCall(call.stopId, call.name, call.at, leg.mode, motis)
+                    }
+                    showObehyRouteOnMap(listOf(leg.path).filter { it.size >= 2 }, stops, fallbackColor, frameRoute = false, vehicle = vehicle)
+                    transitTripRun = TransitDetailParser.trip(leg, null, vehicle.id, vehicle.source)
+                    val live = optionalData("Transit vehicle live") { withContext(Dispatchers.IO) { client.live(leg) } }
+                    if (transitDetail != TransitDetail.Vehicle(vehicle.id)) return@launch
+                    transitTripRun = app.kite.TransitDetailParser.trip(leg, live, vehicle.id, vehicle.source)
+                    return@launch
                 }
-                showObehyRouteOnMap(listOf(leg.path).filter { it.size >= 2 }, stops, fallbackColor, frameRoute = false, vehicle = vehicle)
-                val live = optionalData("Transit vehicle live") { withContext(Dispatchers.IO) { TransitousClient.live(leg) } }
-                if (transitDetail != TransitDetail.Vehicle(vehicle.id)) return@launch
-                transitTripRun = app.kite.TransitDetailParser.trip(leg, live, vehicle.id, vehicle.source)
-                frameTransitDetailCourse(vehicle.position)
-                return@launch
-            }
-            val today = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Prague")).toString()
-            var tripId = vehicle.tripId
-            var serviceDate = vehicle.serviceDate ?: today
-            if (tripId == null) {
-                val detail = withContext(Dispatchers.IO) {
-                    runCatching { ObehyApi.Passenger.vehicle(vehicle.id) }.getOrNull()
+                val today = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Prague")).toString()
+                var tripId = vehicle.tripId
+                var serviceDate = vehicle.serviceDate ?: today
+                if (tripId == null) {
+                    val detail = withContext(Dispatchers.IO) {
+                        runCatching { ObehyApi.Passenger.vehicle(vehicle.id) }.getOrNull()
+                    } ?: return@launch
+                    val row = detail["vehicle"].asMap().orEmpty()
+                    tripId = (row["trip_id"] as? String)?.takeIf(String::isNotBlank) ?: return@launch
+                    serviceDate = (row["service_date"] as? String)?.takeIf(String::isNotBlank) ?: serviceDate
+                }
+                val tripData = withContext(Dispatchers.IO) {
+                    runCatching { ObehyApi.Passenger.trip(tripId, serviceDate, "shape,run") }.getOrNull()
                 } ?: return@launch
-                val row = detail["vehicle"].asMap().orEmpty()
-                tripId = (row["trip_id"] as? String)?.takeIf(String::isNotBlank) ?: return@launch
-                serviceDate = (row["service_date"] as? String)?.takeIf(String::isNotBlank) ?: serviceDate
+                val paths = ObehyApi.shape(tripData["shape"])
+                val stops = obehyStopsFromRecords(tripData["calls"].asMaps().orEmpty())
+                val line = tripData["line"].asMap().orEmpty()
+                val lineColor = Transitous.hex(line["color"])?.let { String.format("#%06X", it and 0xFFFFFF) }
+                    ?: (line["mode"] as? String)?.takeIf(String::isNotBlank)?.let {
+                        String.format("#%06X", TransitLeg(false, it).mapColor and 0xFFFFFF)
+                    } ?: fallbackColor
+                val effectivePaths = paths.ifEmpty {
+                    val pts = stops.map { it.location }.filter { it.isWebMercatorCoordinate() }
+                    if (pts.size >= 2) listOf(pts) else emptyList()
+                }
+                if (effectivePaths.isNotEmpty()) {
+                    activeObehyLineShape = effectivePaths
+                    activeObehyStops = stops
+                    activeObehyColor = lineColor
+                    lineVehicle = vehicle
+                }
+                if (transitDetail != TransitDetail.Vehicle(vehicle.id)) return@launch
+                transitTripRun = app.kite.TransitDetailParser.trip(tripData, vehicle, System.currentTimeMillis())
+            } finally {
+                if (isActive && transitDetail == TransitDetail.Vehicle(vehicle.id)) transitLoadFailed = transitTripRun == null
             }
-            val tripData = withContext(Dispatchers.IO) {
-                runCatching { ObehyApi.Passenger.trip(tripId, serviceDate, "shape,run") }.getOrNull()
-            } ?: return@launch
-            val paths = ObehyApi.shape(tripData["shape"])
-            val stops = obehyStopsFromRecords(tripData["calls"].asMaps().orEmpty())
-            val line = tripData["line"].asMap().orEmpty()
-            val lineColor = Transitous.hex(line["color"])?.let { String.format("#%06X", it and 0xFFFFFF) }
-                ?: (line["mode"] as? String)?.takeIf(String::isNotBlank)?.let {
-                    String.format("#%06X", TransitLeg(false, it).mapColor and 0xFFFFFF)
-                } ?: fallbackColor
-            val effectivePaths = paths.ifEmpty {
-                val pts = stops.map { it.location }.filter { it.isWebMercatorCoordinate() }
-                if (pts.size >= 2) listOf(pts) else emptyList()
-            }
-            if (effectivePaths.isNotEmpty()) {
-                activeObehyLineShape = effectivePaths
-                activeObehyStops = stops
-                activeObehyColor = lineColor
-                lineVehicle = vehicle
-            }
-            if (transitDetail != TransitDetail.Vehicle(vehicle.id)) return@launch
-            transitTripRun = app.kite.TransitDetailParser.trip(tripData, vehicle, System.currentTimeMillis())
-            frameTransitDetailCourse(vehicle.position)
         }
     }
 
@@ -746,11 +752,36 @@ class AppModel {
     internal sealed interface TransitDetail {
         data class Line(val routeId: String, val label: String) : TransitDetail
         data class Vehicle(val vehicleId: String) : TransitDetail
+        data class Service(val departure: Transitous.Departure) : TransitDetail
     }
 
-    private class TransitDetailSnapshot(val target: LatLng?, val zoom: Double, val tilt: Double, val bearing: Double,
-                                        val stop: Place?, val stopDetent: SheetDetent, val hadStopCard: Boolean)
-    private var beforeTransitDetail: TransitDetailSnapshot? = null
+    // One entry per drill-down. CameraPosition includes the native pixel insets,
+    // which must be restored verbatim for a tilted or off-centre view.
+    private class TransitDetailSnapshot(
+        val camera: CameraPosition?, val stop: Place?, val stopDetent: SheetDetent,
+        val entry: SheetDetent, val underlying: SheetDetent?, val stopCamera: CameraPosition?,
+        val detail: TransitDetail?, val height: SheetDetent, val direction: Int,
+        val line: TransitLineInfo?, val timetable: ObehyRecord?, val run: TransitTripRun?,
+        val shape: List<List<LatLng>>, val stops: List<Place>, val color: String?,
+        val vehicle: ObehyVehicle?, val selected: Place?, val board: Transitous.Board?,
+        val nearby: Boolean, val following: Boolean, val failed: Boolean,
+    )
+    private val transitParents = ArrayDeque<TransitDetailSnapshot>()
+    var transitDepth by mutableIntStateOf(0)
+        private set
+    var transitLoadFailed by mutableStateOf(false)
+        private set
+    private var stopReturnCamera: CameraPosition? = null
+    private var boardJob: Job? = null
+    var boardFinished by mutableStateOf(false)
+        private set
+
+    private fun restoreTransitCamera(camera: CameraPosition?) {
+        val m = map ?: return
+        if (camera != null && !isGuiding) MapCam.animate(m, camera, keepPadding = true,
+            ms = if (settings.reducedMotion) 0 else 255, native = nativeCamera)
+    }
+
     private var transitDetailJob: Job? = null
     internal var transitDetail by mutableStateOf<TransitDetail?>(null)
         private set
@@ -772,12 +803,20 @@ class AppModel {
         private set
 
     private fun rememberBeforeTransitDetail() {
-        if (transitDetail != null || beforeTransitDetail != null) return
-        val camera = visibleCamera?.invoke() ?: map?.cameraPosition
-        beforeTransitDetail = TransitDetailSnapshot(
-            camera?.target?.kite(), camera?.zoom ?: 0.0, camera?.tilt ?: 0.0, camera?.bearing ?: 0.0,
-            transitStopInfo, transitStopDetent, transitStopInfo != null,
-        )
+        transitParents.addLast(TransitDetailSnapshot(
+            visibleCamera?.invoke() ?: map?.cameraPosition, transitStopInfo, transitStopDetent,
+            transitStopEntryDetent, detentUnderTransitStop, stopReturnCamera,
+            transitDetail, transitDetailDetent, transitDetailDirection, transitLineInfo,
+            transitLineTimetable, transitTripRun, activeObehyLineShape, activeObehyStops,
+            activeObehyColor, selectedLiveVehicle, selectedTransitStop, selectedStopBoard,
+            nearbyDeparturesOpen, browseFollowing, transitLoadFailed,
+        ))
+        transitDepth = transitParents.size
+        nearbyDeparturesOpen = false
+        stopReturnCamera = null
+        browseFollowing = false
+        boardJob?.cancel()
+        transitLoadFailed = false
     }
 
     private fun openTransitDetail(detail: TransitDetail) {
@@ -788,7 +827,8 @@ class AppModel {
         transitLineInfo = null
         transitLineTimetable = null
         transitTripRun = null
-        transitDetailDetent = SheetDetent.HALF
+        transitDetailDetent = if (transitParents.lastOrNull()?.let { it.stop != null && it.stopDetent == SheetDetent.FULL } == true)
+            SheetDetent.FULL else SheetDetent.HALF
         tab = AppTab.MAP
         if (selected != null) closePlace(restoreViewport = false)
         transitDetail = detail
@@ -840,16 +880,6 @@ class AppModel {
         if (framed) browseFollowing = false
     }
 
-    /** Puts the vehicle and the stops it is about to reach in the part of the map the page leaves free. */
-    private fun frameTransitDetailCourse(position: LatLng?) {
-        val run = transitTripRun ?: return
-        val current = run.currentIndex
-        val points = listOfNotNull(position) + run.stops.drop(current).take(4).map { it.place.location }.filter { it.isWebMercatorCoordinate() }
-        if (points.isEmpty()) return
-        mapNavigator?.following?.let { if (it) return }
-        frame(points, bottomFraction = 0.52f, top = 76, flat = true, duration = if (AppSettings.reducedMotion) 0 else 420, singlePointZoom = 16.0)
-    }
-
     /** A stop picked on the map or in the timeline: highlighted in both, its departures shown under it. */
     fun selectTransitDetailStop(stop: Place?, fromMap: Boolean = false) {
         if (selectedTransitStop?.id == stop?.id) return
@@ -863,10 +893,13 @@ class AppModel {
         }
         // The departures of this line at this stop, live where the feed has them.
         val line = (transitTripRun?.line ?: transitLineInfo?.line)?.line
-        transitDetailJob?.cancel()
-        transitDetailJob = scope.launch {
+        boardFinished = false
+        boardJob?.cancel()
+        boardJob = scope.launch {
             val board = optionalData("Transit stop board") { TransitRouter.board(stop, settings.czechTransitSource, null, false, false) }
+            ensureActive()
             if (selectedTransitStop?.id != stop.id) return@launch
+            boardFinished = true
             selectedStopBoard = board?.let { b ->
                 if (line.isNullOrBlank()) b else b.copy(departures = b.departures.filter { d -> app.kite.core.Place.fold(d.line) == app.kite.core.Place.fold(line) })
             }
@@ -889,35 +922,56 @@ class AppModel {
     /** Back from the page: to the map, the stop card and the selection exactly as they were before. */
     fun closeTransitDetail() {
         transitDetailJob?.cancel()
-        val back = beforeTransitDetail
-        beforeTransitDetail = null
-        transitDetail = null
-        transitLineInfo = null
-        transitLineTimetable = null
-        transitTripRun = null
-        selectedTransitStop = null
-        selectedStopBoard = null
+        boardJob?.cancel()
         clearActiveObehyLine()
-        selectedLiveVehicle = null
-        if (back?.hadStopCard == true && back.stop != null) {
-            transitStopDetent = back.stopDetent
-            transitStopInfo = back.stop
-        }
-        val target = back?.target ?: return
-        val m = map ?: return
-        MapCam.animate(m, CameraPosition.Builder().target(target.ml()).zoom(back.zoom).tilt(back.tilt).bearing(back.bearing).build(),
-            padding = intArrayOf(0, 80, 0, if (back.hadStopCard) (mapHeightDp * 0.24f).toInt() else 0),
-            ms = if (AppSettings.reducedMotion) 0 else 340, native = nativeCamera)
+        val back = transitParents.removeLastOrNull() ?: return
+        transitDepth = transitParents.size
+        transitDetail = back.detail
+        transitLineInfo = back.line
+        transitLineTimetable = back.timetable
+        transitTripRun = back.run
+        transitDetailDetent = back.height
+        transitDetailDirection = back.direction
+        selectedTransitStop = back.selected
+        selectedStopBoard = back.board
+        boardFinished = true
+        activeObehyLineShape = back.shape
+        activeObehyStops = back.stops
+        activeObehyColor = back.color
+        selectedLiveVehicle = back.vehicle
+        transitStopInfo = back.stop
+        transitStopDetent = back.stopDetent
+        transitStopEntryDetent = back.entry
+        detentUnderTransitStop = back.underlying
+        stopReturnCamera = back.stopCamera
+        nearbyDeparturesOpen = back.nearby
+        browseFollowing = back.following
+        transitLoadFailed = back.failed
+        restoreTransitCamera(back.camera)
+        mapTick++
     }
 
     fun backFromTransitDetail(): Boolean {
         if (transitDetail == null) return false
-        transitDetailDetent = when (transitDetailDetent) {
-            SheetDetent.FULL -> SheetDetent.HALF
-            SheetDetent.HALF -> SheetDetent.PEEK
-            SheetDetent.PEEK -> { closeTransitDetail(); return true }
-        }
+        closeTransitDetail()
         return true
+    }
+
+    private fun discardTransitHistory() {
+        if (transitDetail == null) return
+        stopReturnCamera = null
+        transitDetailJob?.cancel()
+        boardJob?.cancel()
+        transitParents.clear()
+        transitDepth = 0
+        transitDetail = null
+        transitLineInfo = null
+        transitTripRun = null
+        transitLineTimetable = null
+        selectedLiveVehicle = null
+        selectedTransitStop = null
+        selectedStopBoard = null
+        clearActiveObehyLine()
     }
 
     /** The vehicles drawn while a line or a vehicle is open: the one followed, or the line's own. */
@@ -959,17 +1013,14 @@ class AppModel {
         entranceReturn = null
         boundaryJob?.cancel()
         highlightedArea = null
-        if (!keepObehyLine) clearActiveObehyLine()
+        if (transitStopInfo == null && (mapTransitTrip != null || transitDetail != null || keepObehyLine))
+            stopReturnCamera = visibleCamera?.invoke() ?: map?.cameraPosition
+        if (!keepObehyLine && transitDetail == null) clearActiveObehyLine()
         closeTransitVehicle()
         if (selected != null) closePlace(restoreViewport = false)
         nearbyDeparturesOpen = false
-        val hasUnderlyingSheet = directions != null || isGuiding
-        // One card on top: the route card underneath goes down to its strip instead of peeking out
-        // above the stop card, and comes back to its own height when the stop closes.
-        if (hasUnderlyingSheet && detentUnderTransitStop == null && directions != null) {
-            detentUnderTransitStop = detent
-            detent = SheetDetent.PEEK
-        }
+        val hasUnderlyingSheet = directions != null || isGuiding || transitDetail != null || departurePreview != null
+        if (directions != null && detentUnderTransitStop == null) detentUnderTransitStop = detent
         val entry = if (hasUnderlyingSheet) SheetDetent.HALF else SheetDetent.PEEK
         if (transitStopInfo == null) transitStopEntryDetent = entry
         transitStopDetent = entry
@@ -980,6 +1031,8 @@ class AppModel {
         clearStationEntrance()
         entranceReturn = null
         transitStopInfo = null
+        restoreTransitCamera(stopReturnCamera)
+        stopReturnCamera = null
         detentUnderTransitStop?.let { saved -> if (directions != null) detent = saved }
         detentUnderTransitStop = null
     }
@@ -998,7 +1051,7 @@ class AppModel {
             } }
             return true
         }
-        if (detentUnderTransitStop != null || transitStopDetent == transitStopEntryDetent || transitStopDetent == SheetDetent.PEEK) {
+        if (transitDetail != null || departurePreview != null || detentUnderTransitStop != null || transitStopDetent == transitStopEntryDetent || transitStopDetent == SheetDetent.PEEK) {
             closeTransitStop()
         } else {
             transitStopDetent = transitStopEntryDetent
@@ -1028,12 +1081,44 @@ class AppModel {
     private var departurePlace: Place? = null
     private var departureReturnsToMapStop = false
 
+    private fun openService(departure: Transitous.Departure) {
+        rememberBeforeTransitDetail()
+        closeTransitStop()
+        closeTransitVehicle()
+        clearActiveObehyLine()
+        selectedLiveVehicle = null
+        val detail = TransitDetail.Service(departure)
+        openTransitDetail(detail)
+        transitDetailJob = scope.launch {
+            val id = departure.obehyTripId
+            val date = departure.serviceDate
+            val run = optionalData("Service timeline") {
+                withContext(Dispatchers.IO) {
+                    if (id != null && date != null) {
+                        val record = ObehyApi.Passenger.trip(id, date, "shape,run")
+                        TransitDetailParser.trip(record, null, System.currentTimeMillis())
+                    } else {
+                        val client = TransitRouter.motisFor(departure.provider)
+                        departure.tripId?.let { client.fetchTripLeg(it) }?.let {
+                            TransitDetailParser.trip(it, null, null, null)
+                        }
+                    }
+                }
+            }
+            ensureActive()
+            if (transitDetail !== detail) return@launch
+            transitTripRun = run
+            transitLoadFailed = run == null
+            if (run != null) showObehyRouteOnMap(run.paths.filter { it.size > 1 },
+                run.stops.map { it.place }, String.format("#%06X", run.line.mapColor and 0xFFFFFF),
+                frameRoute = transitStopInfo == null, frameBottom = 0.54f, frameTop = 76)
+        }
+    }
+
     fun previewDeparture(departure: Transitous.Departure, returnTo: Place? = null) {
         if (isGuiding) return
-        val nativeTrip = departure.obehyTripId
-        val nativeDate = departure.serviceDate
-        if (nativeTrip != null && nativeDate != null) {
-            obehyScreen = app.kite.ui.ObehyScreen.Trip(nativeTrip, nativeDate, departure.headsign)
+        if (transitStopInfo != null || transitDetail != null || departure.obehyTripId != null || nearbyDeparturesOpen) {
+            openService(departure)
             return
         }
         val returnToMapStop = returnTo != null && transitStopInfo?.id == returnTo.id
@@ -1287,13 +1372,17 @@ class AppModel {
     private var searchGeneration = 0
 
     fun search(text: String? = null, title: String? = null, fromMap: Boolean = false, osmArea: Pair<LatLng, Double?>? = null) {
-        val q = (text ?: query).trim()
-        if (q.isEmpty()) return
+        val raw = (text ?: query).trim()
+        if (raw.isEmpty()) return
+        val smart = if (title == null && osmArea == null && !MapLinks.looksLikeLink(raw))
+            SmartMapQuery.parse(raw) else SmartMapQuery(raw)
+        val q = smart.term
         val gen = ++searchGeneration
+        discardTransitHistory()
         closeTransitStop()
         if (title == null && MapLinks.looksLikeLink(q)) { openLink(q); return }
-        query = title ?: q
-        settings.addRecent(title ?: q)
+        query = title ?: raw
+        settings.addRecent(title ?: raw)
         searchTask?.cancel()
         priceEnrichJob?.cancel()
         enrichingPrices = false
@@ -1303,13 +1392,20 @@ class AppModel {
         searching = true
         notice = null
         if (!fromMap) {
-            openNowOnly = false
-            rating4Only = false
+            openNowOnly = smart.open
+            rating4Only = smart.rated
             priceFilter = null
-            sort = SortMode.RELEVANCE
+            sort = when {
+                smart.nearest -> SortMode.DISTANCE
+                smart.cheap -> SortMode.PRICE_LOW
+                smart.rated -> SortMode.RATING
+                else -> SortMode.RELEVANCE
+            }
         }
-        val vp = osmArea ?: searchViewport(fromMap)
-        submittedSearch = q to title
+        val view = osmArea ?: searchViewport(fromMap)
+        val vp = if (!fromMap && smart.nearest && smart.town == null)
+            (userLatLng ?: view.first) to view.second else view
+        submittedSearch = raw to title
         searchCenter = vp.first
         searchZoom = visibleCamera?.invoke()?.zoom ?: map?.cameraPosition?.zoom
         canSearchHere = false
@@ -1323,7 +1419,7 @@ class AppModel {
         val useBoth = searchSource == SearchSource.BOTH
         val user = userLatLng
         val personalMatches = if (!fromMap && title == null) settings.personalSearchMatches(q, user, limit = 5) else emptyList()
-        val sameQuery = !fromMap && suggestedQuery == Place.fold(q)
+        val sameQuery = !fromMap && smart.town == null && suggestedQuery == Place.fold(q)
         val pendingSuggestions = suggestTask.takeIf { sameQuery }
         val visibleSuggestions = providerSuggestions.takeIf { sameQuery }.orEmpty()
         val openPreview = if (osmOnly && facility == null) PlaceSearch.forMap(q, vp.first, vp.second, emptyList(), visibleSuggestions) else emptyList()
@@ -1333,8 +1429,20 @@ class AppModel {
             detent = SheetDetent.HALF
         }
         searchTask = scope.launch {
+            val town = smart.town?.takeUnless { fromMap }
+            val city = if (town != null && Connectivity.online) optionalData("Town") {
+                withTimeoutOrNull(2500) {
+                    Photon.search(town, vp.first, 6).firstOrNull {
+                        Place.fold(it.name) == Place.fold(town) && CityBoundaryLookup.isGeographicCandidate(it)
+                    }
+                }
+            } else null
+            ensureActive()
+            val vp = if (city != null) city.location to 15_000.0 else vp
+            val q = if (town != null && city == null) "$q $town" else q
+            searchCenter = vp.first
             suspend fun localSearch() = withContext(Dispatchers.IO) {
-                val center = if (facility != null || fromMap) vp.first else user ?: vp.first
+                val center = if (city != null || facility != null || fromMap) vp.first else user ?: vp.first
                 val hits = OfflineStore.searchLocal(KiteApp.app, q, center)
                 if (facility == null) hits else hits.filter {
                     it.category?.let(OutdoorData::kind) == facility &&
@@ -1389,8 +1497,9 @@ class AppModel {
                 }
             }
             // A personal alias is a fallback, never a replacement for a provider result.
-            val personalOnly = facility == null && places.isEmpty() && personalMatches.isNotEmpty()
+            val personalOnly = town == null && facility == null && places.isEmpty() && personalMatches.isNotEmpty()
             if (personalOnly) places = personalMatches
+            else places = SmartMapQuery.branchesFirst(q, vp.first, places)
             val isFuel = OutdoorData.kind(q) == "fuel"
             if (isFuel) places = FuelPrices.rankedStations(places, user ?: vp.first)
             ensureActive()
@@ -1442,7 +1551,11 @@ class AppModel {
             } else {
                 if (selected == null) detent = SheetDetent.HALF
                 if (selected == null && places.isNotEmpty() && !fromMap) {
-                    frameSearchResults(places)
+                    val filtered = visibleResults
+                    if (filtered.isEmpty() && (smart.open || smart.rated)) {
+                        notice = kt("No confirmed matches. Try removing a filter.", "Žádné potvrzené výsledky. Zkus odebrat filtr.")
+                    }
+                    frameSearchResults(filtered.ifEmpty { places })
                 }
             }
         }
@@ -1467,8 +1580,8 @@ class AppModel {
         val osmOnly = searchSource == SearchSource.OSM
         val useBoth = searchSource == SearchSource.BOTH
         fun mergeWithLocal(onlinePlaces: List<Place>, onlineQueries: List<String>): SuggestParser.Result {
-            providerSuggestions = onlinePlaces
-            val mergedPlaces = PlaceSearch.suggestionsWithHistory(onlinePlaces, localPlaces)
+            providerSuggestions = SmartMapQuery.branchesFirst(q, vp.first, onlinePlaces)
+            val mergedPlaces = PlaceSearch.suggestionsWithHistory(providerSuggestions, localPlaces)
             val mergedQueries = (onlineQueries + localQueries).distinctBy(Place::fold)
             return SuggestParser.Result(mergedPlaces, mergedQueries)
         }
@@ -1706,7 +1819,6 @@ class AppModel {
     }
 
     fun onUserMapGesture() {
-        closeTransitStop()
         stopRouteReplay(restore = false)
         if (tab == AppTab.MAP && !isGuiding && directions?.let { !it.transit && !it.startRequested && it.route != null } == true &&
             profileRoute == null && stopSearch == null && !placingStop && placingEndpoint == null && !addingStop) {
@@ -1717,10 +1829,10 @@ class AppModel {
             detent = browseDetentAfterMapGesture(detent, selected != null, results.isNotEmpty())
         }
         // Moving the map is looking around: an open stop card steps down to its strip above the map.
-        if (transitStopInfo != null && detentUnderTransitStop == null && transitStopDetent != SheetDetent.PEEK) {
+        if (transitStopInfo != null && transitDetail == null && detentUnderTransitStop == null && transitStopDetent != SheetDetent.PEEK) {
             transitStopDetent = SheetDetent.PEEK
         }
-        if (transitDetail != null && transitDetailDetent != SheetDetent.PEEK) transitDetailDetent = SheetDetent.PEEK
+        if (transitStopInfo == null && transitDetail != null && transitDetailDetent != SheetDetent.PEEK) transitDetailDetent = SheetDetent.PEEK
     }
 
     private var placeResolveJob: Job? = null
@@ -2193,6 +2305,7 @@ class AppModel {
         avoidTollsOverride: Boolean? = null,
         avoidHighwaysOverride: Boolean? = null,
     ) {
+        discardTransitHistory()
         closeTransitStop()
         closeDeparturePreview(restorePlace = false)
         if (isGuiding) return
