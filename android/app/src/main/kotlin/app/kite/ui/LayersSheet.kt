@@ -338,25 +338,6 @@ fun LayersSheet(
                                         }
                                     }
                                 }
-                                item("lighting") {
-                                    if (expressive) {
-                                        M3AccordionGroup(
-                                            key = "layers:lighting",
-                                            title = kt("Map lighting", "Režim mapy"),
-                                            icon = Icons.Filled.WbTwilight,
-                                            colorHex = 0xD97706,
-                                            defaultExpanded = true,
-                                        ) {
-                                            Box(Modifier.padding(12.dp)) {
-                                                AppearanceOptions(s.mapStyleMode, MapStyleMode.entries, kt("App", "Aplikace")) { s.mapStyleMode = it }
-                                            }
-                                        }
-                                    } else {
-                                        LayerSection(kt("Map lighting", "Režim mapy")) {
-                                            AppearanceOptions(s.mapStyleMode, MapStyleMode.entries, kt("App", "Aplikace")) { s.mapStyleMode = it }
-                                        }
-                                    }
-                                }
                                 item("gloss-layers-list") {
                                     val camsAvailable = !s.speedCamerasOnlyWhileNavigating
                                     val wazeAvailable = !s.noGoogle
@@ -631,6 +612,26 @@ fun LayersSheet(
                                         }
                                     }
                                 }
+                                item("lighting") {
+                                    if (expressive) {
+                                        M3AccordionGroup(
+                                            key = "layers:lighting",
+                                            title = kt("Map lighting", "Režim mapy"),
+                                            icon = Icons.Filled.WbTwilight,
+                                            colorHex = 0xD97706,
+                                            defaultExpanded = true,
+                                        ) {
+                                            Box(Modifier.padding(12.dp)) {
+                                                AppearanceOptions(s.mapStyleMode, MapStyleMode.entries, kt("App", "Aplikace")) { s.mapStyleMode = it }
+                                            }
+                                        }
+                                    } else {
+                                        LayerSection(kt("Map lighting", "Režim mapy")) {
+                                            AppearanceOptions(s.mapStyleMode, MapStyleMode.entries, kt("App", "Aplikace")) { s.mapStyleMode = it }
+                                        }
+                                    }
+                                }
+
                             }
                             1 -> {
                                 item("3d-details") {

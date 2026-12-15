@@ -54,7 +54,20 @@ object LiveTraffic {
         // jams in it: the feed's estimate only replaces the time of a router that has none
         // (OSRM, Valhalla, offline), it is never added on top of the router's.
         val seconds = base.trafficSeconds ?: max(base.durationSeconds, base.typicalSeconds + delay)
-        return base.copy(trafficSpans = spans, trafficSeconds = seconds)
+        return base.copy(trafficSpans = mergeSpans(base.trafficSpans + spans), trafficSeconds = seconds)
+    }
+
+    // A second router may pick entirely different roads. Only transfer measured
+    // congestion on sections that run along our route in the same direction.
+    fun roadMeasurements(other: Route): List<LiveTrafficSegment> {
+        if (other.polyline.size < 2) return emptyList()
+        val cum = Geo.cumulative(other.polyline)
+        return other.trafficSpans.mapIndexedNotNull { i, span ->
+            if (span.level !in 1..3 || span.lengthMeters <= 1.0) return@mapIndexedNotNull null
+            val line = Geo.slice(other.polyline, span.startMeters, span.startMeters + span.lengthMeters, cum)
+            if (line.size < 2) return@mapIndexedNotNull null
+            LiveTrafficSegment("road-$i", line, span.level, source = TrafficProvider.DEFAULT)
+        }
     }
 
     private fun project(segments: List<LiveTrafficSegment>, routeLine: List<LatLng>,

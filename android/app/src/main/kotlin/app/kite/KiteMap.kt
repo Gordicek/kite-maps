@@ -266,6 +266,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     fun rendererShown(standard: Boolean) {
         standardVisible = standard
+        if (!standard && styleReady) applySelectedPoiExclusion(map?.style)
         classicMoving = false
         model.glide.mapTouched = false
         model.glide.markCameraVerified(false)
@@ -730,7 +731,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         classicBadges.clear()
         lastMineRef = null
         lastRouteBadges = null
-        lastResultsKey = ""; lastResultPinsKey = null; lastRouteKey = ""; lastRouteGeomKey = ""; lastArrowKey = ""; lastMineKey = ""; lastCameraKey = ""
+        lastResultsKey = ""; lastResultPinsKey = null; lastRouteKey = ""; lastRouteGeomKey = ""; lastArrowKey = ""; lastCameraKey = ""
         lastWazeKey = null; lastLiveKey = ""; lastSignalsKey = ""; lastHeadKey = ""; lastNextRoadKey = ""; lastPuckKey = ""
         shownStopPins = null
         shownResultSelections.clear()
@@ -804,7 +805,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private var shownCityBoundaryId: String? = null
     private var renderedCityBoundary = false
     private var lastRouteKey = ""
-    private var lastMineKey = ""
+    private data class SavedPin(val place: Place, val normalized: String, val feature: Feature)
+    private var cachedPins = emptyList<SavedPin>()
+    private var omittedPins = emptySet<String>()
+    private var previousSelection: String? = null
     private var lastPuckKey = ""
     private var lastHeadKey = ""
     private var lastNextRoadKey = ""
@@ -901,6 +905,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private var settleStopJob: Job? = null
 
     fun refreshResultZoom(zoom: Double) {
+        if (standardVisible && viewportMoving) return
         val bucket = resultPinZoomBucket(zoom)
         if (model.stopSearch == null && model.results.isEmpty()) return
         val hasStops = model.stopSearch?.visibleResults?.isNotEmpty() == true && shownStopPins?.zoomBucket != bucket
@@ -914,6 +919,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         resultClusterJob?.cancel()
         resultClusterJob = scope.launch {
             delay(28L)
+            if (standardVisible && viewportMoving) return@launch
             val style = map?.style?.takeIf { styleReady }
             if (style == null && scenery?.ready != true) return@launch
             if (model.stopSearch?.visibleResults?.isNotEmpty() == true && shownStopPins?.zoomBucket != bucket) {
@@ -1457,7 +1463,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         classicBadges.clear()
         lastMineRef = null
         lastRouteBadges = null
-        lastResultsKey = ""; lastResultPinsKey = null; lastRouteKey = ""; lastRouteGeomKey = ""; lastArrowKey = ""; lastMineKey = ""; lastPuckKey = ""; lastHeadKey = ""; lastNextRoadKey = ""; lastCameraKey = ""; lastSignalsKey = ""; lastWazeKey = null; lastLiveKey = ""
+        lastResultsKey = ""; lastResultPinsKey = null; lastRouteKey = ""; lastRouteGeomKey = ""; lastArrowKey = ""; lastPuckKey = ""; lastHeadKey = ""; lastNextRoadKey = ""; lastCameraKey = ""; lastSignalsKey = ""; lastWazeKey = null; lastLiveKey = ""
         positionKey = null
         refreshPosition()
         applyNativeTrails()
@@ -1493,7 +1499,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val coneAt = if (heading == null || at == null) null else if (onMap) at else model.glide.visualPosition ?: at
         val key = PositionDrawing(if (onMap) at else coneAt, heading, onMap, cached)
         if (key == positionKey) return
-        if (scenery?.viewportMoving == true && model.glide.mapTouched &&
+        if (scenery?.viewportMoving == true &&
             positionKey?.at == key.at && positionKey?.onMap == key.onMap && positionKey?.cached == key.cached) return
         positionKey = key
         val shapes = buildList {
@@ -1820,7 +1826,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         } else emptySet()
         // A cached Google POI can be several kilometres off screen or below its
         // display zoom. Only suppress a browsing POI for a rendered counterpart.
-        val selectedSuppressName = model.selected?.name
+        val selectedSuppressName = model.selected?.name?.takeUnless { native }
             ?.takeIf { it.isNotBlank() && !model.isGuiding && model.directions == null }
         val baseSuppress = when {
             !googleLayer -> emptySet()
@@ -1833,7 +1839,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val config = listOf(groups, browsing, s.hikingTrails, s.bikeTrails, s.footpaths, s.cycleways, svOn, native, googleLayer, suppress, outdoorDetails, s.mapPoiDensity, osmFillInActive)
         if (layerOptions != config && (native || style?.isFullyLoaded == true)) {
             layerOptions = config
-            if (style != null && style.isFullyLoaded) {
+            if (!native && style != null && style.isFullyLoaded) {
                 for (id in STOCK_POI) visible(style, id, false)
                 visible(style, OpenMapStyle.POIS, !native && groups.isNotEmpty())
                 if (!native && groups.isNotEmpty()) {
@@ -3145,7 +3151,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private fun setShape(style: Style?, id: String, features: List<Feature>) {
         val collection = FeatureCollection.fromFeatures(features)
         val native = scenery
-        if (features.isEmpty() || !standardVisible || native?.ready != true || !native.renders(id)) {
+        if (!standardVisible || native?.ready != true || !native.renders(id)) {
             if (style != null && style.isFullyLoaded) {
                 runCatching { (style.getSource(id) as? GeoJsonSource)?.setGeoJson(collection) }
             }
@@ -3202,9 +3208,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private fun applySelectedPoiExclusion(style: Style?) {
         val sel = model.selected?.takeIf { !model.isGuiding && model.directions == null }
         val key = sel?.let { "${it.id}|${it.name}" }
-        if (key == lastExcludedSelectedKey) return
+        // The native renderer handles selection in its own symbol layer. Don't
+        // rebuild three expressions on the inactive renderer for every tap.
+        if (standardVisible || key == lastExcludedSelectedKey || style == null || !style.isFullyLoaded) return
         lastExcludedSelectedKey = key
-        if (style == null || !style.isFullyLoaded) return
         val density = AppSettings.mapPoiDensity
         runCatching {
             for ((id, reviewed) in listOf("kite-google-places" to true, GOOGLE_UNREVIEWED to false)) {
@@ -3439,9 +3446,30 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val s = model.settings
         val hidden = model.transitFocused || model.isGuiding || model.directions != null
         val selected = model.selected
-        val fastRef = listOf(hidden, s.home, s.work, s.parking, s.saved, s.placeFolders, selected?.id)
-        if (lastMineRef == fastRef) return
-        lastMineRef = fastRef
+        val inputs = listOf(hidden, s.home, s.work, s.parking, s.saved, s.placeFolders)
+        val rebuild = lastMineRef != inputs
+        if (!rebuild && previousSelection == selected?.id) return
+        if (rebuild) {
+            cachedPins = savedPins(style, hidden)
+            lastMineRef = inputs
+        }
+        // Tapping an unrelated POI should not re-create all of Saved's glyphs,
+        // re-normalize their names or resend the source to the renderer.
+        val omit = if (selected == null || hidden) emptySet() else {
+            val name = Place.fold(selected.name.trim())
+            cachedPins.asSequence().filter {
+                it.place.id == selected.id || (name.isNotEmpty() && name == it.normalized &&
+                    it.place.location.distanceTo(selected.location) <= 150.0)
+            }.map { it.place.id }.toSet()
+        }
+        previousSelection = selected?.id
+        if (!rebuild && omittedPins == omit) return
+        omittedPins = omit
+        setShape(style, "vela-mine", cachedPins.mapNotNull { if (it.place.id in omit) null else it.feature })
+    }
+
+    private fun savedPins(style: Style?, hidden: Boolean): List<SavedPin> {
+        val s = model.settings
         val items = mutableListOf<Triple<Place, String, String>>()
         val seenIds = HashSet<String>()
         if (!hidden) {
@@ -3449,7 +3477,6 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             s.work?.let { if (seenIds.add(it.id)) items.add(Triple(it, "mine-work", "Work")) }
             s.parking?.let { if (seenIds.add(it.id)) items.add(Triple(it, "mine-parking", "Parked car")) }
             val folders = s.placeFolders
-            val validColors = PlaceFolder.palette.toSet()
             val folderByPlace = HashMap<String, MutableList<PlaceFolder>>()
             for (f in folders) for (pid in f.members) folderByPlace.getOrPut(pid) { mutableListOf() }.add(f)
             for (p in s.saved.take(200)) {
@@ -3467,12 +3494,10 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 items.add(Triple(p, icon, p.name))
             }
         }
-        val key = items.joinToString(",") { it.first.id + it.second + it.third } + "|" + (selected?.id ?: "")
-        if (key == lastMineKey) return
-        lastMineKey = key
-        setShape(style, "vela-mine", items.filter { selected == null || !it.first.matchesNearby(selected) }.map { (p, icon, label) ->
-            point(p.location, mapOf("id" to p.id, "_kind" to "mine", "icon" to icon, "label" to label))
-        })
+        return items.map { (p, icon, label) ->
+            SavedPin(p, Place.fold(p.name.trim()),
+                point(p.location, mapOf("id" to p.id, "_kind" to "mine", "icon" to icon, "label" to label)))
+        }
     }
 
     private fun renderCameras(style: Style?) {
@@ -4326,7 +4351,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             })
         }
         val traffic = n?.roadTraffic ?: main?.trafficSpans.orEmpty().takeIf {
-            AppSettings.mapTraffic || (AppSettings.traffic && AppSettings.liveTrafficProvider != TrafficProvider.DEFAULT)
+            AppSettings.mapTraffic || AppSettings.traffic
         }.orEmpty()
         val context = "${trip?.id}|${model.transitShapeVersion}|${session?.legIndex}|$overview|${main?.id}|${alts.joinToString { it.id }}|${navAlternative?.id}"
         val follows = n?.following == true

@@ -52,13 +52,7 @@ internal fun PreRouteCardStudioSettings() {
                 .background(interfaceGround)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
-            Surface(
-                color = interfaceSurface,
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.16f)),
-                shadowElevation = 6.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Box(Modifier.fillMaxWidth().studioPanel()) {
                 Column(Modifier.fillMaxWidth()) {
                     Box(
                         Modifier
@@ -146,7 +140,7 @@ internal fun PreRouteCardStudioSettings() {
         // 2. Style Presets Carousel (5 distinct styles)
         SettingsGroup(
             header = kt("Card layout style", "Styl karty před trasou"),
-            footer = kt("Choose a visual preset, then fine-tune every metric and section below.", "Vyber základní styl a dole si dolad' každý údaj i sekci."),
+            footer = kt("Choose a visual preset, then fine-tune every metric and section below.", "Vyber styl karty a uprav, které údaje se zobrazí."),
         ) {
             Row(
                 Modifier
@@ -157,17 +151,7 @@ internal fun PreRouteCardStudioSettings() {
             ) {
                 DirectionsCardStyle.entries.forEach { preset ->
                     val selected = s.directionsCardStyle == preset
-                    val border by animateColorAsState(
-                        if (selected) interfaceAccent else secondaryText.copy(alpha = 0.2f),
-                        label = "preset-border",
-                    )
-                    Surface(
-                        onClick = { s.directionsCardStyle = preset },
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (selected) interfaceAccent.copy(alpha = 0.12f) else interfaceGround,
-                        border = BorderStroke(if (selected) 2.dp else 1.dp, border),
-                        modifier = Modifier.width(142.dp),
-                    ) {
+                    Box(Modifier.width(142.dp).studioChoice(selected) { s.directionsCardStyle = preset }) {
                         Column(
                             Modifier.padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),

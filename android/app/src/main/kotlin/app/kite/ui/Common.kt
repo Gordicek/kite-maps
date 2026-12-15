@@ -116,8 +116,8 @@ fun BottomSheet(
     val reduced = AppSettings.reducedMotion
     val animated = animateFloatAsState(target, when {
         dragging || externalActive || reduced -> snap()
-        expressive -> spring(dampingRatio = 0.82f, stiffness = 480f)
-        detentAnimationMillis != null -> tween(detentAnimationMillis, easing = FastOutSlowInEasing)
+        detentAnimationMillis != null -> tween(detentAnimationMillis, easing = sectionCurve)
+        expressive -> spring(dampingRatio = 0.92f, stiffness = 500f)
         else -> spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 410f)
     }, label = "sheet")
     val lowestVisible = minOf(height(if (allowPeek) SheetDetent.PEEK else SheetDetent.HALF), height(SheetDetent.FULL)).coerceAtLeast(0f)
@@ -141,7 +141,9 @@ fun BottomSheet(
     val dismiss by rememberUpdatedState(onDismiss)
     fun settle(velocity: Float) {
         if (dismissing) return
-        val end = height(effectiveDetent) - drag - velocity * 0.18f
+        val displacement = if (dismissOnDragFromExpanded) velocity * 0.18f
+            else (velocity * 0.11f).coerceIn(-lowestVisible * .8f, lowestVisible * .8f)
+        val end = height(effectiveDetent) - drag - displacement
         val dismissAction = dismiss
         val lowestDetent = if (allowPeek) SheetDetent.PEEK else SheetDetent.HALF
         val canDismissFromHere = dismissOnDragFromExpanded || effectiveDetent == lowestDetent
@@ -152,7 +154,10 @@ fun BottomSheet(
             dismissAction()
             return
         }
-        val best = SheetDetent.entries.filter { allowPeek || it != SheetDetent.PEEK }.minBy { abs(height(it) - end) }
+        val best = SheetDetent.entries.filter {
+            (allowPeek || it != SheetDetent.PEEK) &&
+                (dismissOnDragFromExpanded || abs(it.ordinal - effectiveDetent.ordinal) <= 1)
+        }.minBy { abs(height(it) - end) }
         if (best != effectiveDetent) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         dragging = false
         drag = 0f
@@ -481,11 +486,19 @@ fun ResumeCard(trip: SavedTrip, onGo: () -> Unit, onClose: () -> Unit) {
 
 @Composable
 fun NoticeBanner(text: String, dismiss: () -> Unit) {
-    Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().glass(RoundedCornerShape(14.dp)).padding(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(Icons.Outlined.Info, null, tint = secondaryText, modifier = Modifier.size(18.dp))
-        Text(localizeLabel(text), fontSize = KType.footnote, color = primaryText, modifier = Modifier.weight(1f))
-        Icon(Icons.Filled.Close, "Dismiss", tint = primaryText, modifier = Modifier.size(18.dp).clickable(onClick = dismiss))
+    val parking = text.startsWith("Parking spot saved")
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 14.dp), shape = RoundedCornerShape(26.dp),
+        color = interfaceSheet, shadowElevation = 4.dp) {
+        Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            M3IconBadge(if (parking) Icons.Filled.LocalParking else Icons.Outlined.Info, 0x28769B, size = 38.dp, iconSize = 21.dp)
+            Column(Modifier.weight(1f)) {
+                if (parking) Text(kt("Parking saved", "Parkování uloženo"), color = primaryText, fontWeight = FontWeight.Bold)
+                Text(if (parking) kt("Tap P to find your car.", "Auto najdeš tlačítkem P.") else localizeLabel(text),
+                    fontSize = 14.sp, color = if (parking) secondaryText else primaryText)
+            }
+            IconButton(onClick = dismiss) { Icon(Icons.Filled.Close, kt("Dismiss", "Zavřít"), tint = secondaryText) }
+        }
     }
 }
 

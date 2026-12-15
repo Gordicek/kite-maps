@@ -162,7 +162,7 @@ data class SavedPlan(
             val name = m["name"] as? String ?: return null
             val points = m["points"].asMaps()?.mapNotNull(PlaceCodec::fromMap).orEmpty()
             val id = m["id"] as? String ?: return null
-            if (points.size !in 2..10) return null
+            if (points.size < 2 || points.size != m["points"].asList()?.size) return null
             val mode = TravelMode.entries.firstOrNull { it.name == m["mode"] } ?: TravelMode.DRIVE
             return SavedPlan(name, points, mode, transit = m["transit"] == true, id = id,
                 transitDeparture = (m["transitDeparture"] as? Number)?.toLong(),

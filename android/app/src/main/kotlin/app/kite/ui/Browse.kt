@@ -2,6 +2,8 @@
 
 package app.kite.ui
 
+import androidx.compose.ui.draw.drawBehind
+
 import androidx.compose.ui.res.stringResource
 import app.kite.R
 import android.content.ClipboardManager
@@ -817,17 +819,11 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (s.wazeOn && s.wazeOnMap) {
-                        Surface(onClick = {
-                            val muted = !model.alertsMuted
-                            if (transitBarActive) model.muteTransitAlerts = muted
-                            if (svBarActive) model.muteStreetAlerts = muted
-                        }, shape = CircleShape,
-                            color = interfaceSurface, shadowElevation = 3.dp) {
-                            Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.NotificationsOff, null, Modifier.size(15.dp), tint = interfaceAccentText)
-                                Text(if (model.alertsMuted) kt("Show alerts", "Zobrazit hlášení") else kt("Hide alerts", "Skrýt hlášení"), Modifier.padding(start = 5.dp), color = primaryText,
-                                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
+                        val muted = model.alertsMuted
+                        LayerStatePill(muted, if (muted) Icons.Filled.NotificationsOff else Icons.Filled.Notifications,
+                            if (muted) kt("Show alerts", "Zobrazit hlášení") else kt("Hide alerts", "Skrýt hlášení")) {
+                            if (transitBarActive) model.muteTransitAlerts = !muted
+                            if (svBarActive) model.muteStreetAlerts = !muted
                         }
                     }
                     if (svBarActive) {
@@ -869,32 +865,10 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                             )
                         }
                     }
-                    val iconsHidden = model.hideMapPois
-                    Surface(
-                        onClick = { model.toggleActiveLayerHideIcons() },
-                        shape = CircleShape,
-                        color = if (iconsHidden) interfaceAccent else interfaceSheet,
-                        border = BorderStroke(1.dp, if (iconsHidden) Color.Transparent else secondaryText.copy(alpha = 0.22f)),
-                        shadowElevation = 5.dp,
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                if (iconsHidden) Icons.Filled.VisibilityOff else Icons.Filled.Place,
-                                null,
-                                tint = if (iconsHidden) interfaceOnAccent else interfaceAccentText,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                if (iconsHidden) kt("Icons off", "Ikonky skryty") else kt("Hide icons", "Skrýt ikonky"),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (iconsHidden) interfaceOnAccent else primaryText,
-                            )
-                        }
+                    val hidden = model.hideMapPois
+                    LayerStatePill(hidden, if (hidden) Icons.Filled.VisibilityOff else Icons.Filled.Place,
+                        if (hidden) kt("Icons off", "Ikonky skryty") else kt("Hide icons", "Skrýt ikonky")) {
+                        model.toggleActiveLayerHideIcons()
                     }
                 }
             }
@@ -1232,7 +1206,18 @@ private fun SearchBar(
             .padding(horizontal = 14.dp)
             .fillMaxWidth()
             .height(56.dp)
-            .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.80f, stiffness = 500f)),
+            .drawBehind {
+                // Fade concentric capsules to zero inside the outer padding, even on clipped layers.
+                for (i in 10 downTo 1) {
+                    val spread = i.dp.toPx()
+                    val r = size.height / 2 + spread
+                    drawRoundRect(Color.Black.copy(alpha = (11 - i) * if (editing) 0.003f else 0.008f),
+                        topLeft = androidx.compose.ui.geometry.Offset(-spread, 2.dp.toPx() - spread),
+                        size = androidx.compose.ui.geometry.Size(size.width + 2 * spread, size.height + 2 * spread),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+                }
+            },
         shape = pillShape,
         // Opaque: the map must never show through the bar, and no tonal overlay may shift its shade.
         color = if (editing) interfaceSurface else interfaceSheet,
@@ -1240,7 +1225,7 @@ private fun SearchBar(
             width = if (editing) 1.4.dp else 1.dp,
             color = barBorderColor,
         ),
-        shadowElevation = if (editing) 3.dp else 9.dp,
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
         Row(
@@ -1733,6 +1718,21 @@ internal fun CategoryTileGrid(
                     Spacer(Modifier.weight(1f))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LayerStatePill(active: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector,
+                           label: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = CircleShape,
+        color = if (active) interfaceAccent else interfaceSheet,
+        border = BorderStroke(1.dp, if (active) Color.Transparent else secondaryText.copy(alpha = .22f)),
+        shadowElevation = 5.dp) {
+        Row(Modifier.heightIn(min = 34.dp).padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Icon(icon, null, tint = if (active) interfaceOnAccent else interfaceAccentText, modifier = Modifier.size(14.dp))
+            Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (active) interfaceOnAccent else primaryText)
         }
     }
 }

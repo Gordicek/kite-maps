@@ -657,7 +657,8 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     LaunchedEffect(previewRoute?.id) { model.prepareRoadControls(previewRoute) }
     val previewTrafficSource = if (s.traffic || s.mapTraffic) s.liveTrafficProvider else app.kite.core.TrafficProvider.DEFAULT
     LaunchedEffect(previewRoute?.id, model.directions?.routes?.get(app.kite.core.TravelMode.DRIVE)?.map { it.id },
-        previewTrafficSource, s.datexUrl, model.nav != null) {
+        previewTrafficSource, s.datexUrl, s.traffic, s.mapTraffic, s.noGoogle, s.wazeOn, s.activeMapboxToken,
+        model.directions?.roadTimeMillis, model.nav != null) {
         if (model.nav == null) model.previewTraffic(previewRoute, previewTrafficSource)
     }
     val sceneryRoute = model.nav?.route ?: previewRoute
@@ -684,7 +685,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         app.kite.core.DatexTraffic.customUrl = s.datexUrl
         snapshotFlow {
             listOf(model.mapTick, model.alertsMuted, model.previewControls, model.previewCameras, model.results, model.searching, model.highlightedArea?.placeId, model.streetView != null, model.directions, model.pathSectionHighlight, model.mapNavigator, model.mapNavigator?.following, model.nav?.stops, model.navStopPreview?.id, model.navAlternativePreview?.id, model.transitGuidance?.legIndex, model.transitGuidance?.overviewing, model.transitStepPreview, model.transitLive, model.stopSearch?.id, model.stopSearch?.results, model.stopSearch?.onlyOpen, model.stopSearch?.onHighwayOnly, model.stopSearch?.sameSideOnly, model.stopSearch?.overview, model.stopSearch?.fuelQuotes, model.measurement, model.nav?.routeWaze, model.nav?.camerasTick, model.nav?.routeCameras, model.mapNavigator?.roadControls, model.nav?.roadTraffic, model.openNowOnly, model.rating4Only, model.priceFilter, model.sort,
-                s.mapTraffic, s.liveTrafficProvider, s.datexUrl, s.satellite, s.terrain, s.transitLines, s.streetViewCoverage, s.showBrowsingSpeedCameras, s.speedCameras, s.cameraWarnings, s.mapPlateCameras, s.mapBuildings, s.wazeOnMap, s.wazeHeatmap,
+                s.traffic, s.mapTraffic, s.liveTrafficProvider, s.datexUrl, s.satellite, s.terrain, s.transitLines, s.streetViewCoverage, s.showBrowsingSpeedCameras, s.speedCameras, s.cameraWarnings, s.mapPlateCameras, s.mapBuildings, s.wazeOnMap, s.wazeHeatmap,
                 s.home, s.work, s.parking, s.saved, s.placeFolders, LocationService.authorized, model.tab,
                 s.welcomed, s.noGoogle, s.surveillanceCameras, s.wazeOn, s.wazeKinds, s.wazeMaxAge,
                 s.mapLiveCameras, s.liveCams, s.liveRoadCams, s.liveWebcams, LiveCamStore.version, model.cruise, s.driveMarker, s.routeArrowStyle, s.stopPinBadgeStyle, model.routeReports,

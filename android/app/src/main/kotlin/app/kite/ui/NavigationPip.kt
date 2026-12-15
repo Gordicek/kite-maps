@@ -367,7 +367,7 @@ private fun PipGuidance(
 }
 
 @Composable
-internal fun PipStudio(close: () -> Unit) {
+internal fun PipStudio() {
     val settings = AppSettings
     val wide = settings.widePip
     val preview = remember {
@@ -377,7 +377,7 @@ internal fun PipStudio(close: () -> Unit) {
     val dark = LocalDark.current
     val routeColor = interfaceAccent
 
-    TripSheet(kt("Picture-in-picture studio", "Studio obrazu v obraze"), kt("Done", "Hotovo"), close) {
+    Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             // Pinned live PiP preview stage — stays visible while scrolling settings below!
             Column(
@@ -392,10 +392,7 @@ internal fun PipStudio(close: () -> Unit) {
                     Modifier
                         .width(if (wide) 224.dp else 136.dp)
                         .aspectRatio(if (wide) 1.62f else 0.72f)
-                        .shadow(10.dp, RoundedCornerShape(18.dp))
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(interfaceSurface)
-                        .border(1.5.dp, interfaceAccent.copy(alpha = 0.45f), RoundedCornerShape(18.dp)),
+                        .studioPanel(),
                 ) {
                     RenderedMapPreview(mapPalette(dark), dark, Modifier.fillMaxSize(), fillContainer = true)
                     // Authentic mini route line & vehicle chevron so preview reflects real driving PiP
@@ -442,14 +439,12 @@ internal fun PipStudio(close: () -> Unit) {
                         val active = wide == isWide
                         Box(
                             Modifier
-                                .clip(CircleShape)
-                                .background(if (active) interfaceAccent else Color.Transparent)
-                                .clickable { settings.widePip = isWide }
+                                .studioChoice(active) { settings.widePip = isWide }
                                 .padding(horizontal = 14.dp, vertical = 6.dp),
                         ) {
                             Text(
                                 label,
-                                color = if (active) interfaceOnAccent else secondaryText,
+                                color = if (active) interfaceAccentText else secondaryText,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -613,18 +608,15 @@ internal fun PipStudio(close: () -> Unit) {
 private fun PipPresetChip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, active: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (active) interfaceAccent else interfaceSheet)
-            .border(1.dp, if (active) interfaceAccent else secondaryText.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .studioChoice(active, onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(icon, null, tint = if (active) interfaceOnAccent else interfaceAccentText, modifier = Modifier.size(16.dp))
+        Icon(icon, null, tint = if (active) interfaceAccentText else interfaceAccentText, modifier = Modifier.size(16.dp))
         Text(
             label,
-            color = if (active) interfaceOnAccent else primaryText,
+            color = if (active) interfaceAccentText else primaryText,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Bold,
         )

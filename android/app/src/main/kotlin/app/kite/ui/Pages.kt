@@ -25,6 +25,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -116,7 +117,7 @@ fun SavedPage(model: AppModel) {
     val dark = LocalDark.current
     val s = AppSettings
     val ctx = LocalContext.current
-    var folderId by remember { mutableStateOf<String?>(null) }
+    var folderId by rememberSaveable { mutableStateOf<String?>(null) }
     val folder = s.placeFolders.firstOrNull { it.id == folderId }
     val places = remember(s.saved, s.placeFolders, folder) {
         val members = folder?.members?.toSet() ?: s.placeFolders.flatMap { it.members }.toSet()
@@ -801,7 +802,7 @@ fun SavedPage(model: AppModel) {
                                     ReorderableFolderList(
                                         folders = filteredFolders,
                                         reorderEnabled = foldedQ.isEmpty(),
-                                        onOpenFolder = { folderId = it },
+                                        onOpenFolder = { id -> searchText = ""; selection = null; folderId = id },
                                         onToggleVisibility = { list ->
                                             s.placeFolders = s.placeFolders.map {
                                                 if (it.id == list.id) it.copy(showOnMap = !it.showOnMap) else it
@@ -858,7 +859,7 @@ fun SavedPage(model: AppModel) {
                                 ReorderableFolderList(
                                     folders = filteredFolders,
                                     reorderEnabled = foldedQ.isEmpty(),
-                                    onOpenFolder = { folderId = it },
+                                    onOpenFolder = { id -> searchText = ""; selection = null; folderId = id },
                                     onToggleVisibility = { list ->
                                         s.placeFolders = s.placeFolders.map {
                                             if (it.id == list.id) it.copy(showOnMap = !it.showOnMap) else it
@@ -1640,15 +1641,24 @@ fun SettingsPage(model: AppModel) {
                         onDispose { model.settingsScroll[sc.name] = pageScroll.value }
                     }
                     if (sc == SettingsScreen.OFFLINE) OfflineMapsPage(model)
+                    else if (sc == SettingsScreen.PIP_STUDIO) PipStudio()
+                    else if (sc == SettingsScreen.WALK_PANEL) WalkingAheadPage()
+                    else if (sc == SettingsScreen.OSM_ICONS) OpenPlacesPage()
+                    else if (sc == SettingsScreen.NAV_PLACES) NavigationPlacesPage()
+                    else if (sc == SettingsScreen.ROAD_REPORTS) RoadReportsPage()
+                    else if (sc == SettingsScreen.MAP_COLORS) MapColorsPage()
                     else if (sc == SettingsScreen.PRE_ROUTE_STUDIO) PreRouteCardStudioSettings()
                     else Box(Modifier.fillMaxSize()) {
                         Column(Modifier.fillMaxSize().verticalScroll(pageScroll).padding(horizontal = 16.dp).padding(bottom = 128.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         CompositionLocalProvider(
+                            LocalOpenSubpage provides { open(it) },
                             LocalSettingTarget provides target.takeIf { sc == screen },
                             LocalM3AccordionController provides if (expressive) accordionController else null,
                         ) {
                             when (sc) {
+                                SettingsScreen.PIP_STUDIO, SettingsScreen.WALK_PANEL, SettingsScreen.OSM_ICONS,
+                                SettingsScreen.NAV_PLACES, SettingsScreen.ROAD_REPORTS, SettingsScreen.MAP_COLORS -> Unit
                                 SettingsScreen.MENU -> SettingsMenu(::open)
                                 SettingsScreen.MAP -> {
                                     MapAppearanceSettings(
@@ -2082,7 +2092,7 @@ internal fun MapSettingLink(
 private fun TransitSettings() {
     val context = LocalContext.current
     val settings = AppSettings
-    var editWalkingAhead by rememberSaveable { mutableStateOf(false) }
+    val openSubpage = LocalOpenSubpage.current
     SettingsGroup(
         header = kt("Transit data source", "Zdroj dat MHD"),
         footer = kt(
@@ -2177,51 +2187,9 @@ private fun TransitSettings() {
             Icons.Filled.Tune,
             0x126782,
             detail = kt("Crossings, traffic lights and hazards while walking", "Přechody, semafory a hlášení během pěší chůze"),
-        ) { editWalkingAhead = true }
+        ) { openSubpage(SettingsScreen.WALK_PANEL) }
     }
-    if (editWalkingAhead) TripSheet(kt("Walking side panel", "Boční panel při chůzi"), kt("Done", "Hotovo"), { editWalkingAhead = false }) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp)) {
-            SettingsGroup(footer = kt("Also applies while walking to or between transit stops.", "Platí také při chůzi na zastávku nebo mezi přestupy.")) {
-                ToggleRow(kt("Show side panel", "Zobrazit boční panel"), Icons.AutoMirrored.Filled.DirectionsWalk, 0x126782, settings.walkingAhead) { settings.walkingAhead = it }
-                RowDivider()
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingLabel(kt("Panel side", "Strana panelu"), Icons.Filled.SwapHoriz, 0x126782)
-                    SettingChoiceCards(
-                        options = listOf(
-                            ChoiceOption(false, kt("Left", "Vlevo"), Icons.AutoMirrored.Filled.KeyboardArrowLeft),
-                            ChoiceOption(true, kt("Right", "Vpravo"), Icons.AutoMirrored.Filled.KeyboardArrowRight),
-                        ),
-                        selected = settings.walkingAheadRight,
-                        onSelect = { settings.walkingAheadRight = it },
-                    )
-                }
-                RowDivider()
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingLabel(kt("Look ahead", "Dohled dopředu"), Icons.Filled.RemoveRedEye, 0x126782)
-                    SettingChoiceCards(
-                        options = listOf(300, 600, 1000).map { range ->
-                            ChoiceOption(range, Fmt.distance(range.toDouble()), Icons.Filled.RemoveRedEye)
-                        },
-                        selected = settings.walkingAheadRange,
-                        onSelect = { settings.walkingAheadRange = it },
-                    )
-                }
-            }
-            SettingsGroup(header = kt("Events", "Události na trase")) {
-                ToggleRow("Pedestrian crossings", Icons.AutoMirrored.Filled.DirectionsWalk, 0x126782, settings.walkingCrossings) { settings.walkingCrossings = it }
-                RowDivider()
-                ToggleRow("Traffic lights", Icons.Filled.Traffic, 0x1D4ED8, settings.walkingSignals) { settings.walkingSignals = it }
-                RowDivider()
-                ToggleRow("Stop signs", Icons.Filled.StopCircle, 0xB91C1C, settings.walkingStops) { settings.walkingStops = it }
-                RowDivider()
-                ToggleRow("Railway crossings", Icons.Filled.Train, 0x92400E, settings.walkingRail) { settings.walkingRail = it }
-                RowDivider()
-                ToggleRow("Waze reports", Icons.Filled.Warning, 0x0F766E, settings.walkingWaze) { settings.walkingWaze = it }
-                RowDivider()
-                ToggleRow("Speed cameras", Icons.Filled.PhotoCamera, 0x6D4EB0, settings.walkingCameras) { settings.walkingCameras = it }
-            }
-        }
-    }
+
 }
 
 @Composable
@@ -2467,7 +2435,7 @@ private fun M3AppearanceCard(
     val dark = LocalDark.current
     val amoled = dark && interfaceSurface == Color.Black
     val shape = RoundedCornerShape(24.dp)
-    val fill = if (amoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow
+    val fill = if (amoled) Color.Black else interfaceSurface
     val border = if (amoled) Color.White.copy(alpha = 0.22f)
     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.40f else 0.52f)
     Column(
@@ -2974,8 +2942,7 @@ private fun AppearanceSettings(
 ) {
     val s = AppSettings
     val context = LocalContext.current
-    var showPipStudio by rememberSaveable { mutableStateOf(false) }
-    if (showPipStudio) PipStudio { showPipStudio = false }
+    val openSubpage = LocalOpenSubpage.current
     if (isM3Expressive()) {
         M3AccordionGroup(
             key = "app-appearance", title = stringResource(R.string.appearance),
@@ -3067,24 +3034,7 @@ private fun AppearanceSettings(
             s.showPlanningTab,
             detail = kt("Shows Planning in the bottom navigation bar.", "Zobrazí záložku Plánování ve spodní liště."),
         ) { s.showPlanningTab = it }
-        RowDivider()
-        PickRow(
-            kt("Map button icon colors", "Barvy ikon na mapě"),
-            Icons.Filled.Tune,
-            0x2563EB,
-            s.mapControlIconStyle,
-            MapControlIconStyle.entries,
-            { it.label },
-        ) { s.mapControlIconStyle = it }
-        RowDivider()
-        PickRow(
-            kt("Map button icon set", "Sada ikon na mapě"),
-            Icons.Filled.AutoAwesomeMosaic,
-            0x0EA5E9,
-            s.mapControlIconPack,
-            MapControlIconPack.entries,
-            { it.label },
-        ) { s.mapControlIconPack = it }
+
     }
     SettingsGroup(
         header = kt("Design studios", "Designová studia"),
@@ -3100,7 +3050,7 @@ private fun AppearanceSettings(
             detail = kt("Strip design, side placement & lookahead km", "Styl lišty událostí, pozice a dosah km"), open = openRoadAhead)
         RowDivider()
         MapSettingLink(kt("Picture-in-picture studio", "Studio obrazu v obraze (PiP)"), Icons.Filled.PictureInPictureAlt, 0x7C3AED,
-            detail = kt("Mini window layout, speed sign & numbers", "Vzhled PiP okna, dopravní značka a čísla"), open = { showPipStudio = true })
+            detail = kt("Mini window layout, speed sign & numbers", "Vzhled PiP okna, dopravní značka a čísla"), open = { openSubpage(SettingsScreen.PIP_STUDIO) })
         RowDivider()
         MapSettingLink(kt("Map controls editor", "Editor ovládacích prvků mapy"), Icons.Filled.Tune, 0x475569,
             detail = kt("Arrange floating buttons on the map", "Rozložení tlačítek na mapě"), open = openControls)
@@ -3116,9 +3066,36 @@ private fun AppearanceSettings(
             "Změna ikony a názvu na domovské obrazovce se použije automaticky při minimalizaci aplikace.",
         ),
     ) {
-        ToggleRow(stringResource(R.string.launcher_night), Icons.Filled.DarkMode, 0x6D4EB0, s.launcherNightIcon) {
-            LauncherAppearance.apply(context, it, s.launcherMapsName)
-            pendingNotice = true
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingLabel(kt("App icon", "Ikona aplikace"), Icons.Filled.Apps, 0x6D4EB0)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(false, true).forEach { night ->
+                    val active = s.launcherNightIcon == night
+                    val image = remember(context, night) {
+                        context.getDrawable(if (night) R.mipmap.ic_launcher_night else R.mipmap.ic_launcher)
+                            ?.toBitmap(144, 144)?.asImageBitmap()
+                    }
+                    Surface(
+                        onClick = {
+                            if (!active) {
+                                LauncherAppearance.apply(context, night, s.launcherMapsName)
+                                pendingNotice = true
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        color = if (active) interfaceAccent.copy(alpha = 0.14f) else interfaceGround,
+                        shape = RoundedCornerShape(22.dp),
+                        border = if (active) androidx.compose.foundation.BorderStroke(1.5.dp, interfaceAccent) else null,
+                    ) {
+                        Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (image != null) Image(image, null, Modifier.size(52.dp))
+                            Text(if (night) kt("Dark", "Tmavá") else kt("Light", "Světlá"),
+                                color = if (active) interfaceAccentText else primaryText, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
         }
         RowDivider()
         ToggleRow(stringResource(R.string.launcher_name_setting), Icons.Filled.Edit, 0x0F766E, s.launcherMapsName) {
@@ -3203,7 +3180,7 @@ private fun mapLookLabel(look: MapLook): String = when (look) {
 @Composable
 private fun MapAppearanceSettings(openProvider: () -> Unit, openControls: () -> Unit) {
     val s = AppSettings
-    var editColors by rememberSaveable { mutableStateOf(false) }
+    val openSubpage = LocalOpenSubpage.current
     SettingsGroup(header = kt("Camera perspective", "Perspektiva mapy")) {
         PickRow(kt("Default browsing view", "Výchozí pohled při prohlížení"), Icons.Filled.Map, 0x2874AA,
             s.defaultBrowseLook, MapLook.entries, ::mapLookLabel) { s.defaultBrowseLook = it }
@@ -3249,7 +3226,7 @@ private fun MapAppearanceSettings(openProvider: () -> Unit, openControls: () -> 
             }
         }
         RowDivider()
-        MapSettingLink(kt("Map colors", "Vlastní barvy mapy"), Icons.Filled.ColorLens, 0x6E467B) { editColors = true }
+        MapSettingLink(kt("Map colors", "Vlastní barvy mapy"), Icons.Filled.ColorLens, 0x6E467B) { openSubpage(SettingsScreen.MAP_COLORS) }
         RowDivider()
         MapSettingLink(
             kt("Map controls layout", "Rozložení tlačítek na mapě"),
@@ -3268,7 +3245,6 @@ private fun MapAppearanceSettings(openProvider: () -> Unit, openControls: () -> 
                 "Použít původní podrobný panel vrstev místo rychlého vizuálního přehledu."),
         ) { s.advancedLayersSheet = it }
     }
-    if (editColors) MapColorsPage { editColors = false }
     MapRenderingSettings(openProvider)
 }
 
@@ -3374,7 +3350,24 @@ private fun MapIconDesignSettings() {
                 onSelect = { s.markerTheme = it },
             )
         }
-        NavigationMarkerChoices()
+        RowDivider()
+        PickRow(
+            kt("Map button icon colors", "Barvy ikon na mapě"),
+            Icons.Filled.Tune,
+            0x2563EB,
+            s.mapControlIconStyle,
+            MapControlIconStyle.entries,
+            { it.label },
+        ) { s.mapControlIconStyle = it }
+        RowDivider()
+        PickRow(
+            kt("Map button icon set", "Sada ikon na mapě"),
+            Icons.Filled.AutoAwesomeMosaic,
+            0x0EA5E9,
+            s.mapControlIconPack,
+            MapControlIconPack.entries,
+            { it.label },
+        ) { s.mapControlIconPack = it }
         DeferredSettingsPreview(96.dp, Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).height(96.dp).clip(RoundedCornerShape(16.dp))) {
                 RenderedMapPreview(mapPalette(LocalDark.current), LocalDark.current, Modifier.fillMaxSize())
@@ -3426,6 +3419,7 @@ private fun NavigationMarkerChoices() {
 @Composable
 private fun NavigationIconSettings() {
     val s = AppSettings
+    SettingsGroup(kt("Navigation icons", "Ikony při navigaci")) { NavigationMarkerChoices() }
     SettingsGroup(kt("Arrow style", "Styl navigační šipky"), searchAnchor = "Arrow style") {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             RouteArrowPreview(Modifier.fillMaxWidth())
@@ -3815,7 +3809,7 @@ private fun MapContentSettings() {
         }
     }
     val s = AppSettings
-    var editOpenPlaces by rememberSaveable { mutableStateOf(false) }
+    val openSubpage = LocalOpenSubpage.current
     val placeOptions = buildList {
         if (!s.noGoogle) {
             add(ChoiceOption(MapPlacesSource.BOTH, kt("Both", "Obojí"), Icons.Filled.SelectAll))
@@ -3865,7 +3859,7 @@ private fun MapContentSettings() {
             Icons.Filled.Tune,
             0x0F766E,
             detail = kt("Choose which OSM POI groups appear on the map", "Vyber skupiny míst z OSM, které se zobrazí na mapě"),
-        ) { editOpenPlaces = true }
+        ) { openSubpage(SettingsScreen.OSM_ICONS) }
     }
     SettingsGroup(header = kt("Map layers", "Mapové vrstvy")) {
         ToggleRow("Hiking routes", Icons.Filled.Hiking, 0x166534, s.hikingTrails,
@@ -3880,18 +3874,7 @@ private fun MapContentSettings() {
         ToggleRow("Cycleways", Icons.Filled.PedalBike, 0x2563EB, s.cycleways,
             detail = kt("Dedicated cycle lanes and paths.", "Samostatné cyklostezky a cyklistické pruhy.")) { s.cycleways = it }
     }
-    if (editOpenPlaces) TripSheet(kt("OpenStreetMap icons", "Ikony OpenStreetMap"), kt("Done", "Hotovo"), { editOpenPlaces = false }) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp)) {
-            SettingsGroup(header = kt("Visible categories", "Zobrazené kategorie")) {
-                OpenPlaceGroup.entries.forEachIndexed { idx, group ->
-                    if (idx > 0) RowDivider()
-                    ToggleRow(group.label, categoryIcons.getValue(group), 0x0F766E, group in s.openPlaceGroups) { show ->
-                        s.openPlaceGroups = if (show) s.openPlaceGroups + group else s.openPlaceGroups - group
-                    }
-                }
-            }
-        }
-    }
+
 }
 
 @Composable
@@ -3903,7 +3886,7 @@ private fun NavigationSettings(
 ) {
     val s = AppSettings
     val ctx = LocalContext.current
-    var editNavigationPlaces by rememberSaveable { mutableStateOf(false) }
+    val openSubpage = LocalOpenSubpage.current
     SettingsGroup(header = kt("Voice and controls", "Hlas a ovládání")) {
         val voiceMode = when {
             !s.voice -> VoiceMode.OFF
@@ -3934,8 +3917,7 @@ private fun NavigationSettings(
         )
     }
     DrivingCameraAndParkingGroups()
-    var editPip by rememberSaveable { mutableStateOf(false) }
-    if (editPip) PipStudio { editPip = false }
+
     SettingsGroup(header = kt("Navigation features & alerts", "Chytré funkce a upozornění")) {
         ToggleRow("Picture-in-picture", Icons.Filled.PictureInPictureAlt, 0x2563EB, s.navigationPictureInPicture,
             detail = kt("Keeps a small floating map window when switching apps.", "Ponechá malé okno mapy při přepnutí do jiné aplikace.")) {
@@ -3943,7 +3925,7 @@ private fun NavigationSettings(
         }
         if (s.navigationPictureInPicture) {
             RowDivider()
-            MapSettingLink(kt("Picture-in-picture studio", "Studio obrazu v obraze"), Icons.Filled.Tune, 0x2563EB) { editPip = true }
+            MapSettingLink(kt("Picture-in-picture studio", "Studio obrazu v obraze"), Icons.Filled.Tune, 0x2563EB) { openSubpage(SettingsScreen.PIP_STUDIO) }
         }
         RowDivider()
         ToggleRow("Hold anywhere to add a stop", Icons.Filled.AddLocationAlt, 0x0F766E, s.navigationHoldAnywhere,
@@ -3970,7 +3952,7 @@ private fun NavigationSettings(
             Icons.Filled.Place,
             0x0F766E,
             detail = kt("Categories, source and icon style", "Kategorie, zdroj a vzhled ikon"),
-        ) { editNavigationPlaces = true }
+        ) { openSubpage(SettingsScreen.NAV_PLACES) }
         RowDivider()
         MapSettingLink(
             kt("Road ahead strip", "Lišta událostí před vámi"),
@@ -4013,51 +3995,7 @@ private fun NavigationSettings(
         }
     }
     ResetSettingsButton(kt("Reset navigation controls", "Obnovit ovládání navigace")) { s.resetNavigationControls() }
-    if (editNavigationPlaces) TripSheet(kt("Places while navigating", "Místa během navigace"), kt("Done", "Hotovo"), { editNavigationPlaces = false }) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            item(key = "nav-places-main") {
-                SettingsGroup(footer = kt("Tap a place for its details. Touch and hold a place to add it as the next stop.", "Klepnutím zobrazíš detaily místa, podržením ho přidáš jako další zastávku.")) {
-                    ToggleRow(kt("Show places while navigating", "Zobrazovat místa během navigace"), Icons.Filled.Place, 0x0F766E, s.navigationPlaces) { s.navigationPlaces = it }
-                    RowDivider()
-                    NavigationMarkerChoices()
-                    val choice = if (s.noGoogle) NavigationPlaceSource.OPENSTREETMAP else s.navigationPlaceSource
-                    val sourceOptions = buildList {
-                        if (!s.noGoogle) {
-                            add(ChoiceOption(NavigationPlaceSource.BOTH, kt("Both", "Obojí"), Icons.Filled.SelectAll))
-                            add(ChoiceOption(NavigationPlaceSource.GOOGLE, "Google", Icons.Filled.Place))
-                        }
-                        add(ChoiceOption(NavigationPlaceSource.OPENSTREETMAP, "OSM", Icons.Filled.Map))
-                    }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SettingLabel(kt("Icon source", "Zdroj míst"), Icons.Outlined.Map, 0x1D4ED8)
-                        SettingChoiceCards(
-                            options = sourceOptions,
-                            selected = choice,
-                            onSelect = { s.navigationPlaceSource = it },
-                        )
-                    }
-                }
-            }
-            if (s.navigationPlaces) {
-                item(key = "nav-places-groups") {
-                    SettingsGroup(header = kt("Visible categories", "Zobrazené kategorie")) {
-                        OpenPlaceGroup.entries.forEachIndexed { idx, group ->
-                            if (idx > 0) RowDivider()
-                            ToggleRow(group.label, categoryIcons.getValue(group), 0x0F766E, group in s.navigationPlaceGroups) { show ->
-                                s.navigationPlaceGroups = if (show) s.navigationPlaceGroups + group else s.navigationPlaceGroups - group
-                            }
-                        }
-                    }
-                }
-            }
-            item(key = "nav-places-fuel-side") {
-            }
-        }
-    }
+
 }
 
 @Composable
@@ -4383,7 +4321,7 @@ private fun CamerasAndLiveSettings(openRoadAhead: () -> Unit = {}) {
 @Composable
 private fun RoadAheadPageSettings() {
     val s = AppSettings
-    var editRoadReports by rememberSaveable { mutableStateOf(false) }
+    val openSubpage = LocalOpenSubpage.current
     SettingsGroup(
         header = "Road ahead strip",
         footer = kt("Shows upcoming traffic jams, radars, crossings and Waze reports ahead of you.",
@@ -4408,31 +4346,7 @@ private fun RoadAheadPageSettings() {
                         fontWeight = FontWeight.SemiBold,
                         color = secondaryText,
                     )
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        listOf(0, 1, 2, 3, 5, 8, 10).forEach { km ->
-                            val active = s.drivingAheadCityKm == km
-                            Surface(
-                                onClick = { s.drivingAheadCityKm = km },
-                                shape = CircleShape,
-                                color = if (active) interfaceAccent else interfaceGround,
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    if (active) interfaceAccent else secondaryText.copy(alpha = 0.22f),
-                                ),
-                            ) {
-                                Text(
-                                    if (km == 0) kt("Auto", "Auto") else "$km km",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (active) interfaceOnAccent else primaryText,
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                                )
-                            }
-                        }
-                    }
+                    LookAheadDistance(listOf(0, 1, 2, 3, 5, 8, 10), s.drivingAheadCityKm) { s.drivingAheadCityKm = it }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -4442,31 +4356,7 @@ private fun RoadAheadPageSettings() {
                         fontWeight = FontWeight.SemiBold,
                         color = secondaryText,
                     )
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        listOf(0, 5, 10, 15, 20, 30, 50).forEach { km ->
-                            val active = s.drivingAheadHighwayKm == km
-                            Surface(
-                                onClick = { s.drivingAheadHighwayKm = km },
-                                shape = CircleShape,
-                                color = if (active) interfaceAccent else interfaceGround,
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    if (active) interfaceAccent else secondaryText.copy(alpha = 0.22f),
-                                ),
-                            ) {
-                                Text(
-                                    if (km == 0) kt("Auto", "Auto") else "$km km",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (active) interfaceOnAccent else primaryText,
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                                )
-                            }
-                        }
-                    }
+                    LookAheadDistance(listOf(0, 5, 10, 15, 20, 30, 50), s.drivingAheadHighwayKm) { s.drivingAheadHighwayKm = it }
                 }
             }
             RowDivider()
@@ -4496,7 +4386,7 @@ private fun RoadAheadPageSettings() {
         RowDivider()
         ToggleRow("Waze road reports", Icons.Filled.Warning, 0x0F766E, s.aheadWaze) { s.aheadWaze = it }
         RowDivider()
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).tap { editRoadReports = true }.padding(horizontal = 14.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).tap { openSubpage(SettingsScreen.ROAD_REPORTS) }.padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
             SettingLabel("Waze report types", Icons.Filled.Tune, 0x0F766E, Modifier.weight(1f))
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText)
@@ -4514,22 +4404,7 @@ private fun RoadAheadPageSettings() {
             }
         }
     }
-    if (editRoadReports) TripSheet(kt("Waze road reports", "Hlášení Waze na trase"), kt("Done", "Hotovo"), { editRoadReports = false }) {
-        val items = listOf(WazeAlert.Kind.POLICE to "Police", WazeAlert.Kind.ACCIDENT to "Crashes",
-            WazeAlert.Kind.HAZARD to "Stopped vehicles and hazards", WazeAlert.Kind.WEATHER to "Weather",
-            WazeAlert.Kind.ROADWORKS to "Roadworks", WazeAlert.Kind.CLOSURE to "Closures", WazeAlert.Kind.JAM to "Traffic jams")
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp)) {
-            SettingsGroup(header = kt("Report types on the strip", "Typy hlášení na liště")) {
-                val visible = items.filter { it.first in Waze.shares }
-                visible.forEachIndexed { idx, (kind, label) ->
-                    if (idx > 0) RowDivider()
-                    ToggleRow(label, null, 0, kind in s.roadWazeKinds, leading = { WazeBadge(kind, 26.dp) }) { on ->
-                        s.roadWazeKinds = if (on) s.roadWazeKinds + kind else s.roadWazeKinds - kind
-                    }
-                }
-            }
-        }
-    }
+
 }
 
 @Composable
@@ -4614,7 +4489,7 @@ private fun MapPaletteSwatches(palette: MapPalette, dark: Boolean, modifier: Mod
 }
 
 @Composable
-private fun MapColorsPage(close: () -> Unit) {
+private fun MapColorsPage() {
     val s = AppSettings
     val appDark = LocalDark.current
     var dark by remember { mutableStateOf(appDark) }
@@ -4622,81 +4497,89 @@ private fun MapColorsPage(close: () -> Unit) {
     val palette = mapPalette(dark)
     val presets = MapPalette.presets(dark, wallpaperMapPalette(dark))
     fun apply(value: MapPalette?) = s.setMapPalette(dark, value)
-    TripSheet("Map colors", "Done", close) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Segmented(listOf(false, true), dark, { if (it) kt("Night", "Noc") else kt("Day", "Den") }) { dark = it }
-            RenderedMapPreview(palette, dark, Modifier.fillMaxWidth()
-                .semantics { contentDescription = kt("Selected map colors", "Náhled vybraných barev mapy") })
-            val favorites = if (dark) s.savedNightPalettes else s.savedDayPalettes
-            fun storePalettes(values: List<MapPalette>) {
-                if (dark) s.savedNightPalettes = values else s.savedDayPalettes = values
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(kt("My palettes", "Moje palety"), Modifier.weight(1f), color = primaryText, fontWeight = FontWeight.Bold)
-                TextButton(onClick = { storePalettes(listOf(palette) + favorites) }, enabled = palette !in favorites) {
-                    Text(if (palette in favorites) kt("Saved", "Uloženo") else kt("Save palette", "Uložit paletu"))
+    val scroll = rememberScrollState()
+    AnimatedContent(field, transitionSpec = {
+        val direction = if (targetState == null) -1 else 1
+        (slideInHorizontally(tween(190)) { it * direction } togetherWith
+            slideOutHorizontally(tween(190)) { -it * direction }).using(null)
+    }, label = "map-colors") { colorField ->
+        if (colorField == null) Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp).padding(bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Segmented(listOf(false, true), dark, { if (it) kt("Night", "Noc") else kt("Day", "Den") }) { dark = it }
+                RenderedMapPreview(palette, dark, Modifier.fillMaxWidth()
+                    .semantics { contentDescription = kt("Selected map colors", "Náhled vybraných barev mapy") })
+                val favorites = if (dark) s.savedNightPalettes else s.savedDayPalettes
+                fun storePalettes(values: List<MapPalette>) {
+                    if (dark) s.savedNightPalettes = values else s.savedDayPalettes = values
                 }
-            }
-            for (saved in favorites) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    MapPaletteSwatches(saved, dark, Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp))
-                        .semantics { contentDescription = kt("Apply palette", "Použít paletu") + " " + saved.colors.joinToString() }
-                        .tap { apply(saved) })
-                    IconButton(onClick = { storePalettes(favorites - saved) }) {
-                        Icon(Icons.Filled.DeleteOutline, kt("Remove palette", "Odebrat paletu"), tint = secondaryText)
+                    Text(kt("My palettes", "Moje palety"), Modifier.weight(1f), color = primaryText, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { storePalettes(listOf(palette) + favorites) }, enabled = palette !in favorites) {
+                        Text(if (palette in favorites) kt("Saved", "Uloženo") else kt("Save palette", "Uložit paletu"))
                     }
                 }
-            }
-            Text(kt("Palettes", "Palety"), color = secondaryText, fontWeight = FontWeight.SemiBold)
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.selectableGroup()) {
-                for (pair in presets.entries.chunked(2)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        for ((name, preset) in pair) {
-                            val selected = palette == preset
-                            val shape = RoundedCornerShape(20.dp)
-                            Column(Modifier.weight(1f).clip(shape).background(interfaceGround)
-                                .border(if (selected) 2.dp else 0.dp, if (selected) interfaceAccent else Color.Transparent, shape)
-                                .selectable(selected, role = Role.RadioButton) {
-                                    when {
-                                        name == MapPalette.EXPRESSIVE_LABEL -> s.setMapColorMode(dark, MapColorMode.EXPRESSIVE)
-                                        preset == MapPalette.default(dark) -> s.setMapColorMode(dark, MapColorMode.KITE)
-                                        else -> apply(preset)
+                for (saved in favorites) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        MapPaletteSwatches(saved, dark, Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp))
+                            .semantics { contentDescription = kt("Apply palette", "Použít paletu") + " " + saved.colors.joinToString() }
+                            .tap { apply(saved) })
+                        IconButton(onClick = { storePalettes(favorites - saved) }) {
+                            Icon(Icons.Filled.DeleteOutline, kt("Remove palette", "Odebrat paletu"), tint = secondaryText)
+                        }
+                    }
+                }
+                Text(kt("Palettes", "Palety"), color = secondaryText, fontWeight = FontWeight.SemiBold)
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.selectableGroup()) {
+                    for (pair in presets.entries.chunked(2)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            for ((name, preset) in pair) {
+                                val selected = palette == preset
+                                val shape = RoundedCornerShape(20.dp)
+                                Column(Modifier.weight(1f).clip(shape).background(interfaceGround)
+                                    .border(if (selected) 2.dp else 0.dp, if (selected) interfaceAccent else Color.Transparent, shape)
+                                    .selectable(selected, role = Role.RadioButton) {
+                                        when {
+                                            name == MapPalette.EXPRESSIVE_LABEL -> s.setMapColorMode(dark, MapColorMode.EXPRESSIVE)
+                                            preset == MapPalette.default(dark) -> s.setMapColorMode(dark, MapColorMode.KITE)
+                                            else -> apply(preset)
+                                        }
+                                    }.padding(7.dp)) {
+                                    MapPaletteSwatches(preset, dark, Modifier.fillMaxWidth().height(29.dp))
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Text(name, Modifier.weight(1f), color = primaryText,
+                                            fontWeight = FontWeight.SemiBold, fontSize = KType.caption)
+                                        if (selected) Icon(Icons.Filled.Check, null, modifier = Modifier.size(16.dp), tint = interfaceAccentText)
                                     }
-                                }.padding(7.dp)) {
-                                MapPaletteSwatches(preset, dark, Modifier.fillMaxWidth().height(29.dp))
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Text(name, Modifier.weight(1f), color = primaryText,
-                                        fontWeight = FontWeight.SemiBold, fontSize = KType.caption)
-                                    if (selected) Icon(Icons.Filled.Check, null, modifier = Modifier.size(16.dp), tint = interfaceAccentText)
                                 }
                             }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
-            }
-            SettingsGroup(header = kt("Custom colors", "Vlastní barvy"), footer = kt("Day and night palettes apply to Mapbox Standard and OpenFreeMap. The route color also applies on satellite.", "Denní a noční palety platí pro Mapbox Standard a OpenFreeMap. Barva trasy platí i na satelitní mapě.")) {
-                MapColor.entries.forEachIndexed { idx, color ->
-                    if (idx > 0) RowDivider()
-                    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).tap { field = color }.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(localizeLabel(color.label), Modifier.weight(1f), color = primaryText)
-                        Box(Modifier.size(25.dp).clip(CircleShape).background(swatchColor(palette[color]))
-                            .border(1.dp, secondaryText, CircleShape))
+                SettingsGroup(header = kt("Custom colors", "Vlastní barvy"), footer = kt("Day and night palettes apply to Mapbox Standard and OpenFreeMap. The route color also applies on satellite.", "Denní a noční palety platí pro Mapbox Standard a OpenFreeMap. Barva trasy platí i na satelitní mapě.")) {
+                    MapColor.entries.forEachIndexed { idx, color ->
+                        if (idx > 0) RowDivider()
+                        Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).tap { field = color }.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(localizeLabel(color.label), Modifier.weight(1f), color = primaryText)
+                            Box(Modifier.size(25.dp).clip(CircleShape).background(swatchColor(palette[color]))
+                                .border(1.dp, secondaryText, CircleShape))
+                        }
                     }
                 }
+                ResetSettingsButton(kt("Reset colors", "Obnovit výchozí barvy")) { apply(null) }
             }
-            ResetSettingsButton(kt("Reset colors", "Obnovit výchozí barvy")) { apply(null) }
         }
-    }
-    field?.let { selected ->
-        val swatches = presets.map { (name, preset) -> "$name palette" to preset[selected] }.toMap() +
-            (if (dark) darkPanelColors else lightPanelColors) + accentColors
-        MapColorPicker(localizeLabel(selected.label), palette[selected], swatches, close = { field = null }) {
-            apply(palette.change(selected, it))
-            field = null
+        else {
+            val selected = colorField
+            val swatches = presets.map { (name, preset) -> "$name palette" to preset[selected] }.toMap() +
+                (if (dark) darkPanelColors else lightPanelColors) + accentColors
+            MapColorPicker(localizeLabel(selected.label), palette[selected], swatches, close = { field = null }, page = true) {
+                apply(palette.change(selected, it))
+                field = null
+            }
         }
     }
 }
@@ -4995,10 +4878,8 @@ private fun PlaceCardStudioSettings() {
                     Row(
                         Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (active) interfaceSurface else Color.Transparent)
-                            .then(if (active) Modifier.border(1.dp, interfaceAccent.copy(alpha = 0.35f), RoundedCornerShape(12.dp)) else Modifier)
-                            .clickable { studioTab = idx }
+                            .studioChoice(active) { studioTab = idx }
+                            .heightIn(min = 46.dp)
                             .padding(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
@@ -5175,13 +5056,8 @@ private fun PlaceStudioTile(
     onClick: () -> Unit,
     thumbnail: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(14.dp)
     Column(
-        modifier
-            .clip(shape)
-            .background(if (selected) interfaceHighlight else interfaceGround)
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) interfaceAccent else secondaryText.copy(alpha = 0.14f), shape)
-            .clickable(onClick = onClick)
+        modifier.studioChoice(selected, onClick)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -5696,12 +5572,12 @@ private fun BackupSettings(@Suppress("UNUSED_PARAMETER") model: AppModel) {
         if (uri == null) return@rememberLauncherForActivityResult
         val ok = runCatching {
             val payload = BackupManager.exportJson()
-            ctx.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(payload) }
+            requireNotNull(ctx.contentResolver.openOutputStream(uri, "wt")).bufferedWriter(Charsets.UTF_8).use { it.write(payload) }
             true
         }.getOrDefault(false)
         android.widget.Toast.makeText(
             ctx,
-            if (ok) kt("Backup exported", "Záloha uložena") else kt("Backup export failed", "Uložení zálohy se nezdařilo"),
+            if (ok) kt("Backup saved · ${AppSettings.savedPlans.size} routes", "Záloha uložena · počet tras ${AppSettings.savedPlans.size}") else kt("Backup export failed", "Uložení zálohy se nezdařilo"),
             android.widget.Toast.LENGTH_SHORT,
         ).show()
     }
@@ -5710,6 +5586,7 @@ private fun BackupSettings(@Suppress("UNUSED_PARAMETER") model: AppModel) {
         val summary = runCatching {
             val raw = ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return@runCatching null
             BackupManager.restoreJson(raw)?.also {
+                LauncherAppearance.apply(ctx, AppSettings.launcherNightIcon, AppSettings.launcherMapsName)
                 QuickLaunch.sync(ctx.applicationContext, AppSettings.placeShortcuts, AppSettings.home, AppSettings.work, AppSettings.parking)
             }
         }.getOrNull()
@@ -5727,8 +5604,8 @@ private fun BackupSettings(@Suppress("UNUSED_PARAMETER") model: AppModel) {
     SettingsGroup(
         header = kt("Backup & restore", "Záloha a obnovení dat"),
         footer = kt(
-            "Saves your Home/Work, custom shortcuts, favorite stops, saved places, itineraries, vehicle vignettes, and map layout settings into one portable file.",
-            "Uloží Domů/Práci, vlastní zkratky, oblíbené zastávky, uložená místa, trasy, dálniční známky i nastavení vzhledu mapy do jednoho souboru.",
+            "Includes saved routes, folders, places, shortcuts, stops, parking, settings and map layers. API tokens stay on the device.",
+            "Obsahuje uložené trasy, složky, místa, zkratky, zastávky, parkování, nastavení i vrstvy mapy. Přístupové tokeny zůstávají v zařízení.",
         ),
         searchAnchor = "Backup & restore",
     ) {
@@ -6260,6 +6137,150 @@ fun PlacePicker(model: AppModel, kind: PickKind) {
             } else item {
                 Text(Connectivity.explain("Nothing found yet. Keep typing, or try the postcode."), color = secondaryText, modifier = Modifier.padding(18.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun WalkingAheadPage() {
+    val settings = AppSettings
+    Column(Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp).padding(bottom = 96.dp)) {
+        SettingsGroup(footer = kt("Also applies while walking to or between transit stops.", "Platí také při chůzi na zastávku nebo mezi přestupy.")) {
+            ToggleRow(kt("Show side panel", "Zobrazit boční panel"), Icons.AutoMirrored.Filled.DirectionsWalk, 0x126782, settings.walkingAhead) { settings.walkingAhead = it }
+            RowDivider()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingLabel(kt("Panel side", "Strana panelu"), Icons.Filled.SwapHoriz, 0x126782)
+                SettingChoiceCards(
+                    options = listOf(
+                        ChoiceOption(false, kt("Left", "Vlevo"), Icons.AutoMirrored.Filled.KeyboardArrowLeft),
+                        ChoiceOption(true, kt("Right", "Vpravo"), Icons.AutoMirrored.Filled.KeyboardArrowRight),
+                    ),
+                    selected = settings.walkingAheadRight,
+                    onSelect = { settings.walkingAheadRight = it },
+                )
+            }
+            RowDivider()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingLabel(kt("Look ahead", "Dohled dopředu"), Icons.Filled.RemoveRedEye, 0x126782)
+                SettingChoiceCards(
+                    options = listOf(300, 600, 1000).map { range ->
+                        ChoiceOption(range, Fmt.distance(range.toDouble()), Icons.Filled.RemoveRedEye)
+                    },
+                    selected = settings.walkingAheadRange,
+                    onSelect = { settings.walkingAheadRange = it },
+                )
+            }
+        }
+        SettingsGroup(header = kt("Events", "Události na trase")) {
+            ToggleRow("Pedestrian crossings", Icons.AutoMirrored.Filled.DirectionsWalk, 0x126782, settings.walkingCrossings) { settings.walkingCrossings = it }
+            RowDivider()
+            ToggleRow("Traffic lights", Icons.Filled.Traffic, 0x1D4ED8, settings.walkingSignals) { settings.walkingSignals = it }
+            RowDivider()
+            ToggleRow("Stop signs", Icons.Filled.StopCircle, 0xB91C1C, settings.walkingStops) { settings.walkingStops = it }
+            RowDivider()
+            ToggleRow("Railway crossings", Icons.Filled.Train, 0x92400E, settings.walkingRail) { settings.walkingRail = it }
+            RowDivider()
+            ToggleRow("Waze reports", Icons.Filled.Warning, 0x0F766E, settings.walkingWaze) { settings.walkingWaze = it }
+            RowDivider()
+            ToggleRow("Speed cameras", Icons.Filled.PhotoCamera, 0x6D4EB0, settings.walkingCameras) { settings.walkingCameras = it }
+        }
+    }
+}
+
+@Composable
+private fun OpenPlacesPage() {
+    val s = AppSettings
+    Column(Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp).padding(bottom = 96.dp)) {
+        SettingsGroup(header = kt("Visible categories", "Zobrazené kategorie")) {
+            OpenPlaceGroup.entries.forEachIndexed { idx, group ->
+                if (idx > 0) RowDivider()
+                ToggleRow(group.label, categoryIcons.getValue(group), 0x0F766E, group in s.openPlaceGroups) { show ->
+                    s.openPlaceGroups = if (show) s.openPlaceGroups + group else s.openPlaceGroups - group
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavigationPlacesPage() {
+    val s = AppSettings
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "nav-places-main") {
+            SettingsGroup(footer = kt("Tap a place for its details. Touch and hold a place to add it as the next stop.", "Klepnutím zobrazíš detaily místa, podržením ho přidáš jako další zastávku.")) {
+                ToggleRow(kt("Show places while navigating", "Zobrazovat místa během navigace"), Icons.Filled.Place, 0x0F766E, s.navigationPlaces) { s.navigationPlaces = it }
+                RowDivider()
+                val choice = if (s.noGoogle) NavigationPlaceSource.OPENSTREETMAP else s.navigationPlaceSource
+                val sourceOptions = buildList {
+                    if (!s.noGoogle) {
+                        add(ChoiceOption(NavigationPlaceSource.BOTH, kt("Both", "Obojí"), Icons.Filled.SelectAll))
+                        add(ChoiceOption(NavigationPlaceSource.GOOGLE, "Google", Icons.Filled.Place))
+                    }
+                    add(ChoiceOption(NavigationPlaceSource.OPENSTREETMAP, "OSM", Icons.Filled.Map))
+                }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingLabel(kt("Icon source", "Zdroj míst"), Icons.Outlined.Map, 0x1D4ED8)
+                    SettingChoiceCards(
+                        options = sourceOptions,
+                        selected = choice,
+                        onSelect = { s.navigationPlaceSource = it },
+                    )
+                }
+            }
+        }
+        if (s.navigationPlaces) {
+            item(key = "nav-places-groups") {
+                SettingsGroup(header = kt("Visible categories", "Zobrazené kategorie")) {
+                    OpenPlaceGroup.entries.forEachIndexed { idx, group ->
+                        if (idx > 0) RowDivider()
+                        ToggleRow(group.label, categoryIcons.getValue(group), 0x0F766E, group in s.navigationPlaceGroups) { show ->
+                            s.navigationPlaceGroups = if (show) s.navigationPlaceGroups + group else s.navigationPlaceGroups - group
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "nav-places-fuel-side") {
+        }
+    }
+}
+
+@Composable
+private fun RoadReportsPage() {
+    val s = AppSettings
+    val items = listOf(WazeAlert.Kind.POLICE to "Police", WazeAlert.Kind.ACCIDENT to "Crashes",
+        WazeAlert.Kind.HAZARD to "Stopped vehicles and hazards", WazeAlert.Kind.WEATHER to "Weather",
+        WazeAlert.Kind.ROADWORKS to "Roadworks", WazeAlert.Kind.CLOSURE to "Closures", WazeAlert.Kind.JAM to "Traffic jams")
+    Column(Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp).padding(bottom = 96.dp)) {
+        SettingsGroup(header = kt("Report types on the strip", "Typy hlášení na liště")) {
+            val visible = items.filter { it.first in Waze.shares }
+            visible.forEachIndexed { idx, (kind, label) ->
+                if (idx > 0) RowDivider()
+                ToggleRow(label, null, 0, kind in s.roadWazeKinds, leading = { WazeBadge(kind, 26.dp) }) { on ->
+                    s.roadWazeKinds = if (on) s.roadWazeKinds + kind else s.roadWazeKinds - kind
+                }
+            }
+        }
+    }
+}
+
+private val LocalOpenSubpage = staticCompositionLocalOf<(SettingsScreen) -> Unit> { {} }
+
+@Composable
+private fun LookAheadDistance(values: List<Int>, km: Int, update: (Int) -> Unit) {
+    val index = values.indexOf(km).coerceAtLeast(0)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        FilledTonalIconButton(onClick = { update(values[index - 1]) }, enabled = index > 0) {
+            Icon(Icons.Filled.Remove, kt("Shorter", "Kratší"))
+        }
+        M3ExpressiveSlider(index.toFloat(), 0f..values.lastIndex.toFloat(), values.size - 2,
+            { update(values[it.roundToInt().coerceIn(values.indices)]) }, Modifier.weight(1f).padding(horizontal = 8.dp))
+        FilledTonalIconButton(onClick = { update(values[index + 1]) }, enabled = index < values.lastIndex) {
+            Icon(Icons.Filled.Add, kt("Longer", "Delší"))
         }
     }
 }

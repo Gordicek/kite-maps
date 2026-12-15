@@ -52,6 +52,12 @@ internal enum class SettingsScreen(val en: String, val cs: String) {
     PRIVACY("Data sources & privacy", "Zdroje dat a soukromí"),
     BACKUP("Backup & restore", "Záloha a obnovení"),
     ABOUT("About", "O aplikaci"),
+    PIP_STUDIO("Picture-in-picture studio", "Studio obrazu v obraze"),
+    WALK_PANEL("Walking side panel", "Boční panel při chůzi"),
+    OSM_ICONS("OpenStreetMap icons", "Ikony OpenStreetMap"),
+    NAV_PLACES("Places while navigating", "Místa během navigace"),
+    ROAD_REPORTS("Waze road reports", "Hlášení Waze na trase"),
+    MAP_COLORS("Map colors", "Barvy mapy"),
     DIAGNOSTICS("Diagnostics", "Diagnostika");
 
     val title: String get() = kt(en, cs)
@@ -212,6 +218,14 @@ internal data class SettingMatch(
 private val wordBreak = Regex("[^\\p{L}\\p{N}]+")
 
 private val searchIndex = listOf(
+    SettingMatch(SettingsScreen.NAVIGATION, "Icons during navigation", "Ikony při navigaci", "show icons sooner dříve"),
+    SettingMatch(SettingsScreen.APPEARANCE, "App icon", "Ikona aplikace", "launcher light dark světlá tmavá"),
+    SettingMatch(SettingsScreen.PIP_STUDIO, "Picture-in-picture studio", "Studio obrazu v obraze", "pip"),
+    SettingMatch(SettingsScreen.WALK_PANEL, "Walking side panel", "Boční panel při chůzi", "walking ahead"),
+    SettingMatch(SettingsScreen.ROAD_REPORTS, "Waze report types", "Typy hlášení Waze", "traffic jam incidents kolony"),
+    SettingMatch(SettingsScreen.NAV_PLACES, "Places while navigating", "Místa během navigace", "icons poi"),
+    SettingMatch(SettingsScreen.OSM_ICONS, "OpenStreetMap icons", "Ikony OpenStreetMap", "osm"),
+
     SettingMatch(SettingsScreen.MENU, "Simple mode", "Jednoduchý režim", "simple advanced pokročilý režim rozhraní nastavení"),
     SettingMatch(SettingsScreen.ASSISTANT, "AI assistant", "AI asistent", "umělá inteligence Gemini OpenRouter Ollama API klíč smart search hlas"),
     SettingMatch(SettingsScreen.CONTENT, "Horizon Peaks", "Vrcholy na obzoru", "kopce hory obzor horizon peaks turistika hiking", "Horizon Peaks"),
@@ -251,7 +265,6 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.NAVIGATION, "Picture-in-picture", "Obraz v obraze", "pip plovoucí na výšku na šířku portrét široký"),
     SettingMatch(SettingsScreen.NAVIGATION, "Hold anywhere to add a stop", "Přidat zastávku podržením", "podržet dlouhý stisk waypoint"),
     SettingMatch(SettingsScreen.NAVIGATION, "Focus approach lanes before traffic lights", "Zvýraznit jízdní pruhy před křižovatkou", "pruhy světla semafory", "Focus approach lanes"),
-    SettingMatch(SettingsScreen.NAVIGATION, "Places while navigating", "Místa během navigace", "poi značky"),
     SettingMatch(SettingsScreen.GUIDANCE_STYLE, "Guidance & arrow style", "Vzhled navigační karty a šipek", "náhled instrukce karta výrazná kompaktní vela pruhy šipka", "Guidance card style"),
     SettingMatch(SettingsScreen.GUIDANCE_STYLE, "Arrow style", "Styl navigační šipky", "arrow styl odbočka chevron trasa", "Arrow style"),
     SettingMatch(SettingsScreen.GUIDANCE_STYLE, "Vehicle marker", "Ikona vozidla", "auto šipka dodávka suv marker"),
@@ -259,7 +272,7 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.MAP, "Map frame rate", "Snímková frekvence mapy", "fps hz 120 90 60 plynulost baterie refresh rate", "Map frame rate"),
     SettingMatch(SettingsScreen.MAP, "Efficient rendering", "Úsporné vykreslování", "výkon performance lag lehké sekání"),
     SettingMatch(SettingsScreen.MAP, "Map lighting", "Režim mapy", "světlý tmavý dark light tma noc slunce", "Map lighting"),
-    SettingMatch(SettingsScreen.MAP, "Map colors", "Barvy mapy a náhled", "palety vzhled vlastní custom classic standard expressive", "Map colors"),
+    SettingMatch(SettingsScreen.MAP_COLORS, "Map colors", "Barvy mapy a náhled", "palety vzhled vlastní custom classic standard expressive", "Map colors"),
     SettingMatch(SettingsScreen.MAP, "Satellite imagery", "Zdroj satelitních snímků", "satelit google čúzk ortofoto esri", "Satellite imagery"),
     SettingMatch(SettingsScreen.MAP, "Refresh OSM map data", "Aktualizovat OSM mapová data", "osm mezipaměť cache obnovit"),
     SettingMatch(SettingsScreen.MAP, "Mapbox Standard", "Mapbox Standard", "provider 3d poskytovatel"),
@@ -295,7 +308,6 @@ private val searchIndex = listOf(
     SettingMatch(SettingsScreen.TRANSIT, "Live refresh interval", "Interval obnovy živých poloh", "živá vozidla live vehicles gps poloha autobus vlak oběhy"),
     SettingMatch(SettingsScreen.TRANSIT, "Nearby departures", "Odjezdy v okolí", "odjezdy vlak autobus tramvaj zastávky mhd"),
     SettingMatch(SettingsScreen.TRANSIT, "Notify before my stop", "Hlídač výstupní zastávky", "upozornění zastávka mhd"),
-    SettingMatch(SettingsScreen.TRANSIT, "Walking side panel", "Boční panel při chůzi", "pěší semafory přechody"),
     SettingMatch(SettingsScreen.TRANSIT, "Learn my walking pace", "Učit se tempo chůze", "přestup walking tempo"),
     SettingMatch(SettingsScreen.TRAFFIC, "Traffic jams provider", "Zdroj dopravních zácp", "datex ndic dopravniinfo waze live jams kolony zácpy provider zdroj", "Traffic jams provider"),
     SettingMatch(SettingsScreen.PRIVACY, "Valhalla server URL", "URL serveru Valhalla", "valhalla router routing engine osm server url", "Valhalla server URL"),

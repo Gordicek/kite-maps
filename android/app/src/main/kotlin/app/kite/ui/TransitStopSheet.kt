@@ -201,13 +201,14 @@ internal fun TransitStopSheet(
                 }
             }
     }
-    val rows = extraBoards.values.fold(board?.departures.orEmpty() + more, SmartTransit::departures)
+    val extras = extraBoards.values.toList()
+    val rows = remember(board, more, extras, day, zone) { extras.fold(board?.departures.orEmpty() + more, SmartTransit::departures)
         .distinctBy { listOf(it.tripId ?: it.obehyTripId ?: it.line, it.stopId, it.sequence, it.time) }
         .filter { day == null || Instant.ofEpochMilli(it.time).atZone(zone).toLocalDate().toString() == day }
-        .sortedBy { it.time }
-    val shown = rows.filter { (mode == null || it.vehicle.name == mode) &&
+        .sortedBy { it.time } }
+    val shown = remember(rows, mode, platformFilter, lineFilter, direction) { rows.filter { (mode == null || it.vehicle.name == mode) &&
         (platformFilter == null || it.platform == platformFilter) &&
-        (lineFilter == null || it.line == lineFilter) && (direction == null || it.headsign == direction) }
+        (lineFilter == null || it.line == lineFilter) && (direction == null || it.headsign == direction) } }
     val cursor = if (hasPaged) nextCursor else board?.nextCursor
     fun pageMore() {
         val key = cursor ?: return
@@ -255,18 +256,30 @@ internal fun TransitStopSheet(
     val nowMs = remember(minuteTick) { System.currentTimeMillis() }
     fun clock(time: Long) = Fmt.time(Date(time))
 
+    val boardScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    if (model.stationEntrance != null) {
+        Surface(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
+            color = interfaceSheet, shape = RoundedCornerShape(28.dp), shadowElevation = 4.dp) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                M3TopCircleButton(Icons.Filled.ArrowBack, kt("Back to stop", "Zpět na zastávku")) { model.backFromTransitStop() }
+                Column(Modifier.weight(1f)) {
+                    Text(model.entranceLabel.ifBlank { kt("Station entrance", "Vchod do stanice") },
+                        color = primaryText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(place.name, color = secondaryText, fontSize = 14.sp)
+                }
+                Icon(Icons.Filled.Place, null, tint = interfaceAccentText)
+            }
+        }
+        return
+    }
     val requested = model.transitStopDetent
     val size = stopCardSize(requested, coverUnderlyingSheet)
     val isMini = size == StopCardSize.MINI
     val isExpanded = size == StopCardSize.EXPANDED
     var dragFraction by remember(place.id) { mutableFloatStateOf(if (isMini) 0f else 1f) }
-    val peekProgress by animateFloatAsState(
-        targetValue = if (isMini) 1f else 0f,
-        animationSpec = tween(if (AppSettings.reducedMotion) 0 else 190, easing = FastOutSlowInEasing),
-        label = "stopPeek",
-    )
-    val livePeekProgress = if (coverUnderlyingSheet) 0f else (peekProgress * (1f - dragFraction)).coerceIn(0f, 1f)
-    val showDetail = !isMini || dragFraction > 0.02f
+    val livePeekProgress = if (coverUnderlyingSheet) 0f else (1f - dragFraction).coerceIn(0f, 1f)
+    val showDetail = coverUnderlyingSheet || dragFraction > 0.015f
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val dark = LocalDark.current
     val amoled = dark && interfaceSurface == Color.Black
@@ -323,6 +336,7 @@ internal fun TransitStopSheet(
             } else {
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
+                    state = boardScroll,
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -362,9 +376,12 @@ internal fun TransitStopSheet(
     }
 
     if (showFilters) {
+        var lastOptions by remember(place.id) { mutableStateOf(rows) }
+        LaunchedEffect(rows, board) { if (board != null) lastOptions = rows }
+        val options = if (board == null) lastOptions else rows
         StopFiltersSheet(
             place, arrivals, day, minute, zone, grouped, byHour, mode, platformFilter, lineFilter, direction,
-            rows, lineLegs,
+            options, remember(options) { options.distinctBy { it.line }.map { it.asLineLeg() } },
             onDismiss = { showFilters = false },
             onArrivals = { arrivals = it }, onGrouped = { grouped = it }, onByHour = { byHour = it },
             onMode = { mode = it; lineFilter = null; platformFilter = null; direction = null },
@@ -475,9 +492,8 @@ private fun StopDetailHeader(
                 if (lineLegs.size > 14) Text("+${lineLegs.size - 14}", color = secondaryText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.CenterVertically))
             }
         }
-        if (expanded) {
-            StopTabs(tab, onTab)
-        } else {
+        SectionReveal(expanded) { StopTabs(tab, onTab) }
+        if (!expanded) {
             Icon(Icons.Filled.KeyboardArrowUp, null, tint = secondaryText.copy(alpha = 0.5f), modifier = Modifier.align(Alignment.CenterHorizontally).size(20.dp))
         }
     }
@@ -865,7 +881,7 @@ private fun StopExitRow(exit: StationExits.ExitPoint, model: AppModel) {
         StationExits.Kind.UNDERPASS -> Icons.Filled.Subway
         else -> Icons.Filled.MeetingRoom
     }
-    Row(Modifier.fillMaxWidth().tap { model.showStationEntrance(exit.location) }.padding(horizontal = 14.dp, vertical = 10.dp),
+    Row(Modifier.fillMaxWidth().tap { model.showStationEntrance(exit.location, exit.name) }.padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         M3IconBadge(ic, if (exit.wheelchair) 0x16A34A else 0x2563EB, size = 34.dp, iconSize = 18.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -1008,8 +1024,8 @@ private fun StopFiltersSheet(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = interfaceSheet, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = interfaceSheet, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.88f).verticalScroll(rememberScrollState()).navigationBarsPadding()
             .padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(kt("Filters", "Filtry"), Modifier.weight(1f).padding(start = 2.dp), color = primaryText, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
@@ -1044,8 +1060,7 @@ private fun StopFiltersSheet(
                     lineLegs.distinctBy { it.line }.forEach { leg ->
                         FilterChip(lineFilter == leg.line, { onLine(if (lineFilter == leg.line) null else leg.line) },
                             { Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(vehicleIcon(leg.vehicle), null, Modifier.size(13.dp))
-                                Text(leg.line)
+                                TransitLineBadge(leg, compact = true)
                             } })
                     }
                 }
@@ -1065,7 +1080,7 @@ private fun StopFiltersSheet(
                     modes.forEach { v -> FilterChip(mode == v.name, { onMode(if (mode == v.name) null else v.name) }, { Text(transitModeName(v)) }) }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilterSwitchRow(kt("Station area", "Celý uzel"), kt("All platforms of the station", "Všechna stanoviště uzlu"), grouped,
                     enabled = !place.id.startsWith("transit-station:")) { onGrouped(it) }
                 FilterSwitchRow(kt("By hour", "Po hodinách"), kt("Group the departures under each hour", "Seskupit odjezdy podle hodin"), byHour) { onByHour(it) }

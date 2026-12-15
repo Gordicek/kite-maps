@@ -967,6 +967,17 @@ internal fun ReorderableFolderList(
                             }
                         }
                         .background(if (isDragging) interfaceAccent.copy(alpha = 0.10f) else Color.Transparent)
+                        .clickable(enabled = !isDragging) { onOpenFolder(list.id) }
+                        .padding(start = if (canDrag) 8.dp else 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (canDrag) {
+                        Icon(
+                            Icons.Filled.DragIndicator,
+                            kt("Drag to reorder", "Přetáhnout pro změnu pořadí"),
+                            tint = if (isDragging) interfaceAccentText else secondaryText.copy(alpha = 0.45f),
+                            modifier = Modifier.size(36.dp)
                         .pointerInput(list.id, canDrag) {
                             if (!canDrag) return@pointerInput
                             detectDragGesturesAfterLongPress(
@@ -1007,18 +1018,7 @@ internal fun ReorderableFolderList(
                                     }
                                 },
                             )
-                        }
-                        .clickable(enabled = !isDragging) { onOpenFolder(list.id) }
-                        .padding(start = if (canDrag) 8.dp else 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (canDrag) {
-                        Icon(
-                            Icons.Filled.DragIndicator,
-                            kt("Drag to reorder", "Přetáhnout pro změnu pořadí"),
-                            tint = if (isDragging) interfaceAccentText else secondaryText.copy(alpha = 0.45f),
-                            modifier = Modifier.size(18.dp),
+                        }.padding(7.dp),
                         )
                     }
                     val (folderBg, folderTint) = if (expressive && list.showOnMap) {

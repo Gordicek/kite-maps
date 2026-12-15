@@ -6,7 +6,7 @@ plugins {
 }
 
 // The same version numbers as the iPhone app. CI can pass -PappVersionName=0.7.6.
-val kiteVersion = (project.findProperty("appVersionName") as String?) ?: "1.19.0"
+val kiteVersion = (project.findProperty("appVersionName") as String?) ?: "1.20.0"
 // 0.7.6 -> 706: always goes up with the version, so F-Droid sees every release as an update.
 val kiteAbi = providers.gradleProperty("kiteAbi").orNull
 val kiteCode = kiteVersion.split(".").map { it.toIntOrNull() ?: 0 }.let { (it.getOrElse(0) { 0 } * 10000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }
@@ -18,8 +18,8 @@ android {
     defaultConfig {
         applicationId = "app.kite.driving"
         if (providers.gradleProperty("kitePreview").orNull == "true") {
-            applicationIdSuffix = ".preview.glm"
-            manifestPlaceholders["kiteLabel"] = "Kite GLM 1.19"
+            applicationIdSuffix = ".preview.v120"
+            manifestPlaceholders["kiteLabel"] = "Kite 1.20 Preview"
         } else manifestPlaceholders["kiteLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 35

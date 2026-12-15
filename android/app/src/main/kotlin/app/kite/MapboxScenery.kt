@@ -133,13 +133,22 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     private var look = Look(false, false, false, false, true, true)
     var viewportMoving = false
         private set
-    private val viewportSettled = Runnable {
-        val map = view ?: return@Runnable
+    private var lastMotionAt = 0L
+    private var settling = false
+    private val viewportSettled = object : Runnable {
+      override fun run() {
+        settling = false
+        val remaining = 74L - (android.os.SystemClock.elapsedRealtime() - lastMotionAt)
+        if (remaining > 0 && !model.glide.mapTouched && cameraEase == null) {
+            view?.let { settling = true; it.postDelayed(this, remaining) }
+            return
+        }
+        val map = view ?: return
         // With a finger on the map it settles when the finger lifts. Before the style is ready
         // nothing can be shown anyway: it is not left "moving", or the first frame would wait for
         // a touch that may never come.
-        if (model.glide.mapTouched) return@Runnable
-        if (!ready) { viewportMoving = false; return@Runnable }
+        if (model.glide.mapTouched) return
+        if (!ready) { viewportMoving = false; return }
         viewportMoving = false
         val camera = map.mapboxMap.cameraState
         val center = camera.center.kite()
@@ -167,14 +176,18 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         flushOverlays()
         kite.scheduleDeclutter()
         kite.refreshPosition()
-        kite.queueViewportRefresh(delayMillis = 25)
+        kite.queueViewportRefresh(delayMillis = 45)
+      }
     }
 
     private fun scheduleViewportSettled(map: MapView) {
         if (viewportMoving && model.glide.mapTouched) return
         viewportMoving = true
-        map.removeCallbacks(viewportSettled)
-        if (!model.glide.mapTouched) map.postDelayed(viewportSettled, 85)
+        lastMotionAt = android.os.SystemClock.elapsedRealtime()
+        if (!settling && !model.glide.mapTouched) {
+            settling = true
+            map.postDelayed(viewportSettled, 74)
+        }
     }
     private var movingFromTouch = false
     private var downCenter: LatLng? = null
@@ -501,6 +514,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     }
 
     private fun ensureOutdoorVectorLayers(st: Style) {
+        browseStyle = null
         if (st.styleSourceExists(OpenMapStyle.SOURCE)) return
         val density = AppSettings.mapPoiDensity
         val sizes = MapPinSizes.read(model.isGuiding)
@@ -800,13 +814,18 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             // The renderer already advances the gesture. Sample only UI and prefetch
             // bookkeeping here, avoiding repeated JNI camera reads at 90/120 Hz.
             val now = android.os.SystemClock.elapsedRealtime()
-            if (viewportMoving && now - lastCameraSample < 48L && model.mapNavigator?.following != true) {
-                if (!model.glide.mapTouched && cameraEase == null) scheduleViewportSettled(mapView)
-                return@subscribeCameraChangedCoalesced
+            // The camera animator already schedules the final update. Avoid camera JNI reads,
+            // clustering, POI work and Compose invalidation throughout a place transition.
+            if (model.mapNavigator?.following != true) {
+                if (cameraEase != null) return@subscribeCameraChangedCoalesced
+                if (viewportMoving) {
+                    if (!model.glide.mapTouched) scheduleViewportSettled(mapView)
+                    if (!movingFromTouch || now - lastCameraSample < 118L) return@subscribeCameraChangedCoalesced
+                }
             }
             lastCameraSample = now
             val state = map.cameraState
-            kite.refreshResultZoom(state.zoom)
+            if (!viewportMoving) kite.refreshResultZoom(state.zoom)
             if (model.mapNavigator?.following == true) kite.watchFollowingCamera()
             else {
                 val headingInterval = if (movingFromTouch || viewportMoving) 140L else 96L
@@ -847,7 +866,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             if (error.type.name.startsWith("STYLE") && style == null && !basemapLoaded) failStyle()
         }
         map.addOnMapClickListener { point ->
-            if (tapUpDispatched) true
+            if (tapUpDispatched || model.dismissMapReport()) true
             else if (model.selectIndoor(point.kite()) || model.streetViewMapTapped(point.kite()) || model.positionEndpointPin(point.kite())) true
             else if (model.stopSearch != null) {
                 val search = model.stopSearch
@@ -956,12 +975,15 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         }
     }
 
+    private var browseStyle: Style? = null
+    private var browseLayers = emptyList<String>()
+    private var browseQuery: com.mapbox.common.Cancelable? = null
     private var browseTapRequest = 0L
     private var tapUpDispatched = false
 
     /** Start the place hit test on release, without waiting for the SDK's double-tap interval. */
     fun tapUp(x: Float, y: Float) {
-        if (model.dismissMapReport()) return
+        if (model.dismissMapReport()) { tapUpDispatched = true; return }
         val mapView = view ?: return
         val navigatingRoad = model.nav != null
         if (!ready || model.tab != AppTab.MAP || model.showLayers || model.isGuiding && !navigatingRoad || model.cruise != null ||
@@ -1034,13 +1056,18 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             "${KiteMap.LIVE_TRANSIT_VEHICLES}-label", KiteMap.LIVE_TRANSIT_VEHICLES, KiteMap.RIDE_STOPS,
             KiteMap.TRANSIT_STOPS, "${KiteMap.TRANSIT_STOPS}-dots", GOOGLE_PLACES, OpenMapStyle.POIS, KiteMap.GOOGLE_UNREVIEWED)
         val detail = model.transitDetail
+        val active = style ?: return
+        if (browseStyle !== active) {
+            browseLayers = (layers + WAZE_HITS).distinct().filter { active.styleLayerExists(it) }
+            browseStyle = active
+        }
         val existingLayers = if (detail != null) listOf(KiteMap.RIDE_STOPS)
-            else layers.filter { style?.styleLayerExists(it) == true }
+            else browseLayers.filter { it in layers }
         val hitbox = RenderedQueryGeometry(hitBox(mapView, pixel, 20.0))
         fun current() = view === mapView && tap == browseTapRequest && !movingFromTouch &&
             model.tab == AppTab.MAP && !model.showLayers && !model.isGuiding && model.streetView == null &&
             model.transitDetail === detail && (detail != null || model.directions == null) && model.stopSearch == null
-        map.queryRenderedFeatures(hitbox, RenderedQueryOptions(existingLayers, null)) { result ->
+        browseQuery = map.queryRenderedFeatures(hitbox, RenderedQueryOptions(existingLayers, null)) { result ->
             if (!current()) return@queryRenderedFeatures
             val hits = result.value.orEmpty()
             if (detail != null && hits.isEmpty()) {
@@ -1052,9 +1079,19 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             if (vehicleHit != null && stopHit != null && kite.chooseTransitHit(
                     vehicleHit.queriedFeature.feature.getStringProperty("id"),
                     stopHit.queriedFeature.feature.getStringProperty("id"))) return@queryRenderedFeatures
-            val hit = hits.filter { it.layers.any { layer -> layer in WAZE_HITS } }
-                .minByOrNull { distanceFromTap(map, pixel, it.queriedFeature.feature.geometry() as? Point) }
-                ?: hits.minByOrNull { distanceFromTap(map, pixel, it.queriedFeature.feature.geometry() as? Point) }
+            val reports = hits.filter { it.layers.any { layer -> layer in WAZE_HITS } }
+            val candidates = reports.ifEmpty { hits }
+            val hit = if (candidates.size <= 1) candidates.firstOrNull() else {
+                val points = candidates.mapNotNull { item ->
+                    (item.queriedFeature.feature.geometry() as? Point)?.let { item to it }
+                }
+                val coords = map.pixelsForCoordinates(points.map { it.second })
+                coords.indices.minByOrNull { i ->
+                    val dx = coords[i].x - pixel.x
+                    val dy = coords[i].y - pixel.y
+                    dx * dx + dy * dy
+                }?.let { points.getOrNull(it)?.first }
+            }
             val feature = hit?.queriedFeature?.feature
             val loc = feature?.geometry() as? Point
             if (feature != null && loc != null) {
@@ -1099,7 +1136,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     }
                 }
             }
-            map.queryRenderedFeatures(StandardPoi(), hitbox) nativeHit@{ features ->
+            browseQuery = map.queryRenderedFeatures(StandardPoi(), hitbox) nativeHit@{ features ->
                 if (!current()) return@nativeHit
                 val poi = features.filter { !it.name.isNullOrBlank() || it.maki != null }
                     .minByOrNull { distanceFromTap(map, pixel, it.geometry) }
@@ -1171,6 +1208,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
     fun touch(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                browseQuery?.cancel()
+                browseQuery = null
                 tapUpDispatched = false
                 browseTapRequest++
                 if (cameraEase != null) {
@@ -1180,7 +1219,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                 movingFromTouch = false
                 submittedCamera = null
                 view?.let { mapView ->
-                    mapView.removeCallbacks(viewportSettled)
+                    mapView.removeCallbacks(viewportSettled); settling = false
                     val cs = mapView.mapboxMap.cameraState
                     downCenter = cs.center.kite()
                     downZoom = cs.zoom
@@ -1211,7 +1250,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
                     if (moved) {
                         val liftCenter = cs.center.kite()
                         val liftZoom = cs.zoom
-                        mapView.post { if (view === mapView) kite.prefetchViewportPlaces(liftCenter, liftZoom) }
+                        mapView.post { if (view === mapView && !model.glide.mapTouched) kite.prefetchViewportPlaces(liftCenter, liftZoom, moving = true) }
                         scheduleViewportSettled(mapView)
                     } else {
                         movingFromTouch = false
@@ -1383,7 +1422,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         }
         submitCamera(camera, force = takeover)
         if (takeover) {
-            mapView.removeCallbacks(viewportSettled)
+            mapView.removeCallbacks(viewportSettled); settling = false
             viewportMoving = false
             flushOverlays()
         }
@@ -1478,7 +1517,8 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             scheduleViewportSettled(mapView)
             return true
         }
-        mapView.removeCallbacks(viewportSettled)
+        mapView.removeCallbacks(viewportSettled); settling = false
+        cancelDeclutter()
         viewportMoving = true
         val currentCenter = mapView.mapboxMap.cameraState.center.kite()
         val targetCenter = position.target?.kite()
@@ -1559,6 +1599,16 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
             }
             return
         }
+        // The selected pin must never sit behind a queue of car, path and transit updates.
+        if (id == "vela-selected" || id == KiteMap.SEARCH_SELECTED || id == KiteMap.STOP_SELECTED) {
+            val value = json()
+            if (overlayData.put(id, value) != value) {
+                style?.takeIf { it.isValid() }?.let { st ->
+                    runCatching { st.getSourceAs<GeoJsonSource>(id)?.data(value) }
+                }
+            }
+            return
+        }
         pendingOverlays[id] = json
         flushOverlays()
     }
@@ -1614,7 +1664,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         cameraSubscription = null
         attributionDialog?.onStop()
         attributionDialog = null
-        mapView.removeCallbacks(viewportSettled)
+        mapView.removeCallbacks(viewportSettled); settling = false
         viewportMoving = false
         errorSubscription?.cancel()
         lampJob?.cancel()
@@ -2524,7 +2574,7 @@ class MapboxScenery(private val model: AppModel, private val kite: KiteMap) {
         private const val NAMED_ROADS = "kite-named-road-hit"
         private const val CROSS_STREETS = "kite-cross-streets"
         private val WAZE_HITS = listOf("kite-vela-waze", "kite-vela-waze-group")
-        private val viewportSources = setOf("vela-rail", KiteMap.TRANSIT_STOPS, KiteMap.TRANSIT_NETWORK, KiteMap.TRANSIT_SHIELDS,
+        private val viewportSources = setOf("vela-rail", "vela-results", "vela-mine", KiteMap.LIVE_TRANSIT_VEHICLES, KiteMap.TRANSIT_STOPS, KiteMap.TRANSIT_NETWORK, KiteMap.TRANSIT_SHIELDS,
             "vela-waze", "vela-waze-group", "vela-livecams", "vela-cameras", "vela-waze-heat", "vela-live-traffic")
         private val overlaySources = setOf(CROSS_STREETS, LOCATION, NavGlide.PUCK, "vela-route", "vela-route-alt", "kite-city-boundary", "kite-path-section",
             "vela-route-traffic", "vela-live-traffic", "vela-turn-arrow", "vela-turn-head", "vela-next-road", "vela-next-road-bloom", "vela-transit", "vela-route-bubbles", "vela-results", "vela-selected",

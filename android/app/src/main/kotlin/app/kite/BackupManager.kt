@@ -7,7 +7,7 @@ import app.kite.core.*
  * vehicle vignette settings, and UI/map preferences as portable JSON.
  */
 object BackupManager {
-    private const val FORMAT_VERSION = 2
+    private const val FORMAT_VERSION = 3
 
     data class RestoreSummary(
         val savedPlaces: Int,
@@ -22,6 +22,7 @@ object BackupManager {
             "version" to FORMAT_VERSION,
             "exportedAt" to System.currentTimeMillis(),
             "allSettings" to s.exportAllPreferences(),
+            "assistantOptions" to AssistantSettings.backupOptions(),
             "home" to s.home?.let(PlaceCodec::toMap),
             "work" to s.work?.let(PlaceCodec::toMap),
             "parking" to s.parking?.let(PlaceCodec::toMap),
@@ -30,6 +31,7 @@ object BackupManager {
             "saved" to s.saved.map(PlaceCodec::toMap),
             "placeFolders" to s.placeFolders.map(PlaceFolder::toMap),
             "savedPlans" to s.savedPlans.map(SavedPlan::toMap),
+            "planCount" to s.savedPlans.size,
             "defaultMode" to s.defaultMode.name,
             "vehicleProfile" to s.vehicleProfile.name,
             "ownedVignettes" to s.ownedVignettes.toList(),
@@ -68,33 +70,54 @@ object BackupManager {
         return Json.write(data)
     }
 
-    fun restoreJson(raw: String, s: AppSettings = AppSettings): RestoreSummary? {
+    fun restoreJson(raw: String, s: AppSettings = AppSettings): RestoreSummary? =
+        runCatching { restoreChecked(raw, s) }.getOrNull()
+
+    private fun restoreChecked(raw: String, s: AppSettings): RestoreSummary? {
         val root = runCatching { Json.parse(raw).asMap() }.getOrNull() ?: return null
-        if (root["app"] != "app.kite.driving" && root["version"] == null) return null
-
-        val allSettings = root["allSettings"]?.asMap()
-        if (allSettings != null) {
-            s.importAllPreferences(allSettings)
+        val version = root["version"].int() ?: return null
+        if (root["app"] != "app.kite.driving" || version !in 1..FORMAT_VERSION) return null
+        val complete = version >= 3
+        val allSettings = root["allSettings"].asMap()
+        if (complete && (allSettings == null || !root.keys.containsAll(listOf("home", "work", "parking")))) return null
+        // Decode every record before changing a single preference. Never silently
+        // truncate a multi-stop plan or discard a folder on a partial import.
+        fun <T> readList(key: String, decode: (Map<String, Any?>) -> T?): List<T>? {
+            if (!complete && key !in root) return null
+            return requireNotNull(root[key].asMaps()).map { requireNotNull(decode(it)) }
         }
-
-        root["home"]?.asMap()?.let(PlaceCodec::fromMap)?.let { s.home = it }
-        root["work"]?.asMap()?.let(PlaceCodec::fromMap)?.let { s.work = it }
-        root["parking"]?.asMap()?.let(PlaceCodec::fromMap)?.let { s.parking = it }
-
-        val shortcuts = root["placeShortcuts"].asMaps()?.mapNotNull(PlaceCodec::fromMap)
+        val plans = readList("savedPlans", SavedPlan::fromMap)
+        if (complete && root["planCount"].int() != plans?.size) return null
+        val savedPlaces = readList("saved", PlaceCodec::fromMap)
+        val favStops = readList("favoriteStops", PlaceCodec::fromMap)
+        val shortcuts = readList("placeShortcuts", PlaceCodec::fromMap)
+        val folders = readList("placeFolders", PlaceFolder::fromMap)
+        fun optionalPlace(key: String) = root[key]?.let { requireNotNull(it.asMap()?.let(PlaceCodec::fromMap)) }
+        val assistant = root["assistantOptions"].asMap()?.let { data ->
+            val provider = AiProvider.entries.firstOrNull { it.name == data["provider"] } ?: return null
+            provider to (data["enabled"] as? Boolean ?: return null)
+        }
+        val home = optionalPlace("home")
+        val work = optionalPlace("work")
+        val parking = optionalPlace("parking")
+        if (allSettings != null) {
+            val previous = s.exportAllPreferences()
+            try { s.importAllPreferences(allSettings, replace = complete) }
+            catch (e: Exception) {
+                s.importAllPreferences(previous, replace = true)
+                return null
+            }
+        }
+        if ("home" in root) s.home = home
+        if ("work" in root) s.work = work
+        if ("parking" in root) s.parking = parking
         if (shortcuts != null) s.placeShortcuts = shortcuts
-
-        val favStops = root["favoriteStops"].asMaps()?.mapNotNull(PlaceCodec::fromMap)
         if (favStops != null) s.favoriteStops = favStops
-
-        val savedPlaces = root["saved"].asMaps()?.mapNotNull(PlaceCodec::fromMap)
         if (savedPlaces != null) s.saved = savedPlaces
-
-        val folders = root["placeFolders"].asMaps()?.mapNotNull(PlaceFolder::fromMap)
         if (folders != null) s.placeFolders = folders
-
-        val plans = root["savedPlans"].asMaps()?.mapNotNull(SavedPlan::fromMap)
         if (plans != null) s.savedPlans = plans
+        assistant?.let { (provider, active) -> AssistantSettings.restoreOptions(provider, active) }
+        if (complete) return RestoreSummary(s.saved.size, s.placeShortcuts.size, s.favoriteStops.size, s.savedPlans.size)
 
         (root["defaultMode"] as? String)?.let { name -> TravelMode.entries.firstOrNull { it.name == name }?.let { s.defaultMode = it } }
         (root["vehicleProfile"] as? String)?.let { name -> VehicleProfile.entries.firstOrNull { it.name == name }?.let { s.vehicleProfile = it } }

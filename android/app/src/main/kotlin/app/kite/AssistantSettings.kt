@@ -85,6 +85,20 @@ internal object AssistantSettings {
         refreshSession()
     }
 
+    // Only non-secret preferences belong in portable backups. Profiles (including
+    // custom endpoints and their credentials) stay in the device keystore.
+    fun backupOptions() = mapOf(
+        "provider" to prefs.getString("provider", AiProvider.GEMINI.name),
+        "enabled" to prefs.getBoolean("enabled", false),
+    )
+
+    fun restoreOptions(provider: AiProvider, active: Boolean) {
+        prefs.edit().putString("provider", provider.name).putBoolean("enabled", active).apply()
+        selected = provider
+        enabled = active
+        if (ready) refreshSession()
+    }
+
     fun changeEnabled(value: Boolean) {
         if (!ready || enabled == value) return
         enabled = value

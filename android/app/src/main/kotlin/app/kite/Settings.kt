@@ -341,23 +341,25 @@ object AppSettings {
         return out
     }
 
-    fun importAllPreferences(raw: Map<String, Any?>) {
+    fun importAllPreferences(raw: Map<String, Any?>, replace: Boolean = false) {
         val editor = d.edit()
+        // A missing preference in a complete snapshot means the original default.
+        if (replace) d.all.keys.filterNot { it in backupExcludedKeys || it in raw }.forEach { editor.remove(it) }
         for ((k, entry) in raw) {
             if (k in backupExcludedKeys) continue
-            val m = entry as? Map<*, *> ?: continue
-            val type = m["t"] as? String ?: continue
-            val v = m["v"] ?: continue
-            when (type) {
-                "b" -> (v as? Boolean)?.let { editor.putBoolean(k, it) }
-                "i" -> (v as? Number)?.toInt()?.let { editor.putInt(k, it) }
-                "l" -> (v as? Number)?.toLong()?.let { editor.putLong(k, it) }
-                "f" -> (v as? Number)?.toFloat()?.let { editor.putFloat(k, it) }
-                "s" -> (v as? String)?.let { editor.putString(k, it) }
-                "set" -> (v as? List<*>)?.filterIsInstance<String>()?.toSet()?.let { editor.putStringSet(k, it) }
+            val m = requireNotNull(entry as? Map<*, *>)
+            val v = requireNotNull(m["v"])
+            when (m["t"]) {
+                "b" -> editor.putBoolean(k, v as Boolean)
+                "i" -> editor.putInt(k, (v as Number).toInt())
+                "l" -> editor.putLong(k, (v as Number).toLong())
+                "f" -> editor.putFloat(k, (v as Number).toFloat().also { require(it.isFinite()) })
+                "s" -> editor.putString(k, v as String)
+                "set" -> editor.putStringSet(k, (v as List<*>).map { it as String }.toSet())
+                else -> require(!replace) { "Unsupported setting type" }
             }
         }
-        editor.commit()
+        check(editor.commit())
         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
             allPrefs.forEach { it.reload(d) }
             // Keep onboarding completed after restoring a backup.
@@ -1495,7 +1497,7 @@ object PlaceCodec {
         "featuredReview" to p.featuredReview, "editorialSummary" to p.editorialSummary,
         "about" to p.about.map { mapOf("title" to it.title, "items" to it.items) },
         "featureId" to p.featureId, "placeId" to p.placeId, "distanceMeters" to p.distanceMeters,
-        "savedIcon" to p.savedIcon, "wikidataId" to p.wikidataId, "wikipediaTag" to p.wikipediaTag,
+        "transitModes" to p.transitModes.map { it.name }, "savedIcon" to p.savedIcon, "wikidataId" to p.wikidataId, "wikipediaTag" to p.wikipediaTag,
         "wikipediaPageId" to p.wikipediaPageId, "wikipediaLanguage" to p.wikipediaLanguage, "streetViewId" to p.streetViewHint?.id, "streetViewYaw" to p.streetViewHint?.yaw,
     ).filterValues { it != null }
 
@@ -1514,6 +1516,9 @@ object PlaceCodec {
             featuredReview = m["featuredReview"].text(), editorialSummary = m["editorialSummary"].text(),
             about = m["about"].asMaps()?.map { AboutSection(it["title"].text() ?: "", it["items"].asList()?.filterIsInstance<String>() ?: emptyList()) } ?: emptyList(),
             featureId = m["featureId"].text(), placeId = m["placeId"].text(), distanceMeters = m["distanceMeters"].num(),
+            transitModes = m["transitModes"].asList().orEmpty().mapNotNull { name ->
+                TransitLeg.Vehicle.entries.firstOrNull { it.name == name }
+            }.toSet(),
             savedIcon = SavedGlyph.find(m["savedIcon"].text())?.name,
             wikidataId = m["wikidataId"].text(), wikipediaTag = m["wikipediaTag"].text(),
             wikipediaPageId = m["wikipediaPageId"].long(), wikipediaLanguage = m["wikipediaLanguage"].text(),

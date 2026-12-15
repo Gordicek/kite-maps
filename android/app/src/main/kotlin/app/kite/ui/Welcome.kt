@@ -158,7 +158,8 @@ fun WelcomeScreen() {
     var openOnly by rememberSaveable { mutableStateOf(false) }
     var wazeOn by rememberSaveable { mutableStateOf(true) }
     val value = token.trim()
-    val valid = MapboxDirections.isPublicToken(value)
+    var chooseMapbox by rememberSaveable { mutableStateOf(value.isNotEmpty()) }
+    val valid = chooseMapbox && MapboxDirections.isPublicToken(value)
     val kiteBlue = Vela.teal
     val kiteBlueLight = Vela.tealLight
 
@@ -167,13 +168,15 @@ fun WelcomeScreen() {
             IntroPage(
                 button = if (valid) kt("Continue with Mapbox", "Pokračovat s Mapboxem") else kt("Continue", "Pokračovat"),
                 onButton = {
+                    s.standardMap = chooseMapbox
+                    s.mapboxEnabled = chooseMapbox && valid
                     if (valid) {
                         s.mapboxPublicToken = value
                         s.mapboxEnabled = true
                     }
                     step = 1
                 },
-                enabled = value.isBlank() || valid,
+                enabled = !chooseMapbox || valid,
                 stepIndex = 0,
             ) {
                 // Material 3 Expressive Hero header card
@@ -207,7 +210,13 @@ fun WelcomeScreen() {
                         }
                     }
                 }
-                MapAppearanceScene(mapPalette(dark), Modifier.fillMaxWidth().height(120.dp))
+                MapAppearanceScene(mapPalette(dark), Modifier.fillMaxWidth().height(104.dp))
+                Text(kt("Map engine", "Mapový engine"), color = primaryText, fontWeight = FontWeight.Bold)
+                IntroOption("MapLibre", kt("OpenFreeMap · ready to use", "OpenFreeMap · bez účtu"),
+                    Icons.Filled.Map, !chooseMapbox) { chooseMapbox = false }
+                IntroOption("Mapbox", kt("Standard 3D · public token required", "Standard 3D · vyžaduje veřejný token"),
+                    Icons.Filled.Layers, chooseMapbox) { chooseMapbox = true }
+                if (chooseMapbox) {
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -219,7 +228,7 @@ fun WelcomeScreen() {
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.Key, null, tint = if (dark) kiteBlueLight else kiteBlue, modifier = Modifier.size(20.dp))
-                        Text(kt("Optional: Connect Mapbox API", "Volitelné: Připojit Mapbox API"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                        Text(kt("Connect Mapbox", "Připojit Mapbox"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = primaryText)
                     }
                     Text(
                         kt(
@@ -273,6 +282,7 @@ fun WelcomeScreen() {
                         Spacer(Modifier.width(8.dp))
                         Text(kt("Get free Mapbox token", "Získat bezplatný Mapbox token"), fontWeight = FontWeight.SemiBold)
                     }
+                }
                 }
             }
         }
@@ -429,6 +439,8 @@ fun WelcomeScreen() {
             IntroPage(
                 button = kt("Start exploring", "Začít používat"),
                 onButton = {
+                    s.standardMap = chooseMapbox
+                    s.mapboxEnabled = chooseMapbox && valid
                     if (valid) {
                         s.mapboxPublicToken = value
                         s.mapboxEnabled = true

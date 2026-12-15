@@ -22,7 +22,7 @@ internal fun SectionReveal(open: Boolean, content: @Composable () -> Unit) {
     val reduce = AppSettings.reducedMotion
     AnimatedVisibility(open,
         enter = if (reduce) EnterTransition.None else expandVertically(tween(185, easing = sectionCurve), expandFrom = Alignment.Top) + fadeIn(tween(92)),
-        exit = if (reduce) ExitTransition.None else shrinkVertically(tween(200, easing = sectionCurve), shrinkTowards = Alignment.Top) + fadeOut(tween(65))
+        exit = if (reduce) ExitTransition.None else shrinkVertically(tween(185, easing = sectionCurve), shrinkTowards = Alignment.Top) + fadeOut(tween(65))
     ) { content() }
 }
 

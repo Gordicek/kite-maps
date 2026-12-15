@@ -560,10 +560,7 @@ internal fun MapControlsEditorScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .shadow(8.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(interfaceSheet.copy(alpha = 0.97f))
-                    .border(1.dp, secondaryText.copy(alpha = 0.18f), CircleShape)
+                    .studioPanel()
                     .padding(horizontal = 6.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -622,18 +619,13 @@ internal fun MapControlsEditorScreen(
                 }
             }
 
-            // Compact secondary studio actions in a fixed-height pill: Undo, Snap, Align,
-            // Icon Pack, Icon Color, Reset — horizontally scrollable so the bar NEVER balloons
-            // in height and Reset never wraps, no matter which pack/color labels are shown.
+            // Keep actions scrollable at large font scales.
             Row(
                 Modifier
                     .align(Alignment.CenterHorizontally)
                     .fillMaxWidth()
-                    .shadow(6.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(interfaceSheet.copy(alpha = 0.95f))
-                    .border(1.dp, secondaryText.copy(alpha = 0.16f), CircleShape)
-                    .height(40.dp)
+                    .studioPanel()
+                    .height(52.dp)
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -669,7 +661,7 @@ internal fun MapControlsEditorScreen(
                         Text(
                             kt("Undo", "Zpět"),
                             color = if (undoStack.isNotEmpty()) primaryText else secondaryText.copy(alpha = 0.36f),
-                            fontSize = 11.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
@@ -696,12 +688,12 @@ internal fun MapControlsEditorScreen(
                             if (snapEnabled) Icons.Filled.GridOn else Icons.Filled.GridOff,
                             null,
                             tint = if (snapEnabled) interfaceAccentText else secondaryText,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                         Text(
                             if (snapEnabled) kt("Snap", "Magnet") else kt("Free", "Volně"),
                             color = if (snapEnabled) interfaceAccentText else secondaryText,
-                            fontSize = 11.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false,
@@ -719,8 +711,8 @@ internal fun MapControlsEditorScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(Icons.Filled.AutoFixHigh, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
-                        Text(kt("Align", "Zarovnat"), color = primaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Icon(Icons.Filled.AutoFixHigh, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                        Text(kt("Align", "Zarovnat"), color = primaryText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                     Row(
                         Modifier
@@ -735,8 +727,8 @@ internal fun MapControlsEditorScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(Icons.Filled.AutoAwesomeMosaic, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
-                        Text(s.mapControlIconPack.shortLabel, color = primaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Icon(Icons.Filled.AutoAwesomeMosaic, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                        Text(s.mapControlIconPack.shortLabel, color = primaryText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                     Row(
                         Modifier
@@ -751,8 +743,8 @@ internal fun MapControlsEditorScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(Icons.Filled.Palette, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
-                        Text(s.mapControlIconStyle.shortLabel, color = primaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Icon(Icons.Filled.Palette, null, tint = interfaceAccentText, modifier = Modifier.size(18.dp))
+                        Text(s.mapControlIconStyle.shortLabel, color = primaryText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                     Row(
                         Modifier
@@ -772,7 +764,7 @@ internal fun MapControlsEditorScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(Icons.Filled.RestartAlt, null, tint = secondaryText, modifier = Modifier.size(16.dp))
-                        Text(kt("Reset", "Výchozí"), color = secondaryText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Text(kt("Reset", "Výchozí"), color = secondaryText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -1474,36 +1466,61 @@ internal fun FloatingMapControlsLayer(
     modifier: Modifier = Modifier,
     controlSize: Dp = 48.dp,
     guidance: Boolean = false,
+    stripLeft: Boolean? = null,
+    stripHeight: Dp = 0.dp,
+    stripY: Float = 0.5f,
+    strip: @Composable (Dp) -> Unit = {},
     render: @Composable (placed: PlacedMapControl) -> Unit,
 ) {
     val active = remember(layout, visibleIds) {
         layout.items.filter { it.id in visibleIds }
     }
-    if (active.isEmpty()) return
+    if (active.isEmpty() && stripLeft == null) return
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val fabPx = with(density) { controlSize.toPx() }
         val defaultSpeedSize = with(density) { IntSize(68.dp.roundToPx(), 106.dp.roundToPx()) }
-        val gapPx = with(density) { 4.dp.toPx() }
+        val gap = with(density) { 6.dp.roundToPx() }
         val measuredSizes = remember { mutableStateMapOf<MapControlId, IntSize>() }
-
-        fun sizeFor(id: MapControlId): IntSize =
-            measuredSizes[id] ?: if (id == MapControlId.SPEEDOMETER) defaultSpeedSize else IntSize(fabPx.roundToInt(), fabPx.roundToInt())
-
-        val sizeSnapshot = active.map { it.id to sizeFor(it.id) }
-        val resolvedOffsets = remember(active, constraints.maxWidth, constraints.maxHeight, sizeSnapshot) {
-            active.map { ctrl ->
-                val sz = sizeFor(ctrl.id)
-                val tx = (constraints.maxWidth - sz.width).toFloat().coerceAtLeast(1f)
-                val ty = (constraints.maxHeight - sz.height).toFloat().coerceAtLeast(1f)
-                Triple(ctrl, Offset((ctrl.x * tx).coerceIn(0f, tx), (ctrl.y * ty).coerceIn(0f, ty)), sz)
+        val buttonSize = IntSize(fabPx.roundToInt(), fabPx.roundToInt())
+        val sizes = active.associate { ctrl ->
+            ctrl.id to (measuredSizes[ctrl.id] ?: if (ctrl.id == MapControlId.SPEEDOMETER) defaultSpeedSize else buttonSize)
+        }
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val (road, resolvedOffsets) = remember(active, w, h, sizes, density, stripLeft, stripHeight, stripY) {
+            fun target(ctrl: PlacedMapControl): ControlSlot {
+                val sz = sizes.getValue(ctrl.id)
+                return ControlSlot((ctrl.x * (w - sz.width)).roundToInt(), (ctrl.y * (h - sz.height)).roundToInt(),
+                    sz.width, sz.height)
+            }
+            val busy = mutableListOf<ControlSlot>()
+            val speed = active.find { it.id == MapControlId.SPEEDOMETER }?.let { target(it).place(w, h, gap, busy) }
+            if (speed != null) busy.add(speed)
+            val reserved = stripLeft?.let { left ->
+                with(density) {
+                    ControlSlot.roadStrip(w, h, left, 72.dp.roundToPx(), stripHeight.roundToPx(),
+                        54.dp.roundToPx(), gap, stripY, speed)
+                }
+            }
+            if (reserved != null) busy.add(reserved)
+            reserved to active.map { ctrl ->
+                val slot = if (ctrl.id == MapControlId.SPEEDOMETER) requireNotNull(speed)
+                    else target(ctrl).place(w, h, gap, busy).also { busy.add(it) }
+                ctrl to slot
             }
         }
-
-        for ((placed, offset, _) in resolvedOffsets) {
+        if (road != null) {
+            val height = with(density) { road.height.toDp() }
+            Box(Modifier.offset { IntOffset(road.x, road.y) }.size(with(density) { road.width.toDp() }, height),
+                contentAlignment = if (stripLeft == true) Alignment.CenterStart else Alignment.CenterEnd) {
+                strip(height)
+            }
+        }
+        for ((placed, offset) in resolvedOffsets) {
             val baseMod = Modifier
                 .onSizeChanged { if (it.width > 0 && it.height > 0) measuredSizes[placed.id] = it }
-                .offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }
+                .offset { IntOffset(offset.x, offset.y) }
             val slotMod = if (placed.id == MapControlId.SPEEDOMETER) baseMod else baseMod.size(controlSize)
             Box(
                 slotMod,

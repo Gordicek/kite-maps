@@ -51,7 +51,7 @@ private data class PickerColor(val hue: Float, val saturation: Float, val bright
 @Composable
 internal fun MapColorPicker(
     title: String, initial: String, swatches: Map<String, String>, close: () -> Unit,
-    reset: (() -> Unit)? = null, save: (String) -> Unit,
+    reset: (() -> Unit)? = null, page: Boolean = false, save: (String) -> Unit,
 ) {
     var value by remember(initial) { mutableStateOf(PickerColor.parse(initial)) }
     var typed by remember(initial) { mutableStateOf<String?>(null) }
@@ -60,19 +60,13 @@ internal fun MapColorPicker(
     val shape = RoundedCornerShape(18.dp)
     val valid = typed == null || MapPalette.isColor("#" + typed.orEmpty().removePrefix("#"))
     val items = remember(swatches) { swatches.entries.distinctBy { it.value }.take(12) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     fun choose(new: PickerColor) {
         value = new
         typed = null
     }
 
-    ModalBottomSheet(
-        onDismissRequest = close,
-        sheetState = sheetState,
-        containerColor = interfaceSheet,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
+    val editor: @Composable () -> Unit = {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -184,6 +178,17 @@ internal fun MapColorPicker(
                 }
             }
         }
+    }
+    if (page) {
+        androidx.activity.compose.BackHandler(onBack = close)
+        Box(Modifier.fillMaxSize().background(interfaceGround)) { editor() }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = close,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = interfaceSheet,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        ) { editor() }
     }
 }
 

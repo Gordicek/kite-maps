@@ -128,7 +128,7 @@ object Overpass {
         }
         return signs +
             """node["hazard"~"$HAZARD_TAG",i]$filter;""" +
-            """node["traffic_calming"~"^(bump|hump|table)$"]$filter;"""
+            """node["traffic_calming"~"^(bump|hump|table|cushion|speed_table|raised_crossing|rumble_strip)$"]$filter;"""
     }
 
     private fun hazardKind(hazard: String?): ControlKind? = when (hazard?.lowercase(java.util.Locale.ROOT)?.trim()) {
@@ -294,18 +294,8 @@ object Overpass {
                 val inBearing = Geo.bearing(inPt, sigPt)
                 val outBearing = Geo.bearing(sigPt, outPt)
                 val delta = ((outBearing - inBearing + 540.0) % 360.0) - 180.0
-                val parsed = if (!turnTag.isNullOrBlank()) {
-                    parseTurnLanes(turnTag, delta)
-                } else {
-                    val count = when {
-                        order > 0 -> way.lanesForward ?: if (way.oneWay != 0) way.lanesCount else way.lanesCount?.let { if (it >= 4) it / 2 else null }
-                        way.oneWay == -1 -> way.lanesBackward ?: way.lanesCount
-                        else -> way.lanesBackward ?: way.lanesCount?.let { if (it >= 4) it / 2 else null }
-                    }
-                    if (count != null && count in 2..6 && abs(delta) <= 32) {
-                        List(count) { Lane(listOf("straight"), valid = true) }
-                    } else null
-                }
+                // A lane count says nothing about which movements are permitted.
+                val parsed = turnTag?.takeIf(String::isNotBlank)?.let { parseTurnLanes(it, delta) }
                 if (parsed != null && parsed.size >= 2) {
                     if (bestLanes == null || parsed.any { !it.valid }) bestLanes = parsed
                 }
@@ -585,7 +575,7 @@ object Overpass {
                 val sign = tags["traffic_sign"].orEmpty()
                 val isStop = tags["highway"] == "stop"
                 val isGiveWay = tags["highway"] == "give_way"
-                val hump = tags["traffic_calming"] in setOf("bump", "hump", "table")
+                val hump = tags["traffic_calming"] in setOf("bump", "hump", "table", "cushion", "speed_table", "raised_crossing", "rumble_strip")
                 val kind = when {
                     tags["highway"] == "traffic_signals" -> ControlKind.SIGNAL
                     isStop || stopSignTag.containsMatchIn(sign) -> ControlKind.STOP
@@ -594,6 +584,9 @@ object Overpass {
                     tags["highway"] == "crossing" || tags["railway"] == "crossing" -> ControlKind.CROSSING
                     hump -> ControlKind.BUMP
                     else -> warningKind(sign) ?: hazardKind(tags["hazard"])
+                }
+                if (hump && kind != ControlKind.BUMP) {
+                    add(RoadsideNode(ControlKind.BUMP, at, direction, ways))
                 }
                 if (kind != null) {
                     val controlDirection = when (kind) {

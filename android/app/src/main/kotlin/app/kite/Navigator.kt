@@ -130,6 +130,30 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
     var averageCheck by mutableStateOf<AverageCheck?>(null); private set
     var roadControls by mutableStateOf(route0.roadControls); private set
     private var preparedControls: Deferred<Overpass.RouteControlsAndLanes?>? = null
+    private var localApproaches by mutableStateOf<List<LaneApproach>>(emptyList())
+    private var fullApproaches by mutableStateOf<List<LaneApproach>>(emptyList())
+
+    fun nextLaneHint(): LaneApproach? {
+        val p = progress ?: return null
+        if (route.mode != TravelMode.DRIVE || p.offRoute || arrived || paused || rerouting) return null
+        val turn = nextManeuver
+        val at = p.alongMeters
+        val limit = at + (speedMps * 13.0).coerceIn(135.0, 340.0)
+        return sequenceOf(route.laneApproaches, localApproaches, fullApproaches)
+            .mapNotNull { entries ->
+                val first = entries.binarySearchBy(at + 4.0) { it.alongMeters }.let { if (it < 0) -it - 1 else it }
+                entries.subList(first, entries.size).asSequence().takeWhile { it.alongMeters <= limit }.firstOrNull { entry ->
+                    val distance = turn?.let { it.alongMeters - entry.alongMeters } ?: Double.POSITIVE_INFINITY
+                    when {
+                        distance < -10.0 -> false
+                        distance <= 36.0 && turn != null ->
+                            LaneGuide.lanes(turn, false) == null &&
+                                LaneGuide.lanes(turn.copy(lanes = entry.lanes), false) != null
+                        else -> LaneGuide.through(entry.lanes)
+                    }
+                }
+            }.minByOrNull { it.alongMeters }
+    }
     private var nearRoadControls = emptyList<Overpass.RoadControl>()
     private var allRoadControls = emptyList<Overpass.RoadControl>()
     private var roadControlsJob: Job? = null
@@ -190,6 +214,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                 roadControlsAt = now() - 63_000
                 return@launch
             }
+            localApproaches = localBundle.laneApproaches.map { it.copy(alongMeters = it.alongMeters + from) }
             nearRoadControls = localBundle.controls.map { it.copy(along = it.along + from) }
 
             publishRoadControls()
@@ -699,6 +724,8 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         roadControlsJob?.cancel()
         roadControlsAt = 0L
         roadControlsAlong = -10_000.0
+        localApproaches = emptyList()
+        fullApproaches = emptyList()
         nearRoadControls = emptyList()
         allRoadControls = emptyList()
         roadControls = route.roadControls
@@ -762,6 +789,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
             scope.launch {
                 val first = Overpass.alongRoute(start, speed, plate) ?: return@launch
                 if (!stopped && route.id == id && !fullRoadData) {
+                    fullApproaches = first.laneApproaches
                     allRoadControls = first.controls
 
                     publishRoadControls()
@@ -794,6 +822,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
             this@Navigator.postedLimits = postedLimits
             publishLimits()
             zones = CameraAlerts.merge(found.zones, CameraAlerts.averageZones(routeCameras))
+            fullApproaches = found.laneApproaches
             allRoadControls = found.controls
             publishRoadControls()
             camerasTick++
@@ -1580,6 +1609,11 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
 
 /** Which lanes to use for a step, and the words for them. */
 object LaneGuide {
+    fun through(lanes: List<Lane>): Boolean =
+        lanes.size in 2..6 && lanes.any { it.valid } && lanes.any { !it.valid } &&
+            lanes.all { it.indications.isNotEmpty() && (it.valid == ("straight" in it.indications)) } &&
+            named(lanes) != null
+
     // A turn angle or lane count does not identify a usable lane. Only show explicit
     // indications attached to this exact maneuver, shared by voice, PiP and the banner.
     fun lanes(m: Maneuver, @Suppress("UNUSED_PARAMETER") leftTraffic: Boolean): Pair<List<Lane>, String>? {

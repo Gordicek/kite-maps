@@ -179,7 +179,7 @@ internal fun TransitDetailOverlay(model: AppModel, height: Dp, showMapbox: Boole
                 fullFraction = 0.94f,
                 opaque = true,
                 onDismiss = { model.closeTransitDetail() },
-                dismissOnDragFromExpanded = true,
+                dismissOnDragFromExpanded = false,
                 stablePeekContent = true,
                 onDragFraction = { dragFraction = it },
                 detentAnimationMillis = if (reduced) 0 else 190,

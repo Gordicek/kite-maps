@@ -1899,17 +1899,26 @@ fun VignetteCountryPicker(
     onAdd: (String) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    val reveal = remember { BringIntoViewRequester() }
+    val focus = LocalFocusManager.current
+    var searching by remember { mutableStateOf(false) }
+    LaunchedEffect(searching, query) {
+        if (searching) {
+            kotlinx.coroutines.delay(240)
+            reveal.bringIntoView()
+        }
+    }
     val featuredCodes = remember { CountryTollCatalog.featured.mapTo(HashSet()) { it.code } }
     val extraOwned = remember(owned) {
         owned.filter { it !in featuredCodes }.mapNotNull { CountryTollCatalog.byCode(it) }
     }
     val visibleChips = remember(extraOwned) { CountryTollCatalog.featured + extraOwned }
     val suggestions = remember(query, owned) {
-        if (query.isBlank()) emptyList() else CountryTollCatalog.search(query, excludeCodes = owned).take(6)
+        if (query.isBlank()) emptyList() else CountryTollCatalog.search(query, excludeCodes = owned).take(4)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.bringIntoViewRequester(reveal), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!searching) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             visibleChips.forEach { country ->
                 val isOwned = country.code in owned
                 FilterChip(
@@ -1922,10 +1931,10 @@ fun VignetteCountryPicker(
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(interfaceGround)
-                .border(1.dp, secondaryText.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
-                .padding(horizontal = 11.dp, vertical = 9.dp),
+                .clip(RoundedCornerShape(24.dp))
+                .background(interfaceChip)
+                .border(1.dp, if (searching) interfaceAccent else Color.Transparent, RoundedCornerShape(24.dp))
+                .padding(horizontal = 16.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -1933,7 +1942,7 @@ fun VignetteCountryPicker(
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (query.isEmpty()) {
                     Text(
-                        kt("Search & add country (Bulgaria, Greece…)", "Hledat a přidat stát (Bulharsko, Řecko…)"),
+                        kt("Search countries", "Vyhledat stát"),
                         color = secondaryText,
                         fontSize = 13.sp,
                         maxLines = 1,
@@ -1946,15 +1955,15 @@ fun VignetteCountryPicker(
                     singleLine = true,
                     textStyle = TextStyle(color = primaryText, fontSize = 14.sp),
                     cursorBrush = SolidColor(interfaceAccent),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().onFocusChanged { searching = it.isFocused },
                 )
             }
-            if (query.isNotEmpty()) {
+            if (searching || query.isNotEmpty()) {
                 Icon(
                     Icons.Filled.Close,
                     kt("Clear search", "Vymazat hledání"),
                     tint = secondaryText,
-                    modifier = Modifier.size(18.dp).tap { query = "" },
+                    modifier = Modifier.size(22.dp).tap { query = ""; focus.clearFocus() },
                 )
             }
         }
@@ -1970,8 +1979,8 @@ fun VignetteCountryPicker(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(interfaceGround),
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(interfaceChip),
                 ) {
                     suggestions.forEachIndexed { idx, entry ->
                         if (idx > 0) HorizontalDivider(Modifier.padding(horizontal = 10.dp), color = secondaryText.copy(alpha = 0.14f))
@@ -1980,6 +1989,7 @@ fun VignetteCountryPicker(
                                 .fillMaxWidth()
                                 .tap {
                                     onAdd(entry.code)
+                                    focus.clearFocus()
                                     query = ""
                                 }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),

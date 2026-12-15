@@ -663,29 +663,12 @@ internal fun M3AccordionGroup(
         animationSpec = if (reduced) snap() else tween(185, easing = sectionCurve),
         label = "Disclosure shape",
     )
-    val chevronAngle by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        animationSpec = if (reduced) snap() else tween(155, easing = sectionCurve),
-        label = "m3AccordionChevron",
-    )
-    val headerBg by animateColorAsState(
-        targetValue = when {
-            expanded -> Color.Transparent
-            amoled -> Color.Black
-            else -> interfaceSurface
-        },
-        animationSpec = if (reduced) snap() else tween(120),
-        label = "m3AccordionHeaderBg",
-    )
-    val headerBorder by animateColorAsState(
-        targetValue = when {
-            expanded -> Color.Transparent
-            amoled -> Color.White.copy(alpha = 0.22f)
-            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.36f else 0.45f)
-        },
-        animationSpec = if (reduced) snap() else tween(120),
-        label = "m3AccordionHeaderBorder",
-    )
+    val chevronAngle = 90f * progress
+    // Interpolate alpha only. Animating to transparent black flashes a grey
+    // intermediate colour on light palettes.
+    val headerBg = (if (amoled) Color.Black else interfaceSurface).copy(alpha = 1f - progress)
+    val headerBorder = (if (amoled) Color.White else MaterialTheme.colorScheme.outlineVariant)
+        .copy(alpha = (1f - progress) * (if (amoled) .22f else if (dark) .36f else .45f))
     val (iconBg, iconTint) = m3IconColors(colorHex)
 
     val shell = RoundedCornerShape((30f - 10f * progress).dp)
@@ -695,7 +678,8 @@ internal fun M3AccordionGroup(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(28.dp))
-                .clickable(enabled = !forceExpanded) {
+                .clickable(enabled = !forceExpanded, indication = null,
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     if (controller != null) {
                         controller.toggle(key, defaultExpanded)
@@ -1194,4 +1178,22 @@ internal fun DeferredSettingsPreview(
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)),
         )
     }
+}
+
+@Composable
+internal fun Modifier.studioPanel(): Modifier {
+    val shape = RoundedCornerShape(24.dp)
+    return clip(shape).background(interfaceSurface)
+        .border(1.dp, secondaryText.copy(alpha = 0.12f), shape)
+}
+
+@Composable
+internal fun Modifier.studioChoice(selected: Boolean, onSelect: () -> Unit): Modifier {
+    val shape = RoundedCornerShape(18.dp)
+    val fill by animateColorAsState(if (selected) interfaceAccent.copy(alpha = 0.14f) else interfaceGround,
+        label = "studio-fill")
+    val edge by animateColorAsState(if (selected) interfaceAccent else secondaryText.copy(alpha = 0.16f),
+        label = "studio-edge")
+    return clip(shape).background(fill).border(if (selected) 1.5.dp else 1.dp, edge, shape)
+        .clickable(onClick = onSelect)
 }

@@ -1045,10 +1045,7 @@ class AppModel {
             entranceReturn = null
             clearStationEntrance()
             transitStopDetent = size
-            camera?.let { was -> map?.let { m ->
-                MapCam.animate(m, was, padding = intArrayOf(0, 60, 0, (mapHeightDp * 0.30f).toInt()),
-                    ms = if (settings.reducedMotion) 0 else 260, native = nativeCamera)
-            } }
+            restoreTransitCamera(camera)
             return true
         }
         if (transitDetail != null || departurePreview != null || detentUnderTransitStop != null || transitStopDetent == transitStopEntryDetent || transitStopDetent == SheetDetent.PEEK) {
@@ -1193,16 +1190,48 @@ class AppModel {
             }
             if (painted != current) edit { it.copy(routes = it.routes + (TravelMode.DRIVE to painted)) }
         }
-        if (provider != previewProvider || provider == TrafficProvider.DEFAULT) publish(originals)
+        if (provider != previewProvider || !settings.traffic && !settings.mapTraffic) publish(originals)
+        if (!settings.traffic && !settings.mapTraffic) return
         previewProvider = provider
         if (selected?.mode != TravelMode.DRIVE || selected.polyline.size < 2) return
+        // Do not substitute current conditions for a scheduled trip.
+        if (directions?.roadTimeMillis != null) { publish(originals); return }
+        val token = settings.activeMapboxToken
+        val wazeAllowed = settings.wazeOn
+        val googleAllowed = !settings.noGoogle
+        val road = originals.firstOrNull { it.id == selected.id } ?: return
+        var firstLookup = true
         while (currentCoroutineContext().isActive) {
             val fresh = try {
                 withContext(Dispatchers.IO) {
                     when (provider) {
                         TrafficProvider.WAZE_JAMS -> Waze.jamsAlongRoute(selected.polyline)
                         TrafficProvider.DATEX_II -> DatexTraffic.alongRoute(selected.polyline)
-                        else -> null
+                        TrafficProvider.DEFAULT -> {
+                            val line = road.polyline
+                            val cum = Geo.cumulative(line)
+                            val length = cum.last()
+                            if (length < 100.0) return@withContext emptyList<LiveTrafficSegment>()
+                            val count = ceil(length / 1750.0).toInt().coerceIn(1, 21)
+                            val via = (1 until count).map { Geo.point(line, length * it / count, cum) }
+                            // Bind the lookup to the chosen geometry. Never switch the user's engine.
+                            if (!Connectivity.online) return@withContext null
+                            val measured = optionalData("Route traffic") {
+                                when {
+                                    firstLookup && road.source == "mapbox" && road.trafficSpans.isNotEmpty() -> road
+                                    token != null -> MapboxDirections.routes(line.first(), line.last(), via,
+                                        null, false, false, false, token).firstOrNull()
+                                    googleAllowed && road.source != "google" ->
+                                        Directions.routes(line.first(), line.last(), TravelMode.DRIVE,
+                                            via = via.takeIf { it.size <= 8 } ?: (1..8).map { Geo.point(line, length * it / 9, cum) },
+                                            engine = RouteEngine.GOOGLE).routes.firstOrNull()
+                                    else -> null
+                                }
+                            }
+                            val spans = measured?.takeUnless { it === road }?.let(LiveTraffic::roadMeasurements).orEmpty()
+                            val extra = if (wazeAllowed) Waze.jamsAlongRoute(line) else null
+                            if (measured == null && extra == null) null else spans + extra.orEmpty()
+                        }
                     }
                 }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
@@ -1211,11 +1240,14 @@ class AppModel {
                 if (directions?.route?.id != selected.id || nav != null) return
                 publish(updated)
             }
-            delay(60_000L)
+            firstLookup = false
+            delay(if (provider == TrafficProvider.DEFAULT) 110_000L else 60_000L)
         }
     }
 
     fun dismissMapReport(): Boolean {
+        if (stationEntrance != null && transitStopInfo != null) return true
+        if (notice != null && nav == null) { notice = null; return true }
         if (wazeInfo != null) { wazeInfo = null; return true }
         val n = nav ?: return false
         if (n.wazeAhead == null) return false
@@ -1931,7 +1963,7 @@ class AppModel {
         val animationMillis = when {
             settings.reducedMotion -> 0
             camera != null && !isGeo && (camera.target?.kite()?.distanceTo(p.location) ?: Double.MAX_VALUE) < 800 ->
-                duration.coerceAtMost(290)
+                duration.coerceAtMost(if (settings.standardMap && settings.activeMapboxToken != null) 225 else 290)
             else -> duration
         }
         if (tiltPlace && camera != null && kotlin.math.abs(camera.tilt - 42.0) > 0.5) placeTiltDuration = animationMillis
@@ -1985,7 +2017,7 @@ class AppModel {
                 MapCam.animate(m, targetCam, padding = pad, ms = animationMillis, native = nativeCamera)
             }
         }
-        if (m != null && camera != null) scope.launch {
+        if (m != null && camera != null && !(settings.standardMap && settings.activeMapboxToken != null)) scope.launch {
             delay(animationMillis.toLong())
             if (selected?.id == p.id && !glide.mapTouched) preloadPlaceViewport?.invoke(p.location, zoom)
         }
@@ -6015,7 +6047,10 @@ class AppModel {
 
     fun stopIndoorGuide() { indoorView = indoorView?.copy(guideTarget = null) }
 
-    fun showStationEntrance(at: LatLng) {
+    var entranceLabel by mutableStateOf("")
+        private set
+    fun showStationEntrance(at: LatLng, label: String = "") {
+        entranceLabel = label
         mapNavigator?.following = false
         transitGuidance?.following = false
         val m = map ?: return
@@ -6029,7 +6064,7 @@ class AppModel {
             padding = intArrayOf(0, 60, 0, (mapHeightDp * 0.30f).toInt()), ms = 230, native = nativeCamera)
         stationEntrance = at
         stationEntranceJob?.cancel()
-        stationEntranceJob = scope.launch { delay(4_000); stationEntrance = null }
+        if (transitStopInfo == null) stationEntranceJob = scope.launch { delay(4_000); stationEntrance = null }
     }
 
     private var stationEntranceJob: Job? = null

@@ -446,16 +446,16 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                         val upcomingWarning = if (!nav.arrived && !nav.paused && along != null && nav.route.mode != TravelMode.WALK) {
                             nav.roadControls.firstOrNull { ctrl ->
                                 ctrl.kind.warning && AppSettings.showsControl(ctrl.kind) &&
-                                    (ctrl.along - along) in 15.0..(if (ctrl.kind == Overpass.ControlKind.BUMP) 140.0 else 320.0)
+                                    (ctrl.along - along) in 3.0..(if (ctrl.kind == Overpass.ControlKind.BUMP) (nav.speedMps * 10.0).coerceIn(120.0, 280.0) else 320.0)
                             }
                         } else null
                         if (upcomingWarning != null && along != null) {
                             val dist = upcomingWarning.along - along
                             val dark = LocalDark.current
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (dark) Color(0xFF2B2113).copy(alpha = 0.94f) else Color(0xFFFFFBEB),
-                                border = BorderStroke(1.2.dp, Color(0xFFF59E0B).copy(alpha = 0.72f)),
+                                shape = RoundedCornerShape(24.dp),
+                                color = interfaceSheet,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
@@ -563,22 +563,6 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                 ) {
                     tappedWaze?.let { alert -> WazeInfoToast(model, alert, Modifier.fillMaxWidth()) }
                 }
-                if (sideStrip && !compactSideStrip && maxHeight >= 54.dp) {
-                    val stripH = maxHeight.coerceAtMost(if (AppSettings.roadStripStyle == RoadStripStyle.VELA) 330.dp else 240.dp)
-                    val sideY = AppSettings.roadAheadSideY(navControlMode)
-                    val travelY = (maxHeight - stripH).coerceAtLeast(0.dp)
-                    val edge = if (leftStrip) Alignment.TopStart else Alignment.TopEnd
-                    RoadAheadStrip(
-                        nav,
-                        Modifier
-                            .align(edge)
-                            .padding(horizontal = 10.dp)
-                            .offset(y = travelY * sideY)
-                            .graphicsLayer { alpha = chromeAlpha },
-                        onFocus = model::focusAhead, showLabels = false,
-                        verticalHeight = stripH,
-                    ) { if (sheetProgress < 0.08f) model.wazeInfo = it }
-                }
                 var dismissedNextStopId by remember(nav) { mutableStateOf<String?>(null) }
                 val rawNextStop = nav.stops.firstOrNull()
                 val nextNavStop = rawNextStop?.takeIf {
@@ -626,6 +610,20 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                     guidance = true,
                     layout = AppSettings.controlsLayout(navControlMode),
                     visibleIds = visibleNavIds,
+                    stripLeft = if (sideStrip) leftStrip else null,
+                    stripHeight = when {
+                        AppSettings.roadStripStyle == RoadStripStyle.VELA -> if (compactSideStrip) 188.dp else 330.dp
+                        else -> if (compactSideStrip) 128.dp else 240.dp
+                    },
+                    stripY = when (AppSettings.guidanceCardStyle) {
+                        GuidanceCardStyle.CLASSIC, GuidanceCardStyle.VELA -> 0.5f
+                        else -> AppSettings.roadAheadSideY(navControlMode)
+                    },
+                    strip = { height ->
+                        RoadAheadStrip(nav, onFocus = model::focusAhead, showLabels = false, verticalHeight = height) {
+                            if (sheetProgress < 0.08f) model.wazeInfo = it
+                        }
+                    },
                     modifier = Modifier.fillMaxSize().padding(bottom = reserved).padding(horizontal = 16.dp, vertical = 4.dp),
                     controlSize = 48.dp,
                 ) { placed ->
@@ -739,14 +737,6 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                             }
                         }
                     }
-                }
-                if (leftStrip && compactSideStrip) {
-                    RoadAheadStrip(nav, Modifier.align(Alignment.CenterStart).padding(start = 10.dp).graphicsLayer { alpha = chromeAlpha },
-                        onFocus = model::focusAhead, showLabels = false, verticalHeight = if (AppSettings.roadStripStyle == RoadStripStyle.VELA) 188.dp else 128.dp) { if (sheetProgress < 0.08f) model.wazeInfo = it }
-                }
-                if (rightStrip && compactSideStrip) {
-                    RoadAheadStrip(nav, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp).graphicsLayer { alpha = chromeAlpha },
-                        onFocus = model::focusAhead, showLabels = false, verticalHeight = if (AppSettings.roadStripStyle == RoadStripStyle.VELA) 188.dp else 128.dp) { if (sheetProgress < 0.08f) model.wazeInfo = it }
                 }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = nextNavStop != null,
@@ -1795,8 +1785,11 @@ private fun DrivingTurns(
             val distance = nav.progress?.let { progress ->
                 turn?.let { (it.alongMeters - progress.alongMeters).coerceAtLeast(0.0) } ?: progress.distanceToNext
             }
+            val hint = if (page == 0 && turn == null && !previewing) nav.nextLaneHint() else null
             DrivingBanner(turn ?: nav.nextManeuver, distance, nav.thenManeuver.takeIf { page == 0 },
-                compact, preview = page > 0, onSteps = onSteps, showLanes = page > 0 ||
+                compact = compact, laneApproach = hint,
+                approachDistance = hint?.let { it.alongMeters - (nav.progress?.alongMeters ?: 0.0) },
+                preview = page > 0, onSteps = onSteps, showLanes = page > 0 ||
                     (turn == null && nav.progress?.offRoute == false && !nav.arrived))
         }
     }
