@@ -9,6 +9,11 @@ import kotlin.math.pow
 
 internal object NavigationDrawing {
     const val TURN_HEAD_SCALE = 0.62
+    const val DRIVER_NEXT_ROAD_SCALE = 0.90
+    const val STEP_PREVIEW_NEXT_ROAD_SCALE = 1.06
+
+    fun nextRoadScale(stepPreview: Boolean): Double =
+        if (stepPreview) STEP_PREVIEW_NEXT_ROAD_SCALE else DRIVER_NEXT_ROAD_SCALE
 
     fun isExitApproach(turn: Maneuver): Boolean =
         turn.type == ManeuverType.RAMP_LEFT || turn.type == ManeuverType.RAMP_RIGHT ||

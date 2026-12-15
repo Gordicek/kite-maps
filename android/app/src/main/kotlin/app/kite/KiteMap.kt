@@ -167,11 +167,21 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             """["interpolate",["exponential",1.45],["zoom"],6,6.8,11,10.5,14,13.8,16,17.2,18,22.0,20,28.0]"""
         internal const val CONGESTION_PAINT =
             """["match",["get","level"],1,"#FFAB32",2,"#EF4444",3,"#C51F36","rgba(0,0,0,0)"]"""
-        internal const val NET_EDGE = """["interpolate",["linear"],["zoom"],10,["match",["get","tier"],2,4.2,1,3.0,2.3],13.5,["match",["get","tier"],2,6.8,1,5.4,4.4],16.5,["match",["get","tier"],2,8.4,1,6.8,5.6]]"""
-        internal const val NET_CORE = """["interpolate",["linear"],["zoom"],10,["match",["get","tier"],2,2.8,1,1.9,1.4],13.5,["match",["get","tier"],2,4.8,1,3.8,3.0],16.5,["match",["get","tier"],2,6.2,1,5.0,4.0]]"""
-        internal const val NET_CASE_ALPHA = """["interpolate",["linear"],["zoom"],10.0,0.62,10.6,0.92]"""
-        internal const val NET_CORE_ALPHA = """["interpolate",["linear"],["zoom"],10.0,0.78,10.6,["match",["get","tier"],0,0.86,0.98],13.5,0.99]"""
-        private const val MAX_TRANSIT_NET_FEATURES = 1500
+        /** Line weight per style class: rail leads, trams follow, buses stay quiet behind them. */
+        internal const val NET_CLASS_WEIGHT = """["match",["get","cls"],"rail",1.0,"metro",1.0,"tram",0.86,"bus",0.66,"trolley",0.66,"ferry",0.6,"other",0.6,0.66]"""
+        internal const val NET_EDGE = """["interpolate",["linear"],["zoom"],10,["*",${NET_CLASS_WEIGHT},4.8],13.5,["*",${NET_CLASS_WEIGHT},6.6],16.5,["*",${NET_CLASS_WEIGHT},8.2]]"""
+        internal const val NET_CORE = """["interpolate",["linear"],["zoom"],10,["*",${NET_CLASS_WEIGHT},2.9],13.5,["*",${NET_CLASS_WEIGHT},4.4],16.5,["*",${NET_CLASS_WEIGHT},5.7]]"""
+        /**
+         * Buses draw on the left of their street's direction, rail on the right: shared corridors
+         * stay readable. The zoom must be the input of the outer expression: Mapbox refuses a
+         * layer that reads the zoom anywhere else, and it refused the whole map with it.
+         */
+        internal const val NET_OFFSET = """["interpolate",["linear"],["zoom"],11,["*",["coalesce",["get","lane"],0],1.0],16,["*",["coalesce",["get","lane"],0],3.2]]"""
+        internal const val NET_CASE_ALPHA = """["interpolate",["linear"],["zoom"],10.0,0.55,10.6,0.9]"""
+        internal const val NET_CORE_ALPHA = """["interpolate",["linear"],["zoom"],10.0,0.82,10.6,["match",["get","cls"],"bus",0.9,"trolley",0.9,0.98],13.5,0.99]"""
+        /** The same alphas at a sixth, for the rest of the network while one line is picked. */
+        internal const val NET_CASE_ALPHA_DIM = """["interpolate",["linear"],["zoom"],10.0,0.088,10.6,0.144]"""
+        internal const val NET_CORE_ALPHA_DIM = """["interpolate",["linear"],["zoom"],10.0,0.131,10.6,["match",["get","cls"],"bus",0.144,"trolley",0.144,0.157],13.5,0.158]"""
         private const val MAX_TRANSIT_SHIELDS = 48
         internal fun transitPaint(dark: Boolean) = """["to-color",["get","color${if (dark) "Night" else ""}"]]"""
         internal const val ARROW_SCALE = """["coalesce",["get","scale"],1]"""
@@ -186,6 +196,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         const val LIVE_VEHICLE_TAG_ZOOM = 16.0
         const val TRANSIT_LINE_SHIELD_ZOOM = 13.0
         const val TRANSIT_NETWORK = "kite-transit-network"
+        const val TRANSIT_SHIELDS = "kite-transit-shields"
+        internal const val EMPTY_COLLECTION = """{"type":"FeatureCollection","features":[]}"""
 
         internal fun matchesTransitFilter(mode: String?, filters: Set<TransitModeFilter>): Boolean {
             if (filters.isEmpty()) return false
@@ -220,8 +232,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             (0 until total).filter { it !in hidden && it != activeIndex }
         private const val STANDBY_STYLE_JSON = """{"version":8,"sources":{},"layers":[]}"""
         const val RIDE_STOPS = "kite-ride-stops"
-        const val TRANSIT_STOP_RADIUS = """["case",["==",["get","selected"],true],10,["==",["get","endpoint"],true],5.5,3.2]"""
-        const val TRANSIT_STOP_STROKE = """["case",["==",["get","selected"],true],3.5,["==",["get","endpoint"],true],2,1.5]"""
+        /** Stops of a route: small dots on a trip, clear markers on the line and vehicle pages, the picked one largest. */
+        const val TRANSIT_STOP_RADIUS = """["case",["==",["get","selected"],true],10,["==",["get","endpoint"],true],6.5,["==",["get","prominent"],true],5,3.2]"""
+        const val TRANSIT_STOP_STROKE = """["case",["==",["get","selected"],true],3.5,["==",["get","endpoint"],true],2.2,["==",["get","prominent"],true],2,1.5]"""
         const val TRANSIT_VEHICLES = "kite-transit-vehicles"
         const val LIVE_TRANSIT_VEHICLES = "kite-live-transit"
         const val SELECTED_TRANSIT_STOP = "kite-selected-transit-stop"
@@ -594,6 +607,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     }
 
     fun refreshTurnPreview() {
+        scenery?.syncTurnPreview()
         if (!mapOccluded && styleReady) renderRoutes(map?.style)
     }
 
@@ -712,6 +726,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         shownGooglePlaces = null
         shownTransitStopsKey = null
         shownTransitNetworkKey = null
+        appliedTransitJson.clear()
+        appliedTransitFilterKey = null
         map?.let { loadGooglePlaces(it) }
         renderTransitOverlays()
         setShape(map?.style?.takeIf { styleReady }, "vela-rail", railFeatures)
@@ -820,15 +836,18 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     private var lastWazeKey: List<Any?>? = null
     private var googlePlaces = emptyList<Place>()
     private var shownGooglePlaces: List<Place>? = null
-    private var shownTransitStopsKey: Triple<Long, Set<TransitModeFilter>, Boolean>? = null
+    private var shownTransitStopsKey: Pair<Long, Boolean>? = null
     private var stopsRevision = 0L
     private var stopPaintJob: Job? = null
     private var vehiclePaintJob: Job? = null
     private var layerOptions: List<Any>? = null
     private var railFeatures = emptyList<Feature>()
     private var transitStops = emptyList<Place>()
-    private var transitNetworkLines = emptyList<Transitous.MapLine>()
-    private var shownTransitNetworkKey: Triple<Long, Set<TransitModeFilter>, Boolean>? = null
+    private var transitSnapshot: TransitNetworkSnapshot? = null
+    private var shownTransitNetworkKey: Pair<Long, Boolean>? = null
+    /** GeoJSON text last handed to a transit source: identical text is never sent twice. */
+    private val appliedTransitJson = HashMap<String, String>(8)
+    private var appliedTransitFilterKey: String? = null
     private var networkRevision = 0L
     private var networkPaintJob: Job? = null
     private var stopsPublishJob: Job? = null
@@ -1433,6 +1452,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         shownGooglePlaces = null
         shownTransitStopsKey = null
         shownTransitNetworkKey = null
+        appliedTransitJson.clear()
+        appliedTransitFilterKey = null
         layerOptions = null
         renderTransitOverlays()
         setShape(style, "vela-rail", railFeatures)
@@ -1735,6 +1756,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 "name" to stop.name,
                 "color" to color,
                 "category_en" to stop.category,
+                "cls" to TransitNetwork.styleClass(stop.category ?: modeKey, stopVehicle),
             ),
         )
     }
@@ -1843,174 +1865,132 @@ class KiteMap(private val model: AppModel, private val context: Context) {
     /** Encode away from the render thread, then commit only the latest camera's batch. */
     private suspend fun publishTransitJson(source: String, build: () -> List<Feature>) {
         val json = withContext(Dispatchers.Default) { FeatureCollection.fromFeatures(build()).toJson() }
+        publishTransitText(source) { json }
+    }
+
+    /**
+     * Hands ready-made GeoJSON text to both engines. Nothing is built on the main thread and the
+     * same text is never parsed twice: a vehicle tick or a filter change cannot re-send the network.
+     */
+    private suspend fun publishTransitText(source: String, supply: () -> String) {
+        val json = supply()
         while (viewportMoving) delay(50)
+        if (appliedTransitJson[source] == json) return
+        appliedTransitJson[source] = json
         if (!standardVisible || scenery?.ready != true) {
-            (map?.style?.takeIf { it.isFullyLoaded }?.getSource(source) as? GeoJsonSource)?.setGeoJson(json)
+            val st = map?.style?.takeIf { it.isFullyLoaded } ?: return
+            runCatching { (st.getSource(source) as? GeoJsonSource)?.setGeoJson(json) }
         }
         scenery?.updateOverlay(source) { json }
     }
 
+    /** Which style classes pass the user's mode filter, as a map filter expression. */
+    internal fun transitClassFilter(filters: Set<TransitModeFilter>): String {
+        if (filters.size == TransitModeFilter.entries.size) return "true"
+        val on = mutableListOf<String>()
+        if (TransitModeFilter.TRAIN in filters) on += "rail"
+        if (TransitModeFilter.METRO in filters) on += "metro"
+        if (TransitModeFilter.TRAM in filters) on += "tram"
+        if (TransitModeFilter.BUS in filters) on += "bus"
+        if (TransitModeFilter.TROLLEYBUS in filters || TransitModeFilter.BUS in filters) on += "trolley"
+        if (TransitModeFilter.FERRY in filters) on += "ferry"
+        if (TransitModeFilter.CABLE in filters || TransitModeFilter.BUS in filters) on += "other"
+        if (on.isEmpty()) return "false"
+        return """["match",["get","cls"],["${on.joinToString("\",\"")}"],true,false]"""
+    }
+
+    /**
+     * Local bus streets appear at city zoom, single-line streets only when zoomed in. Filters with
+     * zoom are evaluated at whole tile zooms z and z+1, so the steps sit one level higher.
+     */
+    internal val transitLevelFilter = """["<=",["get","lvl"],["step",["zoom"],0,13,1,15,2]]"""
+
+    /**
+     * Mode filters and the dimmed state of the network are layer properties, so toggling a mode
+     * or selecting a line never regenerates a single coordinate.
+     */
+    private fun applyTransitFilters(style: Style?, show: Boolean) {
+        val filters = model.settings.transitVisibleModes
+        val dimmed = model.transitFocused || model.activeObehyLineShape.isNotEmpty()
+        val key = "$filters|$dimmed|$show"
+        if (appliedTransitFilterKey == key) return
+        appliedTransitFilterKey = key
+        val classFilter = transitClassFilter(filters)
+        val netFilter = """["all",$classFilter,$transitLevelFilter]"""
+        val dim = dimmed && show
+        val caseAlpha = if (dim) NET_CASE_ALPHA_DIM else NET_CASE_ALPHA
+        val coreAlpha = if (dim) NET_CORE_ALPHA_DIM else NET_CORE_ALPHA
+        if (style != null && style.isFullyLoaded) runCatching {
+            for (id in listOf("$TRANSIT_NETWORK-case", TRANSIT_NETWORK)) {
+                (style.getLayer(id) as? LineLayer)?.setFilter(raw(netFilter))
+            }
+            (style.getLayer("$TRANSIT_NETWORK-case") as? LineLayer)?.setProperties(lineOpacity(raw(caseAlpha)))
+            (style.getLayer(TRANSIT_NETWORK) as? LineLayer)?.setProperties(lineOpacity(raw(coreAlpha)))
+            val labels = style.getLayer("$TRANSIT_NETWORK-labels") as? SymbolLayer
+            labels?.setProperties(visibility(if (dim || !show) Property.NONE else Property.VISIBLE))
+            (style.getLayer("$TRANSIT_STOPS-dots") as? CircleLayer)?.setFilter(raw(classFilter))
+            (style.getLayer(TRANSIT_STOPS) as? SymbolLayer)?.setFilter(raw(classFilter))
+            (style.getLayer("$TRANSIT_STOPS-dots") as? CircleLayer)?.setProperties(circleStrokeOpacity(if (dim) 0.35f else 1f))
+        }
+        scenery?.applyTransitFilters(netFilter, classFilter, dim || !show)
+    }
+
+    /** Shield images of the previous viewport that the new one no longer uses are let go. */
+    private var transitShieldIds: Set<String> = emptySet()
+
     private fun publishTransit(style: Style?) {
         val s = model.settings
-        val show = !model.transitFocused && !model.isGuiding && (s.transitLines || s.liveTransitVehicles)
-        val filters = s.transitVisibleModes
+        // A selected line dims the rest of the network instead of hiding it (see applyTransitFilters).
+        val show = !model.isGuiding && (s.transitLines || s.liveTransitVehicles)
         val night = dark
-        val stopsKey = Triple(if (show) stopsRevision else -1L, filters, night)
+        applyTransitFilters(style, show)
+        val stopsKey = (if (show) stopsRevision else -1L) to night
         if (shownTransitStopsKey != stopsKey) {
             shownTransitStopsKey = stopsKey
             stopPaintJob?.cancel()
             val stops = transitStops
-            if (!show || stops.isEmpty()) setShape(style, TRANSIT_STOPS, emptyList())
-            else stopPaintJob = scope.launch {
-                publishTransitJson(TRANSIT_STOPS) {
-                    val filtered = if (filters.size == TransitModeFilter.entries.size) stops else stops.filter { stop ->
-                        val mode = if (TransitColors.isCable(null, stop.category)) "CABLE" else TransitMapStop.vehicle(stop)?.name
-                        matchesTransitFilter(mode, filters)
-                    }
-                    buildTransitStopFeatures(TransitMapStop.hubs(filtered).map { it.first() }, night)
+            if (!show || stops.isEmpty()) {
+                stopPaintJob = scope.launch { publishTransitText(TRANSIT_STOPS) { EMPTY_COLLECTION } }
+            } else {
+                stopPaintJob = scope.launch {
+                    publishTransitJson(TRANSIT_STOPS) { buildTransitStopFeatures(TransitMapStop.hubs(stops).map { it.first() }, night) }
                 }
             }
         }
-        // A vehicle refresh must never rebuild the entire network. Style changes
-        // invalidate this key separately, including when switching map engines.
-        val key = Triple(if (show) networkRevision else -1L, filters, night)
+        // A vehicle refresh must never rebuild the network: its key holds the data revision and
+        // the colour scheme only. Style changes and engine switches reset it separately.
+        val key = (if (show) networkRevision else -1L) to night
         if (shownTransitNetworkKey == key) return
         shownTransitNetworkKey = key
         networkPaintJob?.cancel()
-        val lines = transitNetworkLines
-        if (!show || lines.isEmpty()) {
-            setShape(style, TRANSIT_NETWORK, emptyList())
+        val snapshot = transitSnapshot
+        if (!show || snapshot == null) {
+            networkPaintJob = scope.launch {
+                publishTransitText(TRANSIT_NETWORK) { EMPTY_COLLECTION }
+                publishTransitText(TRANSIT_SHIELDS) { EMPTY_COLLECTION }
+            }
             return
         }
         networkPaintJob = scope.launch {
-            val badges = linkedMapOf<String, Pair<String, String>>()
-            val networkCenter = networkRequest?.center
-            val zoomNow = (model.visibleCamera?.invoke() ?: map?.cameraPosition)?.zoom ?: 13.0
-            val json = withContext(Dispatchers.Default) {
-                val colors = mutableMapOf<String, String>()
-                val corridorSeen = HashSet<Long>(minOf(lines.size, 1024))
-                val shieldCells = HashSet<String>(128)
-                val simplifyTolDeg = if (zoomNow >= 14.0) 0.000025 else 0.000055
-                val filtered = ArrayList<Pair<Int, Transitous.MapLine>>(minOf(lines.size, MAX_TRANSIT_NET_FEATURES))
-                for (seg in lines) {
-                    ensureActive()
-                    if (!matchesTransitFilter(seg.mode, filters)) continue
-                    if (seg.points.size < 2) continue
-                    val tier = when (TransitLeg.Vehicle.of(seg.mode)) {
-                        TransitLeg.Vehicle.TRAIN, TransitLeg.Vehicle.METRO -> 2
-                        TransitLeg.Vehicle.TRAM, TransitLeg.Vehicle.FERRY -> 1
-                        else -> 0
-                    }
-                    // Deduplicate identical-color overlapping hops on the same street corridor (~45m grid).
-                    val a = seg.points.first()
-                    val b = seg.points.last()
-                    val m = seg.points[seg.points.size / 2]
-                    val aLat = (a.lat * 2200).toInt(); val aLng = (a.lng * 2200).toInt()
-                    val bLat = (b.lat * 2200).toInt(); val bLng = (b.lng * 2200).toInt()
-                    val mLat = (m.lat * 2200).toInt(); val mLng = (m.lng * 2200).toInt()
-                    val end1 = (aLat.toLong() shl 20) xor aLng.toLong()
-                    val end2 = (bLat.toLong() shl 20) xor bLng.toLong()
-                    val mid = (mLat.toLong() shl 20) xor mLng.toLong()
-                    val lo = minOf(end1, end2); val hi = maxOf(end1, end2)
-                    val corridorKey = ((lo * 31L + hi) * 31L + mid) * 31L + seg.colorHex.hashCode().toLong()
-                    if (!corridorSeen.add(corridorKey)) continue
-                    filtered.add(tier to seg)
-                }
-                // Keep all Metro/Train (tier 2) and Tram/Ferry (tier 1) first, then cap dense Bus corridors.
-                val capped = if (filtered.size <= MAX_TRANSIT_NET_FEATURES) filtered else {
-                    val center = networkCenter ?: filtered.first().second.points.first()
-                    val nearest = filtered.map { row ->
-                        val pts = row.second.points
-                        row to pts[pts.size / 2].distanceTo(center)
-                    }.sortedBy { it.second }.map { it.first }
-                    val reserved = nearest.groupBy { TransitLeg.Vehicle.of(it.second.mode) }.values.flatMap { it.take(180) }
-                    (reserved + nearest).distinctBy { it.second.id }.take(MAX_TRANSIT_NET_FEATURES)
-                }
-                // Draw buses at bottom, trams in middle, metro & trains on top.
-                val drawOrder = capped.sortedBy { it.first }
-                val features = drawOrder.map { (tier, seg) ->
-                    ensureActive()
-                    val color = colors.getOrPut(seg.colorHex) { TransitColors.strokeHex(seg.colorHex, night) }
-                    val props = mutableMapOf<String, Any?>("color" to color, "tier" to tier)
-                    val simplified = simplifyTransitLine(seg.points, simplifyTolDeg)
-                    // Only attach line shields on segments >= 180m and at most 1 per (line, 550m grid cell)
-                    // so MapLibre/Mapbox line-placement collision stays fast during pinch-zoom in Prague.
-                    seg.line?.trim()?.takeIf { it.isNotBlank() }?.let { label ->
-                        val approxLenM = simplified.first().distanceTo(simplified.last())
-                        if (approxLenM >= 180.0 || tier >= 2) {
-                            val midPt = simplified[simplified.size / 2]
-                            val cellKey = "$label:${(midPt.lat * 180).toInt()}:${(midPt.lng * 120).toInt()}"
-                            val id = "kite-net-shield-$label-$color-$night"
-                            if (shieldCells.add(cellKey) && (id in badges || badges.size < MAX_TRANSIT_SHIELDS)) {
-                                badges[id] = label to seg.colorHex
-                                props["shield"] = id
-                            }
-                        }
-                    }
-                    polyline(simplified, props)
-                }
-                FeatureCollection.fromFeatures(features).toJson()
+            val built = withContext(Dispatchers.Default) {
+                TransitNetworkGeoJson.network(snapshot, night) to TransitNetworkGeoJson.shields(snapshot, night)
             }
-            // Only unique bitmaps cross the SDK boundary, in small batches.
-            for ((i, entry) in badges.entries.withIndex()) {
+            val (netJson, shields) = built
+            val (shieldJson, badgeList) = shields
+            // Only unique bitmaps cross the SDK boundary, in small batches; shields of the previous
+            // viewport are released so panning through a city never piles up hundreds of bitmaps.
+            val ids = badgeList.mapTo(HashSet()) { it.id }
+            for (stale in transitShieldIds - ids) releaseBadge(stale)
+            transitShieldIds = ids
+            for ((i, shield) in badgeList.withIndex()) {
                 if (i % 6 == 0) kotlinx.coroutines.android.awaitFrame()
                 if (shownTransitNetworkKey != key) return@launch
-                val (label, fill) = entry.value
-                mapBadge(style, entry.key, MapIcons.BADGE_SUPERSAMPLE) { MapIcons.routeLineShield(label, fill, night) }
+                mapBadge(style, shield.id, MapIcons.BADGE_SUPERSAMPLE) { MapIcons.routeLineShield(shield.label, shield.fillHex, night) }
             }
-            while (viewportMoving) delay(60)
             if (shownTransitNetworkKey != key) return@launch
-            if (!standardVisible || scenery?.ready != true) {
-                (map?.style?.getSource(TRANSIT_NETWORK) as? GeoJsonSource)?.setGeoJson(json)
-            }
-            scenery?.updateOverlay(TRANSIT_NETWORK) { json }
+            publishTransitText(TRANSIT_NETWORK) { netJson }
+            publishTransitText(TRANSIT_SHIELDS) { shieldJson }
         }
-    }
-
-    /** Fast Douglas-Peucker polyline simplifier to cut GeoJSON vertices & tiling time in dense transit cities. */
-    private fun simplifyTransitLine(pts: List<LatLng>, toleranceDeg: Double): List<LatLng> {
-        if (pts.size <= 3) return pts
-        val tolSq = toleranceDeg * toleranceDeg
-        val keep = BooleanArray(pts.size)
-        keep[0] = true
-        keep[pts.lastIndex] = true
-        val stack = IntArray(pts.size * 2)
-        var top = 0
-        stack[top++] = 0
-        stack[top++] = pts.lastIndex
-        while (top >= 2) {
-            val end = stack[--top]
-            val start = stack[--top]
-            val a = pts[start]; val b = pts[end]
-            val dx = b.lng - a.lng; val dy = b.lat - a.lat
-            val lenSq = dx * dx + dy * dy
-            var maxDistSq = 0.0
-            var index = start
-            for (i in start + 1 until end) {
-                val p = pts[i]
-                val distSq = if (lenSq < 1e-18) {
-                    val ex = p.lng - a.lng; val ey = p.lat - a.lat
-                    ex * ex + ey * ey
-                } else {
-                    val t = (((p.lng - a.lng) * dx + (p.lat - a.lat) * dy) / lenSq).coerceIn(0.0, 1.0)
-                    val px = a.lng + t * dx - p.lng
-                    val py = a.lat + t * dy - p.lat
-                    px * px + py * py
-                }
-                if (distSq > maxDistSq) {
-                    maxDistSq = distSq
-                    index = i
-                }
-            }
-            if (maxDistSq > tolSq && index != start && index != end) {
-                keep[index] = true
-                stack[top++] = start; stack[top++] = index
-                stack[top++] = index; stack[top++] = end
-            }
-        }
-        val result = ArrayList<LatLng>(pts.size)
-        for (i in pts.indices) if (keep[i]) result.add(pts[i])
-        return result
     }
 
     fun refreshMarkerTheme() {
@@ -2133,7 +2113,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             outdoorTransitSource = source
             networkRequest = null
             transitNetworkJob?.cancel()
-            transitNetworkLines = emptyList()
+            transitSnapshot = null
             networkRevision++
             transitStops = emptyList()
             model.visibleStopPlatforms = emptyList()
@@ -2159,15 +2139,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             val job = scope.launch {
                 val places = stopHttpGate.withPermit { withContext(Dispatchers.Default) {
                     try {
-                        val rows = TransitRouter.mapStops(cell.bounds, cell.center, source) { local ->
-                            val partial = Transitous.mapStopPlaces(local)
-                            withContext(Dispatchers.Main.immediate) {
-                                if (map === m && outdoorTransitSource == source) {
-                                    TransitStopsCache.put(cell, source, partial)
-                                    scheduleStopPublication(m, source)
-                                }
-                            }
-                        }
+                        val rows = TransitRouter.mapStops(cell.bounds, cell.center, source)
                         rows?.let(Transitous::mapStopPlaces)
                     } catch (e: CancellationException) {
                         throw e
@@ -2242,35 +2214,31 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             networkRequest = request
             networkRequestZoom = netZoomBucket
             val source = s.czechTransitSource
-            fun publish(lines: List<Transitous.MapLine>) {
-                if (map !== m || networkRequest != request || s.czechTransitSource != source ||
-                    lines === transitNetworkLines) return
-                transitNetworkLines = lines
+            fun publish(snapshot: TransitNetworkSnapshot?) {
+                if (map !== m || networkRequest != request || s.czechTransitSource != source) return
+                if (snapshot === transitSnapshot) return
+                transitSnapshot = snapshot
                 networkRevision++
                 publishTransit(m.style?.takeIf { styleReady })
             }
             transitNetworkJob = scope.launch {
                 delay(120) // coalesce idle callbacks from a single pinch
-                val found = try {
+                try {
                     val radius = when {
                         netZoomBucket >= 14 -> 2_600.0
                         netZoomBucket >= 12 -> 6_000.0
                         else -> 13_000.0
                     }
+                    // The whole network is never regenerated under a moving finger: wait for the
+                    // camera to settle, then ask once for the area that is actually on screen.
+                    while (viewportMoving) delay(60)
                     val area = OutdoorData.bounds(center, radius)
-                    TransitRouter.mapNetworkLines(area, center, netZoomBucket, source) { local ->
-                        withContext(Dispatchers.Main.immediate) { publish(local) }
-                    }
+                    val found = TransitRouter.mapNetwork(area, center, netZoomBucket, source)
+                    if (map === m && networkRequest == request) publish(found)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    null
-                }
-                if (map !== m || networkRequest != request) return@launch
-                if (!found.isNullOrEmpty()) {
-                    publish(found)
-                } else {
-                    networkRequest = null
+                    if (map === m && networkRequest == request) networkRequest = null
                 }
             }
         }
@@ -2656,20 +2624,23 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         style.addLayer(SymbolLayer("$TRANSIT_VEHICLES-label", TRANSIT_VEHICLES).withProperties(
             iconImage(get("icon")), iconAllowOverlap(true), iconIgnorePlacement(true)))
         // CITY (z10-13.5) & DETAIL (z13.5+): bold, crisp Publiť-style colored transit network with route line shields.
-        src(TRANSIT_NETWORK, maxZoom = 15, tolerance = 0.85f, buffer = 64)
+        src(TRANSIT_NETWORK, maxZoom = 15, tolerance = 0.375f, buffer = 64)
+        src(TRANSIT_SHIELDS, maxZoom = 15, tolerance = 0.375f, buffer = 32)
         val netCase = LineLayer("$TRANSIT_NETWORK-case", TRANSIT_NETWORK).withProperties(
             lineColor(if (dark) c(0x0B121C, 0.88f) else c(0xFFFFFF, 0.90f)),
             lineWidth(raw(NET_EDGE)),
+            lineOffset(raw(NET_OFFSET)),
             lineOpacity(raw(NET_CASE_ALPHA)),
             lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
         ).also { it.minZoom = TRANSIT_STOPS_ZOOM.toFloat() }
         val netStroke = LineLayer(TRANSIT_NETWORK, TRANSIT_NETWORK).withProperties(
-            lineColor(toColor(get("color"))),
+            lineColor(raw(transitPaint(dark))),
             lineWidth(raw(NET_CORE)),
+            lineOffset(raw(NET_OFFSET)),
             lineOpacity(raw(NET_CORE_ALPHA)),
             lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
         ).also { it.minZoom = TRANSIT_STOPS_ZOOM.toFloat() }
-        val netLabels = SymbolLayer("$TRANSIT_NETWORK-labels", TRANSIT_NETWORK)
+        val netLabels = SymbolLayer("$TRANSIT_NETWORK-labels", TRANSIT_SHIELDS)
             .withFilter(has("shield"))
             .withProperties(
                 symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
@@ -2680,10 +2651,15 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 iconIgnorePlacement(false),
                 iconPadding(14f),
             ).also { it.minZoom = TRANSIT_LINE_SHIELD_ZOOM.toFloat() }
-        firstSymbolLayer(style)?.let { anchor ->
-            style.addLayerBelow(netCase, anchor)
-            style.addLayerBelow(netStroke, anchor)
-        } ?: run {
+        // Over the town: above the bridges and the buildings (in Liberty the first symbol layer,
+        // the one-way arrows, comes before both, and the lines vanished under them), under the labels.
+        val town = style.layers.lastOrNull { it.id == "building-3d" || it.id == "building" }?.id
+        val anchor = town ?: firstSymbolLayer(style)
+        if (anchor != null) {
+            // Each layer goes next to the anchor: the stroke first, so the case stays under it.
+            style.addLayerAbove(netStroke, anchor)
+            style.addLayerAbove(netCase, anchor)
+        } else {
             style.addLayer(netCase)
             style.addLayer(netStroke)
         }
@@ -3041,7 +3017,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         src("vela-next-road")
         style.addLayer(SymbolLayer("vela-next-road", "vela-next-road").withProperties(
             iconImage(get("icon")),
-            iconSize(0.86f),
+            iconSize(raw("""["coalesce",["get","scale"],1.0]""")),
             iconAnchor(Property.ICON_ANCHOR_CENTER),
             iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
             iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
@@ -3279,7 +3255,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     updateHeat(m)
                 }
                 renderLiveTraffic(null)
-                if (s.mapTraffic && s.trafficProvider != TrafficProvider.DEFAULT && liveTrafficProvider != s.trafficProvider) {
+                if (s.mapTraffic && s.liveTrafficProvider != TrafficProvider.DEFAULT && liveTrafficProvider != s.liveTrafficProvider) {
                     loadLiveTraffic(m, force = true)
                 }
                 renderSignals(null)
@@ -3294,7 +3270,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val driving = model.nav?.route?.mode == TravelMode.DRIVE || model.cruise != null
         refreshPosition()
         // Not before the welcome screen's choice: "Open data only" means nothing ever went to Google.
-        val defaultTraffic = s.trafficProvider == TrafficProvider.DEFAULT
+        val defaultTraffic = s.liveTrafficProvider == TrafficProvider.DEFAULT
         visible(style, "vela-traffic", defaultTraffic && !showingMapbox && s.mapTraffic && !navigating && !s.noGoogle && s.welcomed)
         if (showingMapbox) {
             mapboxTrafficLayers(style).forEach { visible(style, it.id, defaultTraffic && s.mapTraffic && !navigating) }
@@ -3344,7 +3320,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             updateHeat(m)
         }
         renderLiveTraffic(style)
-        if (s.mapTraffic && s.trafficProvider != TrafficProvider.DEFAULT && liveTrafficProvider != s.trafficProvider) {
+        if (s.mapTraffic && s.liveTrafficProvider != TrafficProvider.DEFAULT && liveTrafficProvider != s.liveTrafficProvider) {
             loadLiveTraffic(m, force = true)
         }
         renderSignals(style)
@@ -3550,9 +3526,9 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     private fun renderLiveTraffic(style: Style?) {
         val s = model.settings
-        val active = s.mapTraffic && s.trafficProvider != TrafficProvider.DEFAULT
+        val active = s.mapTraffic && s.liveTrafficProvider != TrafficProvider.DEFAULT
         val segments = if (active) liveTrafficSegments else emptyList()
-        val key = Triple(active, s.trafficProvider, segments)
+        val key = Triple(active, s.liveTrafficProvider, segments)
         if (key == lastLiveTrafficKey) return
         lastLiveTrafficKey = key
         val features = segments.mapNotNull { seg ->
@@ -3564,7 +3540,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
 
     fun loadLiveTraffic(m: MapLibreMap, force: Boolean = false) {
         val s = model.settings
-        val provider = s.trafficProvider
+        val provider = s.liveTrafficProvider
         if (!s.mapTraffic || provider == TrafficProvider.DEFAULT) {
             liveTrafficProvider = provider
             if (liveTrafficSegments.isNotEmpty()) {
@@ -3598,7 +3574,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 }
             }.getOrNull()
             liveTrafficFetch = null
-            if (map !== m || model.settings.trafficProvider != provider) return@launch
+            if (map !== m || model.settings.liveTrafficProvider != provider) return@launch
             if (found != null) {
                 liveTrafficSegments = found
                 liveTrafficBox = box
@@ -3853,6 +3829,12 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         if (style != null && classicBadges.add(id)) style.addImage(id, image)
         scenery?.addBadge(id, image, supersample)
         return id
+    }
+
+    private fun releaseBadge(id: String) {
+        mapBadges.remove(id)
+        if (classicBadges.remove(id)) map?.style?.takeIf { styleReady }?.let { runCatching { it.removeImage(id) } }
+        scenery?.removeBadge(id)
     }
 
     private fun publishResultSelection(style: Style?, id: String, selected: Feature?) {
@@ -4152,7 +4134,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
         val visible = model.settings.liveTransitVehicles && model.tab == AppTab.MAP && !model.isGuiding
         val rows = when {
             !visible -> emptyList()
-            model.activeObehyLineShape.isNotEmpty() -> listOfNotNull(model.focusedVehicle)
+            // A selected line keeps its own vehicles moving on it; the rest of the map's vehicles step back.
+            model.activeObehyLineShape.isNotEmpty() -> model.focusedTransitVehicles()
             model.transitFocused -> emptyList()
             else -> model.liveTransitVehicles
         }
@@ -4201,12 +4184,13 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             polyline(it, mapOf("color" to obehyColorHex, "colorNight" to obehyColorNight))
         })
         if (model.mapTransitTrip == null && model.activeObehyLineShape.isNotEmpty() && model.activeObehyStops.isNotEmpty()) {
+            val picked = model.selectedTransitStop?.id
             setShape(style, RIDE_STOPS, model.activeObehyStops.mapIndexedNotNull { idx, stop ->
                 if (!stop.location.isWebMercatorCoordinate()) return@mapIndexedNotNull null
                 val endpoint = idx == 0 || idx == model.activeObehyStops.lastIndex
                 point(stop.location, mapOf("name" to stop.name, "stopId" to stop.id, "mode" to "TRANSIT",
                     "color" to obehyColorHex, "colorNight" to obehyColorNight, "provider" to "obehy",
-                    "endpoint" to endpoint, "selected" to false))
+                    "endpoint" to endpoint, "selected" to (stop.id == picked), "prominent" to true))
             })
         } else if (model.mapTransitTrip == null && model.activeObehyLineShape.isEmpty()) {
             setShape(style, RIDE_STOPS, emptyList())
@@ -4278,7 +4262,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
             })
         }
         val traffic = n?.roadTraffic ?: main?.trafficSpans.orEmpty().takeIf {
-            AppSettings.mapTraffic || (AppSettings.traffic && AppSettings.trafficProvider != TrafficProvider.DEFAULT)
+            AppSettings.mapTraffic || (AppSettings.traffic && AppSettings.liveTrafficProvider != TrafficProvider.DEFAULT)
         }.orEmpty()
         val context = "${trip?.id}|${model.transitShapeVersion}|${session?.legIndex}|$overview|${main?.id}|${alts.joinToString { it.id }}|${navAlternative?.id}"
         val follows = n?.following == true
@@ -4431,7 +4415,11 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 lastHeadKey = headKey
                 setShape(style, "vela-turn-head", head?.let { (t, b) -> listOf(point(t, mapOf("bearing" to b, "icon" to turnStyle.sprite, "scale" to NavigationDrawing.TURN_HEAD_SCALE))) } ?: emptyList())
             }
-            val nextRoadKey = nextRoad?.let { (at, name) -> String.format(java.util.Locale.US, "%.6f,%.6f,%s,%b,%s", at.lat, at.lng, name, dark, bloomAccent) } ?: ""
+            val isStepPreview = preview != null
+            val roadScale = NavigationDrawing.nextRoadScale(isStepPreview)
+            val nextRoadKey = nextRoad?.let { (at, name) ->
+                String.format(java.util.Locale.US, "%.6f,%.6f,%s,%b,%s,%b", at.lat, at.lng, name, dark, bloomAccent, isStepPreview)
+            } ?: ""
             if (nextRoadKey != lastNextRoadKey) {
                 lastNextRoadKey = nextRoadKey
                 val feats = nextRoad?.let { (at, name) ->
@@ -4442,8 +4430,8 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                     if (style != null && style.isFullyLoaded) {
                         runCatching { style.addImage(iconId, bmp) }
                     }
-                    scenery?.addBadge(iconId, bmp, supersample = 2f)
-                    listOf(point(at, mapOf("icon" to iconId, "label" to name)))
+                    scenery?.addBadge(iconId, bmp, supersample = MapIcons.BADGE_SUPERSAMPLE)
+                    listOf(point(at, mapOf("icon" to iconId, "label" to name, "scale" to roadScale)))
                 } ?: emptyList()
                 setShape(style, "vela-next-road", feats)
             }
@@ -4611,7 +4599,7 @@ class KiteMap(private val model: AppModel, private val context: Context) {
                 val matched = model.activeObehyStops.firstOrNull { it.id == sid }
                     ?: model.activeObehyStops.minByOrNull { it.location.distanceTo(LatLng(position.latitude(), position.longitude())) }
                 if (matched != null) {
-                    model.showTransitStop(matched, keepObehyLine = true)
+                    model.tapRouteStop(matched)
                     return true
                 }
             }

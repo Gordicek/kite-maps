@@ -17,8 +17,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import kotlinx.coroutines.flow.drop
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -37,6 +35,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
@@ -112,7 +113,38 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
     var tripId by rememberSaveable { mutableStateOf<String?>(null) }
     var section by rememberSaveable { mutableStateOf<Int?>(null) }
     var resultDetent by remember { mutableStateOf(SheetDetent.HALF) }
-    val detail = d?.pickedTrip?.takeIf { transit && it.id == tripId }
+    // The connection whose journey is open. A refresh brings it back under a new id: the journey
+    // stays on it, found again by what it is rather than by its id.
+    var carried by remember { mutableStateOf<TransitTrip?>(null) }
+    val picked = d?.pickedTrip
+    val detail = picked?.takeIf { transit && it.id == tripId }
+        ?: picked?.takeIf {
+            transit && carried != null && tripId != null && d?.trips?.none { t -> t.id == tripId } == true &&
+                sameTransitTrip(it, carried!!)
+        }
+    LaunchedEffect(detail?.id) {
+        val open = detail
+        if (open != null) {
+            carried = open
+            if (tripId != open.id) tripId = open.id
+        } else {
+            tripId = null
+            section = null
+            carried = null
+        }
+    }
+    // A saved trip opened from Saved goes straight to its journey, with the route on the map.
+    val openedId = model.openedPlan?.id
+    LaunchedEffect(openedId, picked?.id) {
+        val current = picked ?: return@LaunchedEffect
+        if (model.openedPlan == null || tripId != null || section != null) return@LaunchedEffect
+        carried = current
+        resultDetent = SheetDetent.HALF
+        tripId = current.id
+        section = null
+        model.detent = SheetDetent.FULL
+    }
+    // While a saved trip is open its journey is one page, whoever describes the trip now.
     val pages = rememberSaveableStateHolder()
     fun back() {
         if (section != null) {
@@ -120,20 +152,17 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
             model.showWholeTransitTrip()
             model.detent = SheetDetent.FULL
         } else {
-            tripId?.let { pages.removeState(it) }
+            tripId?.let { pages.removeState(model.openedPlan?.id ?: it) }
             tripId = null
+            carried = null
             model.detent = resultDetent
+            // The list it comes back to shows the connection whose journey was open.
+            model.resultsRevealTick++
         }
     }
     fun openSection(index: Int, leg: TransitLeg) {
         section = index
         model.previewTransitStep(leg, plannerLegIndex = index)
-    }
-    LaunchedEffect(detail?.id) {
-        if (detail == null) {
-            tripId = null
-            section = null
-        }
     }
     val fullRoadSheet = !transit && model.detent == SheetDetent.FULL
     LaunchedEffect(fullRoadSheet) {
@@ -176,14 +205,17 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
                     }
                 }, content = {
                     if (detail == null) pages.SaveableStateProvider("results") {
-                        TripBody(model) { index, id ->
-                            resultDetent = model.detent
-                            model.selectTrip(index)
-                            tripId = id
-                            section = null
-                            model.detent = SheetDetent.FULL
+                        Column(Modifier.fillMaxSize()) {
+                            if (model.openedPlanGone) SavedTripGoneBanner(model)
+                            TripBody(model) { index, id ->
+                                resultDetent = model.detent
+                                model.selectTrip(index)
+                                tripId = id
+                                section = null
+                                model.detent = SheetDetent.FULL
+                            }
                         }
-                    } else pages.SaveableStateProvider(detail.id) {
+                    } else pages.SaveableStateProvider(model.openedPlan?.id ?: detail.id) {
                         TransitPlannerDetail(model, detail, section, ::openSection)
                     }
                 })
@@ -230,7 +262,7 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
                         if (activeOuting != null && model.outingDirectionsActive && AssistantSettings.session != null) {
                             Surface(
                                 shape = CircleShape,
-                                color = interfaceSheet.copy(alpha = 0.96f),
+                                color = interfaceSheet,
                                 border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.45f)),
                                 shadowElevation = 5.dp,
                                 modifier = Modifier.padding(top = 4.dp),
@@ -288,7 +320,29 @@ fun DirectionsOverlay(model: AppModel, showMapbox: Boolean) {
         when {
             detail != null -> back()
             transit && model.detent == SheetDetent.FULL -> model.detent = SheetDetent.HALF
-            else -> model.closeDirections()
+            else -> model.closeDirections(back = true)
+        }
+    }
+}
+
+/** The saved trip that was opened is not among the connections found: say so, and what is shown instead. */
+@Composable
+private fun SavedTripGoneBanner(model: AppModel) {
+    val plan = model.openedPlan ?: return
+    Surface(
+        color = interfaceTonal,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(Icons.Filled.EventBusy, null, tint = interfaceOnTonal, modifier = Modifier.size(22.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(kt("This connection is no longer available", "Toto spojení už není k dispozici"),
+                    fontWeight = FontWeight.Bold, color = interfaceOnTonal)
+                Text(kt("“${plan.name}” may have left, or the timetable may have changed. Similar connections are listed below.",
+                    "„${plan.name}“ už mohlo vyjet, nebo se mohl změnit jízdní řád. Podobná spojení jsou v seznamu níže."),
+                    fontSize = KType.footnote, color = interfaceOnTonal.copy(alpha = 0.86f))
+            }
         }
     }
 }
@@ -309,10 +363,11 @@ private fun EndpointsCard(
     }, label = "Route endpoints") { collapsed ->
         Surface(
             shape = if (collapsed) CircleShape else RoundedCornerShape(24.dp),
-            color = interfaceSheet.copy(alpha = 0.96f),
+            // Opaque, like the search bar it sits for: the map never shows through it.
+            color = interfaceSheet,
             border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = if (isBlack) 0.20f else 0.14f) else Color.Black.copy(alpha = 0.08f)),
             shadowElevation = 9.dp,
-            tonalElevation = 6.dp,
+            tonalElevation = 0.dp,
             modifier = Modifier.padding(horizontal = 14.dp).fillMaxWidth(),
         ) {
             if (collapsed) {
@@ -635,16 +690,17 @@ private fun RouteEditor(model: AppModel, state: DirectionsState, close: () -> Un
             }
         }
     }
-    if (naming) AlertDialog(
-        onDismissRequest = { naming = false },
-        title = { Text(localizeLabel("Save route")) },
-        text = { OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(localizeLabel("Name")) }) },
-        confirmButton = { TextButton({
-            model.routePlan(name)?.let { AppSettings.savedPlans = listOf(it) + AppSettings.savedPlans }
+    if (naming) KiteTextDialog(
+        title = localizeLabel("Save route"), initial = name, label = localizeLabel("Name"), confirmLabel = localizeLabel("Save"),
+        onDismiss = { naming = false },
+        onConfirm = { typed ->
+            name = typed
+            // The same route is never put in Saved twice, however often this is confirmed.
+            model.routePlan(typed)?.let(model::savePlan)
             naming = false
             close()
-        }, enabled = name.isNotBlank()) { Text(localizeLabel("Save")) } },
-        dismissButton = { TextButton({ naming = false }) { Text(localizeLabel("Cancel")) } })
+        },
+    )
 }
 
 /**
@@ -1688,6 +1744,8 @@ private fun RoadTimeStrip(model: AppModel, d: DirectionsState) {
     val ctx = LocalContext.current
     val kind = if (d.roadTimeMillis == null) 0 else if (d.roadArriveBy) 2 else 1
     val whenAt = d.roadTimeMillis ?: System.currentTimeMillis()
+    // The time is asked for in the M3 sheet, not in the system's old dialog.
+    var pickingKind by remember { mutableStateOf<Int?>(null) }
     Row(
         Modifier.fillMaxWidth().padding(top = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1703,7 +1761,7 @@ private fun RoadTimeStrip(model: AppModel, d: DirectionsState) {
             Surface(
                 onClick = {
                     if (i == 0) model.setRoadTime(0, System.currentTimeMillis())
-                    else pickDateTime(ctx, whenAt) { picked -> model.setRoadTime(i, picked) }
+                    else pickingKind = i
                 },
                 shape = CircleShape,
                 color = if (active) interfaceAccent.copy(alpha = 0.16f) else interfaceSurface,
@@ -1725,19 +1783,23 @@ private fun RoadTimeStrip(model: AppModel, d: DirectionsState) {
             }
         }
     }
+    pickingKind?.let { chosen ->
+        RoadTimeSheet(whenAt, onDismiss = { pickingKind = null }) { picked -> model.setRoadTime(chosen, picked) }
+    }
 }
 
-private fun pickDateTime(ctx: android.content.Context, initialMillis: Long, onPicked: (Long) -> Unit) {
-    val cal = Calendar.getInstance().apply { timeInMillis = initialMillis }
-    android.app.TimePickerDialog(ctx, { _, h, m ->
-        cal.set(Calendar.HOUR_OF_DAY, h)
-        cal.set(Calendar.MINUTE, m)
+/** The M3 sheet that asks for a time of day. A time already past today means the same time tomorrow. */
+@Composable
+private fun RoadTimeSheet(whenAt: Long, onDismiss: () -> Unit, onPicked: (Long) -> Unit) {
+    val cal = Calendar.getInstance().apply { timeInMillis = whenAt }
+    KiteTimeSheet(initialMinuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE), onDismiss = onDismiss) { hour, minute ->
+        cal.set(Calendar.HOUR_OF_DAY, hour)
+        cal.set(Calendar.MINUTE, minute)
         cal.set(Calendar.SECOND, 0)
-        if (cal.timeInMillis < System.currentTimeMillis() - 60_000L) {
-            cal.add(Calendar.DAY_OF_YEAR, 1)
-        }
+        cal.set(Calendar.MILLISECOND, 0)
+        if (cal.timeInMillis < System.currentTimeMillis() - 60_000L) cal.add(Calendar.DAY_OF_YEAR, 1)
         onPicked(cal.timeInMillis)
-    }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), true).show()
+    }
 }
 
 @Composable
@@ -2312,7 +2374,8 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                     }
                 }
                 val plan = model.routePlan("")
-                var saved by remember(r.id) { mutableStateOf(false) }
+                // Read from Saved itself, so the button agrees with the journey's button and with the Saved list.
+                val saved = plan != null && AppSettings.savedPlans.any { it.samePlanAs(plan) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton({
                         ctx.share(
@@ -2336,7 +2399,7 @@ private fun TripBody(model: AppModel, openTransit: (Int, String) -> Unit) {
                         Spacer(Modifier.width(5.dp))
                         Text(kt("Route", "Trasa"), maxLines = 1)
                     }
-                    FilledTonalButton({ plan?.let(model::saveRoadPlan); saved = true },
+                    FilledTonalButton({ plan?.let(model::saveRoadPlan) },
                         Modifier.weight(1f), shape = actionShape, enabled = plan != null && !saved, contentPadding = PaddingValues(horizontal = 10.dp)) {
                         Icon(if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(5.dp))
@@ -2482,16 +2545,11 @@ private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int,
     val customized = state.transitOptions != TransitOptions()
     val pillBorder = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = 0.12f) else secondaryText.copy(alpha = 0.16f))
 
-    fun openTimePicker(targetKind: Int) {
-        val c = Calendar.getInstance().apply { timeInMillis = whenAt }
-        DatePickerDialog(ctx, { _, y, mo, day ->
-            c.set(y, mo, day)
-            TimePickerDialog(ctx, { _, h, min ->
-                c.set(Calendar.HOUR_OF_DAY, h); c.set(Calendar.MINUTE, min)
-                c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
-                model.setTransitTime(targetKind, c.timeInMillis)
-            }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(ctx)).show()
-        }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
+    // The day and then the time are asked for in the M3 sheets, not in the system's old dialogs.
+    var pickingTime by remember { mutableStateOf<Int?>(null) }
+    fun openTimePicker(targetKind: Int) { pickingTime = targetKind }
+    pickingTime?.let { targetKind ->
+        KiteDateTimePicker(request = DateTimeRequest(whenAt) { picked -> model.setTransitTime(targetKind, picked) }, onDismiss = { pickingTime = null })
     }
 
     // Unified compact Row 1: Time selector · Connection options · Sort
@@ -2739,12 +2797,21 @@ private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int,
                 for ((index, trip) in sorted) {
                     key(trip.id) {
                         val picked = trip.id == state.pickedTrip?.id
+                        val show = remember(trip.id) { BringIntoViewRequester() }
+                        if (picked) {
+                            // Back from its journey, the list scrolls to the connection that was open.
+                            val tick = model.resultsRevealTick
+                            LaunchedEffect(tick) { if (tick > 0) show.bringIntoView() }
+                        }
                         TripRow(
                             if (picked) model.latestTransit(trip) ?: trip else trip,
                             picked,
                             if (picked) model.transitLive else emptyMap(),
                             sharedNow,
                             trip.id == fastest,
+                            // Read during composition: saving the trip in its journey marks the row at once.
+                            saved = model.isTripSaved(trip),
+                            modifier = Modifier.bringIntoViewRequester(show),
                         ) { openTrip(index, trip.id) }
                     }
                 }
@@ -2771,7 +2838,10 @@ private fun TransitBody(model: AppModel, state: DirectionsState, openTrip: (Int,
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String, TransitLive>, sharedNow: Long, fastest: Boolean, open: () -> Unit) {
+private fun TripRow(
+    trip: TransitTrip, picked: Boolean, liveUpdates: Map<String, TransitLive>, sharedNow: Long, fastest: Boolean,
+    saved: Boolean = false, modifier: Modifier = Modifier, open: () -> Unit,
+) {
     val departure = trip.depart
     val otherDayLabel = remember(departure) {
         if (departure == null) null else {
@@ -2791,7 +2861,7 @@ private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String,
         1.dp,
         if (dark) Color.White.copy(alpha = 0.13f) else secondaryText.copy(alpha = 0.16f),
     )
-    Column(Modifier.fillMaxWidth().clip(shape).background(cardBg)
+    Column(modifier.fillMaxWidth().clip(shape).background(cardBg)
         .border(if (picked) 1.5.dp else 1.dp, borderColor, shape)
         .tap(open).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2840,6 +2910,14 @@ private fun TripRow(trip: TransitTrip, picked: Boolean, liveUpdates: Map<String,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             LeaveCountdownPill(trip, liveUpdates, compact = true, nowOverride = sharedNow)
+            // The same mark here, in the journey and in Saved: this connection is saved.
+            if (saved) Surface(shape = CircleShape, color = interfaceAccent.copy(alpha = if (dark) 0.20f else 0.12f)) {
+                Row(Modifier.padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Filled.Bookmark, null, Modifier.size(12.dp), tint = interfaceAccentText)
+                    Text(kt("Saved", "Uloženo"), color = interfaceAccentText, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             if (fastest) Surface(shape = CircleShape, color = interfaceHighlight) {
                 Text(kt("Fastest", "Nejrychlejší"), Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                     color = interfaceOnHighlight, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
@@ -3731,13 +3809,28 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
     var panel by rememberSaveable(search.id) { mutableStateOf(startPanel) }
     var returnPanel by rememberSaveable(search.id) { mutableStateOf(StopPanel.HALF) }
     val list = key(search.id) { rememberLazyListState() }
-    fun expandList() {
+    var scrollReqSeq by remember(search.id) { mutableIntStateOf(0) }
+    var scrollToPlaceRequest by remember(search.id) { mutableStateOf<Pair<Int, String>?>(null) }
+    var cardDragUpPx by remember(search.id) { mutableFloatStateOf(0f) }
+    var cardDraggingToList by remember(search.id) { mutableStateOf(false) }
+    var cardDragBaseHeightPx by remember(search.id) { mutableFloatStateOf(0f) }
+    fun expandList(focusPlaceId: String? = null) {
+        val targetId = focusPlaceId ?: search.selected?.place?.id
+        if (targetId != null) scrollToPlaceRequest = (++scrollReqSeq) to targetId
         if (panel == StopPanel.FULL) return
         returnPanel = panel
         panel = StopPanel.FULL
     }
     LaunchedEffect(search.selected?.place?.id) {
         if (search.selected != null) panel = StopPanel.MAP
+        cardDraggingToList = false
+        cardDragUpPx = 0f
+    }
+    LaunchedEffect(panel) {
+        if (panel != StopPanel.MAP) {
+            cardDraggingToList = false
+            cardDragUpPx = 0f
+        }
     }
     LaunchedEffect(model.stopPanelRequest) {
         val req = model.stopPanelRequest?.second ?: return@LaunchedEffect
@@ -3752,6 +3845,7 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
     }
     LaunchedEffect(model.stopListScrollRequest) {
         val targetId = model.stopListScrollRequest?.second ?: return@LaunchedEffect
+        scrollToPlaceRequest = (++scrollReqSeq) to targetId
         val idx = search.visibleResults.indexOfFirst { it.place.id == targetId }
         if (idx >= 0) list.animateScrollToItem(idx)
     }
@@ -3764,9 +3858,20 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
     }
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
         val height = maxHeight
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val fullHeightPx = with(density) { height.toPx() }.coerceAtLeast(1f)
+        val selected = search.selected
+        val hasResults = !search.loading && search.results.isNotEmpty()
+        val cardLiftActive = hasResults && selected != null && panel == StopPanel.MAP && cardDraggingToList && cardDragUpPx > 0f
+        val fallbackCardHeightPx = with(density) { 180.dp.toPx() }
+        val cardLiftHeightPx = ((if (cardDragBaseHeightPx > 0f) cardDragBaseHeightPx else fallbackCardHeightPx) + cardDragUpPx)
+            .coerceIn(fallbackCardHeightPx * 0.6f, fullHeightPx)
+        val liftFadeSpanPx = with(density) { 36.dp.toPx() }.coerceAtLeast(1f)
+        val liftRevealProgress = if (cardLiftActive) (cardDragUpPx / liftFadeSpanPx).coerceIn(0f, 1f) else 0f
+        val hideTopChrome = panel == StopPanel.FULL || (cardLiftActive && cardLiftHeightPx >= fullHeightPx * 0.78f)
         // Hide top chrome smoothly when results sheet expands all the way to FULL
         androidx.compose.animation.AnimatedVisibility(
-            visible = panel != StopPanel.FULL,
+            visible = !hideTopChrome,
             modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 6.dp),
             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
                 androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(210)) { -it / 2 },
@@ -3781,65 +3886,17 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                     onReturnToNav = model::returnFromStopPreview,
                     onClose = { model.closeStopSearch() },
                 )
-                if (model.nav != null && !search.parking && panel == StopPanel.MAP) {
-                    Surface(shape = CircleShape, color = interfaceSheet, shadowElevation = 3.dp) {
-                        Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            FilterChipLabel(kt("My side", "Na mé straně"), search.sameSideOnly, menu = false) {
-                                model.filterSameSideStops(!search.sameSideOnly)
-                            }
-                        }
-                    }
-                }
                 if (showMapbox) MapboxAttribution(Modifier.padding(start = 4.dp))
             }
         }
-        val selected = search.selected
-        if (panel != StopPanel.MAP && !search.loading && search.results.isNotEmpty()) {
-            Box(Modifier.align(Alignment.BottomCenter)) {
-                StopResultsPanel(
-                    search = search,
-                    list = list,
-                    setOnlyOpen = model::filterOpenStops,
-                    setOnHighway = model::filterHighwayStops,
-                    setSameSide = model::filterSameSideStops,
-                    detent = if (panel == StopPanel.FULL) SheetDetent.FULL else SheetDetent.HALF,
-                    setDetent = {
-                        panel = if (it == SheetDetent.FULL) {
-                            returnPanel = panel
-                            StopPanel.FULL
-                        } else {
-                            StopPanel.HALF
-                        }
-                    },
-                    height = height,
-                    floatingAbove = if (model.nav != null) {
-                        {
-                            Box(Modifier.fillMaxWidth().padding(end = 6.dp), contentAlignment = Alignment.CenterEnd) {
-                                BackToNavigationPill(
-                                    visible = panel == StopPanel.HALF && model.nav?.following == false,
-                                    onClick = model::returnFromStopPreview,
-                                )
-                            }
-                        }
-                    } else null,
-                    close = { panel = StopPanel.MAP },
-                    overview = {
-                        panel = StopPanel.MAP
-                        model.showStopOverview()
-                    },
-                ) { candidate ->
-                    model.showStopPin(candidate)
-                    panel = StopPanel.MAP
-                }
-            }
-        } else if (selected != null && !search.loading) {
+        if (hasResults && selected != null && panel == StopPanel.MAP) {
             val ordered = remember(search.results, search.onlyOpen, search.onHighwayOnly, search.sameSideOnly) { search.visibleResults }
             val selectedIndex = ordered.indexOfFirst { it.place.id == selected.place.id }.coerceAtLeast(0)
             val pager = rememberPagerState(initialPage = selectedIndex) { ordered.size }
             val currentSelection by rememberUpdatedState(search.selected?.place?.id)
+            val latestOrdered by rememberUpdatedState(ordered)
             var expandedCardId by rememberSaveable(search.id) { mutableStateOf<String?>(null) }
             val cardHeights = remember(search.id) { mutableStateMapOf<String, Int>() }
-            val density = androidx.compose.ui.platform.LocalDensity.current
             val pagerHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
             val pagerExpressive = isM3Expressive()
             LaunchedEffect(pager, ordered, pagerExpressive) {
@@ -3890,15 +3947,67 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .pointerInput(search.id, pager.currentPage) {
-                        var drag = 0f
-                        detectVerticalDragGestures(onDragStart = { drag = 0f }, onDragEnd = {
-                            when {
-                                drag < -96.dp.toPx() -> expandList()
-                                drag < -24.dp.toPx() -> expandedCardId = ordered.getOrNull(pager.currentPage)?.place?.id
-                                drag > 24.dp.toPx() -> expandedCardId = null
+                    .pointerInput(search.id, fullHeightPx) {
+                        var rawDragY = 0f
+                        val tracker = VelocityTracker()
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                rawDragY = 0f
+                                tracker.resetTracking()
+                            },
+                            onDragCancel = {
+                                cardDraggingToList = false
+                                cardDragUpPx = 0f
+                            },
+                            onDragEnd = {
+                                val currentId = latestOrdered.getOrNull(pager.currentPage)?.place?.id ?: currentSelection
+                                if (cardDraggingToList) {
+                                    val velocityY = tracker.calculateVelocity().y
+                                    val baseH = cardDragBaseHeightPx.takeIf { it > 0f } ?: 180.dp.toPx()
+                                    val currentSheetH = (baseH + cardDragUpPx).coerceIn(baseH, fullHeightPx)
+                                    val projected = currentSheetH - velocityY * 0.18f
+                                    val openThreshold = 48.dp.toPx()
+                                    val flingOpen = -380.dp.toPx()
+                                    if (cardDragUpPx >= openThreshold || velocityY <= flingOpen) {
+                                        if (currentId != null) scrollToPlaceRequest = (++scrollReqSeq) to currentId
+                                        val halfPx = fullHeightPx * 0.46f
+                                        val toFull = projected >= (halfPx + fullHeightPx) * 0.48f || velocityY <= -900.dp.toPx()
+                                        returnPanel = StopPanel.MAP
+                                        cardDraggingToList = false
+                                        cardDragUpPx = 0f
+                                        panel = if (toFull) StopPanel.FULL else StopPanel.HALF
+                                    } else {
+                                        cardDraggingToList = false
+                                        cardDragUpPx = 0f
+                                    }
+                                } else if (rawDragY > 28.dp.toPx()) {
+                                    expandedCardId = null
+                                }
+                            },
+                        ) { change, delta ->
+                            rawDragY += delta
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            if (rawDragY < 0f) {
+                                change.consume()
+                                val currentId = latestOrdered.getOrNull(pager.currentPage)?.place?.id ?: currentSelection
+                                if (!cardDraggingToList) {
+                                    cardDraggingToList = true
+                                    val measured = currentId?.let { cardHeights[it]?.toFloat() } ?: 180.dp.toPx()
+                                    cardDragBaseHeightPx = measured + 12.dp.toPx()
+                                    if (currentId != null) scrollToPlaceRequest = (++scrollReqSeq) to currentId
+                                }
+                                cardDragUpPx = (-rawDragY).coerceIn(0f, fullHeightPx)
+                            } else if (cardDraggingToList) {
+                                change.consume()
+                                cardDragUpPx = (-rawDragY).coerceAtLeast(0f)
                             }
-                        }) { change, delta -> change.consume(); drag += delta }
+                        }
+                    }
+                    .graphicsLayer {
+                        if (cardLiftActive) {
+                            translationY = -cardDragUpPx * 0.35f
+                            alpha = (1f - liftRevealProgress).coerceIn(0f, 1f)
+                        }
                     },
                 contentPadding = PaddingValues(horizontal = if (ordered.size > 1) 20.dp else 12.dp),
                 pageSpacing = 8.dp,
@@ -3935,7 +4044,7 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                                 Surface(
                                     onClick = {
                                         if (expressiveCard) pagerHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                        expandList()
+                                        expandList(focusPlaceId = candidate.place.id)
                                     },
                                     shape = CircleShape,
                                     color = pillBg,
@@ -4010,14 +4119,72 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                 }
             }
             BackToNavigationPill(
-                visible = model.nav?.following == false && pillHeightAnim.value > 0f,
+                visible = !cardLiftActive && model.nav?.following == false && pillHeightAnim.value > 0f,
                 onClick = model::returnFromStopPreview,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
                     .padding(end = 18.dp, bottom = with(density) { pillHeightAnim.value.coerceAtLeast(0f).toDp() } + 10.dp),
             )
-        } else Column(
+        }
+        val showStopSheet = hasResults && (selected == null || panel != StopPanel.MAP || cardLiftActive)
+        if (showStopSheet) {
+            val sheetAllowPeek = selected == null
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .graphicsLayer {
+                        if (cardLiftActive) alpha = liftRevealProgress
+                    },
+            ) {
+                StopResultsPanel(
+                    search = search,
+                    list = list,
+                    setOnlyOpen = model::filterOpenStops,
+                    setOnHighway = model::filterHighwayStops,
+                    setSameSide = model::filterSameSideStops,
+                    detent = when (panel) {
+                        StopPanel.FULL -> SheetDetent.FULL
+                        StopPanel.HALF -> SheetDetent.HALF
+                        StopPanel.MAP -> if (sheetAllowPeek) SheetDetent.PEEK else SheetDetent.HALF
+                    },
+                    setDetent = { next ->
+                        panel = when (next) {
+                            SheetDetent.FULL -> {
+                                if (panel != StopPanel.FULL) returnPanel = panel
+                                StopPanel.FULL
+                            }
+                            SheetDetent.HALF -> StopPanel.HALF
+                            SheetDetent.PEEK -> StopPanel.MAP
+                        }
+                    },
+                    height = height,
+                    allowPeek = sheetAllowPeek,
+                    overrideHeightPx = if (cardLiftActive) cardLiftHeightPx else null,
+                    scrollToPlaceRequest = scrollToPlaceRequest,
+                    floatingAbove = if (model.nav != null) {
+                        {
+                            Box(Modifier.fillMaxWidth().padding(end = 6.dp), contentAlignment = Alignment.CenterEnd) {
+                                BackToNavigationPill(
+                                    visible = !hideTopChrome && model.nav?.following == false && (panel == StopPanel.HALF || (sheetAllowPeek && panel == StopPanel.MAP)),
+                                    onClick = model::returnFromStopPreview,
+                                )
+                            }
+                        }
+                    } else null,
+                    onExpandList = { expandList() },
+                    close = if (sheetAllowPeek) null else ({ panel = StopPanel.MAP }),
+                    overview = {
+                        panel = StopPanel.MAP
+                        model.showStopOverview()
+                    },
+                ) { candidate ->
+                    model.showStopPin(candidate)
+                    panel = StopPanel.MAP
+                }
+            }
+        }
+        if (!hasResults) Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -4055,64 +4222,13 @@ fun StopMapOverlay(model: AppModel, showMapbox: Boolean) {
                                 color = primaryText,
                             )
                         }
-                        search.results.isEmpty() -> Text(when {
+                        else -> Text(when {
                             search.parking -> kt("No parking found nearby.", "Poblíž se nenašlo žádné parkoviště.")
                             search.assistantFailed -> kt("AI search failed. Try again or use normal search.", "AI hledání selhalo. Zkuste to znovu nebo použijte běžné hledání.")
                             search.detoursUnavailable -> kt("The router could not verify detour times.", "Směrovač nedokázal ověřit časy zajížděk.")
                             search.maxDetour != null -> kt("No verified stops within +${search.maxDetour} min.", "Žádné ověřené zastávky do +${search.maxDetour} min.")
                             else -> kt("No stops found along the route.", "Po trase se nenašly žádné zastávky.")
                         }, color = primaryText, modifier = Modifier.padding(vertical = 4.dp))
-                        else -> Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(
-                                    kt("${search.visibleResults.size} stops along route", "${search.visibleResults.size} míst po trase"),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = primaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    kt("Tap a pin on the map", "Klepni na štítek na mapě"),
-                                    fontSize = 11.5.sp,
-                                    color = secondaryText,
-                                    maxLines = 1,
-                                )
-                            }
-                            Surface(
-                                onClick = model::showStopOverview,
-                                shape = CircleShape,
-                                color = interfaceSurface,
-                                border = BorderStroke(1.dp, secondaryText.copy(alpha = 0.18f)),
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Icon(Icons.Filled.ZoomOutMap, null, Modifier.size(15.dp), tint = interfaceAccentText)
-                                    Text(kt("All", "Vše"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = primaryText)
-                                }
-                            }
-                            Surface(
-                                onClick = ::expandList,
-                                shape = CircleShape,
-                                color = interfaceAccent,
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Icon(Icons.Filled.FormatListBulleted, null, Modifier.size(15.dp), tint = interfaceOnAccent)
-                                    Text(kt("List", "Seznam"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = interfaceOnAccent)
-                                }
-                            }
-                        }
                     }
                 }
             }

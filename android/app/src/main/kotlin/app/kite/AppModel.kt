@@ -25,6 +25,16 @@ enum class PickKind { HOME, WORK, SHORTCUT, SAVED }
 
 enum class SheetDetent { PEEK, HALF, FULL }
 
+internal fun browseDetentAfterMapGesture(
+    current: SheetDetent,
+    hasSelected: Boolean,
+    hasResults: Boolean,
+): SheetDetent = when {
+    hasSelected && current == SheetDetent.HALF -> SheetDetent.PEEK
+    !hasSelected && hasResults && current != SheetDetent.PEEK -> SheetDetent.PEEK
+    else -> current
+}
+
 enum class SortMode(val en: String, val cs: String) {
     RELEVANCE("Relevance", "Relevance"),
     DISTANCE("Distance", "Vzdálenost"),
@@ -335,6 +345,7 @@ class AppModel {
 
     fun showNavigationPlace(place: Place?) {
         if (place != null) navOverview = false
+        else navStopPreview = null
         if (nav?.arrived == false) navigationPlace = place
     }
 
@@ -618,6 +629,8 @@ class AppModel {
         colorHex: String? = null,
         frameRoute: Boolean = true,
         vehicle: ObehyVehicle? = null,
+        frameBottom: Float = 0.26f,
+        frameTop: Int = 96,
     ) {
         lineVehicle = vehicle
         val effectivePaths = paths.ifEmpty {
@@ -633,8 +646,8 @@ class AppModel {
         if (frameRoute) {
             frame(
                 effectivePaths.flatten(),
-                bottomFraction = 0.26f,
-                top = 96,
+                bottomFraction = frameBottom,
+                top = frameTop,
                 flat = true,
                 duration = if (AppSettings.reducedMotion) 0 else 480,
             )
@@ -645,12 +658,19 @@ class AppModel {
         val vehicle = liveTransitVehicles.firstOrNull { it.id == id } ?: focusedVehicle?.takeIf { it.id == id } ?: return false
         boundaryJob?.cancel()
         highlightedArea = null
+        rememberBeforeTransitDetail()
         closeTransitStop()
+        closeTransitVehicle()
         clearActiveObehyLine()
         selectedLiveVehicle = vehicle
-        obehyScreen = app.kite.ui.ObehyScreen.Vehicle(vehicle.id, vehicle)
+        openTransitDetail(TransitDetail.Vehicle(vehicle.id))
         loadLiveVehicleRouteOnMap(vehicle)
         return true
+    }
+
+    /** A stop of the route on the map: part of the open line or vehicle page, or a stop card. */
+    fun tapRouteStop(stop: Place) {
+        if (transitDetail != null) selectTransitDetailStop(stop) else showTransitStop(stop, keepObehyLine = true)
     }
 
     private fun loadLiveVehicleRouteOnMap(vehicle: ObehyVehicle) {
@@ -666,7 +686,11 @@ class AppModel {
                 val stops = leg.calls.mapNotNull { call ->
                     TransitMapStop.forCall(call.stopId, call.name, call.at, leg.mode)
                 }
-                showObehyRouteOnMap(listOf(leg.path).filter { it.size >= 2 }, stops, fallbackColor, frameRoute = false)
+                showObehyRouteOnMap(listOf(leg.path).filter { it.size >= 2 }, stops, fallbackColor, frameRoute = false, vehicle = vehicle)
+                val live = optionalData("Transit vehicle live") { withContext(Dispatchers.IO) { TransitousClient.live(leg) } }
+                if (transitDetail != TransitDetail.Vehicle(vehicle.id)) return@launch
+                transitTripRun = app.kite.TransitDetailParser.trip(leg, live, vehicle.id, vehicle.source)
+                frameTransitDetailCourse(vehicle.position)
                 return@launch
             }
             val today = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Prague")).toString()
@@ -698,7 +722,11 @@ class AppModel {
                 activeObehyLineShape = effectivePaths
                 activeObehyStops = stops
                 activeObehyColor = lineColor
+                lineVehicle = vehicle
             }
+            if (transitDetail != TransitDetail.Vehicle(vehicle.id)) return@launch
+            transitTripRun = app.kite.TransitDetailParser.trip(tripData, vehicle, System.currentTimeMillis())
+            frameTransitDetailCourse(vehicle.position)
         }
     }
 
@@ -711,6 +739,194 @@ class AppModel {
             val id = if (rawId.startsWith("transit:") || rawId.startsWith("transit-station:")) rawId else "transit:$rawId"
             Place(id, name, at, TransitProviderId.OBEHY_API.wire, category = "Transit stop")
         }
+    }
+
+    // ── The line page and the live-vehicle page: the route on the map, the stops on a timeline below ──
+
+    internal sealed interface TransitDetail {
+        data class Line(val routeId: String, val label: String) : TransitDetail
+        data class Vehicle(val vehicleId: String) : TransitDetail
+    }
+
+    private class TransitDetailSnapshot(val target: LatLng?, val zoom: Double, val tilt: Double, val bearing: Double,
+                                        val stop: Place?, val stopDetent: SheetDetent, val hadStopCard: Boolean)
+    private var beforeTransitDetail: TransitDetailSnapshot? = null
+    private var transitDetailJob: Job? = null
+    internal var transitDetail by mutableStateOf<TransitDetail?>(null)
+        private set
+    var transitDetailDetent by mutableStateOf(SheetDetent.PEEK)
+    var transitDetailDirection by mutableIntStateOf(0)
+        private set
+    var selectedTransitStop by mutableStateOf<Place?>(null)
+        private set
+    /** Set when the stop was picked on the map, so the timeline scrolls to it. */
+    var transitStopScrollRequest by mutableIntStateOf(0)
+        private set
+    internal var transitLineInfo by mutableStateOf<TransitLineInfo?>(null)
+        private set
+    internal var transitLineTimetable by mutableStateOf<ObehyRecord?>(null)
+        private set
+    internal var transitTripRun by mutableStateOf<TransitTripRun?>(null)
+        private set
+    var selectedStopBoard by mutableStateOf<Transitous.Board?>(null)
+        private set
+
+    private fun rememberBeforeTransitDetail() {
+        if (transitDetail != null || beforeTransitDetail != null) return
+        val camera = visibleCamera?.invoke() ?: map?.cameraPosition
+        beforeTransitDetail = TransitDetailSnapshot(
+            camera?.target?.kite(), camera?.zoom ?: 0.0, camera?.tilt ?: 0.0, camera?.bearing ?: 0.0,
+            transitStopInfo, transitStopDetent, transitStopInfo != null,
+        )
+    }
+
+    private fun openTransitDetail(detail: TransitDetail) {
+        transitDetailJob?.cancel()
+        transitDetailDirection = 0
+        selectedTransitStop = null
+        selectedStopBoard = null
+        transitLineInfo = null
+        transitLineTimetable = null
+        transitTripRun = null
+        transitDetailDetent = SheetDetent.HALF
+        tab = AppTab.MAP
+        if (selected != null) closePlace(restoreViewport = false)
+        transitDetail = detail
+    }
+
+    /** A line from one of its departures: the line's page where the feed has one, otherwise its next service. */
+    fun openTransitLine(departure: Transitous.Departure) {
+        val routeId = departure.routeId
+        if (routeId != null) {
+            openTransitLine(routeId, departure.line)
+            return
+        }
+        previewDeparture(departure)
+    }
+
+    fun openTransitLine(routeId: String, label: String) {
+        rememberBeforeTransitDetail()
+        closeTransitStop()
+        closeTransitVehicle()
+        clearActiveObehyLine()
+        selectedLiveVehicle = null
+        openTransitDetail(TransitDetail.Line(routeId, label))
+        transitDetailJob = scope.launch {
+            val today = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Prague")).toString()
+            val record = optionalData("Obehy line") { ObehyApi.Passenger.line(routeId, today, "shape") }
+            if (transitDetail != TransitDetail.Line(routeId, label)) return@launch
+            transitLineInfo = record?.let(app.kite.TransitDetailParser::line)
+                ?: TransitLineInfo(TransitLeg(false, "", label), routeId, null, null, emptyList(), emptyList(), emptyList(), null, null, today)
+            applyTransitLineDirection(0, framed = true)
+            val timetable = optionalData("Obehy line timetable") { ObehyApi.Passenger.lineTimetable(routeId, today) }
+            if (transitDetail == TransitDetail.Line(routeId, label)) transitLineTimetable = timetable
+        }
+    }
+
+    fun chooseTransitDetailDirection(index: Int) {
+        if (transitDetailDirection == index) return
+        applyTransitLineDirection(index, framed = true)
+    }
+
+    private fun applyTransitLineDirection(index: Int, framed: Boolean) {
+        val info = transitLineInfo ?: return
+        val pattern = info.patterns.getOrNull(index) ?: return
+        transitDetailDirection = index
+        selectedTransitStop = null
+        selectedStopBoard = null
+        val color = info.line.color?.let { String.format("#%06X", it and 0xFFFFFF) }
+        // The page keeps the map above the timeline, so the route is framed in the upper half.
+        showObehyRouteOnMap(pattern.paths, pattern.stops, color, frameRoute = framed, frameBottom = 0.52f, frameTop = 76)
+        if (framed) browseFollowing = false
+    }
+
+    /** Puts the vehicle and the stops it is about to reach in the part of the map the page leaves free. */
+    private fun frameTransitDetailCourse(position: LatLng?) {
+        val run = transitTripRun ?: return
+        val current = run.currentIndex
+        val points = listOfNotNull(position) + run.stops.drop(current).take(4).map { it.place.location }.filter { it.isWebMercatorCoordinate() }
+        if (points.isEmpty()) return
+        mapNavigator?.following?.let { if (it) return }
+        frame(points, bottomFraction = 0.52f, top = 76, flat = true, duration = if (AppSettings.reducedMotion) 0 else 420, singlePointZoom = 16.0)
+    }
+
+    /** A stop picked on the map or in the timeline: highlighted in both, its departures shown under it. */
+    fun selectTransitDetailStop(stop: Place?, fromMap: Boolean = false) {
+        if (selectedTransitStop?.id == stop?.id) return
+        selectedTransitStop = stop
+        selectedStopBoard = null
+        if (stop == null) return
+        if (fromMap) {
+            // Picked on the map: the timeline comes up and scrolls to the stop.
+            transitStopScrollRequest++
+            if (transitDetailDetent == SheetDetent.PEEK) transitDetailDetent = SheetDetent.HALF
+        }
+        // The departures of this line at this stop, live where the feed has them.
+        val line = (transitTripRun?.line ?: transitLineInfo?.line)?.line
+        transitDetailJob?.cancel()
+        transitDetailJob = scope.launch {
+            val board = optionalData("Transit stop board") { TransitRouter.board(stop, settings.czechTransitSource, null, false, false) }
+            if (selectedTransitStop?.id != stop.id) return@launch
+            selectedStopBoard = board?.let { b ->
+                if (line.isNullOrBlank()) b else b.copy(departures = b.departures.filter { d -> app.kite.core.Place.fold(d.line) == app.kite.core.Place.fold(line) })
+            }
+        }
+    }
+
+    /** A stop tapped in the timeline: the map moves to it, animated, inside the area above the sheet. */
+    fun focusTransitDetailStop(stop: Place) {
+        selectTransitDetailStop(stop)
+        if (mapNavigator?.following == true) return
+        if (transitDetailDetent == SheetDetent.FULL) transitDetailDetent = SheetDetent.HALF
+        val at = stop.location
+        val zoom = (visibleCamera?.invoke()?.zoom ?: 16.0).coerceAtLeast(16.2)
+        val m = map ?: return
+        browseFollowing = false
+        MapCam.animate(m, CameraPosition.Builder().target(at.ml()).zoom(min(zoom, 17.4)).tilt(0.0).build(),
+            padding = intArrayOf(0, 76, 0, (mapHeightDp * 0.52f).toInt()), ms = if (AppSettings.reducedMotion) 0 else 380, native = nativeCamera)
+    }
+
+    /** Back from the page: to the map, the stop card and the selection exactly as they were before. */
+    fun closeTransitDetail() {
+        transitDetailJob?.cancel()
+        val back = beforeTransitDetail
+        beforeTransitDetail = null
+        transitDetail = null
+        transitLineInfo = null
+        transitLineTimetable = null
+        transitTripRun = null
+        selectedTransitStop = null
+        selectedStopBoard = null
+        clearActiveObehyLine()
+        selectedLiveVehicle = null
+        if (back?.hadStopCard == true && back.stop != null) {
+            transitStopDetent = back.stopDetent
+            transitStopInfo = back.stop
+        }
+        val target = back?.target ?: return
+        val m = map ?: return
+        MapCam.animate(m, CameraPosition.Builder().target(target.ml()).zoom(back.zoom).tilt(back.tilt).bearing(back.bearing).build(),
+            padding = intArrayOf(0, 80, 0, if (back.hadStopCard) (mapHeightDp * 0.24f).toInt() else 0),
+            ms = if (AppSettings.reducedMotion) 0 else 340, native = nativeCamera)
+    }
+
+    fun backFromTransitDetail(): Boolean {
+        if (transitDetail == null) return false
+        transitDetailDetent = when (transitDetailDetent) {
+            SheetDetent.FULL -> SheetDetent.HALF
+            SheetDetent.HALF -> SheetDetent.PEEK
+            SheetDetent.PEEK -> { closeTransitDetail(); return true }
+        }
+        return true
+    }
+
+    /** The vehicles drawn while a line or a vehicle is open: the one followed, or the line's own. */
+    fun focusedTransitVehicles(): List<ObehyVehicle> {
+        val detail = transitDetail
+        if (detail is TransitDetail.Vehicle) return listOfNotNull(selectedLiveVehicle?.let { focusedVehicle ?: it })
+        val label = transitLineInfo?.line?.line ?: (detail as? TransitDetail.Line)?.label ?: return emptyList()
+        val key = app.kite.core.Place.fold(label)
+        return liveTransitVehicles.filter { app.kite.core.Place.fold(it.line.orEmpty()) == key }
     }
 
     var transitStopDetent by mutableStateOf(SheetDetent.PEEK)
@@ -732,9 +948,15 @@ class AppModel {
         if (TransitMapStop.isStop(place)) showTransitStop(place) else select(place)
     }
 
+    /** Height of the route card a stop card was opened over, so Back gives exactly that back. */
+    private var detentUnderTransitStop: SheetDetent? = null
+    /** The size the stop card was opened at; Back returns to it in one step and then closes. */
+    private var transitStopEntryDetent: SheetDetent = SheetDetent.PEEK
+
     fun showTransitStop(place: Place, keepObehyLine: Boolean = false) {
         if (transitStopInfo?.id == place.id) return
         clearStationEntrance()
+        entranceReturn = null
         boundaryJob?.cancel()
         highlightedArea = null
         if (!keepObehyLine) clearActiveObehyLine()
@@ -742,13 +964,46 @@ class AppModel {
         if (selected != null) closePlace(restoreViewport = false)
         nearbyDeparturesOpen = false
         val hasUnderlyingSheet = directions != null || isGuiding
-        transitStopDetent = if (hasUnderlyingSheet) SheetDetent.HALF else SheetDetent.PEEK
+        // One card on top: the route card underneath goes down to its strip instead of peeking out
+        // above the stop card, and comes back to its own height when the stop closes.
+        if (hasUnderlyingSheet && detentUnderTransitStop == null && directions != null) {
+            detentUnderTransitStop = detent
+            detent = SheetDetent.PEEK
+        }
+        val entry = if (hasUnderlyingSheet) SheetDetent.HALF else SheetDetent.PEEK
+        if (transitStopInfo == null) transitStopEntryDetent = entry
+        transitStopDetent = entry
         transitStopInfo = place
     }
 
     fun closeTransitStop() {
         clearStationEntrance()
+        entranceReturn = null
         transitStopInfo = null
+        detentUnderTransitStop?.let { saved -> if (directions != null) detent = saved }
+        detentUnderTransitStop = null
+    }
+
+    /** Back from a stop card: back to the size it opened at, and from there to what was before it. */
+    fun backFromTransitStop(): Boolean {
+        if (transitStopInfo == null) return false
+        // An entrance of the stop was just shown on the map: back is the card as it stood, on the same tab.
+        entranceReturn?.let { (size, camera) ->
+            entranceReturn = null
+            clearStationEntrance()
+            transitStopDetent = size
+            camera?.let { was -> map?.let { m ->
+                MapCam.animate(m, was, padding = intArrayOf(0, 60, 0, (mapHeightDp * 0.30f).toInt()),
+                    ms = if (settings.reducedMotion) 0 else 260, native = nativeCamera)
+            } }
+            return true
+        }
+        if (detentUnderTransitStop != null || transitStopDetent == transitStopEntryDetent || transitStopDetent == SheetDetent.PEEK) {
+            closeTransitStop()
+        } else {
+            transitStopDetent = transitStopEntryDetent
+        }
+        return true
     }
 
     fun clearStationEntrance() {
@@ -855,7 +1110,7 @@ class AppModel {
         }
         if (provider != previewProvider || provider == TrafficProvider.DEFAULT) publish(originals)
         previewProvider = provider
-        if (provider == TrafficProvider.DEFAULT || selected?.mode != TravelMode.DRIVE || selected.polyline.size < 2) return
+        if (selected?.mode != TravelMode.DRIVE || selected.polyline.size < 2) return
         while (currentCoroutineContext().isActive) {
             val fresh = try {
                 withContext(Dispatchers.IO) {
@@ -1457,8 +1712,15 @@ class AppModel {
             profileRoute == null && stopSearch == null && !placingStop && placingEndpoint == null && !addingStop) {
             routePreviewCompact = true
         }
-        if (tab == AppTab.MAP && selected != null && !isGuiding && directions == null &&
-            indoorView == null && streetView == null && detent == SheetDetent.HALF) detent = SheetDetent.PEEK
+        if (tab == AppTab.MAP && !isGuiding && directions == null &&
+            indoorView == null && streetView == null) {
+            detent = browseDetentAfterMapGesture(detent, selected != null, results.isNotEmpty())
+        }
+        // Moving the map is looking around: an open stop card steps down to its strip above the map.
+        if (transitStopInfo != null && detentUnderTransitStop == null && transitStopDetent != SheetDetent.PEEK) {
+            transitStopDetent = SheetDetent.PEEK
+        }
+        if (transitDetail != null && transitDetailDetent != SheetDetent.PEEK) transitDetailDetent = SheetDetent.PEEK
     }
 
     private var placeResolveJob: Job? = null
@@ -1940,6 +2202,10 @@ class AppModel {
         tab = AppTab.MAP
         if (resumeOffer != null) dismissResume()
         resetPlanRequests()
+        openedPlan = null
+        openedPlanGone = false
+        planReturnTab = null
+        resultsRevealTick = 0
         val useHere = startNow || userLatLng?.distanceTo(place.location)?.let { it < 350_000.0 } != false
         clearUnrelatedArea(place)
         directions = DirectionsState(
@@ -1965,7 +2231,8 @@ class AppModel {
         loadPlan()
     }
 
-    fun closeDirections() {
+    /** With [back], a route opened from another tab is closed and the app returns there, as the Back button does. */
+    fun closeDirections(back: Boolean = false) {
         stopRouteReplay(restore = false)
         outingDirectionsActive = false
         addingStop = false
@@ -1978,6 +2245,11 @@ class AppModel {
         transitStepPreview = null
         showSteps = false
         selected?.let { select(it) }
+        val returnTo = if (back) planReturnTab else null
+        openedPlan = null
+        openedPlanGone = false
+        planReturnTab = null
+        returnTo?.let { tab = it }
     }
 
     fun reverseDirections() {
@@ -2025,17 +2297,58 @@ class AppModel {
             transitDeparture = trip?.depart, transitLines = trip?.savedLineKeys().orEmpty(), offlineTrip = trip.takeIf { d.transit })
     }
 
-    fun saveTransitPlan(trip: TransitTrip) {
-        val plan = routePlan("", trip) ?: return
-        if (settings.savedPlans.none {
-            it.transit && it.points == plan.points && it.transitDeparture == plan.transitDeparture && it.transitLines == plan.transitLines
-        }) settings.savedPlans = listOf(plan) + settings.savedPlans
+    // ── Saved routes ──
+
+    /** The saved trip opened from Saved: its journey opens by itself and stays open across the refresh. */
+    var openedPlan by mutableStateOf<SavedPlan?>(null)
+        private set
+    /** True when the saved trip that was opened is no longer among the connections found. */
+    var openedPlanGone by mutableStateOf(false)
+        private set
+    /** The tab to come back to when a route opened from another tab is closed. */
+    private var planReturnTab: AppTab? = null
+    /**
+     * Bumped to ask the alternatives list to scroll to the connection that is picked. Not a
+     * state: the list reads it when it is composed, which is the moment it should scroll.
+     */
+    var resultsRevealTick = 0
+
+    /** The places the route on screen goes through, as planned right now. */
+    private fun plannedPoints(): List<Place>? =
+        directions?.takeUnless { it.missingOrigin }?.orderedPlaces()?.map { it ?: currentWaypoint() ?: return null }
+
+    /** The saved entries that are this very trip, whatever a delay did to its times. */
+    fun savedTrips(trip: TransitTrip): List<SavedPlan> {
+        val points = plannedPoints() ?: return emptyList()
+        return settings.savedPlans.filter { it.showsTrip(trip, points) }
     }
 
-    fun saveRoadPlan(plan: SavedPlan) {
-        if (settings.savedPlans.none { !it.transit && it.points == plan.points && it.mode == plan.mode && it.outing == plan.outing }) {
-            settings.savedPlans = listOf(plan) + settings.savedPlans
-        }
+    fun isTripSaved(trip: TransitTrip): Boolean = savedTrips(trip).isNotEmpty()
+
+    /**
+     * Puts the trip in Saved unless the same connection is there already: tapping twice, or
+     * saving again after a delay moved its times, never makes a second entry. Returns whether
+     * it was added.
+     */
+    fun saveTransitPlan(trip: TransitTrip): Boolean {
+        val plan = routePlan("", trip) ?: return false
+        if (settings.savedPlans.any { it.showsTrip(trip, plan.points) }) return false
+        settings.savedPlans = listOf(plan) + settings.savedPlans
+        return true
+    }
+
+    /** Puts a named route in Saved unless the same one is there already. Returns whether it was added. */
+    fun savePlan(plan: SavedPlan): Boolean {
+        if (settings.savedPlans.any { it.samePlanAs(plan) }) return false
+        settings.savedPlans = listOf(plan) + settings.savedPlans
+        return true
+    }
+
+    fun saveRoadPlan(plan: SavedPlan): Boolean = savePlan(plan)
+
+    fun removePlans(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        settings.savedPlans = settings.savedPlans.filter { it.id !in ids }
     }
 
     fun openGpxUri(context: android.content.Context, uri: android.net.Uri) {
@@ -2087,7 +2400,13 @@ class AppModel {
         return true
     }
 
-    fun openSavedPlan(plan: SavedPlan, fromOuting: Boolean = false) {
+    fun openSavedPlan(plan: SavedPlan, fromOuting: Boolean = false, returnTo: AppTab? = null) {
+        planReturnTab = returnTo
+        // Only a saved trip opened from a tab of the dock opens on its journey. An outing staged
+        // on the map, or a plan a reminder leads to, opens as it always did.
+        openedPlan = plan.takeIf { returnTo != null && it.transit && it.offlineTrip != null }
+        openedPlanGone = false
+        resultsRevealTick = 0
         tab = AppTab.MAP
         clearSearch()
         closeStopSearch(restore = false)
@@ -3292,7 +3611,7 @@ class AppModel {
         val points = visibleResults.map { it.location }
         if (points.isEmpty()) return
         detent = SheetDetent.PEEK
-        frame(points, bottomFraction = 0.29f, top = 140, flat = true,
+        frame(points, bottomFraction = 0.18f, top = 140, flat = true,
             duration = if (settings.reducedMotion) 0 else 470, singlePointZoom = 16.5)
     }
 
@@ -3958,8 +4277,14 @@ class AppModel {
                     }
                     val trips = if (cursor == null) page.trips else (existingTrips + page.trips)
                         .distinctBy(GoogleTransitParser::dedupKey).sortedBy { it.depart ?: Long.MAX_VALUE }
+                    // A saved trip that was opened stays the picked connection when it is found again,
+                    // whatever a delay did to its times; only once it is gone do its lines or speed decide.
+                    val opened = openedPlan?.takeIf { cursor == null }
+                    val sameRun = opened?.offlineTrip?.let { was -> trips.indexOfFirst { sameTransitTrip(it, was) } } ?: -1
+                    if (opened != null && sameRun < 0) openedPlanGone = true
                     val preferred = when {
                         cursor != null -> trips.indexOfFirst { it.id == d.pickedTrip?.id }
+                        sameRun >= 0 -> sameRun
                         d.preferredTransitLines.isNotEmpty() -> trips.indexOfFirst { it.savedLineKeys() == d.preferredTransitLines }
                         else -> -1
                     }
@@ -4181,7 +4506,7 @@ class AppModel {
             val current = visibleCamera?.invoke() ?: m.cameraPosition
             val target = current.target ?: return@launch
             val bottomFrac = when (newDetent) {
-                SheetDetent.PEEK -> 0.24f
+                SheetDetent.PEEK -> if (selected == null && results.isNotEmpty()) 0.16f else 0.24f
                 SheetDetent.HALF -> 0.45f
                 SheetDetent.FULL -> return@launch
             }
@@ -5022,14 +5347,16 @@ class AppModel {
         MapCam.animate(m, preview, padding = intArrayOf(0, 100, 0, 45), ms = if (settings.reducedMotion) 0 else 210, native = nativeCamera)
     }
 
-    /** Smoothly flies camera to inspect a planned intermediate stop during active navigation. */
+    /** Smoothly flies camera to inspect a planned intermediate stop and opens its detailed place card directly. */
     fun previewNavStop(stop: Place) {
         val n = mapNavigator ?: return
         val m = map ?: return
         val current = visibleCamera?.invoke() ?: m.cameraPosition
         n.following = false
         navigatingStep = null
+        navOverview = false
         navStopPreview = stop
+        if (!n.arrived) navigationPlace = stop
         val from = current.target?.kite()
         val dist = from?.distanceTo(stop.location) ?: 0.0
         val dur = if (settings.reducedMotion) 0 else MapCam.placeDuration(dist, kotlin.math.abs(16.2 - current.zoom))
@@ -5039,12 +5366,14 @@ class AppModel {
             .tilt(if (settings.driveLook == MapLook.TILTED) 30.0 else 0.0)
             .bearing(0.0)
             .build()
-        MapCam.animate(m, preview, padding = intArrayOf(0, 110, 0, 140), ms = dur, native = nativeCamera)
+        val bottomPad = (mapHeightDp * 0.48f).toInt().coerceAtLeast(220)
+        MapCam.animate(m, preview, padding = intArrayOf(0, 110, 0, bottomPad), ms = dur, native = nativeCamera)
         mapTick++
     }
 
     fun returnFromNavStopPreview() {
         navStopPreview = null
+        navigationPlace = null
         navigatingStep = null
         navOverview = false
         if (mapNavigator == null) return
@@ -5577,8 +5906,12 @@ class AppModel {
         mapNavigator?.following = false
         transitGuidance?.following = false
         val m = map ?: return
-        if (transitStopInfo != null) transitStopDetent = SheetDetent.PEEK
-        else if (!isGuiding) detent = SheetDetent.PEEK
+        if (transitStopInfo != null) {
+            // The card steps aside so the entrance can be seen; where it stood and where the map
+            // looked are kept, so Back brings both back instead of closing the stop.
+            if (entranceReturn == null) entranceReturn = transitStopDetent to (visibleCamera?.invoke() ?: m.cameraPosition)
+            transitStopDetent = SheetDetent.PEEK
+        } else if (!isGuiding) detent = SheetDetent.PEEK
         MapCam.animate(m, CameraPosition.Builder(m.cameraPosition).target(at.ml()).zoom(18.6).build(),
             padding = intArrayOf(0, 60, 0, (mapHeightDp * 0.30f).toInt()), ms = 230, native = nativeCamera)
         stationEntrance = at
@@ -5589,6 +5922,8 @@ class AppModel {
     private var stationEntranceJob: Job? = null
     var stationEntrance by mutableStateOf<LatLng?>(null)
         private set
+    /** The stop card's size and the map's view from before an entrance of the stop was shown. */
+    private var entranceReturn: Pair<SheetDetent, CameraPosition?>? = null
 
     var profileRoute by mutableStateOf<Route?>(null)
         private set

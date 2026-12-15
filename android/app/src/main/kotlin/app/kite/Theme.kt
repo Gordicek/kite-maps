@@ -112,7 +112,44 @@ private fun Color.withContrast(background: Color, fallback: Color): Color {
 
 internal data class PanelTones(val sheet: Color, val ground: Color, val surface: Color, val chip: Color)
 
-internal fun panelTones(base: Color, dark: Boolean, amoled: Boolean = false): PanelTones {
+/**
+ * The accent colour the interface is tinted with. Monochrome means monochrome: a picked accent
+ * colour would otherwise keep tinting every icon, pill and control that reads the accent,
+ * whatever the palette variant says, until the app was restarted.
+ */
+internal fun pickedAccent(accentHex: String?, variant: M3PaletteVariant): Color? =
+    accentHex?.takeIf { MapPalette.isColor(it) }?.let { hex ->
+        // "#RRGGBB" or "#AARRGGBB", the forms the colour picker writes.
+        val value = hex.removePrefix("#").toLong(16)
+        if (hex.length == 7) Color(0xFF000000L or value) else Color(value)
+    }.takeUnless { variant == M3PaletteVariant.MONOCHROME }
+
+/**
+ * How much of the accent a surface takes under the "Surface shading" setting: [percent] scaled by
+ * the palette variant and by the surface's [weight]. A dark surface shows a tint only faintly, so
+ * it takes half again as much of it; the caps keep every surface a surface.
+ */
+internal fun surfaceShading(percent: Int, variant: M3PaletteVariant, dark: Boolean, weight: Float): Float {
+    val shade = (percent.coerceIn(0, 100) / 100f) * when (variant) {
+        M3PaletteVariant.MONOCHROME -> 0f
+        M3PaletteVariant.NEUTRAL -> 0.55f
+        M3PaletteVariant.VIBRANT -> 1.15f
+        M3PaletteVariant.EXPRESSIVE -> 1.10f
+        M3PaletteVariant.TONAL_SPOT -> 1.0f
+    }
+    return (shade * weight * (if (dark) 1.5f else 1f)).coerceIn(0f, if (dark) 0.34f else 0.24f)
+}
+
+/**
+ * The four surface levels of a chosen panel colour. [tint] and [shade] carry the "Surface shading"
+ * setting into them the same way [surfaceShading] does for the default scheme, in dark mode as in
+ * light mode: the lift towards ink comes first, the accent tint follows it, so a card in Saved and
+ * a card in Settings at the same level share one colour.
+ */
+internal fun panelTones(
+    base: Color, dark: Boolean, amoled: Boolean = false,
+    tint: Color? = null, shade: (Float) -> Float = { 0f },
+): PanelTones {
     // AMOLED black: true black sheet/ground/surface with a subtly lifted chip tone.
     if (dark && amoled) return PanelTones(Color.Black, Color.Black, Color.Black, Color(0xFF222222))
     // A chosen #000000 night panel: backgrounds and floating panels stay pure black while
@@ -120,10 +157,15 @@ internal fun panelTones(base: Color, dark: Boolean, amoled: Boolean = false): Pa
     if (dark && base == Color.Black) return PanelTones(Color.Black, Color.Black, Color(0xFF171717), Color(0xFF262626))
     // Preserve the selected main surface, then lift nested items in refined Material 3 tonal steps.
     val ink = if (dark) Color(0xFFE6ECF5) else Color.Black
-    fun tone(amount: Float) = Color(base.red + (ink.red - base.red) * amount,
-        base.green + (ink.green - base.green) * amount, base.blue + (ink.blue - base.blue) * amount)
-    return if (dark) PanelTones(base, tone(0.055f), tone(0.095f), tone(0.15f))
-    else PanelTones(base, tone(0.045f), tone(0.075f), tone(0.115f))
+    fun tone(lift: Float, weight: Float): Color {
+        val lifted = Color(base.red + (ink.red - base.red) * lift,
+            base.green + (ink.green - base.green) * lift, base.blue + (ink.blue - base.blue) * lift)
+        val alpha = shade(weight)
+        return if (tint == null || alpha <= 0f) lifted else lerp(lifted, tint, alpha)
+    }
+    // The weights are those of the default scheme's levels: ground, the card surface, the chip.
+    return if (dark) PanelTones(base, tone(0.055f, 0.22f), tone(0.095f, 0.31f), tone(0.15f, 0.34f))
+    else PanelTones(base, tone(0.045f, 0.22f), tone(0.075f, 0.31f), tone(0.115f, 0.34f))
 }
 
 private val LocalPanelTones = androidx.compose.runtime.compositionLocalOf<PanelTones?> { null }
@@ -389,10 +431,7 @@ internal fun buildM3ExpressiveScheme(
         M3PaletteVariant.TONAL_SPOT -> 1.0f
     }
     val tintTarget = if (variant == M3PaletteVariant.MONOCHROME) (if (dark) Color(0xFF27272A) else Color(0xFFE4E4E7)) else pRaw
-    fun shaded(neutral: Color, weight: Float): Color {
-        val alpha = (shade * weight).coerceIn(0f, if (dark) 0.34f else 0.24f)
-        return lerp(neutral, tintTarget, alpha)
-    }
+    fun shaded(neutral: Color, weight: Float): Color = lerp(neutral, tintTarget, surfaceShading(surfaceShadingPercent, variant, dark, weight))
     val lowest = if (amoled) Color.Black else shaded(if (dark) Color(0xFF0C0D10) else Color(0xFFFFFFFF), 0.16f)
     val ground = if (amoled) Color.Black else shaded(if (dark) Color(0xFF111317) else Color(0xFFF6F7F9), 0.22f)
     val low = if (amoled) Color(0xFF07080A) else shaded(if (dark) Color(0xFF16191F) else Color(0xFFF1F3F6), 0.25f)
@@ -534,7 +573,8 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
         dark -> parse(AppSettings.mapUiNightPanel)
         else -> parse(AppSettings.mapUiDayPanel)
     }
-    val chrome = MapChrome(parse(AppSettings.mapUiAccent), panelOverride)
+    val m3Variant = AppSettings.m3PaletteVariant
+    val chrome = MapChrome(pickedAccent(AppSettings.mapUiAccent, m3Variant), panelOverride)
     val context = LocalContext.current
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val uiNightMask = configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
@@ -546,7 +586,6 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
         if (android.os.Build.VERSION.SDK_INT >= 31) systemSchemes.first.mapArtwork(false) to systemSchemes.second.mapArtwork(true)
         else null
     }
-    val m3Variant = AppSettings.m3PaletteVariant
     val m3Shading = AppSettings.surfaceShadingPercent
     val selected = if (activePalette == InterfacePalette.EXPRESSIVE) {
         val sys = if (dark) systemSchemes.second else systemSchemes.first
@@ -555,9 +594,14 @@ fun KiteTheme(position: () -> LatLng?, forceDark: Boolean = false, animateTunnel
         }
     } else null
     val panel = chrome.panel(dark)
-    val tones = remember(panel, chrome.panel, dark, amoled, activePalette) {
+    // A chosen panel colour takes the same accent and the same shading as the default scheme.
+    val tintTarget = if (m3Variant == M3PaletteVariant.MONOCHROME) (if (dark) Color(0xFF27272A) else Color(0xFFE4E4E7))
+    else selected?.primary ?: chrome.accent
+    val tones = remember(panel, chrome.panel, dark, amoled, activePalette, chrome.accent, m3Variant, m3Shading) {
         if (activePalette == InterfacePalette.EXPRESSIVE && amoled) null
-        else chrome.panel?.let { panelTones(panel, dark, amoled) }
+        else chrome.panel?.let {
+            panelTones(panel, dark, amoled, tintTarget) { weight -> surfaceShading(m3Shading, m3Variant, dark, weight) }
+        }
     }
     val ground = tones?.ground ?: selected?.background ?: Vela.ground(dark)
     val accent = if (activePalette == InterfacePalette.EXPRESSIVE && selected != null) selected.primary
@@ -909,18 +953,16 @@ fun Modifier.amoledBorder(shape: Shape): Modifier =
     } else this
 
 /**
- * Adaptive floating panel surface across all 3 design systems:
- * - EXPRESSIVE: authentic Google Material 3 tonal surfaceContainer without fake gloss
- * - KITE: original crisp Kite translucent/solid surface with clean hairline border
+ * The surface of everything that floats over the map: map controls, chips, small bars. One
+ * opaque colour for all of them, the search bar's and the dock's, with a hairline border; in the
+ * pure black look a black surface with its border, so it stands out from the black ground.
  */
 @Composable
-fun Modifier.glass(shape: Shape, solid: Boolean = false): Modifier {
+fun Modifier.glass(shape: Shape, @Suppress("UNUSED_PARAMETER") solid: Boolean = false): Modifier {
     val dark = LocalDark.current
     val palette = LocalInterfacePalette.current
     val isAmoled = dark && (AppSettings.amoledDark || AppSettings.theme == ThemeMode.BLACK)
     val isBlackSheet = dark && (isAmoled || (solid && interfaceSheet == Color.Black))
-    val hasCustomPanel = LocalPanelTones.current != null
-    val bg = if (solid) interfaceSheet else interfaceSurface
     return when (palette) {
         InterfacePalette.EXPRESSIVE -> {
             if (isBlackSheet) {
@@ -929,13 +971,12 @@ fun Modifier.glass(shape: Shape, solid: Boolean = false): Modifier {
                     .background(Color.Black)
                     .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
             } else {
-                // Respect custom panel tones instead of overriding them with generic M3 containers.
-                val m3Bg = if (hasCustomPanel) bg
-                else if (solid) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer
+                // A floating panel (map controls, chips) is the same surface as the search bar and
+                // the dock, opaque: never a shade of its own, and the map never shows through.
                 val m3Border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f)
                 this
                     .clip(shape)
-                    .background(if (hasCustomPanel || solid) m3Bg else m3Bg.copy(alpha = 0.97f))
+                    .background(interfaceSheet)
                     .border(0.75.dp, m3Border, shape)
             }
         }

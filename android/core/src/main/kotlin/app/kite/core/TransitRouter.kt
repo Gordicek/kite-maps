@@ -31,20 +31,23 @@ object TransitRouter {
     fun nearbyMotis(point: LatLng, preferred: CzechTransitSource): List<MotisClient> =
         planChain(point, point, preferred, noGoogle = true).map(::motisFor)
 
-    /** Fast map stops query with automatic Oběhy -> Transitous fallback in BOTH mode. */
-    suspend fun mapStops(box: Box, center: LatLng, preferred: CzechTransitSource, grouped: Boolean = false,
-                         onLocal: suspend (List<Transitous.Stop>) -> Unit = {}): List<Transitous.Stop>? {
-        val clients = nearbyMotis(center, preferred)
-        if (preferred == CzechTransitSource.BOTH && clients.size == 2) {
-            return SmartTransit.combine(
-                { if (ObehyMotisClient.coolingDown()) null else ObehyMotisClient.stops(box, grouped)?.also {
-                    if (it.isNotEmpty()) onLocal(it)
-                } },
-                { if (TransitousClient.coolingDown()) null else TransitousClient.stops(box, grouped) },
-                SmartTransit::stops)
-        }
+    /**
+     * Which servers the map layer asks, in order. In Czechia Oběhy.cz is the primary map source
+     * (it has real route shapes and far fewer vertices); Transitous is only asked when Oběhy
+     * cannot answer. A source the user picked explicitly is never second-guessed. Journey
+     * planning and boards keep combining providers as before.
+     */
+    fun mapSourceOrder(preferred: CzechTransitSource, box: Box): List<TransitProviderId> = when {
+        preferred == CzechTransitSource.TRANSITOUS -> listOf(TransitProviderId.TRANSITOUS)
+        CzechGeography.boxIntersectsCzechia(box) -> listOf(TransitProviderId.OBEHY_MOTIS, TransitProviderId.TRANSITOUS)
+        else -> listOf(TransitProviderId.TRANSITOUS)
+    }
+
+    /** Map stops from the primary map source, falling back to the next one only when it has nothing. */
+    suspend fun mapStops(box: Box, center: LatLng, preferred: CzechTransitSource, grouped: Boolean = false): List<Transitous.Stop>? {
         var empty: List<Transitous.Stop>? = null
-        for (client in clients) {
+        for (provider in mapSourceOrder(preferred, OutdoorData.bounds(center, 2_000.0))) {
+            val client = motisFor(provider)
             if (client.coolingDown()) continue
             val stops = try {
                 client.stops(box, grouped)
@@ -59,53 +62,43 @@ object TransitRouter {
         return empty
     }
 
-    /** Smart network lines query with automatic Oběhy -> Transitous fallback. */
-    suspend fun mapNetworkLines(box: Box, center: LatLng, zoom: Int, preferred: CzechTransitSource,
-                                onLocal: suspend (List<Transitous.MapLine>) -> Unit = {}): List<Transitous.MapLine>? {
-        // Timetabled trips alone leave holes between infrequent services and after hours.
-        // Query the cached network concurrently and never use static shapes as live vehicles.
-        return coroutineScope {
-            val scheduled = async(Dispatchers.IO) {
-                if (zoom < 12 || TransitousClient.coolingDown()) return@async emptyList()
-                try {
-                    Transitous.lines(box.s, box.w, box.n, box.e, zoom).orEmpty().mapIndexed { i, shape ->
-                        Transitous.MapLine("network:$i", shape.mode, "#%06X".format(shape.color and 0xffffffL),
-                            shape.points, shape.names.firstOrNull())
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (_: Exception) { emptyList() }
-            }
-            val trips = activeNetwork(box, center, zoom, preferred, onLocal)
-            val base = scheduled.await()
-            if (base.isEmpty()) trips else kotlinx.coroutines.withContext(Dispatchers.Default) {
-                SmartTransit.lines(trips.orEmpty(), base)
-            }
-        }
-    }
-
-    private suspend fun activeNetwork(box: Box, center: LatLng, zoom: Int, preferred: CzechTransitSource,
-                                      onLocal: suspend (List<Transitous.MapLine>) -> Unit): List<Transitous.MapLine>? {
-        val clients = nearbyMotis(center, preferred)
-        if (preferred == CzechTransitSource.BOTH && clients.size == 2) {
-            return SmartTransit.combine(
-                { if (ObehyMotisClient.coolingDown()) null else ObehyMotisClient.mapNetworkLines(box, zoom)?.also { if (it.isNotEmpty()) onLocal(it) } },
-                { if (TransitousClient.coolingDown()) null else TransitousClient.mapNetworkLines(box, zoom) },
-                SmartTransit::lines)
-        }
-        var empty: List<Transitous.MapLine>? = null
-        for (client in clients) {
+    /** The transit network for one map viewport, from the primary map source with the same fallback. */
+    suspend fun mapNetwork(box: Box, center: LatLng, zoom: Int, preferred: CzechTransitSource): TransitNetworkSnapshot? {
+        var last: TransitNetworkSnapshot? = null
+        for (provider in mapSourceOrder(preferred, box)) {
+            val client = motisFor(provider)
             if (client.coolingDown()) continue
-            val lines = try {
-                client.mapNetworkLines(box, zoom)
+            val snapshot = try {
+                client.mapNetwork(box, zoom)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 null
             } ?: continue
-            if (lines.isNotEmpty()) { onLocal(lines); return lines }
-            empty = lines
+            if (snapshot.hops.isNotEmpty()) return snapshot
+            last = snapshot
         }
-        return empty
+        // Abroad only: timetabled trips alone leave holes between infrequent services and after
+        // hours, and the static route shapes are a reasonable filler there. In Czechia the answer
+        // from Oběhy is complete, and the static Transitous network is far too large to merge.
+        if (!CzechGeography.boxIntersectsCzechia(box) && (last == null || last.hops.size < 80)) {
+            val filler = staticNetwork(box, zoom) ?: return last
+            if (last == null || last.hops.isEmpty()) return filler
+            return TransitNetwork.merge(last, filler)
+        }
+        return last
+    }
+
+    private suspend fun staticNetwork(box: Box, zoom: Int): TransitNetworkSnapshot? {
+        if (zoom < 12) return null
+        val shapes = try {
+            TransitousClient.lines(box.s, box.w, box.n, box.e, zoom)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }.orEmpty()
+        return TransitNetwork.fromStaticLines(shapes, TransitProviderId.TRANSITOUS)
     }
 
     suspend fun nearbyDepartures(point: LatLng, radiusMeters: Int, preferred: CzechTransitSource): List<Transitous.Departure>? {

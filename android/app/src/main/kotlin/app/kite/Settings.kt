@@ -385,7 +385,6 @@ object AppSettings {
         SettingsIconColors.entries.firstOrNull { it.name == p.getString("settingsIconColors", null) } ?: SettingsIconColors.AUTOMATIC
     }, { e, value -> e.putString("settingsIconColors", value.name) })
     var amoledDark by bool("amoledDark", false)
-    var fullMaterialColors by bool("fullMaterialColors", false)
     var units: UnitsMode by Pref("units", { p -> UnitsMode.entries.firstOrNull { it.name == p.getString("units", null) } ?: UnitsMode.AUTO },
         { e, v -> e.putString("units", v.name) })
     var voice by bool("voice", true)
@@ -586,7 +585,6 @@ object AppSettings {
         applyOverallAppearance(InterfacePalette.EXPRESSIVE)
         theme = ThemeMode.DARK
         amoledDark = false
-        fullMaterialColors = false
         m3PaletteVariant = M3PaletteVariant.TONAL_SPOT
         surfaceShadingPercent = 24
         uiScalePercent = 100
@@ -833,6 +831,13 @@ object AppSettings {
     var trafficProvider: TrafficProvider by Pref("trafficProvider",
         { p -> TrafficProvider.entries.firstOrNull { it.name == p.getString("trafficProvider", null) } ?: TrafficProvider.DEFAULT },
         { e, v -> e.putString("trafficProvider", v.name) })
+
+    /**
+     * The jam feed in use. Waze belongs to Google, so "Use Kite without Google" turns Waze Live
+     * Jams off as it does Waze's reports: nothing is asked of Waze, and routes keep the default.
+     */
+    val liveTrafficProvider: TrafficProvider
+        get() = trafficProvider.takeUnless { it == TrafficProvider.WAZE_JAMS && noGoogle } ?: TrafficProvider.DEFAULT
     var datexUrl: String by Pref("datexUrl",
         { p ->
             val v = p.getString("datexUrl", null).orEmpty().trim()

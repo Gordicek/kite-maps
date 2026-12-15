@@ -128,8 +128,9 @@ object WazeWeb {
     }
 
     suspend fun fetch(url: String): ByteArray? = withContext(Dispatchers.Main) {
-        // Switched off while a request was on its way: don't open the page again.
-        if (!AppSettings.wazeOn) return@withContext null
+        // Switched off while a request was on its way: don't open the page again. The page is
+        // also the only way to Waze's jam polylines, so it stays for the traffic feed.
+        if (!AppSettings.wazeOn && AppSettings.liveTrafficProvider != app.kite.core.TrafficProvider.WAZE_JAMS) return@withContext null
         try {
             openPage()
         } catch (e: RuntimeException) {

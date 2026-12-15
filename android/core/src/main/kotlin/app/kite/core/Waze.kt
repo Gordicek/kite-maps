@@ -189,12 +189,11 @@ object Waze {
         return out
     }
 
+    /** HTTP code of the last plain feed request; 403 is Waze's usual answer to an app. */
+    @Volatile private var plainStatus = 0
+
+    /** Asks Waze directly. Null when Waze refused or did not answer; the page fallback is the caller's choice. */
     private suspend fun fetchGeoRss(u: String): ByteArray? {
-        val fb = fallback
-        if (lastStatus?.viaPage == true && fb != null) {
-            val data = fb(u)
-            if (data != null) return data
-        }
         var status = 0
         for (attempt in 0 until 2) {
             if (attempt == 1) {
@@ -205,22 +204,41 @@ object Waze {
             val r = Http.getOrNull(u, headers, session)
             if (r == null) { status = 0; break }
             status = r.code
-            if (status == 200) return r.body
+            if (status == 200) { plainStatus = 200; return r.body }
             if (status != 403 && status != 401) break
         }
-        if ((status == 403 || status == 401) && fb != null) {
-            return fb(u)
-        }
+        plainStatus = status
         return null
     }
 
-    /** Full Waze live traffic jam polylines in a bounding box. Null when Waze didn't answer. */
+    /**
+     * Full Waze live traffic jam polylines in a bounding box. Null when Waze didn't answer.
+     *
+     * Since 2026 the feed answers 403 to every request that does not come from the live map page
+     * with its reCAPTCHA pass. Once that page has let Kite in (for reports or for jams), jam
+     * requests go straight to it instead of being turned away twice on every refresh.
+     */
     suspend fun jams(south: Double, west: Double, north: Double, east: Double): List<LiveTrafficSegment>? {
-        val data = fetchGeoRss(url(south, west, north, east, includeTraffic = true)) ?: return null
-        return parseJams(data)
+        val u = url(south, west, north, east, includeTraffic = true)
+        suspend fun viaPage(): List<LiveTrafficSegment>? {
+            val data = fallback?.invoke(u) ?: return null
+            val list = parseJams(data) ?: return null
+            jamsStatus = Status(System.currentTimeMillis(), 200, list.size, viaPage = true)
+            return list
+        }
+        if (lastStatus?.viaPage == true || jamsStatus?.viaPage == true) viaPage()?.let { return it }
+        val list = fetchGeoRss(u)?.let(::parseJams)
+        if (list != null) {
+            if (jamsStatus?.viaPage != true) jamsStatus = Status(System.currentTimeMillis(), 200, list.size)
+            return list
+        }
+        // Turned away at the door: ask from inside the live map page instead.
+        viaPage()?.let { return it }
+        jamsStatus = Status(System.currentTimeMillis(), plainStatus, 0)
+        return null
     }
 
-    /** Full Waze live traffic jam polylines along a route polyline (~15 km boxes). */
+    /** Full Waze live traffic jam polylines along a route polyline (~15 km boxes). Null when Waze didn't answer. */
     suspend fun jamsAlongRoute(line: List<LatLng>): List<LiveTrafficSegment>? {
         if (line.size < 2) return emptyList()
         val found = LinkedHashMap<String, LiveTrafficSegment>()
@@ -261,6 +279,9 @@ object Waze {
     /** Asks for a URL the way the live map page itself would (a hidden WebView in the app), when Waze turns plain requests away. */
     @Volatile var fallback: (suspend (String) -> ByteArray?)? = null
     @Volatile var lastStatus: Status? = null
+        private set
+    /** How the last ask for jam polylines went, apart from the one for reports. */
+    @Volatile var jamsStatus: Status? = null
         private set
     @Volatile private var openedPage = false
 

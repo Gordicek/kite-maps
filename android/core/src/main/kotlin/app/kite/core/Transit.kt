@@ -480,22 +480,31 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedStops>?) = size > 16
     }
 
-    private data class CachedNetworkLines(val atMs: Long, val list: List<Transitous.MapLine>)
-    private val mapLinesCache = object : LinkedHashMap<String, CachedNetworkLines>(12, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedNetworkLines>?) = size > 12
-    }
-
     private data class CachedLiveVehicles(val atMs: Long, val list: List<ObehyVehicle>)
     private val mapVehiclesCache = object : LinkedHashMap<String, CachedLiveVehicles>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLiveVehicles>?) = size > 8
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLiveVehicles>?) = size > 6
     }
 
-    /**
-     * Publiť-style colored network lines in [box] from MOTIS `/api/v6/map/trips` (deduplicated by hop & color,
-     * with mode-colored fallback matching Publiť: red trams, blue buses, green trolleybuses, orange rail, teal metro).
-     */
-    // A dense city may exceed MOTIS's trip limit (422). Reduce the time span, keeping
-    // the same area and modes. A rate limit is not a reason to try another API version.
+    private data class CachedNetwork(val atMs: Long, val key: String, val snapshot: TransitNetworkSnapshot)
+
+    /** A handful of parsed viewports at most: one Prague snapshot is already several megabytes. */
+    private val networkCache = object : LinkedHashMap<String, CachedNetwork>(6, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedNetwork>?) = size > 3
+    }
+
+    /** Forgets every parsed network: called when the system runs low on memory. */
+    fun releaseNetworkCache() = synchronized(networkCache) { networkCache.clear() }
+
+    /** Drops every cached answer of this server; the map asks again when it needs them. */
+    fun releaseMemory() {
+        synchronized(networkCache) { networkCache.clear() }
+        synchronized(mapVehiclesCache) { mapVehiclesCache.clear() }
+        synchronized(stopCache) { stopCache.clear() }
+        synchronized(lineCache) { lineCache.clear() }
+    }
+
+    // A dense city may exceed MOTIS's trip limit (422). Reduce the time span, keeping the
+    // same area and modes. A rate limit is not a reason to try another API version.
     private suspend fun mapTrips(args: String, start: Long, end: Long): HttpResp? = withContext(Dispatchers.IO) {
         val pivot = System.currentTimeMillis().coerceIn(start, end)
         repeat(5) { attempt ->
@@ -513,14 +522,19 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
         null
     }
 
-    suspend fun mapNetworkLines(box: Box, zoom: Int): List<Transitous.MapLine>? {
+    /**
+     * The network in [box] for the map layer, read straight from `/api/v6/map/trips` into compact
+     * hops ([TransitNetwork]). The server refuses boxes with too many trips (422); the window is
+     * then shortened around now, which keeps the same area and modes.
+     */
+    suspend fun mapNetwork(box: Box, zoom: Int): TransitNetworkSnapshot? {
         val z = zoom.coerceIn(4, 16)
         val step = if (z >= 13) 0.01 else 0.04
         val q = { v: Double -> (kotlin.math.round(v / step) * step).plain() }
         val key = "${q(box.s)},${q(box.w)},${q(box.n)},${q(box.e)}:$z"
         val now = System.currentTimeMillis()
-        synchronized(mapLinesCache) {
-            mapLinesCache[key]?.takeIf { now - it.atMs <= 180_000L }?.let { return it.list }
+        synchronized(networkCache) {
+            networkCache[key]?.takeIf { now - it.atMs <= 150_000L && it.key == key }?.let { return it.snapshot }
         }
         val windowMinutes = when {
             z >= 14 -> 25L
@@ -532,67 +546,14 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
         val args = "min=${box.s.plain()},${box.w.plain()}&max=${box.n.plain()},${box.e.plain()}" +
             "&zoom=$z&precision=$precision"
         val r = mapTrips(args, now - 5 * 60_000L, now + windowMinutes * 60_000L) ?: return null
-        return withContext(Dispatchers.Default) {
-            val segments = Json.parse(r.body).asMaps().orEmpty()
-            val out = LinkedHashMap<String, Transitous.MapLine>(minOf(segments.size, 1200))
-            for (seg in segments) {
-                val mode = (seg["mode"] as? String)?.trim()?.uppercase().orEmpty()
-                if (mode.isEmpty() || mode == "AIRPLANE" || mode == "WALK") continue
-                if (z < 10 && TransitLeg.Vehicle.of(mode) != TransitLeg.Vehicle.TRAIN) continue
-                val rawPoly = seg["polyline"] as? String ?: continue
-                val pts = Geo.decodePolyline(rawPoly, scale).filter { it.isWebMercatorCoordinate() }
-                if (pts.size < 2) continue
-                val vehicle = TransitLeg.Vehicle.of(mode)
-                // Drop straight-line hops across a city without real track geometry (Publiť's isStrayStraight).
-                if (pts.size <= 2 && (vehicle == TransitLeg.Vehicle.BUS || vehicle == TransitLeg.Vehicle.TRAM || vehicle == TransitLeg.Vehicle.TROLLEYBUS)) {
-                    if (pts.first().distanceTo(pts.last()) > 2_500.0) continue
-                }
-                if (pts.size <= 2 && pts.first().distanceTo(pts.last()) > 120_000.0) continue
-                val feedColor = Transitous.hex(seg["routeColor"])?.let { String.format("#%06X", it and 0xFFFFFF) }
-                val colorHex = feedColor ?: TransitColors.baseModeHex(mode, vehicle)
-                val trips = seg["trips"].asMaps().orEmpty()
-                val lineName = trips.firstNotNullOfOrNull { t ->
-                    (t["routeShortName"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: (t["displayName"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
-                }
-                val fromId = seg["from"].asMap()?.get("stopId") as? String ?: "${pts.first().lat.plain()},${pts.first().lng.plain()}"
-                val toId = seg["to"].asMap()?.get("stopId") as? String ?: "${pts.last().lat.plain()},${pts.last().lng.plain()}"
-                val hopKey = if (pts.size <= 2) {
-                    if (fromId <= toId) "$fromId-$toId|$colorHex|$mode" else "$toId-$fromId|$colorHex|$mode"
-                } else {
-                    "$fromId>$toId|$colorHex|$mode"
-                }
-                val existing = out[hopKey]
-                if (existing == null) {
-                    out[hopKey] = Transitous.MapLine(hopKey, mode, colorHex, pts, lineName)
-                } else if (existing.line.isNullOrBlank() && !lineName.isNullOrBlank()) {
-                    out[hopKey] = existing.copy(line = lineName)
-                }
-            }
-            // Sort drawing order: buses at bottom, trams, metro, trains on top.
-            // The server can group its response by operator. A prefix cap loses entire
-            // modes. Keep the nearest segments per mode first, then fill available space.
-            val selected = if (out.size <= 1600) out.values else {
-                val center = LatLng((box.n + box.s) / 2, (box.e + box.w) / 2)
-                val ordered = out.values.map { it to it.points[it.points.size / 2].distanceTo(center) }
-                    .sortedBy { it.second }.map { it.first }
-                val reserved = ordered.groupBy { TransitLeg.Vehicle.of(it.mode) }.values.flatMap { it.take(160) }
-                (reserved + ordered).distinctBy { it.id }.take(1600)
-            }
-            selected.sortedBy {
-                when (TransitLeg.Vehicle.of(it.mode)) {
-                    TransitLeg.Vehicle.BUS -> 0
-                    TransitLeg.Vehicle.TROLLEYBUS -> 1
-                    TransitLeg.Vehicle.FERRY, TransitLeg.Vehicle.OTHER -> 2
-                    TransitLeg.Vehicle.TRAM -> 3
-                    TransitLeg.Vehicle.METRO -> 4
-                    TransitLeg.Vehicle.TRAIN -> 5
-                    TransitLeg.Vehicle.WALK -> 0
-                }
-            }
-        }.also { parsed ->
-            if (parsed.isNotEmpty()) synchronized(mapLinesCache) { mapLinesCache[key] = CachedNetworkLines(System.currentTimeMillis(), parsed) }
-        }
+        if (r.body.size > TransitNetwork.MAX_RESPONSE_BYTES) return null
+        // Decoding thousands of polylines never touches the main thread.
+        val parsed = withContext(Dispatchers.Default) {
+            TransitNetwork.parseMapTrips(r.body, scale, now, provider,
+                simplifyMeters = TransitNetwork.toleranceMeters(z), activeWithinMs = 6 * 60_000L)
+        } ?: return null
+        if (parsed.hops.isNotEmpty()) synchronized(networkCache) { networkCache[key] = CachedNetwork(System.currentTimeMillis(), key, parsed) }
+        return parsed
     }
 
     /**
@@ -943,8 +904,8 @@ class MotisClient(val base: String, val provider: TransitProviderId, val default
     @Volatile var linesNote = ""
 
     private data class CachedLines(val atMs: Long, val list: List<Transitous.Line>)
-    private val lineCache = object : LinkedHashMap<String, CachedLines>(12, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLines>?) = size > 12
+    private val lineCache = object : LinkedHashMap<String, CachedLines>(6, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLines>?) = size > 4
     }
 
     suspend fun lines(south: Double, west: Double, north: Double, east: Double, zoom: Int): List<Transitous.Line>? {

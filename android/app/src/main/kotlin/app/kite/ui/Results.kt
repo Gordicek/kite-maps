@@ -32,6 +32,79 @@ import app.kite.core.*
 import coil.compose.AsyncImage
 
 @Composable
+fun ResultsPeek(model: AppModel) {
+    val expressive = isM3Expressive()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val title = model.resultsTitle.replaceFirstChar { it.uppercase() }
+    val countLabel = "${model.visibleResults.size} ${kt("results", "výsledků")}"
+    val firstCategory = model.results.firstOrNull()?.category ?: model.resultsTitle
+    val (catIcon, catHex) = remember(firstCategory, model.resultsTitle, model.results) {
+        if (FuelPrices.isFuelRequest(model.resultsTitle) || model.results.any(FuelPrices::isStation)) {
+            Icons.Filled.LocalGasStation to 0xEA580CL
+        } else {
+            m3PlaceVisual(firstCategory)
+        }
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 12.dp, top = 2.dp, bottom = 10.dp + navBottom),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (expressive) {
+            M3IconBadge(catIcon, catHex, size = 38.dp, iconSize = 19.dp)
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                    if (expressive) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    model.detent = SheetDetent.HALF
+                    model.nudgeCameraForSheetDetent(SheetDetent.HALF)
+                }
+                .padding(vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                title,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = primaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                countLabel,
+                fontSize = KType.caption,
+                fontWeight = FontWeight.Medium,
+                color = secondaryText,
+                maxLines = 1,
+            )
+        }
+        if (expressive) {
+            M3TopCircleButton(Icons.Filled.KeyboardArrowUp, kt("Expand results", "Rozbalit výsledky")) {
+                model.detent = SheetDetent.HALF
+                model.nudgeCameraForSheetDetent(SheetDetent.HALF)
+            }
+            M3TopCircleButton(Icons.Filled.Close, kt("Close results", "Zavřít výsledky")) {
+                model.clearSearch()
+            }
+        } else {
+            CircleIconButton(Icons.Filled.KeyboardArrowUp, description = kt("Expand results", "Rozbalit výsledky")) {
+                model.detent = SheetDetent.HALF
+                model.nudgeCameraForSheetDetent(SheetDetent.HALF)
+            }
+            CircleIconButton(Icons.Filled.Close, description = kt("Close results", "Zavřít výsledky")) {
+                model.clearSearch()
+            }
+        }
+    }
+}
+
+@Composable
 fun ResultsHeader(model: AppModel) {
     Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -162,9 +235,10 @@ fun FilterChipLabel(title: String, on: Boolean, menu: Boolean, onClick: () -> Un
 @Composable
 fun ResultsList(model: AppModel, modifier: Modifier = Modifier,
                 list: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()) {
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = list,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 60.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = navBottom + 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (model.visibleResults.isEmpty() && model.results.isNotEmpty()) {
                 item {

@@ -89,6 +89,27 @@ import kotlinx.coroutines.withContext
 
 private fun hex(v: Long) = Color(0xFF000000 or v)
 
+/** The places and routes chosen at once in Saved, by id. */
+private class SavedSelection(val places: Set<String> = emptySet(), val plans: Set<String> = emptySet()) {
+    val size: Int get() = places.size + plans.size
+    fun togglePlace(id: String) = SavedSelection(if (id in places) places - id else places + id, plans)
+    fun togglePlan(id: String) = SavedSelection(places, if (id in plans) plans - id else plans + id)
+}
+
+/** A number with its noun: "1 place", "2 places"; in Czech also the form in between, "2 místa", "5 míst". */
+private fun counted(n: Int, enOne: String, enMany: String, csOne: String, csFew: String, csMany: String): String = "$n " + when {
+    !czechUi -> if (n == 1) enOne else enMany
+    n == 1 -> csOne
+    n in 2..4 -> csFew
+    else -> csMany
+}
+
+/**
+ * What one removal took out of Saved, kept until its message goes away: the places, the routes,
+ * and the lists the places were in.
+ */
+private class RemovedSaved(val places: List<Place>, val plans: List<SavedPlan>, val members: List<Pair<String, String>> = emptyList())
+
 /** The Saved page of the dock: Home and Work as big tiles, then every saved place with its own Go. */
 @Composable
 fun SavedPage(model: AppModel) {
@@ -177,6 +198,17 @@ fun SavedPage(model: AppModel) {
     var searchText by rememberSaveable { mutableStateOf("") }
     var savedFilter by rememberSaveable { mutableIntStateOf(0) } // 0=All, 1=Places, 2=Lists, 3=Routes
     var addMenuOpen by remember { mutableStateOf(false) }
+    // Choosing several places or routes at once: a long press on one starts it, Back leaves it.
+    val reveal = rememberRevealController()
+    var selection by remember { mutableStateOf<SavedSelection?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var routeOptions by remember { mutableStateOf<SavedPlan?>(null) }
+    var placeOptions by remember { mutableStateOf<Pair<Place, (Int) -> Unit>?>(null) }
+    var newListPlace by remember { mutableStateOf<Place?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    // What the last removal took, until its message goes away, so that it can be put back.
+    var lastRemoved by remember { mutableStateOf<RemovedSaved?>(null) }
     val q = searchText.trim()
     val foldedQ = remember(q) { Place.fold(q) }
     val totalSavedCount = remember(s.saved, s.placeFolders, s.placeShortcuts, s.savedPlans, s.home, s.work) {
@@ -264,13 +296,143 @@ fun SavedPage(model: AppModel) {
         }
     }
 
+    // Puts back what the last removal took, where a reminder was set too.
+    fun undoRemoval() {
+        val removed = lastRemoved ?: return
+        lastRemoved = null
+        if (removed.places.isNotEmpty()) {
+            val ids = removed.places.mapTo(HashSet()) { it.id }
+            s.saved = removed.places + s.saved.filter { it.id !in ids }
+            s.placeFolders = s.placeFolders.map { list ->
+                list.copy(members = list.members + removed.members.filter { it.first == list.id }.map { it.second })
+            }
+        }
+        if (removed.plans.isNotEmpty()) {
+            val ids = removed.plans.mapTo(HashSet()) { it.id }
+            s.savedPlans = removed.plans + s.savedPlans.filter { it.id !in ids }
+            removed.plans.forEach { TransitReminders.schedule(ctx, it) }
+        }
+    }
+    /** Removes the chosen places and routes and offers to put them back; nothing else in Saved is touched. */
+    fun deleteChosen(chosen: SavedSelection) {
+        val places = s.saved.filter { it.id in chosen.places }
+        val plans = s.savedPlans.filter { it.id in chosen.plans }
+        if (places.isEmpty() && plans.isEmpty()) return
+        if (chosen.places.isNotEmpty()) {
+            s.saved = s.saved.filter { it.id !in chosen.places }
+            s.placeFolders = s.placeFolders.map { it.copy(members = it.members - chosen.places) }
+        }
+        plans.forEach { TransitReminders.cancel(ctx, it.id) }
+        model.removePlans(chosen.plans)
+        selection = null
+        reveal.close()
+        val members = s.placeFolders.flatMap { list -> list.members.filter { it in chosen.places }.map { list.id to it } }
+        val token = RemovedSaved(places, plans, members)
+        lastRemoved = token
+        scope.launch {
+            val count = places.size + plans.size
+            val message = when {
+                plans.isEmpty() -> counted(places.size, "place removed", "places removed", "místo odebráno", "místa odebrána", "míst odebráno")
+                places.isEmpty() -> counted(plans.size, "route removed", "routes removed", "trasa odebrána", "trasy odebrány", "tras odebráno")
+                else -> kt("$count items removed", "Odebráno: $count položek")
+            }
+            val answer = snackbar.showSnackbar(message, actionLabel = localizeLabel("Undo"), duration = SnackbarDuration.Long)
+            if (answer == SnackbarResult.ActionPerformed) undoRemoval() else if (lastRemoved === token) lastRemoved = null
+        }
+    }
+    fun selectAll(): SavedSelection = SavedSelection(
+        places = filteredPlaces.mapTo(HashSet()) { it.id },
+        plans = if (folder == null) filteredPlans.mapTo(HashSet()) { it.id } else emptySet(),
+    )
+    /** One saved route: its card, the reminder, its choices, and behind it what a swipe uncovers. */
+    @Composable
+    fun SavedPlanRow(plan: SavedPlan, surface: Color) {
+        val chosen = selection
+        RevealRow(
+            reveal, key = "plan-${plan.id}",
+            start = emptyList(),
+            end = listOf(RevealAction(Icons.Filled.Delete, kt("Remove route", "Odebrat trasu"), destructive = true) {
+                deleteChosen(SavedSelection(plans = setOf(plan.id)))
+            }),
+            enabled = chosen == null,
+            surface = surface,
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (chosen != null) Checkbox(plan.id in chosen.plans, onCheckedChange = { selection = chosen.togglePlan(plan.id) })
+                Box(Modifier.weight(1f)) {
+                    SavedRouteGlossRow(
+                        plan, dark,
+                        onClick = { if (chosen != null) selection = chosen.togglePlan(plan.id) else model.openSavedPlan(plan, returnTo = AppTab.SAVED) },
+                        onLongClick = { reveal.close(); selection = (chosen ?: SavedSelection()).togglePlan(plan.id) },
+                    )
+                }
+                if (chosen == null && plan.transitDeparture?.let { it > System.currentTimeMillis() } == true) {
+                    val armed = plan.reminderAt?.let { it > System.currentTimeMillis() } == true
+                    IconButton(
+                        onClick = {
+                            if (armed || TransitReminders.canNotify(ctx)) TransitReminders.toggleDeparture(ctx, plan)
+                            else if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                pendingReminder = plan
+                                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        },
+                    ) {
+                        Icon(
+                            if (armed) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                            if (armed) "Cancel departure reminder" else "Remind me five minutes before leaving",
+                            tint = if (armed) interfaceAccentText else secondaryText,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                if (chosen == null) IconButton({ routeOptions = plan }) {
+                    Icon(Icons.Filled.MoreVert, kt("Route options", "Možnosti trasy"), tint = secondaryText, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+    reveal.CloseOnScroll(listState.isScrollInProgress)
+
     CompositionLocalProvider(LocalM3AccordionController provides savedAccordion) {
     Box(Modifier.fillMaxSize().background(interfaceGround).m3AmbientGradient()) {
+        // Above the dock, so the way back from a removal is never hidden behind it.
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+            .padding(start = 12.dp, end = 12.dp, bottom = 92.dp))
         LazyColumn(Modifier.fillMaxSize().statusBarsPadding(),
             state = listState,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 140.dp)) {
             item("saved-header") {
-                Row(
+                val chosen = selection
+                if (chosen != null) {
+                    // Choosing: how many, a way out, everything at once, and the removal.
+                    val everything = selectAll()
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (expressive) {
+                            M3TopCircleButton(Icons.Filled.Close, kt("Stop choosing", "Ukončit výběr")) { selection = null }
+                        } else {
+                            IconButton({ selection = null }) { Icon(Icons.Filled.Close, kt("Stop choosing", "Ukončit výběr"), tint = primaryText) }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                kt("${chosen.size} selected", "Vybráno: ${chosen.size}"),
+                                fontSize = KType.title, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1,
+                            )
+                            Text(kt("Tap to choose, swipe sideways for quick actions", "Klepnutím vyberete, posunem stranou jsou rychlé akce"),
+                                fontSize = KType.caption, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (expressive) {
+                            if (everything.size > chosen.size) M3TopCircleButton(Icons.Filled.SelectAll, kt("Select all", "Vybrat vše")) { selection = everything }
+                            if (chosen.size > 0) M3TopCircleButton(Icons.Filled.Delete, kt("Remove selected", "Odebrat vybrané"), active = true) { confirmDelete = true }
+                        } else {
+                            if (everything.size > chosen.size) IconButton({ selection = everything }) { Icon(Icons.Filled.SelectAll, kt("Select all", "Vybrat vše"), tint = primaryText) }
+                            if (chosen.size > 0) IconButton({ confirmDelete = true }) { Icon(Icons.Filled.Delete, kt("Remove selected", "Odebrat vybrané"), tint = interfaceAccentText) }
+                        }
+                    }
+                } else Row(
                     Modifier.fillMaxWidth().padding(bottom = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -722,72 +884,7 @@ fun SavedPage(model: AppModel) {
                             ) {
                                 filteredPlans.forEachIndexed { index, plan ->
                                     if (index > 0) RowDivider()
-                                    var menuOpen by remember(plan.id) { mutableStateOf(false) }
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Box(Modifier.weight(1f)) {
-                                            SavedRouteGlossRow(plan, dark) {
-                                                model.tab = AppTab.MAP
-                                                model.openSavedPlan(plan)
-                                            }
-                                        }
-                                        if (plan.transitDeparture?.let { it > System.currentTimeMillis() } == true) {
-                                            val armed = plan.reminderAt?.let { it > System.currentTimeMillis() } == true
-                                            IconButton(
-                                                onClick = {
-                                                    if (armed || TransitReminders.canNotify(ctx)) TransitReminders.toggleDeparture(ctx, plan)
-                                                    else if (android.os.Build.VERSION.SDK_INT >= 33) {
-                                                        pendingReminder = plan
-                                                        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                                                    }
-                                                },
-                                            ) {
-                                                Icon(
-                                                    if (armed) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
-                                                    if (armed) "Cancel departure reminder" else "Remind me five minutes before leaving",
-                                                    tint = if (armed) interfaceAccentText else secondaryText,
-                                                    modifier = Modifier.size(19.dp),
-                                                )
-                                            }
-                                        }
-                                        Box {
-                                            IconButton(onClick = { menuOpen = true }) {
-                                                Icon(
-                                                    Icons.Filled.MoreVert,
-                                                    kt("Route options", "Možnosti trasy"),
-                                                    tint = secondaryText,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            }
-                                            DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
-                                                DropdownMenuItem(
-                                                    text = { Text(kt("Export GPX", "Exportovat GPX")) },
-                                                    leadingIcon = { Icon(Icons.Filled.FileDownload, null) },
-                                                    onClick = {
-                                                        menuOpen = false
-                                                        pendingExportGpx = GpxKml.exportGpx(plan.name, plan.points)
-                                                        val safe = plan.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "kite_route" }
-                                                        exportGpxLauncher.launch("$safe.gpx")
-                                                    },
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text(kt("Share route", "Sdílet trasu")) },
-                                                    leadingIcon = { Icon(Icons.Filled.Share, null) },
-                                                    onClick = {
-                                                        menuOpen = false
-                                                        ctx.share(plan.shareText())
-                                                    },
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text(kt("Delete route", "Smazat trasu")) },
-                                                    leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                                                    onClick = {
-                                                        menuOpen = false
-                                                        removePlan = plan
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
+                                    SavedPlanRow(plan, if (amoled) Color.Black else interfaceSurface)
                                 }
                             }
                         }
@@ -814,72 +911,7 @@ fun SavedPage(model: AppModel) {
                                         Modifier.padding(start = 64.dp),
                                         color = secondaryText.copy(alpha = 0.12f),
                                     )
-                                    var menuOpen by remember(plan.id) { mutableStateOf(false) }
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Box(Modifier.weight(1f)) {
-                                            SavedRouteGlossRow(plan, dark) {
-                                                model.tab = AppTab.MAP
-                                                model.openSavedPlan(plan)
-                                            }
-                                        }
-                                        if (plan.transitDeparture?.let { it > System.currentTimeMillis() } == true) {
-                                            val armed = plan.reminderAt?.let { it > System.currentTimeMillis() } == true
-                                            IconButton(
-                                                onClick = {
-                                                    if (armed || TransitReminders.canNotify(ctx)) TransitReminders.toggleDeparture(ctx, plan)
-                                                    else if (android.os.Build.VERSION.SDK_INT >= 33) {
-                                                        pendingReminder = plan
-                                                        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                                                    }
-                                                },
-                                            ) {
-                                                Icon(
-                                                    if (armed) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
-                                                    if (armed) "Cancel departure reminder" else "Remind me five minutes before leaving",
-                                                    tint = if (armed) interfaceAccentText else secondaryText,
-                                                    modifier = Modifier.size(19.dp),
-                                                )
-                                            }
-                                        }
-                                        Box {
-                                            IconButton(onClick = { menuOpen = true }) {
-                                                Icon(
-                                                    Icons.Filled.MoreVert,
-                                                    kt("Route options", "Možnosti trasy"),
-                                                    tint = secondaryText,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            }
-                                            DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
-                                                DropdownMenuItem(
-                                                    text = { Text(kt("Export GPX", "Exportovat GPX")) },
-                                                    leadingIcon = { Icon(Icons.Filled.FileDownload, null) },
-                                                    onClick = {
-                                                        menuOpen = false
-                                                        pendingExportGpx = GpxKml.exportGpx(plan.name, plan.points)
-                                                        val safe = plan.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "kite_route" }
-                                                        exportGpxLauncher.launch("$safe.gpx")
-                                                    },
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text(kt("Share route", "Sdílet trasu")) },
-                                                    leadingIcon = { Icon(Icons.Filled.Share, null) },
-                                                    onClick = {
-                                                        menuOpen = false
-                                                        ctx.share(plan.shareText())
-                                                    },
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text(kt("Delete route", "Smazat trasu")) },
-                                                    leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                                                    onClick = {
-                                                        menuOpen = false
-                                                        removePlan = plan
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
+                                    SavedPlanRow(plan, interfaceSurface)
                                 }
                             }
                         }
@@ -942,15 +974,21 @@ fun SavedPage(model: AppModel) {
                                     } else {
                                         distance(p)
                                     }
-                                    SavedRow(p, glyph, itemColor, subline, { action ->
+                                    val editPlace: (Int) -> Unit = { action ->
                                         when (action) {
                                             0 -> { newName = p.name; renaming = p }
-                                            1 -> s.removeSaved(p.id)
+                                            1 -> deleteChosen(SavedSelection(places = setOf(p.id)))
                                             2 -> assigning = p
                                             3 -> model.nameNewShortcut(p)
                                             4 -> choosingPlaceIcon = p
                                         }
-                                    }, ::show, ::go)
+                                    }
+                                    SavedRow(p, glyph, itemColor, subline, editPlace, ::show, ::go,
+                                        reveal = reveal, selecting = selection != null, selected = selection?.places?.contains(p.id) == true,
+                                        toggle = { selection = (selection ?: SavedSelection()).togglePlace(p.id) },
+                                        longPress = { selection = SavedSelection(places = setOf(p.id)) },
+                                        openSheet = { placeOptions = p to editPlace },
+                                        remove = { deleteChosen(SavedSelection(places = setOf(p.id))) })
                                 }
                                 RowDivider()
                                 Row(
@@ -977,7 +1015,7 @@ fun SavedPage(model: AppModel) {
                                     if (i > 0) RowDivider()
                                     val itemColor = savedColor(folder.colorHex)
                                     val glyph = SavedGlyph.find(p.savedIcon) ?: SavedGlyph.find(folder.icon) ?: SavedGlyph.BOOKMARK
-                                    SavedRow(p, glyph, itemColor, distance(p), { action ->
+                                    val editPlace: (Int) -> Unit = { action ->
                                         when (action) {
                                             0 -> { newName = p.name; renaming = p }
                                             1 -> s.toggleFolderMember(folder.id, p.id)
@@ -985,7 +1023,13 @@ fun SavedPage(model: AppModel) {
                                             3 -> model.nameNewShortcut(p)
                                             4 -> choosingPlaceIcon = p
                                         }
-                                    }, ::show, ::go)
+                                    }
+                                    SavedRow(p, glyph, itemColor, distance(p), editPlace, ::show, ::go,
+                                        reveal = reveal, selecting = selection != null, selected = selection?.places?.contains(p.id) == true,
+                                        toggle = { selection = (selection ?: SavedSelection()).togglePlace(p.id) },
+                                        longPress = { selection = SavedSelection(places = setOf(p.id)) },
+                                        openSheet = { placeOptions = p to editPlace },
+                                        remove = { s.toggleFolderMember(folder.id, p.id) })
                                 }
                             }
                         }
@@ -1028,20 +1072,26 @@ fun SavedPage(model: AppModel) {
                                 } else {
                                     distance(p)
                                 }
-                                SavedRow(p, glyph, itemColor, subline, { action ->
+                                val editPlace: (Int) -> Unit = { action ->
                                     when (action) {
                                         0 -> { newName = p.name; renaming = p }
-                                        1 -> if (folder == null) s.removeSaved(p.id) else s.toggleFolderMember(folder.id, p.id)
+                                        1 -> if (folder == null) deleteChosen(SavedSelection(places = setOf(p.id))) else s.toggleFolderMember(folder.id, p.id)
                                         2 -> assigning = p
                                         3 -> model.nameNewShortcut(p)
                                         4 -> choosingPlaceIcon = p
                                     }
-                                }, ::show, ::go)
+                                }
+                                SavedRow(p, glyph, itemColor, subline, editPlace, ::show, ::go,
+                                    reveal = reveal, selecting = selection != null, selected = selection?.places?.contains(p.id) == true,
+                                    toggle = { selection = (selection ?: SavedSelection()).togglePlace(p.id) },
+                                    longPress = { selection = SavedSelection(places = setOf(p.id)) },
+                                    openSheet = { placeOptions = p to editPlace },
+                                    remove = { if (folder == null) deleteChosen(SavedSelection(places = setOf(p.id))) else s.toggleFolderMember(folder.id, p.id) })
                             }
                         }
                     }
                     item("saved-help") {
-                        Text(localizeLabel("Hold a place to manage it or add it to lists."), fontSize = KType.subheadline,
+                        Text(kt("Hold a place to choose several, or swipe it sideways for its quick actions.", "Podržením místa vyberete více, posunem stranou máte rychlé akce."), fontSize = KType.subheadline,
                             color = secondaryText, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 16.dp))
                     }
                 }
@@ -1050,25 +1100,57 @@ fun SavedPage(model: AppModel) {
     }
     }
     renaming?.let { p ->
-        AlertDialog(onDismissRequest = { renaming = null }, title = { Text(localizeLabel("Rename")) },
-            text = { OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text(localizeLabel("Name")) }) },
-            confirmButton = { TextButton({ s.renameSaved(p.id, newName); renaming = null }) { Text(localizeLabel("Save")) } },
-            dismissButton = { TextButton({ renaming = null }) { Text(localizeLabel("Cancel")) } })
+        KiteTextDialog(
+            title = localizeLabel("Rename"), initial = newName, label = localizeLabel("Name"), confirmLabel = localizeLabel("Save"),
+            onDismiss = { renaming = null },
+            onConfirm = { typed -> newName = typed; s.renameSaved(p.id, typed); renaming = null },
+        )
     }
     assigning?.takeUnless { editingFolder }?.let { place ->
-        AlertDialog(onDismissRequest = { assigning = null }, title = { Text("Lists for ${place.name}") }, text = {
-            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                s.placeFolders.forEach { list ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(place.id in list.members, { s.toggleFolderMember(list.id, place.id) })
-                        Text(list.name, modifier = Modifier.weight(1f).tap { s.toggleFolderMember(list.id, place.id) })
-                    }
-                }
-            }
-        }, confirmButton = { TextButton({ assigning = null }) { Text(localizeLabel("Done")) } },
-            dismissButton = { TextButton({
-                editingFolder = true
-            }) { Text(localizeLabel("New list")) } })
+        KiteCheckSheet(
+            onDismiss = { assigning = null },
+            title = kt("Lists for ${place.name}", "Seznamy pro ${place.name}"),
+            subtitle = kt("A place can be in several lists.", "Místo může být ve více seznamech."),
+            options = s.placeFolders.map { it.name to (place.id in it.members) },
+            onToggle = { index -> s.placeFolders.getOrNull(index)?.let { s.toggleFolderMember(it.id, place.id) } },
+            extra = listOf(KiteAction(Icons.Filled.CreateNewFolder, localizeLabel("New list"), 0x8B5CF6) { newListPlace = place; editingFolder = true }),
+        )
+    }
+    // What a place's own sheet offers: the choices the old pop-up menu had.
+    placeOptions?.let { (p, editPlace) ->
+        KiteActionSheet(
+            onDismiss = { placeOptions = null },
+            title = p.name,
+            subtitle = p.address ?: p.category,
+            actions = listOf(
+                KiteAction(Icons.Filled.Edit, localizeLabel("Rename"), 0x2563EB) { editPlace(0) },
+                KiteAction(Icons.Filled.Place, kt("Choose icon", "Vybrat ikonu"), 0xD97706) { editPlace(4) },
+                KiteAction(Icons.Filled.Folder, localizeLabel("Lists"), 0x8B5CF6) { editPlace(2) },
+                KiteAction(Icons.Filled.AddLocationAlt, localizeLabel("Add shortcut"), 0x16A34A) { editPlace(3) },
+                KiteAction(Icons.Filled.Delete, localizeLabel("Remove"), destructive = true) { editPlace(1) },
+            ),
+        )
+    }
+    routeOptions?.let { plan ->
+        KiteActionSheet(
+            onDismiss = { routeOptions = null },
+            title = plan.name,
+            subtitle = when {
+                plan.transit -> kt("Public transport", "Městská hromadná doprava")
+                plan.mode == TravelMode.BIKE -> kt("By bike", "Na kole")
+                plan.mode == TravelMode.WALK -> kt("On foot", "Pěšky")
+                else -> kt("By car", "Autem")
+            },
+            actions = listOf(
+                KiteAction(Icons.Filled.FileDownload, kt("Export GPX", "Exportovat GPX"), 0x0F766E) {
+                    pendingExportGpx = GpxKml.exportGpx(plan.name, plan.points)
+                    val safe = plan.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "kite_route" }
+                    exportGpxLauncher.launch("$safe.gpx")
+                },
+                KiteAction(Icons.Filled.Share, kt("Share route", "Sdílet trasu"), 0x2563EB) { ctx.share(plan.shareText()) },
+                KiteAction(Icons.Filled.Delete, kt("Delete route", "Smazat trasu"), destructive = true) { removePlan = plan },
+            ),
+        )
     }
     choosingPlaceIcon?.let { place ->
         val list = folder ?: s.placeFolders.firstOrNull { place.id in it.members }
@@ -1079,37 +1161,66 @@ fun SavedPage(model: AppModel) {
         }
     }
     if (editingFolder) {
-        val assigned = assigning
+        val assigned = assigning ?: newListPlace
         val existing = folder.takeIf { assigned == null }
         SavedListEditor(existing, place = assigned?.name, defaultColor = PlaceFolder.palette[s.placeFolders.size % PlaceFolder.palette.size],
-            close = { editingFolder = false }) { edited ->
+            close = { editingFolder = false; newListPlace = null }) { edited ->
             s.placeFolders = if (existing == null) {
                 s.placeFolders + edited.copy(members = setOfNotNull(assigned?.id))
             } else s.placeFolders.map { if (it.id == existing.id) edited else it }
             editingFolder = false
+            newListPlace = null
         }
     }
-    if (removingFolder && folder != null) AlertDialog(
-        onDismissRequest = { removingFolder = false },
-        title = { Text("Delete ${folder.name}?") },
-        text = { Text(localizeLabel("Its places will still be in Saved.")) },
-        confirmButton = { TextButton({
+    if (removingFolder && folder != null) KiteConfirmDialog(
+        title = "Delete ${folder.name}?",
+        message = localizeLabel("Its places will still be in Saved."),
+        confirmLabel = localizeLabel("Delete list"),
+        destructive = true,
+        icon = Icons.Filled.DeleteOutline,
+        onConfirm = {
             s.placeFolders = s.placeFolders.filter { it.id != folder.id }
             removingFolder = false
             folderId = null
-        }) { Text(localizeLabel("Delete list")) } },
-        dismissButton = { TextButton({ removingFolder = false }) { Text(localizeLabel("Cancel")) } })
+        },
+        onDismiss = { removingFolder = false },
+    )
     removePlan?.let { plan ->
-        AlertDialog(onDismissRequest = { removePlan = null }, title = { Text("Delete ${plan.name}?") },
-            confirmButton = { TextButton({
-                TransitReminders.cancel(ctx, plan.id)
-                s.savedPlans = s.savedPlans.filter { it.id != plan.id }
-                removePlan = null
-            }) {
-                Text(localizeLabel("Delete route"))
-            } }, dismissButton = { TextButton({ removePlan = null }) { Text(localizeLabel("Cancel")) } })
+        KiteConfirmDialog(
+            title = "Delete ${plan.name}?",
+            message = kt("You can undo this right after.", "Ihned poté to lze vrátit zpět."),
+            confirmLabel = localizeLabel("Delete route"),
+            destructive = true,
+            icon = Icons.Filled.Delete,
+            onConfirm = { removePlan = null; deleteChosen(SavedSelection(plans = setOf(plan.id))) },
+            onDismiss = { removePlan = null },
+        )
     }
-    BackHandler { if (folderId != null) folderId = null else model.tab = AppTab.MAP }
+    if (confirmDelete) selection?.let { chosen ->
+        val places = s.saved.count { it.id in chosen.places }
+        val plans = s.savedPlans.count { it.id in chosen.plans }
+        val total = places + plans
+        val what = listOf(
+            if (places > 0) counted(places, "place", "places", "místo", "místa", "míst") else null,
+            if (plans > 0) counted(plans, "route", "routes", "trasa", "trasy", "tras") else null,
+        ).filterNotNull().joinToString(kt(" and ", " a "))
+        KiteConfirmDialog(
+            title = kt("Delete ${counted(total, "item", "items", "položku", "položky", "položek")}?", "Smazat ${counted(total, "item", "items", "položku", "položky", "položek")}?"),
+            message = kt("$what will be removed from Saved. You can undo this right after.", "Z uložených bude odebráno: $what. Ihned poté to lze vrátit zpět."),
+            confirmLabel = localizeLabel("Delete"),
+            destructive = true,
+            icon = Icons.Filled.Delete,
+            onConfirm = { confirmDelete = false; deleteChosen(chosen) },
+            onDismiss = { confirmDelete = false },
+        )
+    }
+    // Back leaves the choosing first, then the list, then the tab, as it always did.
+    BackHandler {
+        when {
+            selection != null -> selection = null
+            else -> if (folderId != null) folderId = null else model.tab = AppTab.MAP
+        }
+    }
 }
 
 @Composable
@@ -1150,27 +1261,44 @@ private fun RowScope.MineTile(model: AppModel, icon: ImageVector, color: Color, 
                 )
             }
         }
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text(kt("Change ${title.lowercase()}", "Změnit $title")) }, leadingIcon = { Icon(Icons.Filled.Edit, null) },
-                onClick = { menu = false; model.picking = kind })
-        }
+        if (menu) KiteActionSheet(
+            onDismiss = { menu = false },
+            title = title,
+            subtitle = place?.name,
+            actions = listOf(KiteAction(Icons.Filled.Edit, kt("Change ${title.lowercase()}", "Změnit $title")) { model.picking = kind }),
+        )
     }
 }
 
-/** [edit]: rename, remove, manage lists, or add a shortcut. */
+/**
+ * One saved place. A tap shows it, a held finger starts choosing several (or adds this one to
+ * the choosing), a swipe uncovers quick actions behind it: to the right the place's own sheet
+ * and the way there, to the left its removal. [edit] does what the sheet offers: rename,
+ * remove, manage lists, or add a shortcut.
+ */
 @Composable
-private fun SavedRow(p: Place, icon: SavedGlyph, color: Color, distance: String?, edit: ((Int) -> Unit)?, show: (Place) -> Unit, go: (Place) -> Unit) {
+private fun SavedRow(
+    p: Place, icon: SavedGlyph, color: Color, distance: String?,
+    edit: ((Int) -> Unit)?, show: (Place) -> Unit, go: (Place) -> Unit,
+    reveal: RevealController? = null, selecting: Boolean = false, selected: Boolean = false,
+    toggle: () -> Unit = {}, openSheet: () -> Unit = {}, remove: (() -> Unit)? = null,
+    longPress: () -> Unit = openSheet,
+) {
     val dark = LocalDark.current
     val expressive = isM3Expressive()
     val haptic = LocalHapticFeedback.current
-    var menu by remember { mutableStateOf(false) }
-    Box {
+    fun hold() {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        reveal?.close()
+        if (selecting) toggle() else longPress()
+    }
+    val body: @Composable BoxScope.() -> Unit = {
         Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 14.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(13.dp)) {
             Row(Modifier.weight(1f).combinedClickable(onClick = {
                 if (expressive) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                show(p)
-            }, onLongClick = { if (edit != null) menu = true }),
+                if (selecting) toggle() else show(p)
+            }, onLongClick = { if (edit != null) hold() }),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
                 val badgeBg = if (expressive) {
                     when (AppSettings.settingsIconColors) {
@@ -1191,7 +1319,12 @@ private fun SavedRow(p: Place, icon: SavedGlyph, color: Color, distance: String?
                         else -> interfaceAccentText
                     }
                 } else Color.White
-                Box(Modifier.size(38.dp).clip(CircleShape).background(badgeBg), contentAlignment = Alignment.Center) {
+                if (selecting) {
+                    // The box stands where the place's icon is: choosing changes nothing else in the row.
+                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                        Checkbox(selected, onCheckedChange = { toggle() })
+                    }
+                } else Box(Modifier.size(38.dp).clip(CircleShape).background(badgeBg), contentAlignment = Alignment.Center) {
                     SavedIcon(icon, 19.dp, badgeTint)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1199,37 +1332,45 @@ private fun SavedRow(p: Place, icon: SavedGlyph, color: Color, distance: String?
                     (distance ?: p.address ?: p.category)?.let { Text(it, fontSize = 13.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
-            if (expressive) {
-                Box(
-                    Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f))
-                        .border(0.85.dp, interfaceAccent.copy(alpha = 0.36f), CircleShape)
-                        .tap {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            go(p)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.Navigation, "Go to ${p.name}", tint = interfaceAccentText, modifier = Modifier.size(20.dp))
-                }
-            } else {
-                Box(Modifier.size(48.dp).clip(CircleShape).background(interfaceAccent).tap { go(p) }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Navigation, "Go to ${p.name}", tint = interfaceOnAccent, modifier = Modifier.size(22.dp))
+            if (!selecting) {
+                if (expressive) {
+                    Box(
+                        Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(interfaceAccent.copy(alpha = if (dark) 0.18f else 0.14f))
+                            .border(0.85.dp, interfaceAccent.copy(alpha = 0.36f), CircleShape)
+                            .tap {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                go(p)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Navigation, "Go to ${p.name}", tint = interfaceAccentText, modifier = Modifier.size(20.dp))
+                    }
+                } else {
+                    Box(Modifier.size(48.dp).clip(CircleShape).background(interfaceAccent).tap { go(p) }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Navigation, "Go to ${p.name}", tint = interfaceOnAccent, modifier = Modifier.size(22.dp))
+                    }
                 }
             }
         }
-        if (edit != null) DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text(localizeLabel("Rename")) }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { menu = false; edit(0) })
-            DropdownMenuItem(text = { Text(kt("Choose icon", "Vybrat ikonu")) }, leadingIcon = { Icon(Icons.Filled.Place, null) },
-                onClick = { menu = false; edit(4) })
-            DropdownMenuItem(text = { Text(localizeLabel("Lists")) }, leadingIcon = { Icon(Icons.Filled.Folder, null) }, onClick = { menu = false; edit(2) })
-            DropdownMenuItem(text = { Text(localizeLabel("Add shortcut")) }, leadingIcon = { Icon(Icons.Filled.AddLocationAlt, null) },
-                onClick = { menu = false; edit(3) })
-            DropdownMenuItem(text = { Text(localizeLabel("Remove")) }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { menu = false; edit(1) })
-        }
     }
+    if (reveal == null) {
+        Box(content = body)
+        return
+    }
+    // A swipe to the right uncovers the place's own choices and the way there; to the left, its removal.
+    RevealRow(
+        reveal, key = "place-${p.id}",
+        start = listOfNotNull(
+            if (edit != null) RevealAction(Icons.Filled.MoreHoriz, kt("Options", "Možnosti")) { openSheet() } else null,
+            RevealAction(Icons.Filled.Navigation, kt("Directions to ${p.name}", "Směr na ${p.name}")) { go(p) },
+        ),
+        end = listOfNotNull(remove?.let { RevealAction(Icons.Filled.Delete, kt("Remove", "Odebrat"), destructive = true, it) }),
+        enabled = !selecting,
+        content = body,
+    )
 }
 
 // Settings
@@ -1621,7 +1762,7 @@ fun SettingsPage(model: AppModel) {
                         }
                         }
                         if (pageScroll.canScrollBackward) M3ProgressiveBlurScrim(true,
-                            Modifier.align(Alignment.TopCenter).height(32.dp))
+                            Modifier.align(Alignment.TopCenter).height(64.dp))
                     }
                 }
             }
@@ -1699,7 +1840,8 @@ fun SettingsGroup(header: String? = null, footer: String? = null, searchAnchor: 
         val shape = RoundedCornerShape(if (expressive) 24.dp else 18.dp)
         val dark = LocalDark.current
         val amoled = dark && interfaceSurface == Color.Black
-        val containerFill = if (expressive && AppSettings.fullMaterialColors && !amoled) MaterialTheme.colorScheme.surfaceContainerLow else interfaceSurface
+        // The same fill as a card in Saved, so both read as one level of the same interface.
+        val containerFill = interfaceSurface
         val borderMod = if (expressive) Modifier.border(
             0.9.dp,
             if (amoled) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f),
@@ -2343,39 +2485,6 @@ private fun M3AppearanceCardStack(openFonts: () -> Unit) {
     val s = AppSettings
     val dark = LocalDark.current
     val haptic = LocalHapticFeedback.current
-    var pickingCustomAccent by remember { mutableStateOf(false) }
-
-    val seedPresets = remember {
-        listOf(
-            "#3B82F6" to "Cobalt",
-            "#22C55E" to "Emerald",
-            "#F97316" to "Sunset",
-            "#84CC16" to "Moss",
-            "#EAB308" to "Amber",
-            "#06B6D4" to "Ocean",
-            "#EC4899" to "Rose",
-            "#8B5CF6" to "Violet",
-        )
-    }
-
-    if (pickingCustomAccent) {
-        val currentHex = s.mapUiAccent?.takeIf { MapPalette.isColor(it) } ?: "#3B82F6"
-        MapColorPicker(
-            title = kt("Custom accent color", "Vlastní akcentní barva"),
-            initial = currentHex,
-            swatches = seedPresets.associate { (hex, name) -> name to hex },
-            close = { pickingCustomAccent = false },
-            reset = {
-                s.mapUiAccent = null
-                pickingCustomAccent = false
-            },
-            save = { hex ->
-                s.mapUiAccent = hex
-                s.fullMaterialColors = true
-                pickingCustomAccent = false
-            },
-        )
-    }
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -2490,136 +2599,8 @@ private fun M3AppearanceCardStack(openFonts: () -> Unit) {
                     }
                 }
 
-                // Circular tri-color seed swatches + Dynamic wallpaper + Custom picker
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // Dynamic wallpaper swatch
-                    val dynamicSelected = s.mapUiAccent == null
-                    Box(
-                        Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .border(
-                                width = if (dynamicSelected) 2.5.dp else 1.2.dp,
-                                color = if (dynamicSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                                shape = CircleShape,
-                            )
-                            .padding(4.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                s.mapUiAccent = null
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.Palette,
-                            contentDescription = kt("Dynamic wallpaper", "Dynamické barvy tapety"),
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-
-                    // Curated tri-color seed circles
-                    seedPresets.forEach { (hex, _) ->
-                        val seedColor = remember(hex) { Color(android.graphics.Color.parseColor(hex)) }
-                        val (topCol, leftCol, rightCol) = remember(hex, s.m3PaletteVariant, dark) {
-                            previewSeedTriad(seedColor, s.m3PaletteVariant, dark)
-                        }
-                        val isSelected = s.mapUiAccent != null &&
-                            s.mapUiAccent.equals(hex, ignoreCase = true)
-                        Box(
-                            Modifier
-                                .size(52.dp)
-                                .clip(CircleShape)
-                                .border(
-                                    width = if (isSelected) 2.5.dp else 1.2.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                    shape = CircleShape,
-                                )
-                                .padding(4.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    s.mapUiAccent = hex
-                                    s.fullMaterialColors = true
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                                drawArc(
-                                    color = topCol,
-                                    startAngle = 180f,
-                                    sweepAngle = 180f,
-                                    useCenter = true,
-                                )
-                                drawArc(
-                                    color = leftCol,
-                                    startAngle = 90f,
-                                    sweepAngle = 90f,
-                                    useCenter = true,
-                                )
-                                drawArc(
-                                    color = rightCol,
-                                    startAngle = 0f,
-                                    sweepAngle = 90f,
-                                    useCenter = true,
-                                )
-                            }
-                            if (isSelected) {
-                                Box(
-                                    Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // + Custom swatch
-                    val customOther = s.mapUiAccent != null &&
-                        seedPresets.none { it.first.equals(s.mapUiAccent, ignoreCase = true) }
-                    Box(
-                        Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .border(
-                                width = if (customOther) 2.5.dp else 1.2.dp,
-                                color = if (customOther) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                                shape = CircleShape,
-                            )
-                            .padding(4.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                pickingCustomAccent = true
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.Add,
-                            contentDescription = kt("Custom color", "Vlastní barva"),
-                            tint = primaryText,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
+                // The accent circles: the same component Layers shows, over the same setting.
+                AccentSwatches()
 
                 // Preview · Material You
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -4289,10 +4270,20 @@ private fun TrafficSettings(openCameras: () -> Unit, openRoadAhead: () -> Unit) 
     val s = AppSettings
     var editingDatex by remember { mutableStateOf(false) }
     val providerFooter = when (s.trafficProvider) {
-        TrafficProvider.DEFAULT -> kt(
-            "Uses Google / Mapbox live traffic tiles and route congestion.",
-            "Používá výchozí živou dopravu Google / Mapbox na mapě i trase.",
-        )
+        TrafficProvider.DEFAULT ->
+            // Say why nothing is coloured when that is the case, instead of promising traffic.
+            if (s.noGoogle && s.activeMapboxToken == null) kt(
+                "No live traffic: Google is off and no Mapbox token is set, and the route sources in use (OSRM, Valhalla) carry no traffic. Pick Waze Live Jams or DATEX II for jams.",
+                "Bez živé dopravy: Google je vypnuté a není nastaven Mapbox token a použité zdroje tras (OSRM, Valhalla) žádnou dopravu nemají. Pro zácpy zvolte Waze Live Jams nebo DATEX II.",
+            )
+            else if (s.activeMapboxToken == null) kt(
+                "Google brings the traffic of its routes. Routes from OSRM or Valhalla carry none, so they are not coloured.",
+                "Dopravu dodává Google pro své trasy. Trasy z OSRM nebo Valhally ji nemají, proto se nebarví.",
+            )
+            else kt(
+                "Uses Google / Mapbox live traffic tiles and route congestion.",
+                "Používá výchozí živou dopravu Google / Mapbox na mapě i trase.",
+            )
         TrafficProvider.DATEX_II -> kt(
             "Traffic and closures from a DATEX II feed. Leave the address blank to try the Czech feed. Availability depends on the provider.",
             "Kolony a uzavírky z dopravního datového zdroje. Bez vlastní adresy Kite zkusí český zdroj ŘSD. Dostupnost závisí na poskytovateli.",
@@ -4300,7 +4291,7 @@ private fun TrafficSettings(openCameras: () -> Unit, openRoadAhead: () -> Unit) 
         TrafficProvider.WAZE_JAMS -> kt(
             "Draws full Waze jam polylines (levels 1–5) on the map and projects them onto your active route (works with OSRM & Valhalla too).",
             "Vykresluje plné úseky kolon z Waze (úrovně 1–5) na mapu i přímo na aktivní navigační trasu (funguje i s OSRM a Valhallou).",
-        )
+        ) + wazeFeedNote()
     }
     SettingsGroup(
         header = "Traffic and weather",
@@ -4320,6 +4311,14 @@ private fun TrafficSettings(openCameras: () -> Unit, openRoadAhead: () -> Unit) 
                 }
             },
         ) { s.trafficProvider = it }
+        if (s.trafficProvider == TrafficProvider.WAZE_JAMS) {
+            RowDivider()
+            // Waze belongs to Google: with "Use Kite without Google" on, this source is off, like Waze's reports.
+            FeedStatusRow(if (s.noGoogle) kt(
+                "Live jams · off while \"Use Kite without Google\" is on, since Waze belongs to Google",
+                "Živé zácpy · vypnuté, dokud je zapnuté „Používat Kite bez Googlu“, protože Waze patří Googlu",
+            ) to hex(0xF59E0B) else jamStatusText())
+        }
         if (s.trafficProvider == TrafficProvider.DATEX_II) {
             RowDivider()
             Row(
@@ -4579,6 +4578,7 @@ private fun PinSizeRow(
     }
 }
 
+/** Swatches the map colour picker offers: accents, and light and dark panel colours for the map's own fields. */
 private val accentColors = linkedMapOf(
     "Black" to "#000000", "Teal" to "#0F9B8F", "Blue" to "#4289EF", "Indigo" to "#686FE8", "Purple" to "#9B63D5",
     "Rose" to "#CF527F", "Orange" to "#DC7841", "Gold" to "#C79522", "Green" to "#3A9A69",
@@ -4592,45 +4592,11 @@ private val darkPanelColors = linkedMapOf(
     "Amethyst" to "#191421", "Rosewood" to "#1E1418", "Warm stone" to "#1B1715", "Graphite" to "#1A1B1F",
 )
 
+/** The interface colours in one compact row: the accent circles of Appearance, over the same setting. */
 @Composable
-private fun FullMaterialColorsRow() {
-    if (!isM3Expressive()) return
-    RowDivider()
-    ToggleRow(kt("Full Material 3 colors", "Plné barvy Material 3"), Icons.Filled.Palette,
-        0x2B5B7A, AppSettings.fullMaterialColors,
-        detail = kt("Tint cards and panels with the accent color.", "Obarvit karty a panely podle akcentu.")) {
-        AppSettings.fullMaterialColors = it
-    }
-}
+internal fun MapInterfaceColors() = CompactAccentPicker()
 
 @Composable
-internal fun MapInterfaceColors() {
-    val s = AppSettings
-    val dark = LocalDark.current
-    FullMaterialColorsRow()
-    RowDivider()
-    MapUiColorRow("Control accent", s.mapUiAccent, accentColors) { s.mapUiAccent = it }
-    RowDivider()
-    MapUiColorRow("Light interface panels", s.mapUiDayPanel, lightPanelColors) { s.mapUiDayPanel = it }
-    RowDivider()
-    MapUiColorRow("Dark interface panels", s.mapUiNightPanel, darkPanelColors) { s.mapUiNightPanel = it }
-}
-
-@Composable
-private fun MapUiColorRow(label: String, current: String?, swatches: Map<String, String>, save: (String?) -> Unit) {
-    var editing by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).settingsTarget(label).tap { editing = true }.padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingLabel(label, Icons.Filled.Palette, 0x6D4EB0, Modifier.weight(1f))
-        if (current == null) Text(localizeLabel("Default"), color = secondaryText)
-        else Box(Modifier.size(24.dp).clip(CircleShape).background(swatchColor(current))
-            .border(1.dp, secondaryText, CircleShape))
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = secondaryText)
-    }
-    if (editing) MapColorPicker(label, current ?: swatches.values.first(), swatches, close = { editing = false },
-        reset = { save(null); editing = false }, save = { save(it); editing = false })
-}
-
 private fun swatchColor(value: String) = Color(android.graphics.Color.parseColor(value))
 
 @Composable
@@ -6001,33 +5967,72 @@ private fun wazeStatusSummary(status: Waze.Status): String {
     }
 }
 
+/**
+ * Waze answers its live map feed only to its own page. When that is what stood in the way, the
+ * footer says so, with what the app does about it; nothing stands in for data that did not come.
+ */
+private fun wazeFeedNote(): String {
+    if (AppSettings.noGoogle) return ""
+    val status = Waze.jamsStatus ?: return ""
+    if (status.code == 200) return ""
+    val reason = when (status.code) {
+        0 -> kt(" The phone has no connection at the moment.", " Telefon momentálně nemá připojení.")
+        401, 403 -> kt(
+            " Waze refuses direct requests (HTTP ${status.code}); Kite asks through Waze's live map page instead, which Waze may block.",
+            " Waze odmítá přímé požadavky (HTTP ${status.code}); Kite se proto ptá přes stránku živé mapy Waze, což může Waze blokovat.",
+        )
+        -1 -> kt(" What Waze sent could not be read.", " Odpověď Waze se nepodařilo přečíst.")
+        else -> kt(" Waze answered with error ${status.code}.", " Waze odpověděl chybou ${status.code}.")
+    }
+    return reason + kt(" The last answer had ${status.count} jams.", " Poslední odpověď měla ${status.count} zácp.")
+}
+
+/** One line on how the last ask to Waze went: what was asked, what came of it, and when. */
+private fun feedStatusText(status: Waze.Status?, label: String, idle: String, count: (Waze.Status) -> String): Pair<String, Color> {
+    if (status == null) return "$label · $idle" to Color.Gray
+    val minutes = ((System.currentTimeMillis() - status.atMillis) / 60_000).toInt()
+    val time = if (minutes < 1) kt("just now", "právě teď") else kt("$minutes min ago", "před $minutes min")
+    val (message, color) = when (status.code) {
+        200 -> count(status) to hex(0x188038)
+        0 -> kt("No connection", "Bez připojení") to hex(0xF59E0B)
+        401, 403 -> kt("Waze declined the request", "Waze požadavek odmítl") to Color.Red
+        440 -> kt("Reconnecting to Waze", "Obnovuje se připojení k Waze") to hex(0xF59E0B)
+        -1 -> kt("Unreadable response from Waze", "Odpověď Waze se nepodařilo přečíst") to Color.Red
+        else -> kt("Waze error ${status.code}", "Chyba Waze ${status.code}") to hex(0xF59E0B)
+    }
+    val how = if (status.viaPage && status.code == 200) kt(" · through the live map page", " · přes živou mapu") else ""
+    return "$label · $message$how · $time" to color
+}
+
+/** The line of the live jam feed, for Traffic settings and the Waze connection group. */
+private fun jamStatusText(): Pair<String, Color> = feedStatusText(
+    Waze.jamsStatus, kt("Live jams", "Živé zácpy"), kt("Checked with a route or at city zoom", "Kontrola s trasou nebo po přiblížení na město"),
+) { kt("Jams: ${it.count}", "Zácpy: ${it.count}") }
+
+/** A coloured dot and a status line, as the Waze connection group shows its feeds. */
+@Composable
+private fun FeedStatusRow(status: Pair<String, Color>) {
+    Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(status.second))
+        Text(status.first, fontSize = KType.subheadline, color = primaryText)
+    }
+}
+
 @Composable
 internal fun WazeConnectionStatus() {
     fun statusText(status: Waze.Status?, closures: Boolean): Pair<String, Color> {
         val label = if (closures) kt("Closures", "Uzavírky") else kt("Driver reports", "Hlášení řidičů")
-        if (status == null) return "$label · " + kt("Checked at city zoom", "Kontrola po přiblížení na město") to Color.Gray
-        val minutes = ((System.currentTimeMillis() - status.atMillis) / 60_000).toInt()
-        val time = if (minutes < 1) kt("just now", "právě teď") else kt("$minutes min ago", "před $minutes min")
-        val (message, color) = when (status.code) {
-            200 -> (if (closures) kt("Reports: ${status.count}", "Počet hlášení: ${status.count}") else wazeStatusSummary(status)) to hex(0x188038)
-            0 -> kt("No connection", "Bez připojení") to hex(0xF59E0B)
-            401, 403 -> kt("Waze declined the request", "Waze požadavek odmítl") to Color.Red
-            440 -> kt("Reconnecting to Waze", "Obnovuje se připojení k Waze") to hex(0xF59E0B)
-            -1 -> kt("Unreadable response from Waze", "Odpověď Waze se nepodařilo přečíst") to Color.Red
-            else -> kt("Waze error ${status.code}", "Chyba Waze ${status.code}") to hex(0xF59E0B)
+        return feedStatusText(status, label, kt("Checked at city zoom", "Kontrola po přiblížení na město")) {
+            if (closures) kt("Reports: ${it.count}", "Počet hlášení: ${it.count}") else wazeStatusSummary(it)
         }
-        return "$label · $message · $time" to color
     }
     val connection = statusText(Waze.lastStatus, closures = true)
     val live = statusText(WazeLive.lastStatus, closures = false)
 
     SettingsGroup(kt("Waze connection", "Připojení k Waze"), footer = Waze.lastStatus?.takeIf { it.code != 200 }?.let { kt("Details", "Podrobnosti") + " · " + WazeWeb.note }) {
-        for ((text, color) in listOf(connection, live)) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(color))
-                Text(text, fontSize = KType.subheadline, color = primaryText)
-            }
-        }
+        for (line in listOf(connection, live)) FeedStatusRow(line)
+        // The jam feed has a life of its own: it is asked whenever Waze Live Jams is the traffic source.
+        if (AppSettings.trafficProvider == TrafficProvider.WAZE_JAMS) FeedStatusRow(jamStatusText())
         Waze.lastStatus?.takeIf { it.code == 200 }?.let { st ->
             RowDivider()
             // What Waze actually sent, so it's easy to see if a kind has gone missing.

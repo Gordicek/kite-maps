@@ -539,7 +539,7 @@ internal fun M3CategoryPillCard(
         label = "m3PillScale",
     )
     val amoled = dark && interfaceSurface == Color.Black
-    val container = if (AppSettings.fullMaterialColors) interfaceAccent.copy(alpha = 0.075f).compositeOver(interfaceSurface) else interfaceSurface
+    val container = interfaceSurface
     val border = if (amoled) Color.White.copy(alpha = 0.22f)
     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.36f else 0.45f)
     val (iconBg, iconTint) = m3IconColors(colorHex)
@@ -826,7 +826,8 @@ internal fun M3ExpressiveDock(
 
     val blurOn = AppSettings.progressiveBlur && !amoled
     val groundColor = interfaceGround
-    val dockBg = if (amoled) Color.Black else if (blurOn) interfaceSheet.copy(alpha = 0.88f) else interfaceSheet
+    // Opaque whatever is behind it: the dock is a surface, not a veil over the map.
+    val dockBg = if (amoled) Color.Black else interfaceSheet
     val activePillBg = interfaceAccent.copy(alpha = 0.14f)
     val activeInk = interfaceAccentText
     val inactiveInk = secondaryText
@@ -837,12 +838,21 @@ internal fun M3ExpressiveDock(
             .fillMaxWidth()
             .then(
                 if (blurOn) Modifier.drawBehind {
+                    // The ground colour rising from the bottom edge. It begins well above the pill
+                    // and eases out, so the fade has no edge of its own and no band behind the dock.
+                    val reach = 88.dp.toPx()
+                    val height = size.height + reach
                     drawRect(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            0.45f to groundColor.copy(alpha = 0.55f),
-                            1f to groundColor.copy(alpha = 0.90f),
+                            0.30f to groundColor.copy(alpha = 0.10f),
+                            0.58f to groundColor.copy(alpha = 0.34f),
+                            0.80f to groundColor.copy(alpha = 0.66f),
+                            1f to groundColor.copy(alpha = 0.94f),
+                            startY = 0f, endY = height,
                         ),
+                        topLeft = androidx.compose.ui.geometry.Offset(0f, -reach),
+                        size = androidx.compose.ui.geometry.Size(size.width, height),
                     )
                 } else Modifier,
             )
@@ -941,7 +951,9 @@ internal fun M3SearchPill(
 ) {
     val dark = LocalDark.current
     val amoled = dark && interfaceSurface == Color.Black
-    val bg = if (amoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh
+    // The app's own surface tokens: they follow the accent, the variant and a chosen panel colour
+    // at once, where a scheme role read directly could lag behind them.
+    val bg = if (amoled) Color.Black else interfaceSurface
     val border = if (amoled) Color.White.copy(alpha = 0.22f)
     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.55f)
     Row(
@@ -1016,33 +1028,27 @@ internal fun Modifier.m3AmbientGradient(): Modifier {
 }
 
 /**
- * Progressive frosted blur / gradient scrim for floating M3 headers and footers.
+ * Progressive frosted scrim for floating M3 headers: the ground colour fading out in a long,
+ * even curve, so scrolled content dissolves under the bar instead of meeting a line.
+ * A gradient, not a blur of the content: it costs nothing on any device and is the fallback
+ * where a real blur is not available; the controls on top stay sharp and opaque.
  */
 @Composable
-internal fun M3ProgressiveBlurScrim(top: Boolean, modifier: Modifier = Modifier) {
+internal fun M3ProgressiveBlurScrim(top: Boolean, modifier: Modifier = Modifier, gentle: Boolean = false) {
     val dark = LocalDark.current
     val amoled = dark && interfaceSurface == Color.Black
     if (!isM3Expressive() || !AppSettings.progressiveBlur || amoled) return
     val base = interfaceGround
+    // How much of the ground colour the strip holds at its solid edge.
+    val peak = if (gentle) 0.50f else 0.94f
+    // One ease-out curve for both ends, mirrored for the bottom: many close stops, no corner.
+    val curve = listOf(0f to 1f, 0.16f to 0.90f, 0.32f to 0.72f, 0.48f to 0.53f, 0.64f to 0.35f, 0.80f to 0.18f, 0.92f to 0.06f, 1f to 0f)
+    val stops = curve.map { (at, amount) -> (if (top) at else 1f - at) to base.copy(alpha = peak * amount) }
+        .sortedBy { it.first }.toTypedArray()
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .drawBehind {
-                val brush = if (top) {
-                    Brush.verticalGradient(
-                        0f to base.copy(alpha = 0.92f),
-                        0.55f to base.copy(alpha = 0.58f),
-                        1f to Color.Transparent,
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.45f to base.copy(alpha = 0.58f),
-                        1f to base.copy(alpha = 0.92f),
-                    )
-                }
-                drawRect(brush)
-            },
+        modifier.fillMaxWidth().drawBehind {
+            drawRect(Brush.verticalGradient(startY = 0f, endY = size.height, colorStops = stops))
+        },
     )
 }
 

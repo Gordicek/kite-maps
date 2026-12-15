@@ -409,7 +409,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         .change(MapColor.ROUTE, chosenMapPalette[MapColor.ROUTE]) else chosenMapPalette
     val outdoorShade = (s.hikingTrails || s.bikeTrails) && detailed && !satellite && model.indoorView == null
     val look = MapboxScenery.Look(mapDark, satellite, detailed && s.terrain3D && model.indoorView == null, s.terrain || outdoorShade,
-        detailed && s.buildingShadows, detailed && s.streetLamps, s.mapTraffic && !driving && s.trafficProvider == app.kite.core.TrafficProvider.DEFAULT,
+        detailed && s.buildingShadows, detailed && s.streetLamps, s.mapTraffic && !driving && s.liveTrafficProvider == app.kite.core.TrafficProvider.DEFAULT,
         effectiveMapPalette, driving, indoor = model.indoorView != null, trees = detailed && s.mapTrees, buildings = s.mapBuildings,
         locale = s.language.locale, guiding = model.isGuiding || driving, tunnel = tunnelMap,
         satelliteSource = s.satelliteSource)
@@ -475,10 +475,12 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                 val inCz = CzechGeography.boxIntersectsCzechia(area)
                 if (zoom >= 10.0) {
                     var vehicles: List<ObehyVehicle> = emptyList()
-                    val extra = if (source != CzechTransitSource.OBEHY) async(Dispatchers.IO) {
-                        optionalData("Transitous vehicles") { TransitousClient.mapLiveVehicles(area, zoom.toInt()) }
-                    } else null
-                    if (preferObehy && inCz) {
+                    // In Czechia Oběhy.cz is the primary source for vehicles too. Transitous is only
+                    // asked when Oběhy cannot answer right now, so the two feeds are never downloaded together.
+                    val obehyPrimary = preferObehy && inCz
+                    suspend fun transitousVehicles() = optionalData("Transitous vehicles") { TransitousClient.mapLiveVehicles(area, zoom.toInt()) }
+                    var extra = if (!obehyPrimary) async(Dispatchers.IO) { transitousVehicles() } else null
+                    if (obehyPrimary) {
                         val cooldown = ObehyApi.rateLimitRemainingMs(now)
                         if (cooldown > 0L) {
                             vehicles = model.liveTransitVehicles.filter { now - it.reportedAt < 300_000 &&
@@ -527,6 +529,9 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                             }
                             cache.entries.removeAll { now - it.value.first > 5 * 60_000 }
                         }
+                        if (vehicles.isEmpty() && (ObehyApi.isRateLimited() || ObehyApi.rateLimitRemainingMs(now) > 0L)) {
+                            extra = async(Dispatchers.IO) { transitousVehicles() }
+                        }
                     }
                     if (vehicles.isNotEmpty() && model.liveTransitVehicles.isEmpty()) model.liveTransitVehicles = vehicles
                     val fallback = extra?.await().orEmpty()
@@ -562,7 +567,8 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         if (!s.transitLines && !s.liveTransitVehicles) model.muteTransitAlerts = false
         if (!s.streetViewCoverage && model.streetView == null) model.muteStreetAlerts = false
     }
-    LaunchedEffect(model.transitFocused, model.transitStopInfo, model.activeObehyLineShape, model.activeObehyStops, model.activeObehyColor, AppSettings.transitVisibleModes, model.tab) {
+    LaunchedEffect(model.transitFocused, model.transitStopInfo, model.activeObehyLineShape, model.activeObehyStops, model.activeObehyColor, model.selectedTransitStop?.id,
+        model.selectedLiveVehicle, model.transitLineInfo, model.tab) {
         if (model.tab != AppTab.MAP) return@LaunchedEffect
         kiteMap.renderTransitOverlays()
         kiteMap.render()
@@ -647,7 +653,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     }
     val previewRoute = model.directions?.route
     LaunchedEffect(previewRoute?.id) { model.prepareRoadControls(previewRoute) }
-    val previewTrafficSource = if (s.traffic || s.mapTraffic) s.trafficProvider else app.kite.core.TrafficProvider.DEFAULT
+    val previewTrafficSource = if (s.traffic || s.mapTraffic) s.liveTrafficProvider else app.kite.core.TrafficProvider.DEFAULT
     LaunchedEffect(previewRoute?.id, model.directions?.routes?.get(app.kite.core.TravelMode.DRIVE)?.map { it.id },
         previewTrafficSource, s.datexUrl, model.nav != null) {
         if (model.nav == null) model.previewTraffic(previewRoute, previewTrafficSource)
@@ -676,7 +682,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
         app.kite.core.DatexTraffic.customUrl = s.datexUrl
         snapshotFlow {
             listOf(model.mapTick, model.alertsMuted, model.previewControls, model.previewCameras, model.results, model.searching, model.highlightedArea?.placeId, model.streetView != null, model.directions, model.pathSectionHighlight, model.mapNavigator, model.mapNavigator?.following, model.nav?.stops, model.navStopPreview?.id, model.navAlternativePreview?.id, model.transitGuidance?.legIndex, model.transitGuidance?.overviewing, model.transitStepPreview, model.transitLive, model.stopSearch?.id, model.stopSearch?.results, model.stopSearch?.onlyOpen, model.stopSearch?.onHighwayOnly, model.stopSearch?.sameSideOnly, model.stopSearch?.overview, model.stopSearch?.fuelQuotes, model.measurement, model.nav?.routeWaze, model.nav?.camerasTick, model.nav?.routeCameras, model.mapNavigator?.roadControls, model.nav?.roadTraffic, model.openNowOnly, model.rating4Only, model.priceFilter, model.sort,
-                s.mapTraffic, s.trafficProvider, s.datexUrl, s.satellite, s.terrain, s.transitLines, s.streetViewCoverage, s.showBrowsingSpeedCameras, s.speedCameras, s.cameraWarnings, s.mapPlateCameras, s.mapBuildings, s.wazeOnMap, s.wazeHeatmap,
+                s.mapTraffic, s.liveTrafficProvider, s.datexUrl, s.satellite, s.terrain, s.transitLines, s.streetViewCoverage, s.showBrowsingSpeedCameras, s.speedCameras, s.cameraWarnings, s.mapPlateCameras, s.mapBuildings, s.wazeOnMap, s.wazeHeatmap,
                 s.home, s.work, s.parking, s.saved, s.placeFolders, LocationService.authorized, model.tab,
                 s.welcomed, s.noGoogle, s.surveillanceCameras, s.wazeOn, s.wazeKinds, s.wazeMaxAge,
                 s.mapLiveCameras, s.liveCams, s.liveRoadCams, s.liveWebcams, LiveCamStore.version, model.cruise, s.driveMarker, s.routeArrowStyle, s.stopPinBadgeStyle, model.routeReports,
@@ -702,8 +708,9 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
     val autoPip = activeGuidance && s.navigationPictureInPicture
     LaunchedEffect(autoPip, s.widePip) { activity.offerPip(autoPip, !s.widePip) }
     LaunchedEffect(screenOn, inPip) { activity.keepScreenOn(screenOn && !inPip) }
-    LaunchedEffect(s.wazeOn, s.wazeOnMap, s.wazeHeatmap) {
-        if (!s.wazeOn) WazeWeb.shutDown()
+    LaunchedEffect(s.wazeOn, s.wazeOnMap, s.wazeHeatmap, s.liveTrafficProvider) {
+        // Waze Live Jams needs the same hidden page as the road alerts.
+        if (!s.wazeOn && s.liveTrafficProvider != app.kite.core.TrafficProvider.WAZE_JAMS) WazeWeb.shutDown()
         kiteMap.refreshWaze()
     }
 
@@ -934,7 +941,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
                 stage is ScreenStage.Settings ||
                 (stage is ScreenStage.Browse && model.selected == null && !model.searching && model.results.isEmpty() &&
                     !model.browseSearchOpen && !model.showLayers && !model.nearbyDeparturesOpen &&
-                    model.transitStopInfo == null)
+                    model.transitStopInfo == null && model.transitDetail == null)
             )
         AnimatedVisibility(
             visible = showDock,
@@ -1002,13 +1009,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             model.profileRoute == null && model.stopSearch == null && !model.addingStop && !model.placingStop
         val transitSheetHeight = maxHeight
         val stop = if (stopVisible) model.transitStopInfo else null
-        androidx.activity.compose.BackHandler(enabled = stop != null) {
-            when (model.transitStopDetent) {
-                SheetDetent.FULL -> model.transitStopDetent = SheetDetent.HALF
-                SheetDetent.HALF -> model.transitStopDetent = SheetDetent.PEEK
-                SheetDetent.PEEK -> model.closeTransitStop()
-            }
-        }
+        androidx.activity.compose.BackHandler(enabled = stop != null) { model.backFromTransitStop() }
         AnimatedContent(stop, modifier = Modifier.align(Alignment.BottomCenter), contentKey = { it?.id },
             transitionSpec = {
                 if (reducedMotion) (EnterTransition.None togetherWith ExitTransition.None)
@@ -1025,6 +1026,11 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             }
         }
 
+        // A line or a live vehicle: the route stays on the map above the stop timeline.
+        if (!inPip && model.tab == AppTab.MAP && panorama == null && model.transitDetail != null) {
+            TransitDetailOverlay(model, maxHeight, showingMapbox)
+        }
+
         val nearbyOpen = stopVisible && model.nearbyDeparturesOpen
         androidx.activity.compose.BackHandler(enabled = nearbyOpen) { model.nearbyDeparturesOpen = false }
         AnimatedVisibility(
@@ -1033,7 +1039,7 @@ fun KiteScreen(model: AppModel, activity: MainActivity, tunnelNight: Boolean) {
             exit = if (reducedMotion) ExitTransition.None else slideOutVertically(tween(160)) { it / 2 } + fadeOut(tween(140)),
         ) { NearbyDepartures(model, transitSheetHeight) { model.nearbyDeparturesOpen = false } }
 
-        if (model.activeObehyLineShape.isNotEmpty() && showMapHud && !model.isGuiding && stop == null) {
+        if (model.activeObehyLineShape.isNotEmpty() && showMapHud && !model.isGuiding && stop == null && model.transitDetail == null) {
             Surface(
                 onClick = { model.clearActiveObehyLine() },
                 shape = androidx.compose.foundation.shape.CircleShape,

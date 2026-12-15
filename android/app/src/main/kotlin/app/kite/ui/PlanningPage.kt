@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package app.kite.ui
 
@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -535,9 +536,7 @@ fun PlanningPage(model: AppModel) {
                 }
             }
             items(s.savedPlans, key = { it.id }) { plan ->
-                SavedRouteGlossRow(plan = plan, dark = dark) {
-                    model.openSavedPlan(plan)
-                }
+                SavedRouteGlossRow(plan = plan, dark = dark, onClick = { model.openSavedPlan(plan, returnTo = AppTab.PLANNING) })
             }
         }
     }
@@ -548,13 +547,15 @@ internal fun SavedRouteGlossRow(
     plan: SavedPlan,
     dark: Boolean,
     onClick: () -> Unit,
+    /** A held finger, for choosing several routes at once. */
+    onLongClick: (() -> Unit)? = null,
 ) {
     val accent = interfaceAccent
     Row(
         Modifier
             .fillMaxWidth()
             .glossCard(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
+            .then(if (onLongClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick) else Modifier.clickable(onClick = onClick))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

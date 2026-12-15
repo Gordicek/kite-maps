@@ -767,39 +767,22 @@ internal fun SavedShortcutsBento(
                                         }
                                     }
 
-                                    DropdownMenu(menuOpen, { menuOpen = false }) {
-                                        DropdownMenuItem(
-                                            text = { Text(kt("Show on map", "Zobrazit na mapě")) },
-                                            leadingIcon = { Icon(Icons.Filled.Map, null) },
-                                            onClick = { menuOpen = false; onShow(sc) },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(localizeLabel("Rename")) },
-                                            leadingIcon = { Icon(Icons.Filled.Edit, null) },
-                                            onClick = { menuOpen = false; model.shortcutDraft = sc },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(kt("Add to home screen", "Přidat na plochu")) },
-                                            leadingIcon = { Icon(Icons.Filled.PushPin, null) },
-                                            onClick = {
-                                                menuOpen = false
-                                                if (!runCatching { QuickLaunch.pin(ctx, sc) }.getOrDefault(false)) {
-                                                    android.widget.Toast.makeText(
-                                                        ctx,
-                                                        kt("This launcher does not support pinning shortcuts.", "Tento launcher nepodporuje připínání zkratek."),
-                                                        android.widget.Toast.LENGTH_SHORT,
-                                                    ).show()
-                                                }
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(localizeLabel("Remove")) },
-                                            leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                                            onClick = {
-                                                menuOpen = false
-                                                s.placeShortcuts = s.placeShortcuts.filterNot { it.id == sc.id }
-                                            },
-                                        )
+                                    // A held finger on a shortcut: its choices in the app's own sheet.
+                                    if (menuOpen) KiteMenuSheet(onDismiss = { menuOpen = false }, title = sc.name) {
+                                        item(Icons.Filled.Map, kt("Show on map", "Zobrazit na mapě")) { onShow(sc) }
+                                        item(Icons.Filled.Edit, localizeLabel("Rename")) { model.shortcutDraft = sc }
+                                        item(Icons.Filled.PushPin, kt("Add to home screen", "Přidat na plochu"), color = 0x8B5CF6) {
+                                            if (!runCatching { QuickLaunch.pin(ctx, sc) }.getOrDefault(false)) {
+                                                android.widget.Toast.makeText(
+                                                    ctx,
+                                                    kt("This launcher does not support pinning shortcuts.", "Tento launcher nepodporuje připínání zkratek."),
+                                                    android.widget.Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        }
+                                        item(Icons.Filled.Delete, localizeLabel("Remove"), destructive = true) {
+                                            s.placeShortcuts = s.placeShortcuts.filterNot { it.id == sc.id }
+                                        }
                                     }
                                 }
                             }
@@ -912,17 +895,9 @@ private fun RowScope.BentoAnchorTile(
                 }
             }
         }
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(
-                text = { Text(kt("Show on map", "Zobrazit na mapě")) },
-                leadingIcon = { Icon(Icons.Filled.Map, null) },
-                onClick = { menu = false; onShow() },
-            )
-            DropdownMenuItem(
-                text = { Text(kt("Change ${title.lowercase()}", "Změnit $title")) },
-                leadingIcon = { Icon(Icons.Filled.Edit, null) },
-                onClick = { menu = false; onChange() },
-            )
+        if (menu) KiteMenuSheet(onDismiss = { menu = false }, title = title, subtitle = place?.name) {
+            item(Icons.Filled.Map, kt("Show on map", "Zobrazit na mapě")) { onShow() }
+            item(Icons.Filled.Edit, kt("Change ${title.lowercase()}", "Změnit $title")) { onChange() }
         }
     }
 }

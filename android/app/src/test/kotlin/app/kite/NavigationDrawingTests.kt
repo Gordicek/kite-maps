@@ -54,4 +54,11 @@ class NavigationDrawingTests {
         val groups = roadAheadGroups(listOf(70.0, 71.0, 160.0, 161.0, 620.0, 621.0), 120.0)
         assertEquals(listOf(listOf(0, 1, 2, 3), listOf(4, 5)), groups)
     }
+
+    @Test fun nextRoadScaleDistinguishesDriverNavigationAndStepPreview() {
+        val driver = NavigationDrawing.nextRoadScale(stepPreview = false)
+        val preview = NavigationDrawing.nextRoadScale(stepPreview = true)
+        assertTrue(driver in 0.8..1.0, "Driver-view road callout should remain compact and readable: $driver")
+        assertTrue(preview > driver && preview <= 1.15, "Step-preview road callout should be distinct without being oversized: $preview")
+    }
 }

@@ -51,6 +51,13 @@ object TransitStopsCache {
         cells.clear()
     }
 
+    /** Keeps only the most recently used cells when memory is tight. */
+    @Synchronized
+    fun trim() {
+        val keep = 24
+        while (cells.size > keep) cells.remove(cells.keys.first())
+    }
+
     fun cellsFor(bounds: Box, maxCells: Int = 12): List<Cell> {
         val r0 = floor(bounds.s / CELL_LAT).toInt()
         val r1 = floor(bounds.n / CELL_LAT).toInt()

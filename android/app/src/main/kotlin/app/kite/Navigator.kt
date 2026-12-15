@@ -59,7 +59,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
     val roadTraffic: List<TrafficSpan>
         get() {
             if (!AppSettings.traffic) return emptyList()
-            val base = when (AppSettings.trafficProvider) {
+            val base = when (AppSettings.liveTrafficProvider) {
                 TrafficProvider.DEFAULT -> currentTraffic ?: route.trafficSpans
                 TrafficProvider.DATEX_II, TrafficProvider.WAZE_JAMS ->
                     if (providerTraffic.isNotEmpty()) providerTraffic else (currentTraffic ?: route.trafficSpans)
@@ -1126,9 +1126,13 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
                 null, false, false, false, token).firstOrNull()
         }
 
-    /** Fetch live jam polylines from the selected external TrafficProvider (DATEX II or Waze Live Jams) and project onto route. */
+    /**
+     * Fetch live jam polylines from the selected external TrafficProvider (DATEX II or Waze Live
+     * Jams) and project onto the route. The default provider asks nobody: it shows what the router
+     * itself reported, and a router without traffic (OSRM, Valhalla, offline) simply shows none.
+     */
     private fun loadExternalTraffic(forceRefresh: Boolean = false) {
-        val provider = AppSettings.trafficProvider
+        val provider = AppSettings.liveTrafficProvider
         if (!AppSettings.traffic || route.mode != TravelMode.DRIVE || provider == TrafficProvider.DEFAULT) return
         val currentRoute = route
         val id = currentRoute.id
@@ -1152,7 +1156,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
             val projected = withContext(Dispatchers.Default) {
                 LiveTraffic.projectToRoute(segments, currentRoute.polyline)
             }
-            if (!stopped && route.id == id && AppSettings.trafficProvider == provider) {
+            if (!stopped && route.id == id && AppSettings.liveTrafficProvider == provider) {
                 providerTraffic = projected
             }
         }
@@ -1163,7 +1167,7 @@ class Navigator(route0: Route, destination0: Place, stops0: List<Place>, private
         val mapboxToken = AppSettings.activeMapboxToken
         val useGoogle = !AppSettings.noGoogle
         val engine = engineOverride ?: AppSettings.driveEngine
-        val trafficProvider = AppSettings.trafficProvider
+        val trafficProvider = AppSettings.liveTrafficProvider
         val hasExternalProvider = trafficProvider != TrafficProvider.DEFAULT
         if (!AppSettings.traffic || route.mode != TravelMode.DRIVE ||
             (!useGoogle && mapboxToken == null && !hasExternalProvider) ||

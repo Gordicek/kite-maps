@@ -65,12 +65,12 @@ class Release116CoreTests {
             }
         """.trimIndent().toByteArray()
 
-        val photos = WikimediaCommons.parseResponse(
+        val photos = WikimediaCommons.parseFiles(
             data = json,
             origin = LatLng(50.0799, 14.4305),
-            queryName = "Muzeum",
+            tokens = listOf("muzeum"),
             profile = WikimediaCommons.Profile.TRANSIT_STOP,
-        )
+        ).map { it.second }
         assertEquals(1, photos.size)
         assertEquals("Metro Muzeum entrance", photos.first().title)
         assertEquals("ŠJů", photos.first().author)

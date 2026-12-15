@@ -751,52 +751,58 @@ object MapIcons {
 
     /** Crisp Material 3 Expressive floating road-name pill for upcoming navigation turns (2x supersampled). */
     fun nextRoadCallout(label: String, dark: Boolean, accentArgb: Int): Bitmap {
-        val scale = 2f * density
         val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (dark) Color.WHITE else 0xFF0F172A.toInt()
-            textSize = 13.5f * scale
+            textSize = 13f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        val text = android.text.TextUtils.ellipsize(label.trim(), textPaint, 146f * scale,
-            android.text.TextUtils.TruncateAt.END).toString()
+        val text = android.text.TextUtils.ellipsize(
+            label.trim(),
+            textPaint,
+            148f,
+            android.text.TextUtils.TruncateAt.END,
+        ).toString()
         val textW = textPaint.measureText(text)
-        val padH = 14f * scale
-        val w = (textW + padH * 2f).coerceIn(58f * scale, 220f * scale)
-        val h = 30f * scale
-        val shadowPad = 5f * scale
-        val bw = (174f * scale + shadowPad * 2f).toInt().coerceAtLeast(1)
-        val bh = (h + shadowPad * 2f).toInt().coerceAtLeast(1)
-        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-        bmp.density = KiteApp.app.resources.displayMetrics.densityDpi
-        val cv = Canvas(bmp)
-        val rect = RectF((bw - w) / 2f, shadowPad, (bw + w) / 2f, shadowPad + h)
-        val radius = h / 2f
+        val padH = 12f
+        val w = (textW + padH * 2f).coerceIn(54f, 176f)
+        val h = 28f
+        val shadowPad = 4f
+        val bw = 176f + shadowPad * 2f
+        val bh = h + shadowPad * 2f
+        return imageHiRes(bw, bh, BADGE_SUPERSAMPLE) { cv ->
+            val rect = RectF((bw - w) / 2f, shadowPad, (bw + w) / 2f, shadowPad + h)
+            val radius = h / 2f
 
-        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(if (dark) 120 else 64, 0, 0, 0)
-            maskFilter = android.graphics.BlurMaskFilter(3.5f * scale, android.graphics.BlurMaskFilter.Blur.NORMAL)
+            val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(if (dark) 120 else 64, 0, 0, 0)
+                maskFilter = android.graphics.BlurMaskFilter(3f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+            }
+            cv.drawRoundRect(
+                RectF(rect.left, rect.top + 1.25f, rect.right, rect.bottom + 1.25f),
+                radius,
+                radius,
+                shadow,
+            )
+
+            val fillColor = if (dark) {
+                androidx.core.graphics.ColorUtils.blendARGB(0xFF1A1E26.toInt(), accentArgb, 0.24f)
+            } else {
+                androidx.core.graphics.ColorUtils.blendARGB(0xFFFFFFFF.toInt(), accentArgb, 0.10f)
+            }
+            cv.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor })
+
+            val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1.5f
+                color = accentArgb
+            }
+            cv.drawRoundRect(rect, radius, radius, rimPaint)
+
+            val fm = textPaint.fontMetrics
+            val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
+            cv.drawText(text, rect.centerX(), baseline, textPaint)
         }
-        cv.drawRoundRect(RectF(rect.left, rect.top + 1.5f * scale, rect.right, rect.bottom + 1.5f * scale), radius, radius, shadow)
-
-        val fillColor = if (dark) {
-            androidx.core.graphics.ColorUtils.blendARGB(0xFF1A1E26.toInt(), accentArgb, 0.24f)
-        } else {
-            androidx.core.graphics.ColorUtils.blendARGB(0xFFFFFFFF.toInt(), accentArgb, 0.10f)
-        }
-        cv.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor })
-
-        val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f * scale
-            color = accentArgb
-        }
-        cv.drawRoundRect(rect, radius, radius, rimPaint)
-
-        val fm = textPaint.fontMetrics
-        val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
-        cv.drawText(text, rect.centerX(), baseline, textPaint)
-        return bmp
     }
 
     /** The head of the turn arrow drawn on the road in 6 sleek styles, pointing up. */
@@ -1567,29 +1573,28 @@ object MapIcons {
     fun streetCallout(name: String, fill: Int, ink: Int, border: Int): Bitmap {
         val text = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink
-            textSize = 13f
+            textSize = 12.5f
             textAlign = Paint.Align.CENTER
             typeface = calloutTypeface
         }
-        val label = android.text.TextUtils.ellipsize(name, text, 156f, android.text.TextUtils.TruncateAt.END).toString()
-        val width = text.measureText(label) + 22f
-        return image(width * 1.85f, 34f * 1.85f) { canvas ->
-            canvas.scale(1.85f, 1.85f)
-            val middle = width / 2
-            val box = RectF(1.5f, 1f, width - 1.5f, 26f)
+        val label = android.text.TextUtils.ellipsize(name, text, 148f, android.text.TextUtils.TruncateAt.END).toString()
+        val width = text.measureText(label) + 20f
+        return imageHiRes(width, 33f, BADGE_SUPERSAMPLE) { canvas ->
+            val middle = width / 2f
+            val box = RectF(1.5f, 1f, width - 1.5f, 24.5f)
             val pointer = Path().apply {
-                moveTo(middle - 5f, 25f)
-                lineTo(middle + 5f, 25f)
-                lineTo(middle, 33.2f)
+                moveTo(middle - 4.8f, 23.5f)
+                lineTo(middle + 4.8f, 23.5f)
+                lineTo(middle, 31.8f)
                 close()
             }
             val fillPaint = paint(fill)
-            val borderPaint = paint(border, Paint.Style.STROKE, 1.25f)
+            val borderPaint = paint(border, Paint.Style.STROKE, 1.2f)
             canvas.drawRoundRect(box, 8f, 8f, borderPaint)
             canvas.drawPath(pointer, borderPaint)
             canvas.drawRoundRect(box, 8f, 8f, fillPaint)
             canvas.drawPath(pointer, fillPaint)
-            canvas.drawText(label, middle, 13.5f - (text.ascent() + text.descent()) / 2f, text)
+            canvas.drawText(label, middle, 12.75f - (text.ascent() + text.descent()) / 2f, text)
         }
     }
 

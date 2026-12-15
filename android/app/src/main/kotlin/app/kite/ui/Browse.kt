@@ -106,8 +106,11 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
     val showCategories = model.placesMenuExpanded
     val horizon = remember { HorizonSurvey() }
     var horizonOpen by rememberSaveable { mutableStateOf(false) }
+    // Which sheet is open (a place, or the results of a search) is one question; whether the map
+    // is free is another. A line or vehicle page is no sheet of this kind: counting it as one
+    // opened an empty results sheet ("0 results") under it.
     val hasSheet = model.selected != null || model.results.isNotEmpty()
-    val idle = !hasSheet
+    val idle = !hasSheet && model.transitDetail == null
     SideEffect { model.browseSearchOpen = searchOpen }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -413,22 +416,88 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                             }
                         }
                     }
-                    BrowseSheetKind.RESULTS -> BottomSheet(detent, {
-                        if (active) {
-                            model.detent = it
-                            model.nudgeCameraForSheetDetent(it)
+                    BrowseSheetKind.RESULTS -> {
+                        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        val resultsPeekHeight = minOf(78.dp + navBottom, full * 0.24f)
+                        val peekContent = detent == SheetDetent.PEEK
+                        var dragFraction by remember { mutableFloatStateOf(if (peekContent) 0f else 1f) }
+                        val revealing = !peekContent || dragFraction > 0.02f
+                        var showBody by remember { mutableStateOf(revealing) }
+                        LaunchedEffect(revealing) {
+                            if (!revealing) {
+                                delay((MAP_CARD_MOTION_MS + 40L).coerceAtLeast(180L))
+                                showBody = false
+                            } else {
+                                showBody = true
+                            }
                         }
-                    }, full, 230.dp,
-                        floatingAbove = if (active && detent != SheetDetent.FULL && model.wazeInfo != null) {
-                            { SheetWazeOverlay(model, detent) }
-                        } else null,
-                        onDismiss = { if (active) model.clearSearch() }, header = { ResultsHeader(model) }, content = { ResultsList(model, list = resultScroll) })
+                        val peekProgress by animateFloatAsState(
+                            targetValue = if (peekContent) 1f else 0f,
+                            animationSpec = tween(if (reducedMotion) 0 else MAP_CARD_MOTION_MS, easing = FastOutSlowInEasing),
+                            label = "resultsPeek",
+                        )
+                        val livePeekProgress = (peekProgress * (1f - dragFraction)).coerceIn(0f, 1f)
+                        BottomSheet(
+                            detent = detent,
+                            onDetent = {
+                                if (active) {
+                                    model.detent = it
+                                    model.nudgeCameraForSheetDetent(it)
+                                }
+                            },
+                            containerHeight = full,
+                            peekHeight = resultsPeekHeight,
+                            opaque = true,
+                            allowPeek = true,
+                            detentAnimationMillis = MAP_CARD_MOTION_MS,
+                            stablePeekContent = true,
+                            acceptsInput = active,
+                            onDragFraction = { dragFraction = it },
+                            floatingAbove = if (active && detent != SheetDetent.FULL && model.wazeInfo != null) {
+                                { SheetWazeOverlay(model, detent) }
+                            } else null,
+                            onDismiss = null,
+                            header = {
+                                Box(Modifier.fillMaxWidth()) {
+                                    if (revealing || showBody) {
+                                        Box(Modifier.graphicsLayer {
+                                            alpha = (1f - livePeekProgress * 1.4f).coerceIn(0f, 1f)
+                                        }) {
+                                            ResultsHeader(model)
+                                        }
+                                    }
+                                    if (peekContent || livePeekProgress > 0.01f) {
+                                        Box(Modifier.align(Alignment.TopStart).graphicsLayer {
+                                            alpha = ((livePeekProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                                        }) {
+                                            ResultsPeek(model)
+                                        }
+                                    }
+                                }
+                            },
+                            content = {
+                                if (showBody || revealing) {
+                                    Box(Modifier.fillMaxSize().graphicsLayer {
+                                        alpha = (1f - livePeekProgress * 1.4f).coerceIn(0f, 1f)
+                                    }) {
+                                        ResultsList(model, list = resultScroll)
+                                    }
+                                }
+                            },
+                        )
+                    }
                     BrowseSheetKind.MAP -> Unit
                 }
             }
         }
 
-        if (!hasSheet || model.detent != SheetDetent.FULL) Column(
+        // A soft fade from the top edge of the screen into the map, behind the search bar only.
+        if (model.transitDetail == null && (!hasSheet || model.detent != SheetDetent.FULL)) {
+            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            M3ProgressiveBlurScrim(top = true, gentle = true,
+                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(statusTop + 92.dp))
+        }
+        if (model.transitDetail == null && (!hasSheet || model.detent != SheetDetent.FULL)) Column(
             Modifier.fillMaxWidth().statusBarsPadding().padding(top = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -455,7 +524,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                 Surface(
                     onClick = onClick,
                     shape = CircleShape,
-                    color = if (active) interfaceAccent else interfaceSheet.copy(alpha = 0.96f),
+                    color = if (active) interfaceAccent else interfaceSheet,
                     border = BorderStroke(
                         1.dp,
                         when {
@@ -534,7 +603,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     val bg = if (active) {
                         if (dark) activeColor.copy(alpha = 0.92f) else activeColor
                     } else {
-                        if (dark) Color(0xFF1A2230).copy(alpha = 0.92f) else interfaceSheet.copy(alpha = 0.92f)
+                        if (dark && interfaceSheet == Color.Black) Color.Black else interfaceSheet
                     }
                     val fg = if (active) {
                         activeInk
@@ -787,7 +856,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     if (transitBarActive && liveMapZoom < KiteMap.TRANSIT_STOPS_ZOOM) {
                         Surface(
                             shape = CircleShape,
-                            color = interfaceSheet.copy(alpha = 0.94f),
+                            color = interfaceSheet,
                             border = BorderStroke(1.dp, interfaceAccent.copy(alpha = 0.22f)),
                             shadowElevation = 5.dp,
                         ) {
@@ -804,7 +873,7 @@ fun BrowseOverlay(model: AppModel, showMapbox: Boolean) {
                     Surface(
                         onClick = { model.toggleActiveLayerHideIcons() },
                         shape = CircleShape,
-                        color = if (iconsHidden) interfaceAccent else interfaceSheet.copy(alpha = 0.94f),
+                        color = if (iconsHidden) interfaceAccent else interfaceSheet,
                         border = BorderStroke(1.dp, if (iconsHidden) Color.Transparent else secondaryText.copy(alpha = 0.22f)),
                         shadowElevation = 5.dp,
                     ) {
@@ -1108,15 +1177,17 @@ private fun LocateButton(model: AppModel, enabled: Boolean = true) {
         ) {
             Icon(MapControlIcons.iconFor(MapControlId.MY_LOCATION), "Centre on me", tint = mapControlIconTint(MapControlId.MY_LOCATION), modifier = Modifier.size(23.dp))
         }
-        DropdownMenu(menu, { menu = false }) {
+        // A held finger on "Centre on me": what can be done with where I am, in the app's own sheet.
+        if (menu) KiteMenuSheet(onDismiss = { menu = false }, title = localizeLabel("My location")) {
             model.userLatLng?.let { u ->
-                DropdownMenuItem(text = { Text(localizeLabel("Share my location")) }, leadingIcon = { Icon(Icons.Filled.Share, null) },
-                    onClick = { menu = false; ctx.share("https://maps.google.com/?q=${u.lat.plain()},${u.lng.plain()}") })
-                DropdownMenuItem(text = { Text(localizeLabel("Copy my coordinates")) }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
-                    onClick = { menu = false; ctx.copy(String.format(Locale.US, "%.6f, %.6f", u.lat, u.lng)) })
+                item(Icons.Filled.Share, localizeLabel("Share my location")) {
+                    ctx.share("https://maps.google.com/?q=${u.lat.plain()},${u.lng.plain()}")
+                }
+                item(Icons.Filled.ContentCopy, localizeLabel("Copy my coordinates")) {
+                    ctx.copy(String.format(Locale.US, "%.6f, %.6f", u.lat, u.lng))
+                }
             }
-            DropdownMenuItem(text = { Text(localizeLabel("I parked here")) }, leadingIcon = { Icon(Icons.Filled.LocalParking, null) },
-                onClick = { menu = false; model.saveParking() })
+            item(Icons.Filled.LocalParking, localizeLabel("I parked here"), color = 0x2563EB) { model.saveParking() }
         }
     }
 }
@@ -1163,13 +1234,14 @@ private fun SearchBar(
             .height(56.dp)
             .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.80f, stiffness = 500f)),
         shape = pillShape,
-        color = if (editing) interfaceSurface else interfaceSheet.copy(alpha = 0.96f),
+        // Opaque: the map must never show through the bar, and no tonal overlay may shift its shade.
+        color = if (editing) interfaceSurface else interfaceSheet,
         border = androidx.compose.foundation.BorderStroke(
             width = if (editing) 1.4.dp else 1.dp,
             color = barBorderColor,
         ),
         shadowElevation = if (editing) 3.dp else 9.dp,
-        tonalElevation = if (editing) 2.dp else 6.dp,
+        tonalElevation = 0.dp,
     ) {
         Row(
             Modifier.fillMaxSize().padding(start = 8.dp, end = 6.dp),
@@ -1294,34 +1366,22 @@ private fun SearchBar(
     }
 }
 
+/**
+ * A row of the search history. A swipe only uncovers what can be done with the row and snaps
+ * open; tapping the uncovered action is what does it. Swiping all the way does nothing.
+ */
 @Composable
-private fun RecentSwipe(onDelete: () -> Unit, onSave: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    val delete by rememberUpdatedState(onDelete)
-    val save by rememberUpdatedState(onSave)
-    val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
-        when (value) {
-            SwipeToDismissBoxValue.EndToStart -> { delete(); false }
-            SwipeToDismissBoxValue.StartToEnd -> { save?.invoke(); false }
-            SwipeToDismissBoxValue.Settled -> true
-        }
-    })
-    SwipeToDismissBox(
-        swipe, modifier = Modifier.clip(RoundedCornerShape(15.dp)),
-        enableDismissFromStartToEnd = onSave != null,
-        backgroundContent = {
-            val deleting = swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart
-            val saving = onSave != null && swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-            if (deleting || saving) {
-                val scheme = MaterialTheme.colorScheme
-                Box(Modifier.fillMaxSize().background(if (deleting) scheme.errorContainer else scheme.primaryContainer)
-                    .padding(horizontal = 18.dp), contentAlignment = if (deleting) Alignment.CenterEnd else Alignment.CenterStart) {
-                    Icon(if (deleting) Icons.Filled.Delete else Icons.Filled.BookmarkAdd,
-                        if (deleting) "Remove from recents" else "Save place",
-                        tint = if (deleting) scheme.onErrorContainer else scheme.onPrimaryContainer)
-                }
-            }
-        },
-        content = { Box(Modifier.fillMaxWidth().background(interfaceGround)) { content() } },
+private fun RecentSwipe(
+    controller: RevealController, key: Any,
+    onDelete: () -> Unit, onSave: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    RevealRow(
+        controller, key = key,
+        start = listOfNotNull(onSave?.let { save -> RevealAction(Icons.Filled.BookmarkAdd, localizeLabel("Save place")) { save() } }),
+        end = listOf(RevealAction(Icons.Filled.Delete, localizeLabel("Remove from recents"), destructive = true, onDelete)),
+        surface = if (isM3Expressive() && LocalDark.current && interfaceSurface == Color.Black) Color.Black else interfaceSurface,
+        content = content,
     )
 }
 
@@ -1332,9 +1392,11 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
     val clip = remember { ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
     val scroll = rememberScrollState()
     val keyboard = LocalSoftwareKeyboardController.current
+    // The history rows slide open; the list starting to scroll closes the one that is open.
+    val recentReveal = rememberRevealController()
     LaunchedEffect(scroll) {
         snapshotFlow { scroll.isScrollInProgress }.collect { scrolling ->
-            if (scrolling) keyboard?.hide()
+            if (scrolling) { keyboard?.hide(); recentReveal.close() }
         }
     }
     Column(
@@ -1567,18 +1629,19 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                                             }
                                             val save = { if (!s.isSaved(p)) s.savePlace(p, emptySet()) }
                                             val (rIcon, rHex) = if (expressive) m3PlaceVisual(p.category ?: p.name, Icons.Filled.Schedule, 0x6366F1L) else (Icons.Filled.Schedule to 0x6366F1L)
-                                            RecentSwipe(remove, onSave = save.takeUnless { s.isSaved(p) }) {
-                                                Box(Modifier.background(if (expressive && amoled) Color.Black else interfaceSurface)) {
-                                                    IconRow(rIcon, p.name, p.address ?: p.category,
-                                                        model.userLatLng?.let { Fmt.distance(it.distanceTo(p.location)) },
-                                                        onLongClick = { menu = true }, iconColorHex = rHex) { done(); model.openSuggestion(p) }
-                                                    DropdownMenu(menu, { menu = false }) {
-                                                        if (!s.isSaved(p)) DropdownMenuItem(text = { Text(localizeLabel("Save place")) },
-                                                            leadingIcon = { Icon(Icons.Filled.BookmarkAdd, null) }, onClick = { menu = false; save() })
-                                                        DropdownMenuItem(text = { Text(localizeLabel("Remove from recents")) }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                                                            onClick = { menu = false; remove() })
-                                                    }
-                                                }
+                                            RecentSwipe(recentReveal, key = p.id, onDelete = remove, onSave = save.takeUnless { s.isSaved(p) }) {
+                                                IconRow(rIcon, p.name, p.address ?: p.category,
+                                                    model.userLatLng?.let { Fmt.distance(it.distanceTo(p.location)) },
+                                                    onLongClick = { menu = true }, iconColorHex = rHex) { done(); model.openSuggestion(p) }
+                                                if (menu) KiteActionSheet(
+                                                    onDismiss = { menu = false },
+                                                    title = p.name,
+                                                    subtitle = p.address ?: p.category,
+                                                    actions = listOfNotNull(
+                                                        if (s.isSaved(p)) null else KiteAction(Icons.Filled.BookmarkAdd, localizeLabel("Save place"), 0x16A34A) { save() },
+                                                        KiteAction(Icons.Filled.Delete, localizeLabel("Remove from recents"), destructive = true) { remove() },
+                                                    ),
+                                                )
                                             }
                                         }
                                     }
@@ -1587,14 +1650,13 @@ fun SuggestionsPanel(model: AppModel, modifier: Modifier = Modifier, done: () ->
                                         key(q) {
                                             var menu by remember(q) { mutableStateOf(false) }
                                             val remove = { s.recents = s.recents.filter { it != q } }
-                                            RecentSwipe(remove) {
-                                                Box(Modifier.background(if (expressive && amoled) Color.Black else interfaceSurface)) {
-                                                    IconRow(Icons.Filled.Search, q, onLongClick = { menu = true }, iconColorHex = 0x6366F1) { done(); model.search(q) }
-                                                    DropdownMenu(menu, { menu = false }) {
-                                                        DropdownMenuItem(text = { Text(localizeLabel("Remove from recents")) }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                                                            onClick = { menu = false; remove() })
-                                                    }
-                                                }
+                                            RecentSwipe(recentReveal, key = q, onDelete = remove) {
+                                                IconRow(Icons.Filled.Search, q, onLongClick = { menu = true }, iconColorHex = 0x6366F1) { done(); model.search(q) }
+                                                if (menu) KiteActionSheet(
+                                                    onDismiss = { menu = false },
+                                                    title = q,
+                                                    actions = listOf(KiteAction(Icons.Filled.Delete, localizeLabel("Remove from recents"), destructive = true) { remove() }),
+                                                )
                                             }
                                         }
                                     }

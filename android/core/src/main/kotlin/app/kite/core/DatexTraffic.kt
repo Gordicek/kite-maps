@@ -50,7 +50,11 @@ object LiveTraffic {
             }
             (end - start) * rate
         }.sum()
-        return base.copy(trafficSpans = spans, trafficSeconds = max(base.durationSeconds, base.typicalSeconds + delay))
+        // A router that already returned a time in traffic (Google, Mapbox) has counted its own
+        // jams in it: the feed's estimate only replaces the time of a router that has none
+        // (OSRM, Valhalla, offline), it is never added on top of the router's.
+        val seconds = base.trafficSeconds ?: max(base.durationSeconds, base.typicalSeconds + delay)
+        return base.copy(trafficSpans = spans, trafficSeconds = seconds)
     }
 
     private fun project(segments: List<LiveTrafficSegment>, routeLine: List<LatLng>,
@@ -87,10 +91,10 @@ object LiveTraffic {
             }
             if (!touches) continue
 
-            // Project each subsegment of the jam onto the route
-            var spanStart = Double.POSITIVE_INFINITY
-            var spanEnd = Double.NEGATIVE_INFINITY
-            var matchedLen = 0.0
+            // Project each piece of the jam onto the route. The pieces that landed make up one or
+            // more runs along the route: a jam that touches the route in two separate places
+            // stays two spans, the road between them is not painted as jammed.
+            val landed = mutableListOf<Pair<Double, Double>>()
             for (i in 0 until seg.points.lastIndex) {
                 val p1 = seg.points[i]
                 val p2 = seg.points[i + 1]
@@ -99,7 +103,8 @@ object LiveTraffic {
                 val proj1 = Geo.project(p1, routeLine, cum)
                 val proj2 = Geo.project(p2, routeLine, cum)
                 if (proj1.offset > 38.0 || proj2.offset > 38.0) continue
-                // Direction check: jam segment should flow along the route, not opposite carriageway
+                // Direction check: the jam flows along the route here, not against it or across it
+                // (the other carriageway, a crossing street, a service road in the other direction).
                 val jamBearing = Geo.bearing(p1, p2)
                 val midAlong = ((proj1.along + proj2.along) * 0.5).coerceIn(0.0, total)
                 val rBefore = Geo.point(routeLine, (midAlong - 12.0).coerceAtLeast(0.0), cum)
@@ -110,15 +115,15 @@ object LiveTraffic {
 
                 val a = min(proj1.along, proj2.along).coerceIn(0.0, total)
                 val b = max(proj1.along, proj2.along).coerceIn(0.0, total)
-                if (b - a > 1.0) {
-                    spanStart = min(spanStart, a)
-                    spanEnd = max(spanEnd, b)
-                    matchedLen += (b - a)
-                }
+                // A road forking off at a steep angle runs within the lateral tolerance of the
+                // route for a few metres, but along the route for much less than its own length.
+                if (b - a > 1.0 && b - a >= 0.6 * segDist) landed += a to b
             }
-            if (matchedLen >= 25.0 && spanEnd > spanStart) {
-                rawSpans += TrafficSpan(seg.level.coerceIn(1, 3), spanStart, spanEnd - spanStart).also { matched(seg, it) }
-            } else if (seg.source == TrafficProvider.DATEX_II && seg.points.size == 2 && seg.points[0].distanceTo(seg.points[1]) < 30.0) {
+            for (run in runs(landed)) {
+                rawSpans += TrafficSpan(seg.level.coerceIn(1, 3), run.first, run.second - run.first).also { matched(seg, it) }
+            }
+            if (landed.isNotEmpty()) continue
+            if (seg.source == TrafficProvider.DATEX_II && seg.points.size == 2 && seg.points[0].distanceTo(seg.points[1]) < 30.0) {
                 // Short point-like closure/incident from DATEX II: mark a 160m span around it
                 val mid = seg.points[0]
                 val proj = Geo.project(mid, routeLine, cum)
@@ -130,6 +135,29 @@ object LiveTraffic {
             }
         }
         return mergeSpans(rawSpans)
+    }
+
+    /**
+     * Joins the stretches of the route a jam's pieces landed on. Pieces up to [JOIN_GAP_METERS]
+     * apart belong to one stretch (a bend or a skipped point between them); anything wider is a
+     * piece of road the jam does not cover, and a stretch shorter than [MIN_RUN_METERS] is a
+     * touch at a junction rather than a jam on the route.
+     */
+    private const val JOIN_GAP_METERS = 45.0
+    private const val MIN_RUN_METERS = 25.0
+
+    internal fun runs(landed: List<Pair<Double, Double>>): List<Pair<Double, Double>> {
+        val sorted = landed.sortedBy { it.first }
+        val out = mutableListOf<Pair<Double, Double>>()
+        for ((a, b) in sorted) {
+            val last = out.lastOrNull()
+            if (last != null && a <= last.second + JOIN_GAP_METERS) {
+                out[out.lastIndex] = last.first to max(last.second, b)
+            } else {
+                out += a to b
+            }
+        }
+        return out.filter { it.second - it.first >= MIN_RUN_METERS }
     }
 
     /** Coalesces overlapping TrafficSpans, preserving the maximum congestion level on overlapping ranges. */

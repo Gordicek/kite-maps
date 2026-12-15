@@ -114,10 +114,8 @@ internal fun RouteArrowPreview(modifier: Modifier = Modifier) {
     val bitmap = remember(style, accentHex) { MapIcons.turnHead(style, accentHex).asImageBitmap() }
     val fillCol = remember(style, accentHex) { Color(android.graphics.Color.parseColor(style.resolvedFill(accentHex))) }
     val edgeCol = remember(style, accentHex) { Color(android.graphics.Color.parseColor(style.resolvedEdge(accentHex))) }
-    androidx.compose.foundation.layout.BoxWithConstraints(
-        modifier.height(162.dp).clip(RoundedCornerShape(22.dp)), contentAlignment = Alignment.Center) {
+    Box(modifier.height(126.dp).clip(RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
         RenderedMapPreview(palette, dark, Modifier.fillMaxSize())
-        val roadColor = if (dark) Color(0xFF48505A) else Color.White
         // Draw the real turn shaft + casing + real arrowhead sprite curving right onto a cross street.
         Canvas(Modifier.fillMaxSize()) {
             val cx = size.width * 0.45f
@@ -131,13 +129,6 @@ internal fun RouteArrowPreview(modifier: Modifier = Modifier) {
                 lineTo(tipX, cornerY)
             }
             val w = (style.width * 0.95).dp.toPx()
-            val roadWidth = w + 19.dp.toPx()
-            // Render a continuous junction in perspective, anchored to the same turn as the head.
-            val streets = Path().apply {
-                moveTo(cx, size.height); lineTo(cx, 0f)
-                moveTo(0f, cornerY); lineTo(size.width, cornerY)
-            }
-            drawPath(streets, roadColor, style = Stroke(roadWidth))
             drawPath(shaft, Color.Black.copy(alpha = 0.28f), style = Stroke(w + 7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             drawPath(shaft, edgeCol, style = Stroke(w + 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             drawPath(shaft, fillCol, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -146,9 +137,9 @@ internal fun RouteArrowPreview(modifier: Modifier = Modifier) {
             bitmap,
             null,
             Modifier
-                .offset(x = maxWidth * 0.12f, y = maxHeight * -0.02f)
-                .size(36.dp)
-                .graphicsLayer { rotationZ = 90f; rotationX = 28f; shadowElevation = 3.dp.toPx() },
+                .offset(x = 40.dp, y = (-3).dp)
+                .size(34.dp)
+                .graphicsLayer { rotationZ = 90f },
         )
     }
 }

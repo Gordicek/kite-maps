@@ -133,9 +133,8 @@ internal fun TransitPlannerDetail(model: AppModel, original: TransitTrip, sectio
     val context = LocalContext.current
     val live = model.transitLive
     val plan = model.routePlan("", original)
-    val saved = plan != null && AppSettings.savedPlans.any {
-        it.transit && it.points == plan.points && it.transitDeparture == plan.transitDeparture && it.transitLines == plan.transitLines
-    }
+    // The same connection is recognised whatever a delay did to its times, and the mark follows a save at once.
+    val saved = plan != null && model.isTripSaved(original)
     val disrupted = trip.rides.any { it.cancelled || live[it.tripId]?.cancelled == true } ||
         trip.transferWarnings(live, AppSettings.learnedWalkingPace).any { it.kind == TransferTiming.Kind.MISSED }
 

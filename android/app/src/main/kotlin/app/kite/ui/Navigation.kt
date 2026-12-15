@@ -785,7 +785,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                             ) {
                                 Icon(Icons.Filled.Flag, null, tint = interfaceOnAccent, modifier = Modifier.size(14.dp))
                             }
-                            Column(Modifier.widthIn(max = if (confirmRemoval) 136.dp else 176.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                            Column(Modifier.widthIn(max = 176.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         kt("Next stop", "Další zastávka"),
@@ -808,110 +808,63 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
                                     lineHeight = 14.sp,
                                 )
                             }
-                            androidx.compose.animation.AnimatedVisibility(confirmRemoval,
-                                enter = expandHorizontally(tween(190)) + fadeIn(), exit = shrinkHorizontally(tween(140)) + fadeOut()) {
-                                IconButton(onClick = {
-                                    if (!nav.rerouting && !nav.arrived && nav.stops.firstOrNull()?.id == ns.id) nav.removeNextStop()
-                                    confirmRemoval = false
-                                }, modifier = Modifier.size(44.dp).clip(CircleShape).background(Vela.closed.copy(alpha = .14f))) {
-                                    Icon(Icons.Filled.DeleteOutline, kt("Remove from route", "Odebrat z trasy"), tint = Vela.closed)
-                                }
-                            }
-                            if (!confirmRemoval) Icon(Icons.Filled.Map, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
-                            Box(
-                                Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(secondaryText.copy(alpha = 0.14f))
-                                    .tap { dismissedNextStopId = ns.id },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Filled.Close, kt("Hide", "Skrýt"), tint = secondaryText, modifier = Modifier.size(14.dp))
-                            }
-                        }
-                    }
-                }
-            }
-            val stopPreview = model.navStopPreview?.takeIf { !nav.following && !nav.arrived }
-            LaunchedEffect(nav.following) {
-                if (nav.following && model.navStopPreview != null) model.navStopPreview = null
-            }
-            AnimatedVisibility(
-                visible = stopPreview != null,
-                enter = fadeIn(tween(190)) + slideInVertically(spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)) { it / 2 } + scaleIn(tween(190), initialScale = 0.94f),
-                exit = fadeOut(tween(130)) + slideOutVertically(tween(140)) { it / 3 },
-            ) {
-                stopPreview?.let { previewStop ->
-                    val dist = model.userLatLng?.let { Fmt.distance(it.distanceTo(previewStop.location)) }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                        shape = RoundedCornerShape(22.dp),
-                        color = interfaceSheet.copy(alpha = 0.97f),
-                        border = BorderStroke(1.2.dp, interfaceAccent.copy(alpha = 0.35f)),
-                        shadowElevation = 8.dp,
-                    ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Box(
-                                    Modifier.size(36.dp).clip(CircleShape).background(interfaceAccent.copy(alpha = 0.16f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Filled.Place, null, tint = interfaceAccentText, modifier = Modifier.size(20.dp))
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    val stopIdx = nav.stops.indexOfFirst { it.id == previewStop.id }
-                                    Text(
-                                        when {
-                                            stopIdx == 0 -> kt("Next stop on map", "Další zastávka na mapě")
-                                            stopIdx > 0 -> kt("Stop ${stopIdx + 1} on map", "Zastávka ${stopIdx + 1} na mapě")
-                                            previewStop.id == nav.destination.id -> kt("Destination on map", "Cíl na mapě")
-                                            else -> kt("Stop on map", "Zastávka na mapě")
-                                        },
-                                        fontSize = KType.caption,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = interfaceAccentText,
-                                    )
-                                    Text(previewStop.name, fontWeight = FontWeight.Bold, color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    previewStop.address?.takeIf { it.isNotBlank() }?.let {
-                                        Text(it, color = secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = KType.caption)
+                            Icon(Icons.Filled.Map, null, tint = interfaceAccentText, modifier = Modifier.size(15.dp))
+                            AnimatedContent(
+                                targetState = confirmRemoval,
+                                modifier = Modifier.size(24.dp),
+                                transitionSpec = {
+                                    if (AppSettings.reducedMotion) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else {
+                                        (scaleIn(spring(dampingRatio = 0.74f, stiffness = 540f), initialScale = 0.6f) + fadeIn(tween(150))) togetherWith
+                                            (scaleOut(tween(110), targetScale = 0.6f) + fadeOut(tween(110)))
                                     }
-                                    dist?.let { Text(it, fontSize = KType.caption, color = secondaryText) }
-                                }
-                                IconButton({ model.showNavigationPlace(previewStop) }, Modifier.size(48.dp)) {
-                                    Icon(Icons.Filled.Info, kt("Place details", "Podrobnosti místa"), tint = interfaceAccentText)
-                                }
-                                IconButton({ showStopsEditor = true }, Modifier.size(48.dp)) {
-                                    Icon(Icons.Filled.EditLocationAlt, kt("Edit stops", "Upravit zastávky"), tint = secondaryText)
-                                }
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (nav.stops.any { it.id == previewStop.id }) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            nav.updateStops(nav.stops.filterNot { it.id == previewStop.id })
-                                            model.returnFromNavStopPreview()
-                                        },
-                                        enabled = !nav.rerouting,
-                                        shape = CircleShape,
+                                },
+                                label = "nextStopTrailingAction",
+                            ) { removing ->
+                                if (removing) {
+                                    Box(
+                                        Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Vela.closed.copy(alpha = 0.18f))
+                                            .tap {
+                                                if (!nav.rerouting && !nav.arrived && nav.stops.firstOrNull()?.id == ns.id) nav.removeNextStop()
+                                                confirmRemoval = false
+                                            },
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(kt("Remove", "Odebrat"))
+                                        Icon(
+                                            Icons.Filled.DeleteOutline,
+                                            kt("Remove from route", "Odebrat z trasy"),
+                                            tint = Vela.closed,
+                                            modifier = Modifier.size(14.dp),
+                                        )
                                     }
-                                }
-                                Button(
-                                    onClick = model::returnFromNavStopPreview,
-                                    modifier = Modifier.weight(1f),
-                                    shape = CircleShape,
-                                ) {
-                                    Icon(Icons.Filled.Navigation, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(kt("Back to navigation", "Zpět k navigaci"), fontWeight = FontWeight.Bold)
+                                } else {
+                                    Box(
+                                        Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(secondaryText.copy(alpha = 0.14f))
+                                            .tap { dismissedNextStopId = ns.id },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Filled.Close, kt("Hide", "Skrýt"), tint = secondaryText, modifier = Modifier.size(14.dp))
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-            if (!nav.following && stopPreview == null) {
+            LaunchedEffect(nav.following) {
+                if (nav.following && model.navStopPreview != null) {
+                    model.navStopPreview = null
+                    model.showNavigationPlace(null)
+                }
+            }
+            if (!nav.following && model.navigationPlace == null && model.navStopPreview == null) {
                 Row(Modifier.align(Alignment.CenterHorizontally).height(52.dp).shadow(3.dp, CircleShape).clip(CircleShape).background(interfaceAccent)
                     .combinedClickable(onClick = model::tapNavigationLocation)
                     .padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically,
@@ -953,7 +906,12 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
         // A faster way: two big buttons instead of the route just changing under you.
         // Arriving answers the end-trip question: the trip bar's Done takes over.
         val offer = nav.fasterOffer?.takeIf { !nav.arrived }
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()) {
+        AnimatedVisibility(
+            visible = !viewingPlaceOrStop,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding(),
+            enter = fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 2 },
+            exit = fadeOut(tween(120)) + slideOutVertically(tween(140)) { it / 2 },
+        ) {
             AnimatedContent(if (offer != null) 2 else if (confirmEnd && !nav.arrived) 1 else 0, label = "tripbar") { showing ->
                 if (showing == 2) (offer ?: nav.fasterOffer)?.let { FasterRouteCard(it, onKeep = { nav.keepRoute() }, onTake = { nav.takeFaster() }) }
                 else if (showing == 1) EndTripCard(nav.destination.name, onKeep = { confirmEnd = false }, onEnd = { model.endNavigation() })
@@ -1068,6 +1026,7 @@ fun NavigationOverlay(model: AppModel, nav: Navigator, showMapbox: Boolean,
         if (showVoicePicker) showVoicePicker = false
         else if (sheetProgress > 0.05f) closeSheet()
         else if (model.navStopPreview != null) model.returnFromNavStopPreview()
+        else if (model.navigationPlace != null) model.showNavigationPlace(null)
         else if (confirmEnd) confirmEnd = false
         else if (!nav.arrived) confirmEnd = true
         else model.endNavigation()

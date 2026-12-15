@@ -656,12 +656,10 @@ private fun ObehyAlertDetails(screen: ObehyScreen.Alert) {
 
 @Composable
 private fun ChooseServiceDate(date: String, change: (String) -> Unit) {
-    val context = LocalContext.current
-    OutlinedButton({
-        val selected = runCatching { LocalDate.parse(date) }.getOrDefault(LocalDate.now())
-        android.app.DatePickerDialog(context, { _, y, m, d -> change(LocalDate.of(y, m + 1, d).toString()) },
-            selected.year, selected.monthValue - 1, selected.dayOfMonth).show()
-    }) { Text(date) }
+    val selected = remember(date) { runCatching { LocalDate.parse(date) }.getOrDefault(LocalDate.now()) }
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton({ open = true }) { Text(date) }
+    if (open) KiteDateSheet(initial = selected, onDismiss = { open = false }, onPick = { change(it.toString()) })
 }
 
 @Composable

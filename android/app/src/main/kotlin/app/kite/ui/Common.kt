@@ -91,6 +91,7 @@ fun BottomSheet(
     acceptsInput: Boolean = true,
     onHeaderHeight: ((Dp) -> Unit)? = null,
     onDragFraction: ((Float) -> Unit)? = null,
+    overrideHeightPx: Float? = null,
     floatingAbove: (@Composable () -> Unit)? = null,
     header: @Composable ColumnScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
@@ -109,11 +110,12 @@ fun BottomSheet(
     var drag by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     var dismissing by remember { mutableStateOf(false) }
-    val target = height(effectiveDetent) - drag
+    val externalActive = overrideHeightPx != null
+    val target = overrideHeightPx ?: (height(effectiveDetent) - drag)
     val expressive = isM3Expressive()
     val reduced = AppSettings.reducedMotion
     val animated = animateFloatAsState(target, when {
-        dragging || reduced -> snap()
+        dragging || externalActive || reduced -> snap()
         expressive -> spring(dampingRatio = 0.82f, stiffness = 480f)
         detentAnimationMillis != null -> tween(detentAnimationMillis, easing = FastOutSlowInEasing)
         else -> spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 410f)
@@ -123,7 +125,11 @@ fun BottomSheet(
     val low = if (canDismiss) 0f else lowestVisible
     val top = maxOf(lowestVisible, height(SheetDetent.FULL))
     if (onDragFraction != null) {
-        val currentPx = if (dragging) target.coerceIn(low, top) else animated.value.coerceIn(0f, top)
+        val currentPx = when {
+            externalActive -> overrideHeightPx.coerceIn(0f, top)
+            dragging -> target.coerceIn(low, top)
+            else -> animated.value.coerceIn(0f, top)
+        }
         val peekPx = height(SheetDetent.PEEK)
         val halfPx = height(SheetDetent.HALF)
         val span = (halfPx - peekPx).coerceAtLeast(1f)
@@ -234,9 +240,12 @@ fun BottomSheet(
                 .fillMaxWidth()
                 .then(if (stablePeekContent) chrome else Modifier)
                 .layout { child, constraints ->
-                    val animatedHeight = (if (dragging) target.coerceIn(low, top) else animated.value.coerceIn(0f, containerHeight.toPx()))
-                        .roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
-                    val settlingToPeek = stablePeekContent && !dragging && effectiveDetent == SheetDetent.PEEK &&
+                    val animatedHeight = (when {
+                        externalActive -> overrideHeightPx.coerceIn(0f, containerHeight.toPx())
+                        dragging -> target.coerceIn(low, top)
+                        else -> animated.value.coerceIn(0f, containerHeight.toPx())
+                    }).roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
+                    val settlingToPeek = stablePeekContent && !dragging && !externalActive && effectiveDetent == SheetDetent.PEEK &&
                         animatedHeight > lowestVisible.roundToInt()
                     val contentHeight = if (settlingToPeek) maxOf(animatedHeight, height(SheetDetent.HALF).roundToInt())
                         .coerceAtMost(constraints.maxHeight) else animatedHeight
@@ -316,10 +325,10 @@ fun KiteDock(model: AppModel, modifier: Modifier = Modifier) {
     ) {
         Surface(
             shape = CircleShape,
-            color = interfaceSheet.copy(alpha = 0.96f),
+            color = interfaceSheet,
             border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)),
             shadowElevation = 9.dp,
-            tonalElevation = 6.dp,
+            tonalElevation = 0.dp,
             modifier = Modifier
                 .width(if (showPlanning) 268.dp else 208.dp)
                 .height(52.dp),
@@ -633,13 +642,10 @@ fun PlaceTile(model: AppModel, icon: ImageVector, color: Color, title: String, p
                     fontSize = if (expressive) 13.sp else 15.sp, fontWeight = FontWeight.Medium, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text(if (rename == null) "Change ${title.lowercase()}" else "Rename shortcut") },
-                leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { menu = false; (rename ?: unset)() })
-            if (pin != null) DropdownMenuItem(text = { Text(localizeLabel("Pin to Android launcher")) },
-                leadingIcon = { Icon(Icons.Filled.PushPin, null) }, onClick = { menu = false; pin() })
-            if (remove != null) DropdownMenuItem(text = { Text(localizeLabel("Remove shortcut")) },
-                leadingIcon = { Icon(Icons.Filled.DeleteOutline, null) }, onClick = { menu = false; remove() })
+        if (menu) KiteMenuSheet(onDismiss = { menu = false }, title = title, subtitle = place?.name) {
+            item(Icons.Filled.Edit, if (rename == null) "Change ${title.lowercase()}" else "Rename shortcut") { (rename ?: unset)() }
+            if (pin != null) item(Icons.Filled.PushPin, localizeLabel("Pin to Android launcher"), color = 0x8B5CF6) { pin() }
+            if (remove != null) item(Icons.Filled.DeleteOutline, localizeLabel("Remove shortcut"), destructive = true) { remove() }
         }
     }
 }
